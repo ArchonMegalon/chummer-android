@@ -870,6 +870,11 @@ Preview: {3}…</value></data>
   <data name="Build a vehicle or drone" xml:space="preserve"><value>Build a vehicle or drone</value></data>
   <data name="Chassis" xml:space="preserve"><value>Chassis</value></data>
   <data name="Choose chassis" xml:space="preserve"><value>Choose chassis</value></data>
+  <data name="Search chassis by name" xml:space="preserve"><value>Search chassis by name</value></data>
+  <data name="Clear search" xml:space="preserve"><value>Clear search</value></data>
+  <data name="No matching chassis." xml:space="preserve"><value>No matching chassis.</value></data>
+  <data name="Showing {0} of {1} chassis" xml:space="preserve"><value>Showing {0} of {1} chassis</value></data>
+  <data name="Show more chassis" xml:space="preserve"><value>Show more chassis</value></data>
   <data name="Choose compatible modifications" xml:space="preserve"><value>Choose compatible modifications</value></data>
   <data name="Choose one exact vehicle or drone" xml:space="preserve"><value>Choose one exact vehicle or drone</value></data>
   <data name="Choose vehicle or drone chassis" xml:space="preserve"><value>Choose vehicle or drone chassis</value></data>

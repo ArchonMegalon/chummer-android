@@ -411,73 +411,170 @@ public abstract class Sr5CareerVehicleWorkshopSelectionPage : NativePageBase
 
 public sealed class Sr5CareerVehicleChassisPage : Sr5CareerVehicleWorkshopSelectionPage
 {
+    private const int ChassisBatchSize = 24;
+    private long _catalogRenderGeneration;
     private readonly VerticalStackLayout _body = new()
     {
-        Padding = new Thickness(20, 18, 20, 40),
+        Padding = new Thickness(20, 18, 20, 0),
         Spacing = 12
     };
+    private readonly VerticalStackLayout _results = new()
+    {
+        Padding = new Thickness(20, 12, 20, 40),
+        Spacing = 12
+    };
+    private readonly ScrollView _resultsScroll;
 
     public Sr5CareerVehicleChassisPage(RunnerSessionCoordinator coordinator) : base(coordinator)
     {
         Title = Text("Choose chassis");
         AutomationId = "sr5-career-vehicle-chassis-page";
-        Content = new ScrollView { Content = _body };
+        _resultsScroll = new ScrollView { Content = _results };
+        Grid layout = new() { RowDefinitions = { new(GridLength.Auto), new(GridLength.Star) } };
+        layout.Add(_body);
+        layout.Add(_resultsScroll, 0, 1);
+        Content = layout;
     }
 
     protected override void Refresh()
     {
+        long render = ++_catalogRenderGeneration;
         _body.Clear();
+        _results.Clear();
         _body.Add(NativeTheme.Title(Text("Choose vehicle or drone chassis")));
         Sr5CareerVehicleWorkshopSnapshot snapshot = LoadSelection(_body);
         if (!snapshot.CanEditSelection || snapshot.Preparation is null)
             return;
         var runSelectionAction = CaptureSelectionAction(snapshot);
-        bool unavailableShown = false;
-        CharacterVehicleChassisKind? previousKind = null;
-        foreach (CharacterVehicleWorkshopChassisEntry chassis in snapshot.Preparation.Chassis
-                     .OrderBy(candidate => candidate.ProjectionStatus != CharacterVehicleWorkshopProjectionStatus.Exact)
-                     .ThenBy(candidate => candidate.Kind)
-                     .ThenBy(candidate => candidate.Name, StringComparer.CurrentCultureIgnoreCase))
+        var entry = Coordinator.CaptureCareerSocialEntry();
+        long appearance = CaptureAppearanceGeneration();
+        bool selectionPending = false;
+        long queryGeneration = 0;
+        // Sort source data once; keystrokes only filter this captured catalog.
+        var catalog = snapshot.Preparation.Chassis
+            .OrderBy(candidate => candidate.ProjectionStatus != CharacterVehicleWorkshopProjectionStatus.Exact)
+            .ThenBy(candidate => candidate.Kind)
+            .ThenBy(candidate => candidate.Name, StringComparer.CurrentCultureIgnoreCase)
+            .ToArray();
+        SearchBar search = NativeTheme.SearchField("career-vehicle-chassis-search", string.Empty,
+            Text("Search chassis by name"));
+        SemanticProperties.SetDescription(search, Text("Search chassis by name"));
+        Button clear = NativeTheme.SecondaryButton(Text("Clear search"));
+        clear.AutomationId = "career-vehicle-chassis-search-clear";
+        Grid searchControls = new()
         {
-            bool exact = chassis.ProjectionStatus == CharacterVehicleWorkshopProjectionStatus.Exact;
-            if (!exact && !unavailableShown)
+            ColumnDefinitions = { new(GridLength.Star), new(GridLength.Auto) },
+            ColumnSpacing = 6
+        };
+        searchControls.Add(search);
+        searchControls.Add(clear, 1);
+        _body.Add(searchControls);
+        Label status = NativeTheme.Body(string.Empty, NativeTheme.Muted);
+        status.AutomationId = "career-vehicle-chassis-search-status";
+        _body.Add(status);
+        EventHandler? clearSearch = null;
+
+        bool CurrentCatalog() => render == _catalogRenderGeneration
+            && IsCurrentAppearanceGeneration(appearance)
+            && Navigation.ModalStack.Count == 0
+            && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this)
+            && entry is not null && snapshot.WorkspaceId == entry.Runner.WorkspaceId
+            && Coordinator.IsCareerSocialEntryCurrent(entry);
+
+        search.TextChanged += async (_, args) =>
+        {
+            if (selectionPending || !CurrentCatalog()
+                || !string.Equals(args.NewTextValue ?? string.Empty, search.Text ?? string.Empty,
+                    StringComparison.Ordinal))
+                return;
+            RenderResults();
+            await _resultsScroll.ScrollToAsync(0, 0, false);
+        };
+        RenderResults();
+
+        void RenderResults()
+        {
+            long query = ++queryGeneration;
+            bool CurrentResults() => !selectionPending && CurrentCatalog() && query == queryGeneration;
+            string text = search.Text?.Trim() ?? string.Empty;
+            var matches = catalog.Where(candidate => candidate.Name.Contains(text, StringComparison.OrdinalIgnoreCase))
+                .ToArray();
+            _results.Clear();
+            clear.IsEnabled = !string.IsNullOrEmpty(search.Text);
+            // Rebind reset so a retained callback cannot clear a later query.
+            if (clearSearch is not null)
+                clear.Clicked -= clearSearch;
+            clearSearch = (_, _) =>
             {
-                _body.Add(NativeTheme.Title(Text("Unavailable chassis"), 20));
-                unavailableShown = true;
-                previousKind = null;
-            }
-            if (previousKind != chassis.Kind)
+                if (!CurrentResults()) return;
+                search.Text = string.Empty;
+            };
+            clear.Clicked += clearSearch;
+            int shown = 0;
+            AppendBatch();
+
+            void AppendBatch()
             {
-                _body.Add(NativeTheme.Title(chassis.Kind == CharacterVehicleChassisKind.Drone
-                    ? Text("Drones") : Text("Vehicles"), 18));
-                previousKind = chassis.Kind;
-            }
-            string kind = chassis.Kind == CharacterVehicleChassisKind.Drone ? Text("Drone") : Text("Vehicle");
-            _body.Add(NativeTheme.NavigationRow(
-                chassis.Name,
-                exact
-                    ? Format("{0} · {1} · slots {2} · {3} {4}", kind,
-                        string.Format(CultureInfo.CurrentCulture, "{0:#,##0.############################} ¥", chassis.Cost),
-                        chassis.ModificationSlots, chassis.SourceBook, chassis.Page)
-                    : Format("{0} · {1} · {2} {3}", kind,
-                        Text("This chassis is not available in the workshop."), chassis.SourceBook, chassis.Page),
-                () => runSelectionAction(async () =>
+                int end = Math.Min(shown + ChassisBatchSize, matches.Length);
+                for (; shown < end; ++shown)
                 {
-                    if (!exact) return;
-                    Coordinator.UpdateCareerVehicleWorkshopSelection(snapshot.Selection with
-                    {
-                        ChassisSourceId = chassis.SourceId,
-                        CustomName = snapshot.Selection.CustomName,
-                        GmAuthorityDigest = chassis.Posture == CharacterVehicleChassisPosture.GmApprovedCustom
-                            ? chassis.GmAuthorityDigest
-                            : string.Empty,
-                        Modifications = [],
-                        WeaponMounts = []
-                    });
-                    await Navigation.PopAsync();
-                }),
-                exact,
-                $"career-vehicle-chassis-{chassis.SourceId.Value:N}"));
+                    CharacterVehicleWorkshopChassisEntry chassis = matches[shown];
+                    var previous = shown == 0 ? null : matches[shown - 1];
+                    bool exact = chassis.ProjectionStatus == CharacterVehicleWorkshopProjectionStatus.Exact;
+                    bool sectionStart = previous is null
+                        || exact != (previous.ProjectionStatus == CharacterVehicleWorkshopProjectionStatus.Exact);
+                    if (!exact && sectionStart)
+                        _results.Add(NativeTheme.Title(Text("Unavailable chassis"), 20));
+                    if (sectionStart || previous!.Kind != chassis.Kind)
+                        _results.Add(NativeTheme.Title(chassis.Kind == CharacterVehicleChassisKind.Drone
+                            ? Text("Drones") : Text("Vehicles"), 18));
+                    string kind = chassis.Kind == CharacterVehicleChassisKind.Drone ? Text("Drone") : Text("Vehicle");
+                    _results.Add(NativeTheme.NavigationRow(
+                        chassis.Name,
+                        exact
+                            ? Format("{0} · {1} · slots {2} · {3} {4}", kind,
+                                string.Format(CultureInfo.CurrentCulture, "{0:#,##0.############################} ¥", chassis.Cost),
+                                chassis.ModificationSlots, chassis.SourceBook, chassis.Page)
+                            : Format("{0} · {1} · {2} {3}", kind,
+                                Text("This chassis is not available in the workshop."), chassis.SourceBook, chassis.Page),
+                        async () =>
+                        {
+                            if (!exact || !CurrentResults()) return;
+                            selectionPending = true;
+                            await runSelectionAction(async () =>
+                            {
+                                if (!CurrentCatalog() || query != queryGeneration) return;
+                                Coordinator.UpdateCareerVehicleWorkshopSelection(snapshot.Selection with
+                                {
+                                    ChassisSourceId = chassis.SourceId,
+                                    CustomName = snapshot.Selection.CustomName,
+                                    GmAuthorityDigest = chassis.Posture == CharacterVehicleChassisPosture.GmApprovedCustom
+                                        ? chassis.GmAuthorityDigest
+                                        : string.Empty,
+                                    Modifications = [],
+                                    WeaponMounts = []
+                                });
+                                await Navigation.PopAsync();
+                            });
+                        },
+                        exact,
+                        $"career-vehicle-chassis-{chassis.SourceId.Value:N}"));
+                }
+                status.Text = matches.Length == 0 ? Text("No matching chassis.")
+                    : Format("Showing {0} of {1} chassis", shown, matches.Length);
+                if (shown >= matches.Length) return;
+                Button more = NativeTheme.SecondaryButton(Text("Show more chassis"));
+                more.AutomationId = "career-vehicle-chassis-show-more";
+                int expectedCount = shown;
+                more.Clicked += (_, _) =>
+                {
+                    if (!CurrentResults() || shown != expectedCount || !ReferenceEquals(more.Parent, _results))
+                        return;
+                    _results.Remove(more);
+                    AppendBatch();
+                };
+                _results.Add(more);
+            }
         }
     }
 }
