@@ -5791,4 +5791,5 @@ Coste de {3} Karma · Saldo previsto de {4} Karma</value></data>
   <data name="Description" xml:space="preserve"><value>Descripción</value></data>
   <data name="Entry date" xml:space="preserve"><value>Fecha del movimiento</value></data>
   <data name="Show in Career Karma/Nuyen" xml:space="preserve"><value>Mostrar en Carrera: Karma/nuyen</value></data>
+  <data name="You can go back and reopen Qualities to check the saved result. Checking does not apply the change again." xml:space="preserve"><value>Puedes volver atrás y abrir Cualidades de nuevo para comprobar el resultado guardado. La comprobación no vuelve a aplicar el cambio.</value></data>
 </root>

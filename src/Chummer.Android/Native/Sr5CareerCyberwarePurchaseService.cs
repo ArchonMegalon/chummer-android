@@ -405,14 +405,17 @@ public sealed class Sr5CareerCyberwarePurchaseService(
         // it cannot authorize later-save expiry until Core has normalized it.
         bool legacyBinding = completedIdentity && receipt!.Selection.Rating == 0
             && preparation.Exact && checkpoint.BoundCatalogDigest == preparation.CatalogDigest;
-        if (completed && CanExpireUndo(stored, preparation, checkpoint, receipt!))
+        if (completed && CanExpireUndo(stored, preparation, checkpoint, receipt!, out var historicalQuote))
         {
             // Completion was already verified before this later ordinary save.
             // Retain the original receipt/binding, never project or rebind Undo.
             var expired = checkpoint with { UndoExpired = true };
             if (expired != checkpoint) checkpoints.Write(expired);
             return Snapshot(stored.WorkspaceId, preparation, expired,
-                Sr5CareerCyberwarePurchaseNotices.UndoExpired);
+                Sr5CareerCyberwarePurchaseNotices.UndoExpired) with
+            {
+                ReceiptInstalledEssence = ReceiptInstalledEssence(stored, preparation, expired, historicalQuote)
+            };
         }
 
         if (attributable && !checkpoint.UndoExpired
@@ -427,7 +430,8 @@ public sealed class Sr5CareerCyberwarePurchaseService(
                 receipt!,
                 checkpoint.Phase == Sr5CareerCyberwarePurchasePhase.Applied
                     ? Sr5CareerCyberwarePurchaseNotices.DraftRestored
-                    : Sr5CareerCyberwarePurchaseNotices.CommitRecovered);
+                    : Sr5CareerCyberwarePurchaseNotices.CommitRecovered,
+                preparation);
         }
 
         CharacterCyberwarePurchaseCommand? command = checkpoint.Command;
@@ -513,8 +517,10 @@ public sealed class Sr5CareerCyberwarePurchaseService(
 
     private bool CanExpireUndo(
         Sr5CareerCyberwareWorkspaceSnapshot stored, CharacterCyberwarePurchasePreparation preparation,
-        Sr5CareerCyberwarePurchaseCheckpoint checkpoint, CharacterCyberwarePurchaseUndoReceipt receipt)
+        Sr5CareerCyberwarePurchaseCheckpoint checkpoint, CharacterCyberwarePurchaseUndoReceipt receipt,
+        out CharacterCyberwarePurchaseQuote? historicalQuote)
     {
+        historicalQuote = null;
         if (!checkpoint.BelongsTo(stored.WorkspaceId)
             || string.IsNullOrWhiteSpace(checkpoint.WorkspaceIncarnationId)
             || checkpoint.WorkspaceIncarnationId != stored.WorkspaceIncarnationId
@@ -527,17 +533,59 @@ public sealed class Sr5CareerCyberwarePurchaseService(
 
         // Let Core check historical price/selection consistency. Current funds
         // and Essence can have changed; the receipt's totals are historical.
-        var historical = preparation with
+        CharacterCyberwarePurchaseQuote quote = QuoteReceipt(preparation, receipt);
+        bool verified = quote.Exact && quote.QuoteDigest == receipt.QuoteDigest && quote.NuyenDelta == receipt.NuyenDelta
+            && ContainsCompletedEvidence(stored.Document.Content, receipt);
+        if (verified) historicalQuote = quote;
+        return verified;
+    }
+
+    private CharacterCyberwarePurchaseQuote QuoteReceipt(
+        CharacterCyberwarePurchasePreparation preparation, CharacterCyberwarePurchaseUndoReceipt receipt)
+        => authority.Quote(preparation with
         {
             ContentRevision = receipt.PreviousContentRevision,
             CharacterDigest = receipt.PreviousCharacterDigest,
             AvailableNuyen = receipt.PreviousAvailableNuyen,
             EssenceHoleRating = receipt.PreviousEssenceHoleRating,
             EssenceAntiHoleRating = receipt.PreviousEssenceAntiHoleRating
-        };
-        CharacterCyberwarePurchaseQuote quote = authority.Quote(historical, receipt.Selection);
-        return quote.Exact && quote.QuoteDigest == receipt.QuoteDigest && quote.NuyenDelta == receipt.NuyenDelta
-            && ContainsCompletedEvidence(stored.Document.Content, receipt);
+        }, receipt.Selection);
+
+    // Call only after the existing runner/receipt proof. These extra display
+    // checks must not change completion, recovery or Undo eligibility.
+    private decimal? ReceiptInstalledEssence(
+        Sr5CareerCyberwareWorkspaceSnapshot stored,
+        CharacterCyberwarePurchasePreparation preparation, Sr5CareerCyberwarePurchaseCheckpoint checkpoint,
+        CharacterCyberwarePurchaseQuote? historicalQuote = null)
+    {
+        if (checkpoint is not { Phase: Sr5CareerCyberwarePurchasePhase.Applied, Receipt: { } receipt }
+            || !checkpoint.BelongsTo(stored.WorkspaceId) || !ReceiptMatchesCommand(checkpoint, receipt)
+            || checkpoint.BoundContentRevision != receipt.ContentRevision
+            || checkpoint.BoundCharacterDigest != receipt.CharacterDigest
+            || checkpoint.BoundCatalogDigest != receipt.CatalogDigest
+            || checkpoint.WorkspaceIncarnationId != stored.WorkspaceIncarnationId
+            || stored.ContentRevision != stored.SavedRevision || stored.ContentRevision < receipt.ContentRevision
+            || preparation.ContentRevision != stored.ContentRevision
+            || (stored.ContentRevision == receipt.ContentRevision && preparation.CharacterDigest != receipt.CharacterDigest)
+            || !preparation.Exact || preparation.CatalogDigest != receipt.CatalogDigest
+            || !Sr5CareerCyberwarePurchaseSelectionModel.IsAdmitted(preparation, receipt.Selection))
+            return null;
+
+        try
+        {
+            var quote = historicalQuote ?? QuoteReceipt(preparation, receipt);
+            return quote.Exact && quote.QuoteDigest == receipt.QuoteDigest
+                && quote.SourceId == receipt.Selection.SourceId && quote.GradeId == receipt.Selection.GradeId
+                && quote.Rating == receipt.Selection.Rating && quote.NuyenDelta == receipt.NuyenDelta
+                && quote.ChargedCost == -receipt.NuyenDelta && quote.InstalledEssence >= 0m
+                    ? quote.InstalledEssence : null;
+        }
+        catch (Exception exception) when (exception is ArgumentException or InvalidOperationException
+            or ArithmeticException or FormatException or NotSupportedException)
+        {
+            // Unsupported historical display data cannot prevent receipt actions.
+            return null;
+        }
     }
 
     private static bool ContainsCompletedEvidence(string xml, CharacterCyberwarePurchaseUndoReceipt receipt)
@@ -599,9 +647,10 @@ public sealed class Sr5CareerCyberwarePurchaseService(
         Sr5CareerCyberwareWorkspaceSnapshot stored,
         Sr5CareerCyberwarePurchaseCheckpoint checkpoint,
         CharacterCyberwarePurchaseUndoReceipt receipt,
-        string notice)
+        string notice,
+        CharacterCyberwarePurchasePreparation? prepared = null)
     {
-        CharacterCyberwarePurchasePreparation preparation = authority.Prepare(
+        CharacterCyberwarePurchasePreparation preparation = prepared ?? authority.Prepare(
             stored.Document.Content,
             stored.ContentRevision);
         Sr5CareerCyberwarePurchaseCheckpoint applied = checkpoint with
@@ -614,7 +663,10 @@ public sealed class Sr5CareerCyberwarePurchaseService(
             WorkspaceIncarnationId = stored.WorkspaceIncarnationId
         };
         checkpoints.Write(applied);
-        return Snapshot(checkpoint.WorkspaceId, preparation, applied, notice);
+        return Snapshot(checkpoint.WorkspaceId, preparation, applied, notice) with
+        {
+            ReceiptInstalledEssence = ReceiptInstalledEssence(stored, preparation, applied)
+        };
     }
 
     private Sr5CareerCyberwarePurchaseSnapshot RecoveryUnknown(
