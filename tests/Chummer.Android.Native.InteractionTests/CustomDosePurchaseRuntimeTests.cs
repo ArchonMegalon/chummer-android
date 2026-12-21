@@ -97,8 +97,55 @@ internal static partial class AfterRunAuthorityHarness
                     Require(!Has("reload"), "A quantity or funds refusal must not offer a draft-discarding reload.");
 
                     const string exactQuantity = " 02,500 ";
-                    Find<Entry>("quantity").Text = exactQuantity;
                     service.PreviewError = null;
+                    foreach (var (originalQuantity, editedQuantity, finalQuantity, expectedDoses) in new[]
+                    {
+                        ("2,50", " 03,000 ", " 03,000 ", 3m),
+                        ("2,50", exactQuantity, exactQuantity, 2.50m),
+                        (exactQuantity, "3,00", exactQuantity, 2.50m)
+                    })
+                    {
+                        var delayedAmount = Find<Entry>("quantity");
+                        delayedAmount.Text = originalQuantity;
+                        var delayedReview = Find<Button>("preview");
+                        int previewsBeforeEdit = service.Previews;
+                        service.HoldNextPreview();
+                        waiting = Tap(delayedReview);
+                        var supersededRequest = await service.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                        var supersededSelection = service.LastSelection!;
+                        var delayedProgress = Find<ActivityIndicator>("progress");
+                        delayedAmount.Text = editedQuantity;
+                        if (finalQuantity != editedQuantity) delayedAmount.Text = finalQuantity;
+                        Require(!body.IsEnabled && delayedProgress.IsRunning && !Has("confirm")
+                            && delayedReview.Text == "Kaufpreis wird geprüft…",
+                            "Delayed quantity edits must keep quote progress active without enabling confirmation.");
+                        ((IButtonController)delayedReview).SendClicked();
+                        release.Set();
+                        await JoinIssuedPageAsync(waiting);
+                        waiting = null;
+                        await ui.DrainDispatchedAsyncVoidAsync();
+                        Require(service.Previews == previewsBeforeEdit + 1 && service.Commits == 0 && service.OtherCalls == 0
+                            && !Has("confirm") && !Has("cancel") && !Has("reload") && Has("quantity")
+                            && Find<Entry>("quantity").Text == finalQuantity && Find<Button>("preview").IsEnabled
+                            && !delayedProgress.IsRunning && body.IsEnabled,
+                            "Any edit, including formatting or edit-then-revert, must retire the old price, preserve exact text and require fresh review with zero commits.");
+                        delayedAmount.Text = "4,00";
+                        await JoinIssuedPageAsync(Tap(delayedReview));
+                        Require(Find<Entry>("quantity").Text == finalQuantity && service.Previews == previewsBeforeEdit + 1
+                            && service.Commits == 0 && service.OtherCalls == 0,
+                            "Detached quantity and preview controls must not replace the retained draft or request another quote.");
+                        await Click("preview");
+                        Require(Has("confirm") && service.Previews == previewsBeforeEdit + 2
+                            && service.LastRequest!.AdditionalQuantity == expectedDoses
+                            && service.LastRequest.OperationId != supersededRequest.OperationId
+                            && ReferenceEquals(service.LastSelection, supersededSelection)
+                            && service.Commits == 0 && service.OtherCalls == 0,
+                            "A superseded quote needs a new review operation for the retained quantity and catalog selection before confirmation.");
+                        await Click("cancel");
+                        Require(Find<Entry>("quantity").Text == finalQuantity && service.Commits == 0 && service.OtherCalls == 0,
+                            "Canceling a fresh review must retain the delayed edit without committing either price.");
+                    }
+                    Find<Entry>("quantity").Text = exactQuantity;
                     await Click("preview");
                     var firstRequest = service.LastRequest!;
                     var firstSelection = service.LastSelection!;
@@ -201,7 +248,7 @@ internal static partial class AfterRunAuthorityHarness
 
     private sealed class DosePurchasePreview(ManualResetEventSlim release) : ICharacterCareerCustomDrugPurchaseService
     {
-        internal readonly TaskCompletionSource<CharacterCareerCustomDrugPurchaseRequest> Entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource<CharacterCareerCustomDrugPurchaseRequest> Entered { get; private set; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal readonly Guid Target = Guid.NewGuid();
         internal readonly Guid OtherTarget = Guid.NewGuid();
         internal bool CatalogUnavailable = true;
@@ -214,6 +261,12 @@ internal static partial class AfterRunAuthorityHarness
         internal CharacterCareerCustomDrugPurchaseRequest? LastRequest;
         internal CharacterCareerCustomDrugPurchaseCatalogSelection? LastSelection;
         private CharacterCareerCustomDrugPurchaseCommand? _confirmed;
+
+        internal void HoldNextPreview()
+        {
+            release.Reset();
+            Entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        }
 
         public CharacterCareerCustomDrugPurchaseCatalogResult QueryCatalog(OwnerScope owner, CharacterCareerCustomDrugPurchaseCatalogQuery query)
         {
