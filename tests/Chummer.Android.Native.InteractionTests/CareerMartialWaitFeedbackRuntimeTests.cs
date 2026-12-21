@@ -167,6 +167,10 @@ internal static partial class AfterRunAuthorityHarness
                             "Stop waiting remained visible after the action settled.");
                         bool hasReview = IssuedElements(page).Any(x => x.AutomationId == "sr5-career-martial-confirm");
                         Require(hasReview == !cancel, "Completion/cancellation did not preserve the preview outcome.");
+                        if (cancel)
+                            Require(Find(button.AutomationId!).IsEnabled && gate.CommitCalls == 0
+                                && !body.Children.OfType<Label>().Any(x => x.AutomationId == "sr5-career-martial-notice"),
+                                "Stopping a martial preview must restore the available choice without an unavailable/error notice or a commit.");
                         if (!cancel) await Click(Find("sr5-career-martial-cancel"));
                         Require(Find(button.AutomationId!).Text == normalLabel,
                             "The idle catalog retained the waiting label.");

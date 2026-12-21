@@ -214,7 +214,7 @@ public sealed class CareerComplexFormLearningPage : NativePageBase
                 AddChooser(ready, currentPage);
             }
             AddAction("Refresh available sources", "sr5-career-complex-form-learning-reload", "Checking complex form learning…", currentPage,
-                _ => Task.CompletedTask); // ExecuteAsync reloads once after the action.
+                _ => { _notice = null; return Task.CompletedTask; }); // ExecuteAsync reloads once after the action.
         }
         else
         {
@@ -224,7 +224,7 @@ public sealed class CareerComplexFormLearningPage : NativePageBase
                 AddNotice(Sr5CareerFlowStrings.Text("The available complex form list cannot be loaded. New learning is unavailable."),
                     "sr5-career-complex-form-learning-unavailable");
             AddAction("Retry", "sr5-career-complex-form-learning-reload", "Checking complex form learning…", currentPage,
-                _ => Task.CompletedTask);
+                _ => { _notice = null; return Task.CompletedTask; });
         }
 
         _progress = NativeTheme.Body("", NativeTheme.Muted);
