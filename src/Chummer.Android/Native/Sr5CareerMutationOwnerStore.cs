@@ -258,6 +258,18 @@ internal sealed class Sr5CareerMutationOwnerStore
     {
         ArgumentNullException.ThrowIfNull(owner);
         ArgumentNullException.ThrowIfNull(persistApplying);
+        return TryBegin(owner, _ => persistApplying(), out blocker);
+    }
+
+    // Reservation provenance is observed under the same gate as the callback.
+    // Existing callers keep their original begin and rollback behavior.
+    public bool TryBegin(
+        Sr5CareerMutationOwner owner,
+        Func<bool, Sr5CareerMutationBeginResult> persistApplying,
+        out string blocker)
+    {
+        ArgumentNullException.ThrowIfNull(owner);
+        ArgumentNullException.ThrowIfNull(persistApplying);
         blocker = string.Empty;
         if (!owner.IsStructurallyValid())
         {
@@ -280,7 +292,7 @@ internal sealed class Sr5CareerMutationOwnerStore
             Sr5CareerMutationBeginResult result;
             try
             {
-                result = persistApplying();
+                result = persistApplying(newlyReserved);
             }
             catch (Exception exception)
             {

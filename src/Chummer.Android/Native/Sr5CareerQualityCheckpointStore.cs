@@ -377,6 +377,7 @@ public sealed class Sr5CareerQualityCheckpointStore
         blocker = string.Empty;
         canRetryRead = false;
         Sr5CareerMutationOwner owner;
+        Sr5CareerQualityCheckpoint reviewed;
         lock (Gate)
         {
             bool readUnavailable = false;
@@ -395,26 +396,37 @@ public sealed class Sr5CareerQualityCheckpointStore
                     : blocker;
                 return false;
             }
+            reviewed = current;
             owner = MutationOwnerForNextApplying(current);
         }
 
         Sr5CareerQualityCheckpoint? durable = null;
         bool began = _mutationOwners.TryBegin(
             owner,
-            () =>
+            newlyReserved =>
             {
                 lock (Gate)
                 {
                     if (!TryRequireCasLocked(
                             expected,
                             out Sr5CareerQualityCheckpoint current,
-                            out string casBlocker)
+                            out string casBlocker,
+                            out bool readUnavailable)
                         || _authority is null
                         || !_authority.OwnsReviewed(current))
                     {
+                        // Nothing was written or dispatched. Only this call's
+                        // fresh reservation may be retired after proving the
+                        // complete original review under current authority.
+                        // An equal pre-existing owner may represent uncertainty.
+                        bool retainedReview = newlyReserved && readUnavailable
+                            && _authority is not null
+                            && TryRequireCasLocked(expected, out var retained, out _)
+                            && DurablyEquivalent(retained, reviewed)
+                            && _authority.OwnsReviewed(retained);
                         return new Sr5CareerMutationBeginResult(
                             false,
-                            false,
+                            retainedReview,
                             string.IsNullOrWhiteSpace(casBlocker)
                                 ? "Only the exact authenticated Reviewed quality action may begin apply."
                                 : casBlocker);
