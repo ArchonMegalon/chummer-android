@@ -98,7 +98,11 @@ internal static partial class AfterRunAuthorityHarness
                     var store = new FileWorkspaceStore(runtime.StateDirectory);
                     var saved = store.Get(ContactsOwnerA, runtime.Id).Value
                         ?? throw new InvalidOperationException("SETUP: linked runner was not saved.");
-                    int commits = probe.Commits, lookups = probe.Lookups, finalizes = probe.Finalizes;
+                    int commits = probe.Commits, finalizes = probe.Finalizes;
+                    // The probe counts a held lookup only when Release lets it return.
+                    // Recovery has one failed lookup followed by exactly one held read.
+                    int lookups = phase == "recover" ? 2 : 0;
+                    Require(probe.Lookups == (phase == "recover" ? 1 : 0), "Unexpected lookup before Close.");
                     var operation = (CancellationTokenSource)typeof(CareerSpiritFetteringPage)
                         .GetField("_operation", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page)!;
                     // Observe the actual stack while the original service reply is still held.
@@ -140,7 +144,7 @@ internal static partial class AfterRunAuthorityHarness
                             "Reopening an uncertain operation offered another review or confirmation.");
                         await Tap(Find(reopened, recoverId));
                         Require(journal.Read(entry.Owner, entry.Runner.WorkspaceId) is null && probe.Commits == 1
-                            && probe.Finalizes == finalizes && runtime.Coordinator.State.SavedRevision == 2,
+                            && probe.Lookups == lookups + 1 && probe.Finalizes == finalizes && runtime.Coordinator.State.SavedRevision == 2,
                             "Reopening failed to reconcile the original saved operation without another dispatch.");
                         RequireSameRewardDocument(saved, store.Get(ContactsOwnerA, runtime.Id).Value!);
                     }
