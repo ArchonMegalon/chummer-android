@@ -329,7 +329,18 @@ public sealed class CareerFocusBondingPage : NativePageBase
                                 ReconcileChoices();
                             }
                         }
-                        catch (Exception error) when (error is not OutOfMemoryException) { if (current()) ClearChoices(); }
+                        catch (Exception error) when (error is not OutOfMemoryException)
+                        {
+                            if (current() && !lifetime.IsCancellationRequested)
+                            {
+                                ClearChoices();
+                                // Keep only an issued pending check for this exact entry. Recovery
+                                // revalidates the journal before lookup and never replays the command.
+                                if (priorScreen is { Pending: not null } && priorScreen.Entry == _entry
+                                    && Coordinator.IsCareerSocialEntryCurrent(_entry))
+                                    _screen = priorScreen;
+                            }
+                        }
                     }
                     button.Text = Text(label);
                     _operation = null;
