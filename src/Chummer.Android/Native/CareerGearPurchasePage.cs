@@ -439,8 +439,7 @@ public sealed class CareerGearPurchasePage : NativePageBase
             { Pending: null, Status: CareerGearPurchaseStatus.NotApplied, Receipt: null } => "No purchase was saved.",
             _ => "The purchase result is not yet known. Check its result before starting another purchase."
         });
-        if (result is { Pending: null, Status: CareerGearPurchaseStatus.Saved, Receipt: not null }
-            or { Pending: null, Status: CareerGearPurchaseStatus.NotApplied, Receipt: null })
+        if (result is { Pending: null, Status: CareerGearPurchaseStatus.Saved, Receipt: not null })
         {
             _screen = null;
             _review = null;

@@ -83,6 +83,8 @@ public sealed partial class RunnerSessionCoordinator
         _gearPurchaseScreens.Add(screen, new());
         if (screen.Pending is null && _gearPurchaseDraft is { } draft
             && draft.Entry.Owner == entry.Owner && draft.Entry.Runner.SameSelection(entry.Runner)
+            && draft.Entry.Runner.ContentRevision == entry.Runner.ContentRevision
+            && draft.Entry.Runner.SavedRevision == entry.Runner.SavedRevision
             && screen.CatalogResult is { Outcome: CharacterCareerGearPurchaseOutcome.Available, Blockers.Count: 0, Catalog: { } fresh })
         {
             var row = fresh.Rows.SingleOrDefault(row => row.SourceId == draft.Input.Row.SourceId);
@@ -274,7 +276,9 @@ public sealed partial class RunnerSessionCoordinator
                 return true;
             }));
             if (!currentPage() || !IsCareerSocialEntryCurrent(fresh)) return unresolved;
-            _gearPurchaseDraft = null;
+            // A definitive miss keeps the current UI intent, including an intentional
+            // edit or clear. Load rebinds it only at the same revision; never revive a review.
+            if (saved) _gearPurchaseDraft = null;
             NotifyChanged();
             return new(saved ? CareerGearPurchaseStatus.Saved : CareerGearPurchaseStatus.NotApplied,
                 fresh, null, saved ? receipt : null);
