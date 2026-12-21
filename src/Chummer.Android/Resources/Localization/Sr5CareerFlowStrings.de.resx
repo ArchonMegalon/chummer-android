@@ -5792,4 +5792,5 @@ Kosten {3} Karma · Erwarteter Rest {4} Karma</value></data>
   <data name="Description" xml:space="preserve"><value>Beschreibung</value></data>
   <data name="Entry date" xml:space="preserve"><value>Datum des Eintrags</value></data>
   <data name="Show in Career Karma/Nuyen" xml:space="preserve"><value>Unter Karriere: Karma/Nuyen anzeigen</value></data>
+  <data name="You can go back and reopen Qualities to check the saved result. Checking does not apply the change again." xml:space="preserve"><value>Du kannst zurückgehen und die Vor- und Nachteile erneut öffnen, um das gespeicherte Ergebnis zu prüfen. Dabei wird die Änderung kein zweites Mal angewendet.</value></data>
 </root>

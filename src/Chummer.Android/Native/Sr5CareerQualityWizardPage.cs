@@ -33,6 +33,13 @@ public sealed class Sr5CareerQualityWizardPage : NativePageBase
     private readonly Label _summary;
     private readonly Label _blocker;
     private readonly Label _recovery;
+    private readonly Label _resolutionElapsed;
+    private readonly TimeProvider _resolutionClock;
+    private readonly Func<Microsoft.Maui.Dispatching.IDispatcherTimer>? _resolutionTimerFactory;
+    private Microsoft.Maui.Dispatching.IDispatcherTimer? _resolutionTimer;
+    private EventHandler? _resolutionTick;
+    private CancellationTokenSource? _resolutionCancellation;
+    private TaskCompletionSource? _resolutionFinished;
     private readonly Button _review;
     private readonly ActivityIndicator _reviewProgress;
     private readonly Button _resume;
@@ -95,13 +102,17 @@ public sealed class Sr5CareerQualityWizardPage : NativePageBase
         CareerQualityEditorState editor,
         Sr5CareerQualityCoordinator authority,
         Sr5CareerQualityCheckpointStore store,
-        ISr5CareerQualityCheckpointAuthority checkpointAuthority) : base(coordinator)
+        ISr5CareerQualityCheckpointAuthority checkpointAuthority,
+        TimeProvider? resolutionClock = null,
+        Func<Microsoft.Maui.Dispatching.IDispatcherTimer>? resolutionTimerFactory = null) : base(coordinator)
     {
         _editor = editor ?? throw new ArgumentNullException(nameof(editor));
         _authority = authority ?? throw new ArgumentNullException(nameof(authority));
         _store = store ?? throw new ArgumentNullException(nameof(store));
         _checkpointAuthority = checkpointAuthority
             ?? throw new ArgumentNullException(nameof(checkpointAuthority));
+        _resolutionClock = resolutionClock ?? TimeProvider.System;
+        _resolutionTimerFactory = resolutionTimerFactory;
         if (coordinator.State.WorkspaceId != editor.WorkspaceId
             || coordinator.State.ContentRevision != editor.WorkspaceRevision
             || coordinator.State.SavedRevision != editor.SavedRevision)
@@ -174,6 +185,10 @@ public sealed class Sr5CareerQualityWizardPage : NativePageBase
         _recovery = NativeTheme.Body(string.Empty, NativeTheme.Muted);
         _recovery.AutomationId = "sr5-career-quality-recovery";
         body.Add(_recovery);
+        _resolutionElapsed = NativeTheme.Body(string.Empty, NativeTheme.Muted);
+        _resolutionElapsed.AutomationId = "sr5-career-quality-resolution-elapsed";
+        _resolutionElapsed.IsVisible = false;
+        body.Add(_resolutionElapsed);
 
         if (editor.OmittedCandidateCount != 0 || editor.OmittedReceiptCount != 0)
         {
@@ -231,15 +246,29 @@ public sealed class Sr5CareerQualityWizardPage : NativePageBase
 
     protected override void OnAppearing()
     {
-        _checkpointLoaded = false;
+        if (!_resolving) _checkpointLoaded = false;
         RefreshEnabledState();
         base.OnAppearing();
+    }
+
+    protected override void OnDisappearing()
+    {
+        StopResolutionFeedback();
+        _resolutionCancellation?.Cancel();
+        base.OnDisappearing();
     }
 
     protected override async Task PrepareForAppearanceRefreshAsync(
         CancellationToken cancellationToken)
     {
         long appearance = CaptureAppearanceGeneration();
+        if (_resolutionFinished is { } pending)
+        {
+            // A read that ignores cancellation still owns the gate. Reappearance
+            // joins its retirement, without repeating reads or accepting its result.
+            await pending.Task.WaitAsync(cancellationToken);
+            return;
+        }
         await LoadRecoveryCheckpointAsync(cancellationToken);
         if (!IsCurrentAppearanceGeneration(appearance)) return;
         cancellationToken.ThrowIfCancellationRequested();
@@ -248,7 +277,7 @@ public sealed class Sr5CareerQualityWizardPage : NativePageBase
             && _checkpointAuthority.OwnsCurrentRunner(_checkpoint)
             && Interlocked.CompareExchange(ref _automaticResolutionStarted, 1, 0) == 0)
         {
-            await RunAsync(ResolveCheckpointAsync);
+            await RunAsync(() => ResolveCheckpointAsync(cancellationToken));
         }
         cancellationToken.ThrowIfCancellationRequested();
     }
@@ -463,6 +492,11 @@ public sealed class Sr5CareerQualityWizardPage : NativePageBase
         bool discardOwned = _checkpoint is not null && CanAbandonReviewed(_checkpoint);
         bool recoveryOwned = _checkpointLoaded && !_checkpointBlocked && _checkpoint is not null
             && _checkpointAuthority.OwnsCurrentRunner(_checkpoint);
+        if (_resolving && _checkpoint is not null && !_checkpointAuthority.OwnsCurrentRunner(_checkpoint))
+        {
+            StopResolutionFeedback();
+            _resolutionCancellation?.Cancel();
+        }
         bool completeAuthority = _editor.OmittedCandidateCount == 0
             && _editor.OmittedReceiptCount == 0;
         bool reviewedOwned = recoveryOwned && _checkpoint is not null
@@ -666,9 +700,14 @@ public sealed class Sr5CareerQualityWizardPage : NativePageBase
             _checkpointAuthority));
     }
 
-    private async Task ResolveCheckpointAsync()
+    private Task ResolveCheckpointAsync() => ResolveCheckpointAsync(default);
+
+    private async Task ResolveCheckpointAsync(CancellationToken appearanceToken)
     {
         if (_resolving || _reviewPending || !_checkpointLoaded || _checkpointBlocked) return;
+        long appearance = CaptureAppearanceGeneration();
+        if (!IsCurrentAppearanceGeneration(appearance)) return;
+        appearanceToken.ThrowIfCancellationRequested();
         if (_checkpoint is null
             || _checkpoint.Phase is not (Sr5CareerCheckpointPhase.Applying
                 or Sr5CareerCheckpointPhase.Applied)
@@ -678,32 +717,111 @@ public sealed class Sr5CareerQualityWizardPage : NativePageBase
             return;
         }
         Sr5CareerQualityCheckpoint original = _checkpoint;
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(appearanceToken);
+        _resolutionCancellation = cancellation;
+        var finished = _resolutionFinished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         _resolving = true;
         _recoveryMessage = string.Empty;
         _recoveryFailed = false;
         RefreshEnabledState();
-        try { await ResolveOwnedCheckpointAsync(original); }
+        try
+        {
+            StartResolutionFeedback(original, appearance, cancellation);
+            await ResolveOwnedCheckpointAsync(original, appearance, cancellation.Token);
+        }
+        catch (Exception error) when (error is not OutOfMemoryException
+            && !CanContinueResolution(original, appearance, cancellation.Token))
+        {
+            // A retired read may fail owner validation before returning a value.
+            // Treat that as departure, without presenting the old runner's error.
+            throw new OperationCanceledException(cancellation.Token);
+        }
         finally
         {
+            StopResolutionFeedback();
+            _resolutionCancellation = null;
+            _resolutionFinished = null;
             _resolving = false;
-            RefreshEnabledState();
+            finished.TrySetResult();
+            if (IsCurrentAppearanceGeneration(appearance)) RefreshEnabledState();
         }
     }
 
-    private async Task ResolveOwnedCheckpointAsync(Sr5CareerQualityCheckpoint original)
+    private void StartResolutionFeedback(Sr5CareerQualityCheckpoint original, long appearance,
+        CancellationTokenSource cancellation)
     {
-        long appearance = CaptureAppearanceGeneration();
-        if (original.Phase == Sr5CareerCheckpointPhase.Applied
-            && await _authority.ResolveCorrectionAsync(original) is { } corrected)
+        StopResolutionFeedback();
+        try
         {
-            if (!IsCurrentAppearanceGeneration(appearance) || !_checkpointAuthority.OwnsCurrentRunner(original)) return;
+            var timer = _resolutionTimer = _resolutionTimerFactory?.Invoke() ?? Dispatcher.CreateTimer();
+            long started = _resolutionClock.GetTimestamp();
+            var context = Coordinator.SaveFeedbackContext;
+            _resolutionTick = (_, _) =>
+            {
+                try
+                {
+                    if (!ReferenceEquals(_resolutionTimer, timer)
+                        || !ReferenceEquals(_resolutionCancellation, cancellation)) return;
+                    if (!CanContinueResolution(original, appearance, cancellation.Token)
+                        || context != Coordinator.SaveFeedbackContext)
+                    {
+                        StopResolutionFeedback();
+                        cancellation.Cancel();
+                        return;
+                    }
+                    long seconds = (long)_resolutionClock.GetElapsedTime(started).TotalSeconds;
+                    if (seconds < 10) return;
+                    _resolutionElapsed.Text = Format("Still working. {0} s elapsed.", seconds)
+                        + Environment.NewLine + Text("You can go back and reopen Qualities to check the saved result. Checking does not apply the change again.");
+                    _resolutionElapsed.IsVisible = true;
+                }
+                catch (Exception error) when (error is not OutOfMemoryException) { StopResolutionFeedback(); }
+            };
+            timer.Interval = TimeSpan.FromSeconds(1);
+            timer.IsRepeating = true;
+            timer.Tick += _resolutionTick;
+            timer.Start();
+        }
+        catch (Exception error) when (error is not OutOfMemoryException) { StopResolutionFeedback(); }
+    }
+
+    private void StopResolutionFeedback()
+    {
+        var timer = _resolutionTimer;
+        var tick = _resolutionTick;
+        _resolutionTimer = null;
+        _resolutionTick = null;
+        // Optional feedback must never mask a verified result or delay departure.
+        try { if (timer is not null && tick is not null) timer.Tick -= tick; }
+        catch (Exception error) when (error is not OutOfMemoryException) { }
+        try { timer?.Stop(); }
+        catch (Exception error) when (error is not OutOfMemoryException) { }
+        _resolutionElapsed.IsVisible = false;
+    }
+
+    private bool CanContinueResolution(Sr5CareerQualityCheckpoint original, long appearance,
+        CancellationToken cancellationToken)
+        => !cancellationToken.IsCancellationRequested && IsCurrentAppearanceGeneration(appearance)
+            && _checkpointAuthority.OwnsCurrentRunner(original);
+
+    private async Task ResolveOwnedCheckpointAsync(Sr5CareerQualityCheckpoint original, long appearance,
+        CancellationToken cancellationToken)
+    {
+        var context = Coordinator.SaveFeedbackContext;
+        bool IsCurrent() => CanContinueResolution(original, appearance, cancellationToken)
+            && context == Coordinator.SaveFeedbackContext;
+        if (original.Phase == Sr5CareerCheckpointPhase.Applied
+            && await Task.Run(() => _authority.ResolveCorrectionAsync(original, cancellationToken), cancellationToken)
+                is { } corrected)
+        {
+            if (!IsCurrent()) return;
             var removed = await Task.Run(() =>
             {
                 bool success = _store.TryDeleteCorrected(Sr5CareerQualityCheckpointCas.From(original),
                     corrected.Receipt, corrected.Correction, out var failure);
                 return (Success: success, Blocker: failure);
-            });
-            if (!IsCurrentAppearanceGeneration(appearance) || !_checkpointAuthority.OwnsCurrentRunner(original)) return;
+            }, cancellationToken);
+            if (!IsCurrent()) return;
             if (!removed.Success)
             {
                 _recoveryMessage = Text("Your undo is saved. Reopen Qualities to check the result.");
@@ -712,13 +830,14 @@ public sealed class Sr5CareerQualityWizardPage : NativePageBase
             }
             await DisplayAlertAsync(Text("Correction saved"),
                 Text("Your previous qualities and Karma have been restored."), Text("OK"));
-            if (!IsCurrentAppearanceGeneration(appearance) || !_checkpointAuthority.OwnsCurrentRunner(original)) return;
+            if (!IsCurrent()) return;
             await Navigation.PopToRootAsync();
             return;
         }
-        if (!IsCurrentAppearanceGeneration(appearance) || !_checkpointAuthority.OwnsCurrentRunner(original)) return;
-        Sr5CareerQualityRecoveryResolution resolution = await _authority.ResolveAsync(original);
-        if (!IsCurrentAppearanceGeneration(appearance) || !_checkpointAuthority.OwnsCurrentRunner(original)) return;
+        if (!IsCurrent()) return;
+        Sr5CareerQualityRecoveryResolution resolution = await Task.Run(
+            () => _authority.ResolveAsync(original, cancellationToken), cancellationToken);
+        if (!IsCurrent()) return;
         if (resolution.Status == Sr5CareerQualityRecoveryStatus.OutcomeUnknown)
         {
             _recoveryMessage = Text("Your quality change could not be checked. Try again or reopen Qualities.");
@@ -733,8 +852,8 @@ public sealed class Sr5CareerQualityWizardPage : NativePageBase
                 bool success = _store.TryRecordAuthoritativeResolution(
                     Sr5CareerQualityCheckpointCas.From(original), resolution, out var saved, out var failure);
                 return (Success: success, Saved: saved, Blocker: failure);
-            });
-            if (!IsCurrentAppearanceGeneration(appearance) || !_checkpointAuthority.OwnsCurrentRunner(original)) return;
+            }, cancellationToken);
+            if (!IsCurrent()) return;
             if (!outcome.Success)
             {
                 _recoveryMessage = Text("Your quality change could not be checked. Reopen Qualities to try again.");
@@ -756,8 +875,8 @@ public sealed class Sr5CareerQualityWizardPage : NativePageBase
                 _checkpointAuthority));
             return;
         }
-        await LoadRecoveryCheckpointAsync();
-        if (!IsCurrentAppearanceGeneration(appearance) || !_checkpointAuthority.OwnsCurrentRunner(original)) return;
+        await LoadRecoveryCheckpointAsync(cancellationToken);
+        if (!IsCurrent()) return;
         _recoveryMessage = Text("This quality change was not saved. Resume the review to confirm it.");
     }
 

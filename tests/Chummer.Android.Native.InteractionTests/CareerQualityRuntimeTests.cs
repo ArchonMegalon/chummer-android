@@ -14,6 +14,154 @@ using Microsoft.Maui.Controls.Internals;
 
 internal static partial class AfterRunAuthorityHarness
 {
+    internal static async Task RunCareerQualitySlowRecoveryAsync(string contentRoot)
+    {
+        using var ui = new IssuedPageUiContext();
+        await ui.RunAsync(async () =>
+        {
+            var owners = new ControlledLinkedOwner();
+            owners.Set(OwnerScope.LocalSingleUser);
+            await using var runtime = new NativeRewardRuntime(contentRoot, linkedOwners: owners,
+                careerQualityWorkspaceFactory: client => new AndroidCareerQualityAtomicWorkspace(client));
+            await runtime.Coordinator.InitializeAsync();
+            await AccountStartupTask(runtime.Coordinator).WaitAsync(TimeSpan.FromSeconds(10));
+            await runtime.LoadRunnerAsync($"""
+                <character><name>Quality recovery</name><gameedition>SR5</gameedition>
+                <settings>{CharacterCreationBootstrapProfiles.PrioritySettingsProfileId}</settings>
+                <metatype>Human</metatype><metatypeguid>a53d885d-a4a4-443d-b6a6-b0a55b0a96c7</metatypeguid>
+                <buildmethod>Priority</buildmethod><createdversion>5.225.0</createdversion><appversion>5.225.0</appversion>
+                <created>True</created><karma>100</karma><nuyen>1000</nuyen>
+                <qualities/><improvements/><contacts/><expenses/><notes>Original notes</notes></character>
+                """);
+            var presenter = new RunnerSessionSr5CareerQualityPresenter(runtime.Coordinator);
+            var authority = new Sr5CareerQualityCoordinator(presenter, presenter);
+            var editor = (await authority.PrepareAsync())!;
+            var quote = editor.Quotes.Single(row => row.Definition.Name == "Erased"
+                && row.Operation == CharacterCareerQualityOperation.AcquireLevel);
+            var draft = await authority.ReviewAsync(editor, quote, Guid.NewGuid(), new DateTime(2026, 12, 21, 12, 0, 0));
+            var seed = new QualityDisplayBackend();
+            var seedOwner = new MemoryBackend();
+            var live = new Sr5CareerQualityLiveCheckpointAuthority(presenter, editor, () => presenter.Binding);
+            var journal = new Sr5CareerQualityCheckpointStore(seed, live, new Sr5CareerMutationOwnerStore(seedOwner));
+            Require(journal.TryCreate(Sr5CareerQualityCheckpoint.FromDraft(draft), out var checkpoint, out var blocker), blocker);
+            Require(journal.TryBeginApply(Sr5CareerQualityCheckpointCas.From(checkpoint), out checkpoint, out blocker), blocker);
+            string applying = seed.Payload, applyingOwner = seedOwner.Read();
+            var applied = await authority.ApplyAsync(draft, checkpoint, journal);
+            Require(applied.Status == Sr5CareerQualityApplyStatus.Applied, "SETUP: quality purchase failed.");
+            Require(journal.TryRecordAuthoritativeResolution(Sr5CareerQualityCheckpointCas.From(checkpoint),
+                applied.Resolution, out checkpoint, out blocker), blocker);
+            string saved = seed.Payload, savedOwner = seedOwner.Read();
+            var state = runtime.Coordinator.State;
+            Require(await runtime.Coordinator.ApplyCharacterNotesEditAsync(new(runtime.Id, state.ContentRevision,
+                "Later ordinary save", string.Empty, string.Empty) { OriginalOwner = state.DisplayOwnerContext }),
+                "SETUP: later save failed.");
+            editor = (await authority.PrepareAsync())!;
+            var files = new FileWorkspaceStore(runtime.StateDirectory);
+            string originalDocument = JsonSerializer.Serialize(files.Get(runtime.Id).Value!);
+            var other = await runtime.Client.ImportAsync(new WorkspaceImportDocument(
+                files.Get(runtime.Id).Value!.Document.Content, "sr5"), default);
+            Require((await runtime.Client.SaveAsync(other.Id, default)).Success, "SETUP: alternate runner failed.");
+
+            foreach (bool isApplied in new[] { false, true })
+            foreach (string ending in new[] { "quick", "complete", "depart", "owner", "workspace" })
+            {
+                using var culture = new QualityTestCulture(ending == "depart" ? "de-AT"
+                    : ending == "owner" ? "es-ES" : "en-GB");
+                var owner = new QualityDisplayOwner(presenter);
+                var delayed = new HeldCareerQualityRecoveryPresenter(presenter, isApplied);
+                var checking = new Sr5CareerQualityCoordinator(delayed, owner);
+                var current = new Sr5CareerQualityLiveCheckpointAuthority(owner, editor, () => presenter.Binding);
+                var backend = new QualityDisplayBackend();
+                backend.Write(isApplied ? saved : applying);
+                var ownerBackend = new MemoryBackend();
+                ownerBackend.Write(isApplied ? savedOwner : applyingOwner);
+                var store = new Sr5CareerQualityCheckpointStore(backend, current, new Sr5CareerMutationOwnerStore(ownerBackend));
+                var clock = new DamageSaveFeedbackClock();
+                var timer = new DamageSaveFeedbackTimer();
+                var page = new Sr5CareerQualityWizardPage(runtime.Coordinator, editor, checking, store, current,
+                    clock, () => timer);
+                var navigation = new NavigationPage(new ContentPage());
+                await navigation.PushAsync(page, false);
+                var window = new Window(navigation);
+                using var alerts = new IssuedPageAlerts(page, window);
+                var elapsed = IssuedElements(page).OfType<Label>().Single(label =>
+                    label.AutomationId == "sr5-career-quality-resolution-elapsed");
+                Task pending = ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing"));
+                try
+                {
+                    await delayed.Entered.Task.WaitAsync(TimeSpan.FromSeconds(30));
+                    int reads = delayed.Reads, journalReads = backend.ReadCount, writes = backend.MutationCount;
+                    Require(delayed.HeldOffUiThread && delayed.ReadToken.CanBeCanceled && timer.IsRunning,
+                        "Recovery did not leave the UI thread, propagate cancellation or start feedback.");
+                    clock.Advance(9);
+                    timer.Fire();
+                    Require(!elapsed.IsVisible, "Quick verification changed its existing feedback.");
+                    if (ending != "quick")
+                    {
+                        clock.Advance(136);
+                        timer.Fire();
+                        string guidance = ending == "depart" ? "Vor- und Nachteile erneut öffnen"
+                            : ending == "owner" ? "abrir Cualidades de nuevo" : "reopen Qualities";
+                        Require(elapsed.IsVisible && elapsed.Text.Contains("145") && elapsed.Text.Contains(guidance),
+                            "Slow recovery lacks elapsed time or localized safe-leave guidance.");
+                        Require(!elapsed.Text.Contains("Erased") && !elapsed.Text.Contains(draft.TransactionId.ToString()),
+                            "Elapsed feedback disclosed quality or transaction data.");
+                        clock.Advance(1);
+                        timer.Fire();
+                        Require(elapsed.Text.Contains("146") && !delayed.ReadToken.IsCancellationRequested,
+                            "Elapsed feedback stopped advancing or imposed a verification timeout.");
+                    }
+                    foreach (var button in IssuedElements(page).OfType<Button>().Where(button =>
+                        button.AutomationId is "sr5-career-quality-resolve-outcome" or "sr5-career-quality-view-receipt"))
+                        SendQueuedQualityClick(button);
+                    Require(delayed.Reads == reads && backend.ReadCount == journalReads && backend.MutationCount == writes,
+                        "Timer ticks or repeated clicks performed extra reads or writes.");
+
+                    bool completes = ending is "quick" or "complete";
+                    if (ending == "depart")
+                    {
+                        IssuedPageLifecycle(page, "OnDisappearing");
+                        IssuedPageLifecycle(page, "OnAppearing");
+                    }
+                    else if (ending == "owner") owner.Revoked = true;
+                    else if (ending == "workspace") await runtime.Presenter.LoadAsync(other.Id, default);
+                    if (!completes)
+                    {
+                        RefreshQualityPage(page);
+                        timer.Fire();
+                        Require(delayed.ReadToken.IsCancellationRequested && !timer.IsRunning && !elapsed.IsVisible,
+                            "Departure or stale ownership did not retire feedback and cancel the read.");
+                    }
+                    delayed.Release.TrySetResult();
+                    await JoinIssuedPageAsync(pending);
+                    await ui.DrainDispatchedAsyncVoidAsync();
+                    string retiredText = elapsed.Text;
+                    clock.Advance(300);
+                    timer.FireQueued();
+                    Require(!timer.IsRunning && !elapsed.IsVisible && elapsed.Text == retiredText && alerts.Titles.Count == 0,
+                        "Completed feedback accepted a queued tick or raised an unexpected alert.");
+                    if (completes)
+                        Require(navigation.CurrentPage is Sr5CareerQualityReceiptPage
+                            && JsonSerializer.Deserialize<Sr5CareerQualityCheckpoint>(backend.Payload)!.Phase == Sr5CareerCheckpointPhase.Applied,
+                            "Verified recovery did not display the receipt and retain Applied custody.");
+                    else
+                        Require(navigation.CurrentPage == page && delayed.Reads == reads
+                            && backend.ReadCount == journalReads && backend.MutationCount == writes,
+                            "A late read navigated, repeated I/O or changed the checkpoint after retirement.");
+                    Require(JsonSerializer.Serialize(files.Get(runtime.Id).Value!) == originalDocument,
+                        "Read-only recovery changed the saved runner.");
+                }
+                finally
+                {
+                    delayed.Release.TrySetResult();
+                    IssuedPageLifecycle(page, "OnDisappearing");
+                    await JoinIssuedPageAsync(pending);
+                    if (ending == "workspace") await runtime.Presenter.LoadAsync(runtime.Id, default);
+                }
+            }
+        });
+    }
+
     internal static async Task RunCareerQualityAsync(string contentRoot)
     {
         foreach (var (culture, spend, gain, unchanged) in new[]
@@ -542,12 +690,66 @@ internal static partial class AfterRunAuthorityHarness
             CancellationToken ct) => inner.CorrectAndRefreshAsync(request, ct);
     }
 
+    private sealed class HeldCareerQualityRecoveryPresenter(ISr5CareerQualityPresenter inner, bool holdSnapshot)
+        : ISr5CareerQualityPresenter
+    {
+        internal readonly TaskCompletionSource Entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal readonly TaskCompletionSource Release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal CancellationToken ReadToken;
+        internal bool HeldOffUiThread;
+        internal int Reads;
+        private int _held;
+        public Sr5CareerRunnerBinding Binding => inner.Binding;
+        public async Task<CareerQualityEditorState?> LoadAsync(CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            bool offUiThread = SynchronizationContext.Current is not IssuedPageUiContext;
+            Interlocked.Increment(ref Reads);
+            var result = await inner.LoadAsync(ct).ConfigureAwait(false);
+            if (!holdSnapshot) await HoldAsync(ct, offUiThread);
+            return result;
+        }
+        public async Task<CareerQualityAuthoritySnapshot?> ReadRecoverySnapshotAsync(CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            bool offUiThread = SynchronizationContext.Current is not IssuedPageUiContext;
+            Interlocked.Increment(ref Reads);
+            var result = await inner.ReadRecoverySnapshotAsync(ct).ConfigureAwait(false);
+            if (holdSnapshot) await HoldAsync(ct, offUiThread);
+            return result;
+        }
+        private async Task HoldAsync(CancellationToken ct, bool offUiThread)
+        {
+            if (Interlocked.Exchange(ref _held, 1) != 0) return;
+            ReadToken = ct;
+            HeldOffUiThread = offUiThread;
+            Entered.TrySetResult();
+            // Deliberately return an already-read value after cancellation to
+            // exercise the page's stale-result guard, without polling or sleeps.
+            await Release.Task.ConfigureAwait(false);
+        }
+        public Task<CharacterCareerQualityCommitResult?> RecoverReceiptAsync(CharacterCareerQualityPlan plan, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            Interlocked.Increment(ref Reads);
+            return inner.RecoverReceiptAsync(plan, ct);
+        }
+        public Task<CareerQualityReview> ReviewAsync(CareerQualityDraft draft, CancellationToken ct)
+            => throw new InvalidOperationException("Recovery must not review a new change.");
+        public Task<CareerQualityConfirmation> ConfirmAndRefreshAsync(CareerQualityReview review, Guid id, DateTime date, CancellationToken ct)
+            => throw new InvalidOperationException("Recovery must not apply or replay a change.");
+        public Task<CareerQualityCorrectionConfirmation> CorrectAndRefreshAsync(CareerQualityCorrectionRequest request, CancellationToken ct)
+            => throw new InvalidOperationException("Recovery must not undo a change.");
+    }
+
     private sealed class QualityDisplayBackend : ISr5CareerCheckpointBackend
     {
         private string _payload = string.Empty;
         private int _reads;
+        private int _mutations;
         internal Action? BeforeRead;
         internal int ReadCount => Volatile.Read(ref _reads);
+        internal int MutationCount => Volatile.Read(ref _mutations);
         internal string Payload => _payload;
         public string Read()
         {
@@ -555,8 +757,8 @@ internal static partial class AfterRunAuthorityHarness
             Interlocked.Exchange(ref BeforeRead, null)?.Invoke();
             return _payload;
         }
-        public void Write(string payload) => _payload = payload;
-        public void Remove() => _payload = string.Empty;
+        public void Write(string payload) { Interlocked.Increment(ref _mutations); _payload = payload; }
+        public void Remove() { Interlocked.Increment(ref _mutations); _payload = string.Empty; }
     }
 
 #pragma warning disable CS0618 // Same locked MAUI presentation transport as IssuedPageAlerts; additionally answers prompts.

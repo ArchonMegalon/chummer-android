@@ -771,6 +771,11 @@ if (args.Length == 3 && args[0] == "--before-run-contacts-cloned-local")
             await AfterRunAuthorityHarness.RunSpecializationReadRetryAsync(args[1]);
             return;
         }
+        if (args.Length == 2 && args[0] == "--career-quality-slow-recovery")
+        {
+            await AfterRunAuthorityHarness.RunCareerQualitySlowRecoveryAsync(args[1]);
+            return;
+        }
         if (args.Length == 2 && args[0] == "--career-quality-choices-content-root")
         {
             await AfterRunAuthorityHarness.RunCareerQualityChoicesAsync(args[1]);
