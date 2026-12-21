@@ -128,7 +128,7 @@ public sealed class Sr5CareerCustomDrugPurchasePage : NativePageBase
             _screen = null;
             _notice = null;
         }
-        if (_notice is not null) Notice(_notice, "sr5-career-custom-drug-purchase-notice");
+        var notice = _notice is not null ? Notice(_notice, "sr5-career-custom-drug-purchase-notice") : null;
         if (_screen?.Pending is not null)
         {
             Notice(Text("A purchase is pending. Check its result before starting another purchase."), "sr5-career-custom-drug-purchase-pending");
@@ -148,7 +148,7 @@ public sealed class Sr5CareerCustomDrugPurchasePage : NativePageBase
                 foreach (string blocker in blockers.Distinct()) Notice(CareerCustomDrugPurchaseCopy.Blocker(blocker), "sr5-career-custom-drug-purchase-catalog-blocked");
             else Notice(Text("The saved recipes could not be loaded for this runner."), "sr5-career-custom-drug-purchase-catalog-blocked");
         }
-        else if (screen.Input is { } input) RenderOptions(screen, input, Current);
+        else if (screen.Input is { } input) RenderOptions(screen, input, Current, notice);
         else if (_catalogStale)
             Notice(Text("The selection changed. Review a fresh quote before confirming."), "sr5-career-custom-drug-purchase-catalog-blocked");
         else RenderCatalog(screen, catalog, Current);
@@ -212,9 +212,11 @@ public sealed class Sr5CareerCustomDrugPurchasePage : NativePageBase
             Action("Show more recipes", "sr5-career-custom-drug-purchase-more", currentPage, _ => { _visibleRows += 40; return Task.CompletedTask; });
     }
 
-    private void RenderOptions(CareerCustomDrugPurchaseScreen screen, CareerCustomDrugPurchaseInput input, Func<bool> currentPage)
+    private void RenderOptions(CareerCustomDrugPurchaseScreen screen, CareerCustomDrugPurchaseInput input, Func<bool> currentPage, Label? notice)
     {
         _body.Add(NativeTheme.FieldLabel(input.Row.Name));
+        Notice(Sr5CareerFlowStrings.Format("Grade: {0}; saved doses: {1}", input.Row.GradeName, Number(input.Row.CurrentQuantity)),
+            "sr5-career-custom-drug-purchase-current-quantity");
         var descriptor = input.Row.Quantity!;
         _body.Add(NativeTheme.FieldLabel(Text("Additional quantity (doses)")));
         var quantity = new Entry { Text = input.Quantity, Keyboard = Keyboard.Numeric, AutomationId = "sr5-career-custom-drug-purchase-quantity" };
@@ -261,6 +263,8 @@ public sealed class Sr5CareerCustomDrugPurchasePage : NativePageBase
             if (_review is { } old) Coordinator.CancelCareerCustomDrugPurchase(old);
             _review = null;
             Coordinator.ConfigureCareerCustomDrugPurchase(screen, quantity.Text ?? "");
+            _notice = null;
+            if (notice is not null) _body.Remove(notice);
             UpdateReview();
         };
         Action("Choose another recipe", "sr5-career-custom-drug-purchase-change-item", currentPage, _ =>
@@ -362,10 +366,11 @@ public sealed class Sr5CareerCustomDrugPurchasePage : NativePageBase
         return button;
     }
 
-    private void Notice(string text, string id)
+    private Label Notice(string text, string id)
     {
         var label = NativeTheme.Body(text, NativeTheme.Muted);
         label.AutomationId = id;
         _body.Add(label);
+        return label;
     }
 }
