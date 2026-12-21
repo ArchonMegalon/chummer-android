@@ -163,7 +163,8 @@ internal static class Sr5CareerCyberwareRecoveryAdmission
         {
             if (exceptOwner is not null && key == Key(exceptOwner, workspace)) continue;
             string payload = Preferences.Default.Get(key, string.Empty);
-            if (string.IsNullOrEmpty(payload)) continue;
+            // The key exists. An empty value cannot establish that the prior operation finished.
+            if (string.IsNullOrEmpty(payload)) return true;
             var checkpoint = JsonSerializer.Deserialize<Sr5CareerCyberwarePurchaseCheckpoint>(payload);
             if (checkpoint?.BelongsTo(workspace) != true || !Enum.IsDefined(checkpoint.Phase))
                 throw new InvalidDataException("The earlier implant purchase record needs recovery.");

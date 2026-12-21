@@ -229,7 +229,8 @@ public sealed class Sr5CareerCyberwarePurchasePage : CareerCommerceCatalogPage<S
         _preview = new Sr5CareerCyberwarePurchasePreview(snapshot);
         _quoteAndActions.Clear();
         _body.Clear();
-        string notice = _operationResult?.Notice ?? snapshot.NoticeAfterEdit(_editedDraft);
+        string notice = snapshot.IsUndoExpired || snapshot.IsRecoveryUnknown ? snapshot.Notice
+            : _operationResult?.Notice ?? snapshot.NoticeAfterEdit(_editedDraft);
         AddNotice(notice);
         _editedDraft = null;
         if (snapshot.IsRecoveryUnknown)
@@ -662,11 +663,11 @@ public sealed class Sr5CareerCyberwarePurchasePage : CareerCommerceCatalogPage<S
         CharacterCyberwarePurchaseUndoReceipt receipt = snapshot.Checkpoint!.Receipt!;
         string purchase = ReceiptPurchaseDescription(snapshot);
         VerticalStackLayout card = new() { Spacing = 7 };
-        card.Add(NativeTheme.Eyebrow(Text("Purchase saved")));
+        card.Add(NativeTheme.Eyebrow(snapshot.IsUndoExpired ? Text("Earlier purchase saved") : Text("Purchase saved")));
         card.Add(NativeTheme.Title(purchase, 21));
         card.Add(NativeTheme.Metric(Text("Cost"), Nuyen(-receipt.NuyenDelta)));
         card.Add(NativeTheme.Metric(
-            Text("Nuyen before / after"),
+            snapshot.IsUndoExpired ? Text("Nuyen at purchase (before / after)") : Text("Nuyen before / after"),
             Format("{0} / {1}", Nuyen(receipt.PreviousAvailableNuyen),
                 Nuyen(receipt.PreviousAvailableNuyen + receipt.NuyenDelta))));
         // The receipt does not contain installed Essence. A fresh quote can
@@ -685,12 +686,14 @@ public sealed class Sr5CareerCyberwarePurchasePage : CareerCommerceCatalogPage<S
             Text("Expense time"),
             receipt.ExpenseDate.ToLocalTime().ToString("g", CultureInfo.CurrentCulture)));
         card.Add(NativeTheme.Body(
-            Text("Keep this receipt on this phone to undo. A later saved change or starting another purchase ends this undo option."),
+            snapshot.IsUndoExpired
+                ? Text("These amounts show the balance at the time of purchase.")
+                : Text("Keep this receipt on this phone to undo. A later saved change or starting another purchase ends this undo option."),
             NativeTheme.Muted));
 
         Button undo = NativeTheme.SecondaryButton(Text("Undo this purchase"));
         string? blocker = Coordinator.CareerCyberwarePurchaseBlocker(snapshot);
-        undo.IsEnabled = snapshot.IsReady && blocker is null;
+        undo.IsEnabled = snapshot.CanUndo && blocker is null;
         undo.AutomationId = "career-cyberware-purchase-undo";
         undo.Clicked += async (_, _) => await RunAsync(async () =>
         {
@@ -709,13 +712,15 @@ public sealed class Sr5CareerCyberwarePurchasePage : CareerCommerceCatalogPage<S
         card.Add(undo);
 
         Button next = NativeTheme.SecondaryButton(Text("Start another purchase"));
-        next.IsEnabled = snapshot.IsReady && blocker is null;
+        next.IsEnabled = snapshot.CanReopen && blocker is null;
         next.AutomationId = "career-cyberware-purchase-reopen";
         next.Clicked += async (_, _) => await RunAsync(async () =>
         {
             bool accepted = await DisplayAlertAsync(
                 Text("Start another purchase"),
-                Text("Start a new purchase? This closes the current receipt and ends undo for this purchase on this phone."),
+                snapshot.IsUndoExpired
+                    ? Text("Start a new purchase? This closes the earlier receipt. Undo has already expired.")
+                    : Text("Start a new purchase? This closes the current receipt and ends undo for this purchase on this phone."),
                 Text("Continue"),
                 Text("Keep receipt"));
             if (!accepted)
@@ -803,6 +808,8 @@ public sealed class Sr5CareerCyberwarePurchasePage : CareerCommerceCatalogPage<S
                 Text("The purchase was not saved. Review the current cost and Essence before confirming again."),
             Sr5CareerCyberwarePurchaseNotices.UndoApplied =>
                 Text("Purchase undone. The implant and its expense were removed, and nuyen and Essence hole values were restored."),
+            Sr5CareerCyberwarePurchaseNotices.UndoExpired =>
+                Text("You saved another change, so you can no longer undo this purchase."),
             Sr5CareerCyberwarePurchaseNotices.Reopened =>
                 Text("Choose the next purchase and review its cost and Essence."),
             _ => Text("The purchase result could not be verified. No purchase will be retried on this phone. Check the saved runner before continuing.")
@@ -892,7 +899,7 @@ public sealed class Sr5CareerCyberwareCatalogPage : CareerCommerceCatalogPage<Sr
     protected override void RenderCatalog(Sr5CareerCyberwarePurchaseSnapshot snapshot)
     {
         _body.Clear();
-        if (!snapshot.IsReady || snapshot.Preparation is not { } preparation)
+        if (!snapshot.CanEditSelection || snapshot.Preparation is not { } preparation)
         {
             AddUnavailable();
             return;
@@ -1016,7 +1023,7 @@ public sealed class Sr5CareerCyberwareGradePage : CareerCommerceCatalogPage<Sr5C
         _body.Clear();
         CharacterCyberwarePurchaseCatalogEntry? source = snapshot.Preparation?.Entries.SingleOrDefault(candidate =>
             candidate.SourceId == snapshot.Selection.SourceId);
-        if (!snapshot.IsReady || source is null)
+        if (!snapshot.CanEditSelection || source is null)
         {
             Label blocker = NativeTheme.Body(
                 Text("Choose an exact Cyberware source before selecting its grade."),

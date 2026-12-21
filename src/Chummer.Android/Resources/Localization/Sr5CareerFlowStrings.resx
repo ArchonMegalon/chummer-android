@@ -5747,6 +5747,11 @@ Cost {3} Karma · Expected balance {4} Karma</value></data>
   <data name="No change" xml:space="preserve"><value>No change</value></data>
   <data name="Not calculated here. Check availability and purchase timing with your group." xml:space="preserve"><value>Not calculated here. Check availability and purchase timing with your group.</value></data>
   <data name="Not recorded on this receipt" xml:space="preserve"><value>Not recorded on this receipt</value></data>
+  <data name="Earlier purchase saved" xml:space="preserve"><value>Earlier purchase saved</value></data>
+  <data name="Nuyen at purchase (before / after)" xml:space="preserve"><value>Nuyen at purchase (before / after)</value></data>
+  <data name="You saved another change, so you can no longer undo this purchase." xml:space="preserve"><value>You saved another change, so you can no longer undo this purchase.</value></data>
+  <data name="These amounts show the balance at the time of purchase." xml:space="preserve"><value>These amounts show the balance at the time of purchase.</value></data>
+  <data name="Start a new purchase? This closes the earlier receipt. Undo has already expired." xml:space="preserve"><value>Start a new purchase? This closes the earlier receipt. Undo has already expired.</value></data>
   <data name="Purchase saved" xml:space="preserve"><value>Purchase saved</value></data>
   <data name="Purchase saved with its nuyen expense and Essence changes." xml:space="preserve"><value>Purchase saved with its nuyen expense and Essence changes.</value></data>
   <data name="Purchase undone. The implant and its expense were removed, and nuyen and Essence hole values were restored." xml:space="preserve"><value>Purchase undone. The implant and its expense were removed, and nuyen and Essence hole values were restored.</value></data>

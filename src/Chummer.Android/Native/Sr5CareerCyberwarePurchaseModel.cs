@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json.Serialization;
 using Chummer.Contracts.Characters;
 using Chummer.Contracts.Workspaces;
 
@@ -20,6 +21,7 @@ public static class Sr5CareerCyberwarePurchaseNotices
     public const string CommitNotApplied = "cyberware-purchase-commit-not-applied";
     public const string RecoveryUnknown = "cyberware-purchase-recovery-unknown";
     public const string UndoApplied = "cyberware-purchase-undo-applied";
+    public const string UndoExpired = "cyberware-purchase-undo-expired";
     public const string Reopened = "cyberware-purchase-reopened";
 }
 
@@ -33,20 +35,35 @@ public enum Sr5CareerCyberwarePurchasePhase
 }
 
 public sealed record Sr5CareerCyberwarePurchaseCheckpoint(
-    string SchemaId,
-    CharacterWorkspaceId WorkspaceId,
-    long BoundContentRevision,
-    string BoundCharacterDigest,
-    string BoundCatalogDigest,
-    CharacterCyberwarePurchaseSelection Selection,
-    Sr5CareerCyberwarePurchasePhase Phase,
-    CharacterCyberwarePurchaseCommand? Command,
-    CharacterCyberwarePurchaseUndoReceipt? Receipt)
+    [property: JsonRequired] string SchemaId,
+    [property: JsonRequired] CharacterWorkspaceId WorkspaceId,
+    [property: JsonRequired] long BoundContentRevision,
+    [property: JsonRequired] string BoundCharacterDigest,
+    [property: JsonRequired] string BoundCatalogDigest,
+    [property: JsonRequired] CharacterCyberwarePurchaseSelection Selection,
+    [property: JsonRequired] Sr5CareerCyberwarePurchasePhase Phase,
+    [property: JsonRequired] CharacterCyberwarePurchaseCommand? Command,
+    [property: JsonRequired] CharacterCyberwarePurchaseUndoReceipt? Receipt)
 {
+    // Bound when recording the receipt; only Applied permits later-save
+    // acknowledgement. The admitted store pair supplies owner isolation.
+    public string? WorkspaceIncarnationId { get; init; }
+    public bool UndoExpired { get; init; }
+
     public bool BelongsTo(CharacterWorkspaceId workspaceId)
         => string.Equals(SchemaId, Sr5CareerCyberwarePurchaseSchemas.CheckpointV1, StringComparison.Ordinal)
            && WorkspaceId == workspaceId
-           && Selection is not null;
+           && Selection is not null
+           && BoundContentRevision >= 0
+           && CharacterCyberwarePurchaseRules.IsCanonicalDigest(BoundCharacterDigest)
+           && CharacterCyberwarePurchaseRules.IsCanonicalDigest(BoundCatalogDigest)
+           && Enum.IsDefined(Phase)
+           && (Phase == Sr5CareerCyberwarePurchasePhase.Editing
+               ? Command is null : Command?.Selection is not null && Command.Selection == Selection)
+           && (!UndoExpired || Phase == Sr5CareerCyberwarePurchasePhase.Applied)
+           && (Phase != Sr5CareerCyberwarePurchasePhase.Applied || Receipt is not null)
+           && (Receipt is null || Phase is Sr5CareerCyberwarePurchasePhase.Applying
+               or Sr5CareerCyberwarePurchasePhase.Applied or Sr5CareerCyberwarePurchasePhase.RecoveryUnknown);
 
     public bool Matches(CharacterCyberwarePurchasePreparation preparation)
         => BoundContentRevision == preparation.ContentRevision
@@ -132,7 +149,7 @@ public sealed record Sr5CareerCyberwarePurchaseSnapshot(
             ? Sr5CareerCyberwarePurchaseNotices.DraftUpdated
             : Notice;
 
-    public bool IsReady => Preparation is { Exact: true } && Blockers.Count == 0;
+    public bool IsReady => !IsRecoveryUnknown && Preparation is { Exact: true } && Blockers.Count == 0;
 
     public bool HasMatchingQuote => IsReady
         && Quote is { Exact: true } quote
@@ -146,6 +163,9 @@ public sealed record Sr5CareerCyberwarePurchaseSnapshot(
     public bool CanReview => HasMatchingQuote
         && Checkpoint?.Phase is null or Sr5CareerCyberwarePurchasePhase.Editing;
 
+    public bool CanEditSelection => IsReady
+        && Checkpoint?.Phase is null or Sr5CareerCyberwarePurchasePhase.Editing or Sr5CareerCyberwarePurchasePhase.Reviewed;
+
     public bool CanConfirm => HasMatchingQuote
         && Checkpoint?.HasFreshReview(Quote!) == true;
 
@@ -155,6 +175,12 @@ public sealed record Sr5CareerCyberwarePurchaseSnapshot(
             Phase: Sr5CareerCyberwarePurchasePhase.Applied,
             Receipt: { }
         };
+
+    public bool IsUndoExpired => HasAppliedReceipt && Checkpoint!.UndoExpired;
+
+    public bool CanUndo => IsReady && HasAppliedReceipt && !IsUndoExpired;
+
+    public bool CanReopen => IsReady && HasAppliedReceipt;
 
     public bool IsRecoveryUnknown
         => Checkpoint?.Phase == Sr5CareerCyberwarePurchasePhase.RecoveryUnknown;

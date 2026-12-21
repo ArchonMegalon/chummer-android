@@ -1683,6 +1683,12 @@ internal static partial class AfterRunAuthorityHarness
         Require(Admitted(() => service.PurchaseBlocker(workspace, ordinary: false)) is not null
             && Admitted(() => service.PurchaseBlocker(workspace, ordinary: true)) is not null,
             "Foreign old journal allowed another purchase.");
+        runtime.Settings.Set(foreignKey, string.Empty);
+        Require(Admitted(() => service.PurchaseBlocker(workspace, ordinary: false)) is not null
+            && Admitted(() => service.PurchaseBlocker(workspace, ordinary: true)) is not null
+            && runtime.Settings.Get(foreignKey, "missing") == string.Empty
+            && store.Get(workspace).Value!.Document.Content == before.Document.Content,
+            "An unreadable foreign purchase must block both lanes and preserve the original bytes.");
         runtime.Settings.Remove(foreignKey); // Fixture cleanup, never a recovery action.
 
         var draft = await runtime.Coordinator.LoadCareerAugmentationPurchaseAsync(CancellationToken.None, () => true, CharacterAugmentationKind.Cyberware);
@@ -1771,6 +1777,41 @@ internal static partial class AfterRunAuthorityHarness
                 "Ordinary undo failed to restore funds and remove the proven implant/expense.");
         }
         Console.WriteLine("PASS ordinary purchase/receipt/undo; old and typed pending commands block alternate routes, kinds and owners; retained callbacks refused; fresh service recovery is read-only.");
+        // A later save must preserve both ledger entries without arming another debit or a stale refund.
+        var start = await runtime.Coordinator.LoadCareerCyberwarePurchaseAsync(CancellationToken.None, () => true);
+        var simrig = start.Preparation!.Entries.Single(e => e.Name == "Simrig");
+        var selectedSimrig = runtime.Coordinator.UpdateCareerCyberwarePurchaseSelection(start,
+            Sr5CareerCyberwarePurchaseSelectionModel.ForSource(simrig));
+        var reviewSimrig = runtime.Coordinator.ReviewCareerCyberwarePurchase(selectedSimrig);
+        var purchasedSimrig = await runtime.Coordinator.RunOrdinaryCyberwarePurchaseAsync(reviewSimrig);
+        Require(purchasedSimrig.CanUndo, "The original purchase was not reversible.");
+        var state = runtime.Coordinator.State;
+        Require(await runtime.Coordinator.ApplyCharacterNotesEditAsync(new(workspace, state.ContentRevision,
+                "After the Simrig purchase", string.Empty, string.Empty) { OriginalOwner = state.DisplayOwnerContext }),
+            "The later Notes save was refused.");
+        var later = store.Get(workspace).Value!;
+        Require(later.ContentRevision == purchasedSimrig.Checkpoint!.Receipt!.ContentRevision + 1
+            && later.SavedRevision == later.ContentRevision, "The Notes save did not advance one revision.");
+        var retained = await runtime.Coordinator.LoadCareerCyberwarePurchaseAsync(CancellationToken.None, () => true);
+        Require(retained.IsUndoExpired && !retained.CanUndo && !retained.CanConfirm && retained.CanReopen
+            && retained.Checkpoint!.Receipt == purchasedSimrig.Checkpoint.Receipt,
+            "The later Notes save must retain the verified receipt with Undo expired.");
+        var historyPage = new Sr5CareerCyberwarePurchasePage(runtime.Coordinator);
+        var historyWindow = new Window(historyPage);
+        await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(historyPage, "OnAppearing")));
+        for (int tick = 0; tick < 3000 && !IssuedElements(historyPage).Any(e => e.AutomationId == "career-cyberware-purchase-receipt"); tick++)
+        { await Task.Delay(10); await ui.DrainDispatchedAsyncVoidAsync(); }
+        var buttons = IssuedElements(historyPage).OfType<Button>().ToArray();
+        Require(!buttons.Single(b => b.AutomationId == "career-cyberware-purchase-undo").IsEnabled
+            && buttons.Single(b => b.AutomationId == "career-cyberware-purchase-reopen").IsEnabled,
+            "The historical receipt must allow a new purchase and disable Undo.");
+        IssuedPageLifecycle(historyPage, "OnDisappearing");
+        historyWindow.Page = null;
+        var editing = await runtime.Coordinator.RunOrdinaryCyberwarePurchaseAsync(retained, reopen: true);
+        Require(editing.CanEditSelection && !editing.HasAppliedReceipt && !editing.CanUndo && !editing.CanConfirm,
+            "Closing the historical receipt must return to editing without a pending confirmation.");
+        RequireSameRewardDocument(later, store.Get(workspace).Value!);
+        Console.WriteLine("PASS ordinary cyberware after Notes: retained receipt, Undo disabled, explicit new draft, saved runner unchanged.");
         await QualifyConcurrentImplantCommitsAsync(runtime, xml);
     }
 

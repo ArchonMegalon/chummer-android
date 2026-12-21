@@ -5749,6 +5749,11 @@ Kosten {3} Karma · Erwarteter Rest {4} Karma</value></data>
   <data name="No change" xml:space="preserve"><value>Unverändert</value></data>
   <data name="Not calculated here. Check availability and purchase timing with your group." xml:space="preserve"><value>Wird hier nicht berechnet. Kläre Verfügbarkeit und Kaufdauer mit deiner Gruppe.</value></data>
   <data name="Not recorded on this receipt" xml:space="preserve"><value>Auf diesem Beleg nicht erfasst</value></data>
+  <data name="Earlier purchase saved" xml:space="preserve"><value>Früherer Kauf gespeichert</value></data>
+  <data name="Nuyen at purchase (before / after)" xml:space="preserve"><value>Nuyen beim Kauf (vorher / nachher)</value></data>
+  <data name="You saved another change, so you can no longer undo this purchase." xml:space="preserve"><value>Du hast eine weitere Änderung gespeichert und kannst diesen Kauf deshalb nicht mehr rückgängig machen.</value></data>
+  <data name="These amounts show the balance at the time of purchase." xml:space="preserve"><value>Diese Beträge zeigen den Kontostand zum Zeitpunkt des Kaufs.</value></data>
+  <data name="Start a new purchase? This closes the earlier receipt. Undo has already expired." xml:space="preserve"><value>Einen neuen Kauf starten? Damit schließt du den früheren Beleg. Du kannst den früheren Kauf nicht mehr rückgängig machen.</value></data>
   <data name="Purchase saved" xml:space="preserve"><value>Kauf gespeichert</value></data>
   <data name="Purchase saved with its nuyen expense and Essence changes." xml:space="preserve"><value>Der Kauf wurde mit der Nuyen-Ausgabe und den Essenzänderungen gespeichert.</value></data>
   <data name="Purchase undone. The implant and its expense were removed, and nuyen and Essence hole values were restored." xml:space="preserve"><value>Kauf rückgängig gemacht. Das Implantat und seine Ausgabe wurden entfernt. Nuyen und Essenzlochwerte wurden wiederhergestellt.</value></data>

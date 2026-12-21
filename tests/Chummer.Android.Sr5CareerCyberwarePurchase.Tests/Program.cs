@@ -2,6 +2,10 @@ using Chummer.Android.Native;
 using Chummer.Application.Characters;
 using Chummer.Contracts.Characters;
 using Chummer.Contracts.Workspaces;
+using System.Globalization;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Xml.Linq;
 
 internal static class Program
 {
@@ -19,7 +23,15 @@ internal static class Program
             ReviewCommitRestartAndUndo();
             UnknownOutcomeNeverReplays();
             StaleReviewIsDiscarded();
-            Console.WriteLine("SR5 Career Cyberware purchase Android orchestration tests passed (4 scenarios).");
+            AppliedReceiptExpiresAfterOrdinarySave();
+            UncertainOrDivergentPurchaseStaysLocked();
+            MalformedCompletionStaysLocked();
+            ExpiredUndoCannotBeRestored();
+            LegacyCompletionRequiresExactVerification();
+            ProductionCheckpointStorePreservesInvalidRecords();
+            LegacyCatalogBindingSurvivesConsecutiveLoads();
+            LegacyCatalogBindingRequiresExactVerification();
+            Console.WriteLine("SR5 Career Cyberware purchase Android orchestration tests passed (12 scenarios).");
             return 0;
         }
         catch (Exception exception)
@@ -118,7 +130,8 @@ internal static class Program
         Assert(recovered.HasAppliedReceipt, "restart receipt lookup");
         Sr5CareerCyberwarePurchaseSnapshot undone = restarted.Undo(WorkspaceId);
         Assert(undone.Notice == Sr5CareerCyberwarePurchaseNotices.UndoApplied, "receipt-bound undo");
-        Assert(workspaces.Revision == 9 && !workspaces.Xml.Contains("<purchased", StringComparison.Ordinal),
+        Assert(workspaces.Revision == 9
+            && !workspaces.Xml.Contains(command.NewInstanceId.Value.ToString("D"), StringComparison.Ordinal),
             "undo exact persisted nodes");
     }
 
@@ -165,6 +178,416 @@ internal static class Program
     private static string CharacterXml()
         => "<character><created>True</created><nuyen>100000</nuyen><cyberwares/><expenses/></character>";
 
+    private sealed record PurchaseFixture(FakeAuthority Authority, FakeWorkspaceStore Workspaces,
+        FakeCheckpointStore Checkpoints, Sr5CareerCyberwarePurchaseSnapshot Applied)
+    {
+        public Sr5CareerCyberwarePurchaseService FreshService() => new(Authority, Workspaces, Checkpoints);
+    }
+
+    private static PurchaseFixture CompletedPurchase()
+    {
+        FakeAuthority authority = new();
+        FakeWorkspaceStore workspaces = new(CharacterXml(), revision: 7);
+        FakeCheckpointStore checkpoints = new();
+        Sr5CareerCyberwarePurchaseService service = new(authority, workspaces, checkpoints);
+        _ = service.Review(WorkspaceId);
+        var applied = service.Confirm(WorkspaceId);
+        Assert(applied.HasAppliedReceipt && applied.CanUndo && applied.CanReopen,
+            "fixture starts with an original verified purchase, not a fabricated completion");
+        return new(authority, workspaces, checkpoints, applied);
+    }
+
+    private static void LaterOrdinarySave(PurchaseFixture fixture)
+        => fixture.Workspaces.ExternalReplace(EditXml(fixture.Workspaces.Xml, root =>
+        {
+            root.Element("nuyen")!.Value = "94000";
+            root.Add(new XElement("notes", "A later ordinary saved edit"));
+        }));
+
+    private static string EditXml(string xml, Action<XElement> edit)
+    {
+        XDocument document = XDocument.Parse(xml);
+        edit(document.Root!);
+        return document.ToString(SaveOptions.DisableFormatting);
+    }
+
+    private static void AppliedReceiptExpiresAfterOrdinarySave()
+    {
+        var fixture = CompletedPurchase();
+        var original = fixture.Applied.Checkpoint!;
+        var receipt = original.Receipt!;
+        LaterOrdinarySave(fixture);
+        string savedXml = fixture.Workspaces.Xml;
+        long savedRevision = fixture.Workspaces.Revision;
+        int undoCalls = fixture.Authority.UndoCalls;
+        var restarted = fixture.FreshService();
+        var expired = restarted.Load(WorkspaceId);
+        Assert(expired.HasAppliedReceipt && expired.IsUndoExpired && expired.CanReopen
+            && !expired.IsRecoveryUnknown && !expired.CanUndo && !expired.CanEditSelection
+            && !expired.CanConfirm && !expired.CanReview && !expired.HasMatchingQuote,
+            "a later saved change retains completion, expires Undo and requires explicit reopening");
+        Assert(expired.Notice == Sr5CareerCyberwarePurchaseNotices.UndoExpired
+            && expired.Checkpoint == (original with { UndoExpired = true })
+            && expired.Preparation!.ContentRevision == savedRevision
+            && expired.Preparation.AvailableNuyen == 94000m
+            && receipt.PreviousAvailableNuyen + receipt.NuyenDelta == 95000m,
+            "current funds and preparation are separate from the unchanged historical receipt");
+        AssertRefused(() => restarted.Undo(WorkspaceId), "expired Undo");
+        AssertRefused(() => restarted.Confirm(WorkspaceId), "repeated confirmation");
+        AssertRefused(() => restarted.Review(WorkspaceId), "review before closing receipt");
+        AssertRefused(() => restarted.UpdateSelection(WorkspaceId, expired.Selection), "selection before closing receipt");
+        Assert(fixture.Checkpoints.Read(WorkspaceId) == expired.Checkpoint,
+            "refused actions retain the completed receipt");
+
+        // Exercise the same JSON persistence shape as the actual preferences store.
+        fixture.Checkpoints.Write(JsonSerializer.Deserialize<Sr5CareerCyberwarePurchaseCheckpoint>(
+            JsonSerializer.Serialize(expired.Checkpoint))!);
+        restarted = fixture.FreshService();
+        Assert(restarted.Load(WorkspaceId).IsUndoExpired, "Undo expiry survives another fresh service");
+        var captured = restarted.CaptureLoad(WorkspaceId)!;
+        var pageLoad = restarted.CompleteLoad(captured, restarted.PrepareLoad(captured));
+        Assert(pageLoad.IsUndoExpired && pageLoad.CanReopen && !pageLoad.CanUndo
+            && pageLoad.Checkpoint == expired.Checkpoint,
+            "the page's capture/prepare/complete load path exposes the same safe actions");
+        AssertRefused(() => restarted.Undo(WorkspaceId), "persisted expired Undo");
+        var next = restarted.Reopen(WorkspaceId);
+        Assert(next.CanReview && next.CanEditSelection && next.Checkpoint!.Receipt is null
+            && next.Preparation!.ContentRevision == savedRevision,
+            "explicit reopening creates a current draft");
+        var reviewed = restarted.Review(WorkspaceId);
+        Assert(reviewed.CanConfirm && reviewed.Checkpoint!.Command!.NewInstanceId != receipt.InstanceId
+            && reviewed.Checkpoint.Command.NewExpenseId != receipt.ExpenseId
+            && reviewed.Checkpoint.Command.ExpectedContentRevision == savedRevision,
+            "next purchase reviews with new identities against the later saved revision");
+        Assert(fixture.Authority.CommitCalls == 1 && fixture.Authority.UndoCalls == undoCalls
+            && fixture.Workspaces.Xml == savedXml && fixture.Workspaces.Revision == savedRevision
+            && fixture.Workspaces.SavedRevision == savedRevision,
+            "expiry, stale Undo refusal and next review never replay, undo or rewrite the purchase");
+    }
+
+    private static void UncertainOrDivergentPurchaseStaysLocked()
+    {
+        (string Name, Action<PurchaseFixture> Change)[] cases =
+        [
+            ("Applying is not completed", f => f.Checkpoints.Write(f.Applied.Checkpoint! with
+            {
+                Phase = Sr5CareerCyberwarePurchasePhase.Applying,
+                BoundContentRevision = f.Applied.Checkpoint.Command!.ExpectedContentRevision,
+                BoundCharacterDigest = f.Applied.Checkpoint.Command.ExpectedCharacterDigest
+            })),
+            ("unknown outcome is not completed", f => f.Checkpoints.Write(f.Applied.Checkpoint! with
+                { Phase = Sr5CareerCyberwarePurchasePhase.RecoveryUnknown })),
+            ("dirty later revision", f => f.Workspaces.SavedRevision--),
+            ("same revision with divergent content", f =>
+                f.Workspaces.SavedRevision = f.Workspaces.Revision = f.Applied.Checkpoint!.Receipt!.ContentRevision),
+            ("older pre-purchase revision cannot reopen Applied as Reviewed", f =>
+            {
+                f.Workspaces.ExternalReplace(CharacterXml());
+                f.Workspaces.SavedRevision = f.Workspaces.Revision = f.Applied.Checkpoint!.Command!.ExpectedContentRevision;
+            }),
+            ("later pre-purchase content", f => f.Workspaces.ExternalReplace(CharacterXml())),
+            ("replacement workspace", f => f.Workspaces.Incarnation = "replacement"),
+            ("missing incarnation", f => f.Workspaces.Incarnation = null),
+            ("foreign workspace response", f => f.Workspaces.ReturnedWorkspaceId = new("other-workspace")),
+            ("unavailable preparation", f => f.Authority.ExactPreparation = false),
+            ("changed catalog", f => f.Authority.CatalogDigest = new string('e', 64)),
+            ("missing implant", f => f.Workspaces.ExternalReplace(EditXml(f.Workspaces.Xml,
+                root => root.Element("cyberwares")!.RemoveNodes()))),
+            ("altered implant", f => f.Workspaces.ExternalReplace(EditXml(f.Workspaces.Xml,
+                root => root.Element("cyberwares")!.Element("cyberware")!.Add(new XElement("changed", true))))),
+            ("duplicate implant", f => f.Workspaces.ExternalReplace(EditXml(f.Workspaces.Xml,
+                root => root.Element("cyberwares")!.Add(new XElement(root.Element("cyberwares")!.Element("cyberware")!))))),
+            ("missing expense", f => f.Workspaces.ExternalReplace(EditXml(f.Workspaces.Xml,
+                root => root.Element("expenses")!.RemoveNodes()))),
+            ("altered expense", f => f.Workspaces.ExternalReplace(EditXml(f.Workspaces.Xml,
+                root => root.Element("expenses")!.Element("expense")!.Element("amount")!.Value = "-1"))),
+            ("duplicate expense", f => f.Workspaces.ExternalReplace(EditXml(f.Workspaces.Xml,
+                root => root.Element("expenses")!.Add(new XElement(root.Element("expenses")!.Element("expense")!)))))
+        ];
+        foreach (var (name, change) in cases)
+        {
+            var fixture = CompletedPurchase();
+            LaterOrdinarySave(fixture);
+            change(fixture);
+            AssertLocked(fixture, name);
+        }
+    }
+
+    private static void MalformedCompletionStaysLocked()
+    {
+        (string Name, Func<Sr5CareerCyberwarePurchaseCheckpoint, Sr5CareerCyberwarePurchaseCheckpoint> Change)[] cases =
+        [
+            ("foreign checkpoint", c => c with { WorkspaceId = new("other-workspace") }),
+            ("wrong schema", c => c with { SchemaId = "unknown" }),
+            ("unknown phase", c => c with { Phase = (Sr5CareerCyberwarePurchasePhase)999 }),
+            ("receipt in Editing", c => c with { Phase = Sr5CareerCyberwarePurchasePhase.Editing }),
+            ("missing checkpoint selection", c => c with { Selection = null! }),
+            ("missing command", c => c with { Command = null }),
+            ("missing receipt", c => c with { Receipt = null }),
+            ("legacy completion without incarnation", c => c with { WorkspaceIncarnationId = null }),
+            ("wrong completed revision", c => c with { BoundContentRevision = c.BoundContentRevision + 1 }),
+            ("wrong completed character", c => c with { BoundCharacterDigest = new string('e', 64) }),
+            ("wrong completed catalog", c => c with { BoundCatalogDigest = new string('e', 64) }),
+            ("unattributed command", c => c with { Command = c.Command! with { NewExpenseId = Guid.NewGuid() } }),
+            ("missing receipt selection", c => c with { Receipt = c.Receipt! with { Selection = null! } }),
+            ("bad receipt digest", c => c with { Receipt = c.Receipt! with { ReceiptDigest = new string('0', 64) } }),
+            ("invalid receipt revision", c => c with { Receipt = Seal(c.Receipt! with { PreviousContentRevision = -1 }) }),
+            ("changed receipt price with valid digest", c => c with { Receipt = Seal(c.Receipt! with { NuyenDelta = -1m }) }),
+            ("noncanonical evidence digest", c => c with { Receipt = Seal(c.Receipt! with { CyberwareXmlDigest = "invalid" }) }),
+            ("invalid instance identity", c => c with
+            {
+                Command = c.Command! with { NewInstanceId = new(Guid.Empty) },
+                Receipt = Seal(c.Receipt! with { InstanceId = new(Guid.Empty) })
+            })
+        ];
+        foreach (var (name, change) in cases)
+        {
+            var fixture = CompletedPurchase();
+            LaterOrdinarySave(fixture);
+            fixture.Checkpoints.ReturnCheckpointForAnyWorkspace = true;
+            fixture.Checkpoints.Write(change(fixture.Applied.Checkpoint!));
+            AssertLocked(fixture, name);
+        }
+
+        static CharacterCyberwarePurchaseUndoReceipt Seal(CharacterCyberwarePurchaseUndoReceipt receipt)
+            => receipt with { ReceiptDigest = CharacterCyberwarePurchaseRules.ComputeUndoReceiptDigest(receipt) };
+    }
+
+    private static void ExpiredUndoCannotBeRestored()
+    {
+        var fixture = CompletedPurchase();
+        string appliedXml = fixture.Workspaces.Xml;
+        LaterOrdinarySave(fixture);
+        Assert(fixture.FreshService().Load(WorkspaceId).IsUndoExpired, "expiry recorded");
+        fixture.Workspaces.ExternalReplace(appliedXml);
+        fixture.Workspaces.SavedRevision = fixture.Workspaces.Revision = fixture.Applied.Checkpoint!.Receipt!.ContentRevision;
+        AssertLocked(fixture, "a rollback to the exact old XML/revision cannot restore expired Undo");
+        Assert(fixture.Checkpoints.Read(WorkspaceId)!.UndoExpired, "expired receipt remains durable after rollback refusal");
+    }
+
+    private static void LegacyCompletionRequiresExactVerification()
+    {
+        var fixture = CompletedPurchase();
+        fixture.Checkpoints.Write(fixture.Applied.Checkpoint! with { WorkspaceIncarnationId = null });
+        var verified = fixture.FreshService().Load(WorkspaceId);
+        Assert(verified.CanUndo && !verified.IsUndoExpired
+            && verified.Checkpoint!.WorkspaceIncarnationId == fixture.Workspaces.Incarnation,
+            "an exact receipt read can bind a legacy completion to this workspace incarnation");
+        LaterOrdinarySave(fixture);
+        var expired = fixture.FreshService().Load(WorkspaceId);
+        Assert(expired.IsUndoExpired && expired.CanReopen && !expired.CanUndo,
+            "the verified legacy completion can later expire Undo without locking another purchase");
+    }
+
+    private static PreferencesSr5CareerCyberwarePurchaseCheckpointStore ProductionStore()
+    {
+        Preferences.Default = new MemoryPreferences();
+        return new(new CareerCommerceOwnerAdmission());
+    }
+
+    private static string PreferenceKey => new CareerCommerceOwnerAdmission().CheckpointKey(
+        "chummer.android.sr5-career-cyberware-purchase.v1.", WorkspaceId);
+
+    private static void ProductionCheckpointStorePreservesInvalidRecords()
+    {
+        var fixture = CompletedPurchase();
+        var applied = fixture.Applied.Checkpoint!;
+        var editing = applied with
+        {
+            Phase = Sr5CareerCyberwarePurchasePhase.Editing, Receipt = null, Command = null
+        };
+        var store = ProductionStore();
+        var service = new Sr5CareerCyberwarePurchaseService(fixture.Authority, fixture.Workspaces, store);
+        Assert(store.Read(WorkspaceId) is null && service.Load(WorkspaceId).CanReview,
+            "only an absent preference is a fresh draft");
+        store.Write(editing);
+        Assert(store.Read(WorkspaceId) == editing && service.Load(WorkspaceId).CanReview,
+            "production adapter still restores a valid draft");
+        var reviewed = service.Review(WorkspaceId);
+        Assert(service.Load(WorkspaceId).CanConfirm, "production adapter retains a valid review");
+        var captured = service.CaptureLoad(WorkspaceId)!;
+        var prepared = service.PrepareLoad(captured);
+
+        (string Name, string Payload)[] cases =
+        [
+            ("empty", ""), ("whitespace", " \r\n\t"), ("malformed JSON", "{broken"),
+            ("JSON null", "null"), ("array", "[]"), ("missing object fields", "{}"),
+            ("foreign workspace", JsonSerializer.Serialize(applied with { WorkspaceId = new("other-workspace") })),
+            ("wrong schema", JsonSerializer.Serialize(applied with { SchemaId = "unknown" })),
+            ("null selection", JsonSerializer.Serialize(applied with { Selection = null! })),
+            ("unknown phase", JsonSerializer.Serialize(applied with { Phase = (Sr5CareerCyberwarePurchasePhase)999 })),
+            ("receipt in Editing", JsonSerializer.Serialize(applied with { Phase = Sr5CareerCyberwarePurchasePhase.Editing })),
+            ("missing command", JsonSerializer.Serialize(applied with { Command = null })),
+            ("missing receipt", JsonSerializer.Serialize(applied with { Receipt = null })),
+            ("invalid binding", JsonSerializer.Serialize(editing with { BoundCatalogDigest = null! })),
+            ("malformed unknown outcome", JsonSerializer.Serialize(applied with { Phase = Sr5CareerCyberwarePurchasePhase.RecoveryUnknown, Command = null, Receipt = null })),
+            ("unresolved unknown outcome", JsonSerializer.Serialize(applied with { Phase = Sr5CareerCyberwarePurchasePhase.RecoveryUnknown, Receipt = null })),
+            .. new[] { "SchemaId", "WorkspaceId", "BoundContentRevision", "BoundCharacterDigest",
+                "BoundCatalogDigest", "Selection", "Phase", "Command", "Receipt" }
+                .Select(field => ("omitted " + field, WithoutField(editing, field)))
+        ];
+        int commitCalls = fixture.Authority.CommitCalls;
+        int undoCalls = fixture.Authority.UndoCalls;
+        string xml = fixture.Workspaces.Xml;
+        long revision = fixture.Workspaces.Revision;
+        long savedRevision = fixture.Workspaces.SavedRevision;
+        foreach (var (name, payload) in cases)
+        {
+            Preferences.Default.Set(PreferenceKey, payload);
+            int writes = Preferences.Default.Writes;
+            int removes = Preferences.Default.Removes;
+            Assert(store.Read(WorkspaceId) is not null, name + " is not an absent preference");
+            var fresh = new Sr5CareerCyberwarePurchaseService(fixture.Authority, fixture.Workspaces, store);
+            AssertBlocked(fresh.Load(WorkspaceId), name);
+            AssertBlocked(fresh.Load(WorkspaceId), name + " repeated read");
+            AssertBlocked(service.CompleteLoad(captured, prepared), name + " page completion");
+            AssertRefused(() => fresh.Review(WorkspaceId), name + " review");
+            AssertRefused(() => fresh.Confirm(WorkspaceId), name + " confirm");
+            AssertRefused(() => fresh.Undo(WorkspaceId), name + " Undo");
+            AssertRefused(() => fresh.Reopen(WorkspaceId), name + " reopen");
+            AssertRefused(() => fresh.UpdateSelection(WorkspaceId, applied.Selection), name + " selection");
+            AssertRefused(() => service.UpdateSelection(reviewed, applied.Selection), name + " retained selector");
+            Assert(Preferences.Default.ContainsKey(PreferenceKey)
+                && Preferences.Default.Get(PreferenceKey, "missing") == payload
+                && Preferences.Default.Writes == writes && Preferences.Default.Removes == removes,
+                name + " preserves the exact preference bytes without a write or clear");
+        }
+        Assert(fixture.Authority.CommitCalls == commitCalls && fixture.Authority.UndoCalls == undoCalls
+            && fixture.Workspaces.Xml == xml && fixture.Workspaces.Revision == revision
+            && fixture.Workspaces.SavedRevision == savedRevision,
+            "invalid production records cause no commit, undo projection or workspace write");
+
+        static string WithoutField(Sr5CareerCyberwarePurchaseCheckpoint checkpoint, string field)
+        {
+            var json = JsonSerializer.SerializeToNode(checkpoint)!.AsObject();
+            json.Remove(field);
+            return json.ToJsonString();
+        }
+
+        static void AssertBlocked(Sr5CareerCyberwarePurchaseSnapshot snapshot, string name)
+            => Assert(snapshot.IsRecoveryUnknown && !snapshot.IsReady && !snapshot.CanEditSelection
+                && !snapshot.CanReview && !snapshot.CanConfirm && !snapshot.CanUndo && !snapshot.CanReopen,
+                name + " blocks the coordinator readiness check and all page actions");
+    }
+
+    private static void LegacyCatalogBindingSurvivesConsecutiveLoads()
+    {
+        // The authority double issues the receipt before the catalog changes.
+        // This tests Android orchestration, not Core's frozen v1 catalog projection.
+        foreach (bool previouslyRebound in new[] { false, true })
+        foreach (bool undo in new[] { false, true })
+        {
+            var fixture = CompletedPurchase();
+            var receipt = fixture.Applied.Checkpoint!.Receipt!;
+            fixture.Authority.LegacyCatalogDigest = receipt.CatalogDigest;
+            fixture.Authority.CatalogDigest = new string('e', 64);
+            var store = ProductionStore();
+            store.Write(fixture.Applied.Checkpoint with
+            {
+                BoundCatalogDigest = previouslyRebound ? fixture.Authority.CatalogDigest : receipt.CatalogDigest
+            });
+            var service = new Sr5CareerCyberwarePurchaseService(fixture.Authority, fixture.Workspaces, store);
+            string xml = fixture.Workspaces.Xml;
+            long revision = fixture.Workspaces.Revision;
+            var verified = service.Load(WorkspaceId);
+            string normalized = Preferences.Default.Get(PreferenceKey, "missing");
+            Assert(verified.CanUndo && verified.CanReopen && !verified.IsUndoExpired
+                && verified.Preparation!.CatalogDigest != receipt.CatalogDigest
+                && verified.Checkpoint!.BoundCatalogDigest == receipt.CatalogDigest
+                && verified.Checkpoint.BoundContentRevision == receipt.ContentRevision
+                && verified.Checkpoint.BoundCharacterDigest == receipt.CharacterDigest,
+                "exact verification retains all receipt-bound completion fields");
+            int verifiedCalls = fixture.Authority.UndoCalls;
+            var restarted = new Sr5CareerCyberwarePurchaseService(fixture.Authority, fixture.Workspaces, store);
+            var next = restarted.Load(WorkspaceId);
+            var captured = restarted.CaptureLoad(WorkspaceId)!;
+            var page = restarted.CompleteLoad(captured, restarted.PrepareLoad(captured));
+            Assert(next.CanUndo && next.CanReopen && page.CanUndo && page.CanReopen
+                && next.Checkpoint == verified.Checkpoint && page.Checkpoint == verified.Checkpoint
+                && Preferences.Default.Get(PreferenceKey, "missing") == normalized
+                && fixture.Authority.UndoCalls == verifiedCalls + 2,
+                "consecutive loads reverify without changing the coordinator's checkpoint identity");
+            Assert(fixture.Authority.CommitCalls == 1 && fixture.Workspaces.Xml == xml
+                && fixture.Workspaces.Revision == revision && fixture.Workspaces.SavedRevision == revision,
+                "legacy verification neither replays the purchase nor writes projected Undo XML");
+            if (undo)
+                Assert(restarted.Undo(WorkspaceId).Notice == Sr5CareerCyberwarePurchaseNotices.UndoApplied,
+                    "explicit Undo still works after the coordinator and service reloads");
+            else
+                Assert(restarted.Reopen(WorkspaceId).CanReview && fixture.Workspaces.Xml == xml
+                    && fixture.Workspaces.Revision == revision,
+                    "explicit Reopen still works after the coordinator and service reloads");
+        }
+    }
+
+    private static void LegacyCatalogBindingRequiresExactVerification()
+    {
+        foreach (string change in new[] { "Core refused", "wrong catalog binding", "wrong revision binding", "wrong character binding", "later save", "foreign incarnation" })
+        {
+            var fixture = CompletedPurchase();
+            var receipt = fixture.Applied.Checkpoint!.Receipt!;
+            fixture.Authority.LegacyCatalogDigest = receipt.CatalogDigest;
+            fixture.Authority.CatalogDigest = new string('e', 64);
+            var checkpoint = fixture.Applied.Checkpoint with { BoundCatalogDigest = fixture.Authority.CatalogDigest };
+            switch (change)
+            {
+                case "Core refused": fixture.Authority.RejectUndo = true; break;
+                case "wrong catalog binding": checkpoint = checkpoint with { BoundCatalogDigest = new string('f', 64) }; break;
+                case "wrong revision binding": checkpoint = checkpoint with { BoundContentRevision = checkpoint.BoundContentRevision + 1 }; break;
+                case "wrong character binding": checkpoint = checkpoint with { BoundCharacterDigest = new string('f', 64) }; break;
+                case "later save": LaterOrdinarySave(fixture); break;
+                case "foreign incarnation": fixture.Workspaces.Incarnation = "replacement"; break;
+            }
+            var store = ProductionStore();
+            store.Write(checkpoint);
+            string payload = Preferences.Default.Get(PreferenceKey, "missing");
+            int writes = Preferences.Default.Writes;
+            string xml = fixture.Workspaces.Xml;
+            long revision = fixture.Workspaces.Revision;
+            var service = new Sr5CareerCyberwarePurchaseService(fixture.Authority, fixture.Workspaces, store);
+            Assert(service.Load(WorkspaceId).IsRecoveryUnknown, change + " cannot normalize a legacy binding");
+            AssertRefused(() => service.Reopen(WorkspaceId), change + " legacy reopen");
+            AssertRefused(() => service.Undo(WorkspaceId), change + " legacy Undo");
+            AssertRefused(() => service.Confirm(WorkspaceId), change + " legacy confirm");
+            Assert(Preferences.Default.Get(PreferenceKey, "missing") == payload
+                && Preferences.Default.Writes == writes && Preferences.Default.Removes == 0
+                && fixture.Workspaces.Xml == xml && fixture.Workspaces.Revision == revision
+                && fixture.Authority.CommitCalls == 1,
+                change + " retains original binding and does not replay or mutate");
+        }
+    }
+
+    private static void AssertLocked(PurchaseFixture fixture, string name)
+    {
+        var retained = fixture.Checkpoints.Read(WorkspaceId);
+        string xml = fixture.Workspaces.Xml;
+        long revision = fixture.Workspaces.Revision;
+        long savedRevision = fixture.Workspaces.SavedRevision;
+        int undoCalls = fixture.Authority.UndoCalls;
+        var service = fixture.FreshService();
+        var loaded = service.Load(WorkspaceId);
+        Assert(!loaded.CanReopen && !loaded.CanUndo && !loaded.CanReview && !loaded.CanConfirm
+            && !loaded.CanEditSelection && !loaded.IsUndoExpired, name + " stays locked");
+        AssertRefused(() => service.Reopen(WorkspaceId), name + " reopen");
+        AssertRefused(() => service.Undo(WorkspaceId), name + " Undo");
+        AssertRefused(() => service.Review(WorkspaceId), name + " review");
+        AssertRefused(() => service.Confirm(WorkspaceId), name + " confirm");
+        AssertRefused(() => service.UpdateSelection(WorkspaceId, fixture.Applied.Selection), name + " selection");
+        Assert(fixture.Checkpoints.Read(WorkspaceId)?.Receipt == retained?.Receipt
+            && fixture.Checkpoints.Read(WorkspaceId)?.Command == retained?.Command,
+            name + " retains unresolved evidence");
+        Assert(fixture.Authority.CommitCalls == 1 && fixture.Authority.UndoCalls == undoCalls
+            && fixture.Workspaces.Xml == xml && fixture.Workspaces.Revision == revision
+            && fixture.Workspaces.SavedRevision == savedRevision, name + " performs no replay or write");
+    }
+
+    private static void AssertRefused(Action action, string name)
+    {
+        try { action(); }
+        catch (InvalidOperationException) { return; }
+        throw new InvalidOperationException("Expected refusal: " + name);
+    }
+
     private static void Assert(bool condition, string name)
     {
         if (!condition)
@@ -174,8 +597,9 @@ internal static class Program
     private sealed class FakeCheckpointStore : ISr5CareerCyberwarePurchaseCheckpointStore
     {
         private Sr5CareerCyberwarePurchaseCheckpoint? _checkpoint;
+        public bool ReturnCheckpointForAnyWorkspace { get; set; }
         public Sr5CareerCyberwarePurchaseCheckpoint? Read(CharacterWorkspaceId workspaceId)
-            => _checkpoint?.WorkspaceId == workspaceId ? _checkpoint : null;
+            => ReturnCheckpointForAnyWorkspace || _checkpoint?.WorkspaceId == workspaceId ? _checkpoint : null;
         public void Write(Sr5CareerCyberwarePurchaseCheckpoint checkpoint) => _checkpoint = checkpoint;
         public void Clear(CharacterWorkspaceId workspaceId) => _checkpoint = null;
     }
@@ -183,13 +607,15 @@ internal static class Program
     private sealed class FakeWorkspaceStore(string xml, long revision) : ISr5CareerCyberwareWorkspaceStore
     {
         public string Xml { get; private set; } = xml;
-        public long Revision { get; private set; } = revision;
-        public long SavedRevision { get; private set; } = revision;
+        public long Revision { get; set; } = revision;
+        public long SavedRevision { get; set; } = revision;
+        public string? Incarnation { get; set; } = "original-workspace";
+        public CharacterWorkspaceId ReturnedWorkspaceId { get; set; } = WorkspaceId;
         public bool AmbiguousWrite { get; init; }
 
         public Sr5CareerCyberwareWorkspaceSnapshot? Read(CharacterWorkspaceId workspaceId)
             => workspaceId == WorkspaceId
-                ? new(workspaceId, Revision, SavedRevision, Document(Xml))
+                ? new(ReturnedWorkspaceId, Revision, SavedRevision, Document(Xml)) { WorkspaceIncarnationId = Incarnation }
                 : null;
 
         public Sr5CareerCyberwareWorkspaceWriteResult ReplaceAndCheckpoint(
@@ -219,17 +645,22 @@ internal static class Program
     private sealed class FakeAuthority : ICharacterCyberwarePurchaseAuthority
     {
         public int CommitCalls { get; private set; }
+        public int UndoCalls { get; private set; }
+        public bool ExactPreparation { get; set; } = true;
+        public string CatalogDigest { get; set; } = new string('a', 64);
+        public string? LegacyCatalogDigest { get; set; }
+        public bool RejectUndo { get; set; }
 
         public CharacterCyberwarePurchasePreparation Prepare(string characterXml, long contentRevision)
         {
-            decimal nuyen = characterXml.Contains("99999", StringComparison.Ordinal) ? 99999m :
-                characterXml.Contains("95000", StringComparison.Ordinal) ? 95000m : 100000m;
+            decimal nuyen = decimal.Parse(XDocument.Parse(characterXml).Root!.Element("nuyen")!.Value,
+                CultureInfo.InvariantCulture);
             return new(
-                Exact: true,
-                Blockers: [],
+                Exact: ExactPreparation,
+                Blockers: ExactPreparation ? [] : ["preparation-unavailable"],
                 contentRevision,
                 CharacterCyberwarePurchaseRules.ComputeCharacterDigest(characterXml),
-                CatalogDigest: new string('a', 64),
+                CatalogDigest: CatalogDigest,
                 SettingsProfileId: "sr5-test",
                 CyberwareXmlDigest: new string('b', 64),
                 AvailableNuyen: nuyen,
@@ -279,9 +710,18 @@ internal static class Program
                 return Blocked(characterXml, currentContentRevision, "stale");
             }
 
-            string purchased = $"<purchased instance=\"{command.NewInstanceId.Value:D}\" expense=\"{command.NewExpenseId:D}\"/>";
-            string output = characterXml.Replace("</character>", purchased + "</character>", StringComparison.Ordinal)
-                .Replace("100000", "95000", StringComparison.Ordinal);
+            // Evidence-shaped test nodes, not a second rules implementation.
+            XElement ware = new("cyberware", new XElement("guid", command.NewInstanceId.Value.ToString("D")),
+                new XElement("sourceid", command.Selection.SourceId.Value.ToString("D")));
+            XElement expense = new("expense", new XElement("guid", command.NewExpenseId.ToString("D")),
+                new XElement("amount", quote.NuyenDelta.ToString(CultureInfo.InvariantCulture)),
+                new XElement("instance", command.NewInstanceId.Value.ToString("D")));
+            string output = EditXml(characterXml, root =>
+            {
+                root.Element("cyberwares")!.Add(ware);
+                root.Element("expenses")!.Add(expense);
+                root.Element("nuyen")!.Value = (preparation.AvailableNuyen + quote.NuyenDelta).ToString(CultureInfo.InvariantCulture);
+            });
             string outputDigest = CharacterCyberwarePurchaseRules.ComputeCharacterDigest(output);
             var unsigned = new CharacterCyberwarePurchaseUndoReceipt(
                 currentContentRevision + 1,
@@ -300,8 +740,8 @@ internal static class Program
                 command.NewExpenseId,
                 command.ExpenseDate,
                 quote.NuyenDelta,
-                new string('c', 64),
-                new string('d', 64),
+                CharacterCyberwarePurchaseRules.ComputeCharacterDigest(ware.ToString(SaveOptions.DisableFormatting)),
+                CharacterCyberwarePurchaseRules.ComputeCharacterDigest(expense.ToString(SaveOptions.DisableFormatting)),
                 string.Empty);
             CharacterCyberwarePurchaseUndoReceipt receipt = unsigned with
             {
@@ -329,20 +769,29 @@ internal static class Program
             long currentContentRevision,
             CharacterCyberwarePurchaseUndoCommand command)
         {
+            UndoCalls++;
             CharacterCyberwarePurchaseUndoReceipt? receipt = command.Receipt;
-            if (receipt is null
+            if (RejectUndo || receipt is null
+                || receipt.CatalogDigest != CatalogDigest && receipt.CatalogDigest != LegacyCatalogDigest
                 || receipt.ContentRevision != currentContentRevision
                 || receipt.CharacterDigest != CharacterCyberwarePurchaseRules.ComputeCharacterDigest(characterXml)
                 || receipt.ReceiptDigest != CharacterCyberwarePurchaseRules.ComputeUndoReceiptDigest(receipt))
             {
                 return Blocked(characterXml, currentContentRevision, "stale-undo");
             }
-            int start = characterXml.IndexOf("<purchased", StringComparison.Ordinal);
-            int end = start < 0 ? -1 : characterXml.IndexOf("/>", start, StringComparison.Ordinal);
-            if (start < 0 || end < 0)
+            XDocument document = XDocument.Parse(characterXml);
+            XElement? ware = document.Root!.Element("cyberwares")!.Elements("cyberware").SingleOrDefault(node =>
+                node.Element("guid")?.Value == receipt.InstanceId.Value.ToString("D"));
+            XElement? expense = document.Root.Element("expenses")!.Elements("expense").SingleOrDefault(node =>
+                node.Element("guid")?.Value == receipt.ExpenseId.ToString("D"));
+            if (ware is null || expense is null
+                || CharacterCyberwarePurchaseRules.ComputeCharacterDigest(ware.ToString(SaveOptions.DisableFormatting)) != receipt.CyberwareXmlDigest
+                || CharacterCyberwarePurchaseRules.ComputeCharacterDigest(expense.ToString(SaveOptions.DisableFormatting)) != receipt.ExpenseXmlDigest)
                 return Blocked(characterXml, currentContentRevision, "missing-receipt-nodes");
-            string output = characterXml.Remove(start, end + 2 - start)
-                .Replace("95000", "100000", StringComparison.Ordinal);
+            ware.Remove();
+            expense.Remove();
+            document.Root.Element("nuyen")!.Value = receipt.PreviousAvailableNuyen.ToString(CultureInfo.InvariantCulture);
+            string output = document.ToString(SaveOptions.DisableFormatting);
             return new(
                 true,
                 string.Empty,
