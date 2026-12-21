@@ -14,6 +14,7 @@ public sealed class Sr5AfterRunRewardWizardPage : NativePageBase
     private readonly Sr5AfterRunSavedReceiptAction _savedReceipt;
     private readonly bool _recoverAppliedOnAppearance;
     private readonly OwnerContextStamp? _ownerContext;
+    private long _viewportRequest;
 
     public Sr5AfterRunRewardWizardPage(RunnerSessionCoordinator coordinator)
         : this(coordinator, coordinator.CreateAfterRunRewardModel(DateTime.Now))
@@ -31,7 +32,7 @@ public sealed class Sr5AfterRunRewardWizardPage : NativePageBase
         Title = PhoneStrings.Get("AfterRunRewardTitle", "After Run · Rewards");
         AutomationId = "sr5-after-run-local-reward-page";
         _ownerContext = coordinator.State.DisplayOwnerContext;
-        _view = new(_model, RunAsync, FinishAsync, OpenConsequencesAsync, OpenDowntimeAsync,
+        _view = new(_model, RunRewardActionAsync, FinishAsync, OpenConsequencesAsync, OpenDowntimeAsync,
             coordinator.SupportsCareerReputationEntry ? OpenReputationAsync : null,
             () => _model.CanContinue && _model.Handoff is { } saved
                 ? coordinator.AfterRunSavedSyncHint(saved.Runner.WorkspaceId, _ownerContext) : null);
@@ -49,6 +50,59 @@ public sealed class Sr5AfterRunRewardWizardPage : NativePageBase
             RunAsync, page => Navigation.PushAsync(page));
         Content = new ScrollView { Content = new VerticalStackLayout { Children = { _view, _savedReceipt, _injuries, _naturalRecovery,
             NativeTheme.Body(WizardStrings.Get("AfterRun.PlayChanges.Intro", "Record shots and reloads in Play. Compare saved and current Play rounds and wounds, then confirm to save them together. Ammunition stock is unchanged. After saving, reopen After Run for rewards and consequences.")) } } };
+    }
+
+    private Sr5AfterRunRewardPhoneStatus? ViewportPhase()
+        => _model.CanContinue ? Sr5AfterRunRewardPhoneStatus.Recorded
+            : _model.CanChangeReview ? Sr5AfterRunRewardPhoneStatus.Review
+            : _model.CanEdit && _model.Review is null ? Sr5AfterRunRewardPhoneStatus.Editing : null;
+
+    private Task RunRewardActionAsync(Func<Task> action)
+    {
+        var lifetime = _lifetime;
+        var token = lifetime?.Token ?? new CancellationToken(canceled: true);
+        var scroll = Content as ScrollView;
+        bool Current() => lifetime is not null && ReferenceEquals(lifetime, _lifetime)
+            && !token.IsCancellationRequested && ReferenceEquals(Content, scroll)
+            && Navigation.ModalStack.Count == 0
+            && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this);
+        return RunAsync(async () =>
+        {
+            var before = ViewportPhase();
+            await action();
+            var after = ViewportPhase();
+            if (before == after || after is null || scroll is null || !Current()) return;
+
+            long request = ++_viewportRequest;
+            var draft = _model.Draft;
+            var review = _model.Review;
+            var handoff = _model.Handoff;
+            try
+            {
+                // The view has finished switching sections. Defer the viewport
+                // work once; ordinary refreshes and keyboard changes never post it.
+                Dispatcher.Dispatch(async () =>
+                {
+                    try
+                    {
+                        // Already at the top, no native scroll completion is needed.
+                        if (!Current() || scroll.ScrollY <= 0 || request != _viewportRequest || ViewportPhase() != after
+                            || !ReferenceEquals(_model.Draft, draft) || !ReferenceEquals(_model.Review, review)
+                            || !ReferenceEquals(_model.Handoff, handoff)) return;
+                        await scroll.ScrollToAsync(0, 0, animated: false).WaitAsync(token);
+                    }
+                    catch (Exception ex) when (ex is not OutOfMemoryException)
+                    {
+                        // Detaching/disposal may retire a pending native scroll.
+                        // Presentation failure must not retry a saved reward.
+                    }
+                });
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                // A departed dispatcher is not a reason to replay the action.
+            }
+        });
     }
 
     // A completed child may advance the runner revision and retire CanContinue.
