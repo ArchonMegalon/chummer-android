@@ -264,6 +264,7 @@ internal static partial class AfterRunAuthorityHarness
         Exception? actionFailure = null;
         Page expectedTop = page;
         Button? reenteredConfirm = null;
+        Button? reenteredCancel = null;
         string? applyingBytes = null, applyingReservation = null;
         Label? issuedElapsed = null;
         // Recreate the control tree on the issued appearance after the real
@@ -311,6 +312,10 @@ internal static partial class AfterRunAuthorityHarness
             Button originalButton = IssuedElements(page).OfType<Button>()
                 .Single(button => button.AutomationId == "sr5-playtime-damage-physical-confirm");
             Require(originalButton.IsEnabled, "SETUP: genuine original review confirmation is not enabled.");
+            Button originalCancel = IssuedElements(page).OfType<Button>()
+                .Single(button => button.AutomationId == "sr5-playtime-damage-physical-cancel");
+            Action originalNavigationAvailability = ReadNavigationAvailability()
+                ?? throw new InvalidOperationException("SETUP: review navigation availability was not bound.");
             Label originalIdentity = IssuedElements(page).OfType<Label>()
                 .Single(label => label.AutomationId == "sr5-playtime-damage-review-identity");
             Label elapsed = issuedElapsed = IssuedElements(page).OfType<Label>()
@@ -472,6 +477,8 @@ internal static partial class AfterRunAuthorityHarness
                     if (scenario == "saving-reentry")
                     {
                         IssuedPageLifecycle(page, "OnDisappearing");
+                        DamageReviewDispatchRequire(ReadNavigationAvailability() is null,
+                            "Departure retained a navigation availability hook for detached controls.");
                         // The existing UI pump joins this real appearance together
                         // with the pending Clicked callback, without a second tracker.
                         IssuedPageLifecycle(page, "OnAppearing");
@@ -485,11 +492,12 @@ internal static partial class AfterRunAuthorityHarness
                             "SETUP: the real re-entry did not render while the original save was queued.");
                         reenteredConfirm = IssuedElements(page).OfType<Button>().Single(button =>
                             button.AutomationId == "sr5-playtime-damage-physical-confirm");
+                        reenteredCancel = IssuedElements(page).OfType<Button>().Single(button =>
+                            button.AutomationId == "sr5-playtime-damage-physical-cancel");
                         DamageReviewDispatchRequire(!IssuedElements(page).Contains(redrawnConfirm)
                                 && reenteredConfirm.Text == Sr5CareerFlowStrings.Text("Confirm and save")
                                 && !reenteredConfirm.IsEnabled
-                                && IssuedElements(page).OfType<Button>().Single(button =>
-                                    button.AutomationId == "sr5-playtime-damage-physical-cancel").IsEnabled
+                                && !reenteredCancel.IsEnabled
                                 && IssuedElements(page).OfType<Label>().Single(label =>
                                     label.AutomationId == "sr5-playtime-damage-review-identity").Text
                                     == Sr5PlaytimeDamageWizardPage.UnconfirmedSaveNotice()
@@ -498,7 +506,14 @@ internal static partial class AfterRunAuthorityHarness
                                     is { IsVisible: false, IsRunning: false }
                                 && !IssuedElements(page).OfType<Label>().Single(label =>
                                     label.AutomationId == "sr5-playtime-damage-physical-saving-elapsed").IsVisible,
-                            "A new appearance inherited progress or retry controls from the departed save.");
+                            "A new appearance inherited progress or enabled controls while the departed save still held the action gate.");
+                        int started = ui.AsyncVoidStarts;
+                        ((IButtonController)reenteredCancel).SendClicked();
+                        DamageReviewDispatchRequire(ui.AsyncVoidStarts == started
+                                && !pending.IsCompleted && actionGate.IsClaimed
+                                && navigationObserver.PopCalls == 0 && alerts.Titles.Count == 0
+                                && aBackend.Read() == applyingBytes && reservationBackend.Read() == applyingReservation,
+                            "Cancel dispatched or changed durable state while the original save was pending.");
                     }
                 }
                 activation.Release();
@@ -597,6 +612,15 @@ internal static partial class AfterRunAuthorityHarness
             }
             await JoinPendingAsync();
             CheckRetiredFeedback();
+            if (scenario is "departure" or "saving-refresh" or "saving-reentry")
+            {
+                // A captured callback must not unlock an older render or a
+                // departed appearance after the real action releases its gate.
+                originalNavigationAvailability();
+                DamageReviewDispatchRequire(!originalCancel.IsEnabled
+                        && (scenario != "departure" || ReadNavigationAvailability() is null),
+                    "Action release or a stale hook updated navigation on retired controls.");
+            }
             if (checkpointBackend is not null)
                 DamageReviewDispatchRequire(!checkpointBackend.WriteTimedOut && checkpointBackend.AppliedWrites == 1,
                     "The final Applied journal write timed out or ran more than once.");
@@ -644,7 +668,9 @@ internal static partial class AfterRunAuthorityHarness
                     "A joined Applied/Applying review retained progress, lost final guidance or offered another save.");
                 if (scenario is "saving-refresh" or "saving-reentry")
                     DamageReviewDispatchRequire(alerts.Titles.Count == 0
-                            && (reenteredConfirm is null || IssuedElements(page).Contains(reenteredConfirm)),
+                            && (reenteredConfirm is null || IssuedElements(page).Contains(reenteredConfirm))
+                            && (reenteredCancel is null || IssuedElements(page).Contains(reenteredCancel)
+                                && reenteredCancel.IsEnabled),
                         "A retired render presented a stale alert or replaced the re-entered review on completion.");
                 if (privacyBackend is not null)
                 {
@@ -675,6 +701,20 @@ internal static partial class AfterRunAuthorityHarness
             // gate is released and the refused callback has joined.
             if (scenario is "queued-b" or "queued-aba")
                 await HydrateJournalAccountRuntimeAsync(runtime, owners, 1);
+            if (scenario == "saving-reentry")
+            {
+                DamageReviewDispatchRequire(reenteredCancel is { IsEnabled: true } && !actionGate.IsClaimed,
+                    "The joined save did not release Cancel on the current review.");
+                pending = ui.BeginAsyncVoid(() => Deliver(reenteredCancel!));
+                await JoinPendingAsync();
+                DamageReviewDispatchRequire(navigationObserver.PopCalls == 1
+                        && ReferenceEquals(navigation.CurrentPage, rootPage)
+                        && navigation.Navigation.NavigationStack.SequenceEqual(new Page[] { rootPage })
+                        && !actionGate.IsClaimed && alerts.Titles.Count == 0
+                        && aBackend.Read() == applyingBytes && reservationBackend.Read() == applyingReservation,
+                    "Released Cancel did not pop exactly once while preserving the original recovery state.");
+                expectedTop = rootPage;
+            }
             ui.AssertHealthy();
         }
         catch (IssuedPageUnjoinedException) { unjoined = true; throw; }
@@ -753,9 +793,10 @@ internal static partial class AfterRunAuthorityHarness
         }
         else
         {
-            DamageReviewDispatchRequire(changed.Length == 0 && navigationObserver.PopCalls == 0 && journal!.Receipt is null
+            DamageReviewDispatchRequire(changed.Length == 0
+                    && navigationObserver.PopCalls == (scenario == "saving-reentry" ? 1 : 0) && journal!.Receipt is null
                     && !alerts.Titles.Contains("Damage saved"),
-                "An old review changed a canonical partition, claimed success or navigated.");
+                "An old review changed a canonical partition, claimed success or issued unexpected navigation.");
             if (applyingBytes is not null)
                 DamageReviewDispatchRequire(journal.Phase == Sr5PlaytimeDamageTransactionPhase.Applying
                         && aBackend.Read() == applyingBytes && reservationBackend.Read() == applyingReservation,
@@ -765,11 +806,12 @@ internal static partial class AfterRunAuthorityHarness
                         && aBackend.Read() == reviewedBytes && reservationBackend.Read() == initialReservation,
                     "Rejected pre-admission review changed durable journal/reservation state.");
         }
-        Page[] expectedStack = positive ? [rootPage]
+        Page[] expectedStack = positive || scenario == "saving-reentry" ? [rootPage]
             : scenario == "departure" ? [rootPage, page, expectedTop] : [rootPage, page];
         DamageReviewDispatchRequire(ReferenceEquals(navigation.CurrentPage, expectedTop)
                 && navigation.Navigation.NavigationStack.SequenceEqual(expectedStack)
-                && clicks == (scenario is "duplicate" or "private-save" or "saving-refresh" or "saving-reentry" ? 2 : 1),
+                && clicks == (scenario == "saving-reentry" ? 3
+                    : scenario is "duplicate" or "private-save" or "saving-refresh" ? 2 : 1),
             "An old review replaced a newer route or did not exercise the intended callback count.");
         Require(owners.TryAcquire(owners.Capture(), out var releasedLease),
             "SETUP: live owner admission unavailable after joined review.");
@@ -779,6 +821,10 @@ internal static partial class AfterRunAuthorityHarness
         Sr5PlaytimeDamageJournal ReadReviewJournal()
             => (Sr5PlaytimeDamageJournal)typeof(Sr5PlaytimeDamageReviewPage)
                 .GetField("_journal", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page)!;
+
+        Action? ReadNavigationAvailability()
+            => (Action?)typeof(Sr5PlaytimeDamageReviewPage)
+                .GetField("_updateNavigationAvailability", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page);
 
         async Task JoinPendingAsync()
         {
