@@ -39,10 +39,12 @@ public sealed partial class Sr5DowntimeTrainingCompletionPage
             throw new InvalidOperationException("The exact saved groups and rule environment are unavailable.");
         _binding = load.Binding;
         _groupOwner = Coordinator.CreateSkillGroupCheckpointOwnerAuthority();
-        var owner = new GuardedSkillGroupAuthority(new Sr5CareerSkillGroupLiveCheckpointAuthority(
-            _groupOwner, _groupEditor, () => presenter.Binding), EntryCurrent);
+        var owner = CreateSkillGroupCheckpointAuthority(presenter);
         _groupCheckpoints = Sr5CareerSkillGroupCheckpointStore.CreateDefault(owner);
         _groupCareer = new Sr5CareerSkillGroupCoordinator(presenter, owner);
+        RetireUnlinkedSkillGroupCancellation();
+        if (ReadMatchingSkillGroup(out var retained) && retained.TrainingCancellationPlanId is not null)
+            _attempted = true;
         _skills.ItemsSource = _groupEditor.SkillGroups.Select(q =>
             $"{q.Name} · {q.GroupRating} → {q.TargetGroupRating} · "
             + (q.KarmaCost >= 0 ? $"{q.KarmaCost} Karma" : Text("Cost unavailable"))
@@ -53,6 +55,16 @@ public sealed partial class Sr5DowntimeTrainingCompletionPage
             _status.Text = Text("No Core-supported saved skill group is available in this runner and source environment. The training plan is retained.");
     }
 
+    private ISr5CareerSkillGroupCheckpointAuthority CreateSkillGroupCheckpointAuthority(ISr5CareerSkillGroupPresenter presenter)
+    {
+        var editor = _groupEditor!;
+        return new GuardedSkillGroupAuthority(new Sr5CareerSkillGroupLiveCheckpointAuthority(
+            _groupOwner!, editor, () => presenter.Binding,
+            () => Coordinator.IsCareerNavigationOwnerCurrent(_entryOwner) && Coordinator.State.ConflictState is null,
+            () => Coordinator.TryAcquireDamageJournalOwner(_entryOwner, editor.WorkspaceId, out var lease) ? lease : null),
+            EntryCurrent);
+    }
+
     private async Task ReviewSkillGroupAsync()
     {
         if (_plan.SkillGroupAdvancement is not null || _groupEditor is null || _binding is null || !CleanRevision(_binding)) return;
@@ -61,6 +73,7 @@ public sealed partial class Sr5DowntimeTrainingCompletionPage
         string gmDecision = _gm.Text.Trim();
         var binding = _binding;
         if (!await CanPrepareTrainingReviewAsync(binding)) return;
+        RetireUnlinkedSkillGroupCancellation();
         if (!Sr5CareerSkillGroupDraft.TryCreate(_groupEditor, target,
             _groupOwner!.CurrentOwnerId, Guid.NewGuid(), date.ToDateTime(TimeOnly.MinValue), out var draft, out var blocker))
         { _status.Text = Text(blocker); return; }
@@ -68,11 +81,13 @@ public sealed partial class Sr5DowntimeTrainingCompletionPage
         if (_groupCheckpoints!.TryRead(out _, out var existingBlocker))
         { _status.Text = Text("Finish or cancel the existing Career group review before linking this plan."); return; }
         if (!string.IsNullOrWhiteSpace(existingBlocker)) throw new InvalidOperationException(existingBlocker);
-        // Link before creating the ordinary checkpoint; recovery never creates a replacement action.
-        _plan = _plans.LinkSkillGroup(_plan, _plan.OwnerId, _plan.Binding.WorkspaceId,
-            new(binding, checkpoint, date, gmDecision));
-        if (!_groupCheckpoints.TryCreate(checkpoint, out _, out blocker))
+        // Core recovery requires the ordinary durable checkpoint. If linking is
+        // interrupted, retain that exact review for Career to resume or cancel.
+        if (!_groupCheckpoints.TryCreate(checkpoint, out var stored, out blocker))
         { _attempted = true; _status.Text = Text(blocker); return; }
+        RequireEntry();
+        _plan = _plans.LinkSkillGroup(_plan, _plan.OwnerId, _plan.Binding.WorkspaceId,
+            new(binding, stored, date, gmDecision));
         _attempted = false;
         _status.Text = Text("Review the selected group and Core costs. Cancel keeps the plan and character unchanged. Confirm applies the ordinary advancement once.");
     }
@@ -83,7 +98,12 @@ public sealed partial class Sr5DowntimeTrainingCompletionPage
         if (_groupCheckpoints is null || _plan.SkillGroupAdvancement is not { } link) return false;
         bool found = _groupCheckpoints.TryRead(out var current, out var blocker);
         if (!string.IsNullOrWhiteSpace(blocker)) throw new InvalidOperationException(blocker);
-        if (!found || JsonSerializer.Serialize(current with { Phase = link.Checkpoint.Phase, Version = link.Checkpoint.Version, Receipt = link.Checkpoint.Receipt })
+        if (!found || (current.TrainingCancellationPlanId is { } planId && planId != _plan.OperationId)
+            || JsonSerializer.Serialize(current with
+            {
+                SchemaVersion = link.Checkpoint.SchemaVersion, TrainingCancellationPlanId = null,
+                Phase = link.Checkpoint.Phase, Version = link.Checkpoint.Version, Receipt = link.Checkpoint.Receipt
+            })
             != JsonSerializer.Serialize(link.Checkpoint))
             return false;
         checkpoint = current;
@@ -124,6 +144,11 @@ public sealed partial class Sr5DowntimeTrainingCompletionPage
             return;
         }
         bool retained = ReadMatchingSkillGroup(out var checkpoint);
+        if (retained && checkpoint.TrainingCancellationPlanId is not null)
+        {
+            await CancelSkillGroupAsync();
+            return;
+        }
         if (retained && checkpoint.Phase == Sr5CareerCheckpointPhase.Reviewed)
         {
             _attempted = _binding != link.Binding || !CleanRevision(link.Binding)
@@ -177,37 +202,48 @@ public sealed partial class Sr5DowntimeTrainingCompletionPage
 
     private async Task CancelSkillGroupAsync()
     {
-        if (_plan.SkillGroupAdvancement is not { Receipt: null } link || _groupCareer is null) return;
+        if (_plan.SkillGroupAdvancement is not { Receipt: null } || _groupCareer is null) return;
         bool retained = ReadMatchingSkillGroup(out var current);
-        if (retained && current.Phase == Sr5CareerCheckpointPhase.Reviewed)
+        if (!retained)
         {
-            if (!_groupCheckpoints!.TryDeleteReviewed(Sr5CareerSkillGroupCheckpointCas.From(current), out var blocker))
-                throw new InvalidOperationException(blocker);
+            _status.Text = Text("Core cannot verify cancellation without the original skill-group checkpoint. Preserve the plan and resolve the original operation; no action will be replayed.");
+            return;
         }
-        else
+        if (current.Phase != Sr5CareerCheckpointPhase.Reviewed)
         {
-            if (!retained)
-            {
-                _status.Text = Text("Core cannot verify cancellation without the original skill-group checkpoint. Preserve the plan and resolve the original operation; no action will be replayed.");
-                return;
-            }
-            var resolution = await _groupCareer.ResolveAsync(retained ? current : link.Checkpoint, _groupCheckpoints!);
+            var resolution = await _groupCareer.ResolveAsync(current, _groupCheckpoints!);
             RequireEntry();
             if (resolution.Status != Sr5CareerSkillGroupRecoveryStatus.NotAppliedVerified)
             { _status.Text = Text("This operation cannot be cancelled until its original outcome is resolved."); return; }
-            if (retained)
-            {
-                if (current.Phase == Sr5CareerCheckpointPhase.Applying
-                    && !_groupCheckpoints!.TryRecordAuthoritativeResolution(Sr5CareerSkillGroupCheckpointCas.From(current), resolution, out current, out _))
-                    throw new InvalidOperationException("The interrupted operation must be resolved first.");
-                if (!_groupCheckpoints!.TryDeleteReviewed(Sr5CareerSkillGroupCheckpointCas.From(current), out var blocker))
-                    throw new InvalidOperationException(blocker);
-            }
+            if (current.Phase == Sr5CareerCheckpointPhase.Applying
+                && !_groupCheckpoints!.TryRecordAuthoritativeResolution(Sr5CareerSkillGroupCheckpointCas.From(current), resolution, out current, out _))
+                throw new InvalidOperationException("The interrupted operation must be resolved first.");
         }
-        _plan = _plans.LinkSkillGroup(_plan, _plan.OwnerId, _plan.Binding.WorkspaceId, null);
+        FinishSkillGroupCancellation(current);
         _attempted = false;
         await LoadSkillGroupAsync(CancellationToken.None);
         _status.Text = Text("Advancement review cancelled. Training plan retained; rating and Karma unchanged.");
+    }
+
+    private void FinishSkillGroupCancellation(Sr5CareerSkillGroupCheckpoint checkpoint)
+    {
+        if (!_groupCheckpoints!.TryCancelTrainingReview(Sr5CareerSkillGroupCheckpointCas.From(checkpoint),
+            _plan.OperationId, () =>
+            {
+                RequireEntry();
+                _plan = _plans.LinkSkillGroup(_plan, _plan.OwnerId, _plan.Binding.WorkspaceId, null);
+            }, out var blocker))
+            throw new InvalidOperationException(blocker);
+    }
+
+    private void RetireUnlinkedSkillGroupCancellation()
+    {
+        // A lost unlink response or interrupted cleanup can leave only the terminal
+        // receipt. Never clear a live review or infer cancellation from its absence.
+        if (_plan.SkillGroupAdvancement is null
+            && _groupCheckpoints!.TryRead(out var current, out _)
+            && current.TrainingCancellationPlanId == _plan.OperationId)
+            FinishSkillGroupCancellation(current);
     }
 
     private void RefreshSkillGroup()
@@ -230,6 +266,7 @@ public sealed partial class Sr5DowntimeTrainingCompletionPage
         : ISr5CareerSkillGroupCheckpointAuthority
     {
         public Guid CurrentOwnerId => current() ? inner.CurrentOwnerId : Guid.Empty;
+        public IDisposable? AcquireReviewedOwner() => current() ? inner.AcquireReviewedOwner() : null;
         public bool OwnsReviewed(Sr5CareerSkillGroupCheckpoint checkpoint) => current() && inner.OwnsReviewed(checkpoint);
         public bool OwnsCurrentRunner(Sr5CareerSkillGroupCheckpoint checkpoint) => current() && inner.OwnsCurrentRunner(checkpoint);
         public bool OwnsResolution(Sr5CareerSkillGroupCheckpoint checkpoint, Sr5CareerSkillGroupRecoveryStatus status)

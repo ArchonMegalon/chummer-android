@@ -513,6 +513,7 @@ public sealed class Sr5CareerSkillGroupCheckpointStore
                             expected,
                             out Sr5CareerSkillGroupCheckpoint current,
                             out casBlocker)
+                        || current.TrainingCancellationPlanId is not null
                         || _authority is null
                         || !_authority.OwnsCurrentRunner(current))
                     {
@@ -525,6 +526,54 @@ public sealed class Sr5CareerSkillGroupCheckpointStore
                 }
             },
             out blocker);
+    }
+
+    internal bool TryCancelTrainingReview(
+        Sr5CareerSkillGroupCheckpointCas expected,
+        Guid planId,
+        Action unlink,
+        out string blocker)
+    {
+        ArgumentNullException.ThrowIfNull(expected);
+        ArgumentNullException.ThrowIfNull(unlink);
+        using var owner = _authority?.AcquireReviewedOwner();
+        if (owner is null || planId == Guid.Empty)
+        {
+            blocker = Sr5CareerFlowStrings.Text("This runner changed. Reopen advancement.");
+            return false;
+        }
+        return _mutationOwners.TryRunWhenUnowned(() =>
+        {
+            lock (Gate)
+            {
+                string casBlocker = string.Empty;
+                if (expected.Phase != Sr5CareerCheckpointPhase.Reviewed
+                    || !TryRequireCasLocked(expected, out var current, out casBlocker)
+                    || _authority is null || !_authority.OwnsCurrentRunner(current)
+                    || (current.TrainingCancellationPlanId is { } pending && pending != planId))
+                    return (false, string.IsNullOrWhiteSpace(casBlocker)
+                        ? "Only the exact current owner and training plan may cancel this Reviewed skill-group checkpoint."
+                        : casBlocker);
+
+                // Retain a non-actionable receipt before touching the plan. If either
+                // unlink or cleanup is interrupted, only this plan can finish it.
+                if (current.TrainingCancellationPlanId is null)
+                {
+                    var cancelled = current with
+                    {
+                        SchemaVersion = Sr5CareerSkillGroupCheckpoint.TrainingCancellationSchemaVersion,
+                        Version = checked(current.Version + 1),
+                        TrainingCancellationPlanId = planId
+                    };
+                    if (!TryWriteAndReadBackLocked(cancelled, current, out var stored, out var writeBlocker))
+                        return (false, writeBlocker);
+                    current = stored;
+                }
+                unlink();
+                bool deleted = TryDeleteAndReadBackLocked(current, out var deleteBlocker);
+                return (deleted, deleteBlocker);
+            }
+        }, out blocker);
     }
 
     internal bool TryDeleteApplied(

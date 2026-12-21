@@ -357,6 +357,11 @@ public sealed record Sr5CareerSkillGroupCheckpoint(
     string IdempotencyKey)
 {
     public const int CurrentSchemaVersion = 3;
+    // Older readers must reject a cancelled review instead of offering it again.
+    internal const int TrainingCancellationSchemaVersion = 4;
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? TrainingCancellationPlanId { get; init; }
 
     public static Sr5CareerSkillGroupCheckpoint FromDraft(
         Sr5CareerSkillGroupDraft draft,
@@ -374,10 +379,13 @@ public sealed record Sr5CareerSkillGroupCheckpoint(
     }
 
     public bool IsStructurallyValid()
-        => IsValidForRecovery() && Draft.IsExact();
+        => IsValidForRecovery() && TrainingCancellationPlanId is null && Draft.IsExact();
 
     internal bool IsValidForRecovery()
-        => SchemaVersion == CurrentSchemaVersion
+        => (SchemaVersion == CurrentSchemaVersion && TrainingCancellationPlanId is null
+                || SchemaVersion == TrainingCancellationSchemaVersion
+                    && TrainingCancellationPlanId is { } planId && planId != Guid.Empty
+                    && Phase == Sr5CareerCheckpointPhase.Reviewed && Version > 1)
             && Version > 0
             && string.Equals(RouteId, Sr5CareerWizardRoutes.SkillGroupReview, StringComparison.Ordinal)
             && Enum.IsDefined(Phase)
