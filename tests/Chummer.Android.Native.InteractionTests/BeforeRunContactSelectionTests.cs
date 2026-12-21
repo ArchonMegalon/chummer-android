@@ -30,9 +30,10 @@ internal static partial class AfterRunAuthorityHarness
                 using var account = linked ? new ActualAccountFixture() : null;
                 if (account is not null)
                 { await account.Account.InitializeAsync(); await account.LinkAsync("run-contacts-A", "run-contacts-grant-A"); }
+                int shellLists = 0;
                 await using var runtime = new NativeRewardRuntime(contentRoot, linkedOwners: account?.Owner,
                     accountService: account?.Account, runContacts: true, retainedRuleSources: true,
-                    retainedStateDirectory: clonedLocalFixture);
+                    retainedStateDirectory: clonedLocalFixture, beforeShellWorkspaceList: () => shellLists++);
                 await runtime.Coordinator.InitializeAsync();
                 if (account is not null) await AwaitNativeAccountOwnerInitializationAsync(runtime, account, account.Owner.Capture());
                 if (focused) runtime.Id = runtime.Coordinator.State.OpenWorkspaces.Single().Id;
@@ -169,7 +170,9 @@ internal static partial class AfterRunAuthorityHarness
                 await ReappearContacts();
                 Contact(a).IsChecked = true;
                 unsavedRewardId = Draft().RewardId;
+                int beforeReload = shellLists;
                 await Click(Find(page, "run-contacts-reload"));
+                Require(shellLists == beforeReload + 1, "Explicit contact reload must synchronize the roster exactly once.");
                 Require(!Contact(a).IsChecked && !Contact(b).IsChecked && Draft().RewardId != unsavedRewardId,
                     "Explicit reload must discard an unsaved selection and its unprepared run identity.");
                 Contact(a).IsChecked = true;
@@ -213,7 +216,9 @@ internal static partial class AfterRunAuthorityHarness
                 await Click(Find(page, "run-contacts-review"));
                 Guid rewardId = ((Sr5RunContactsReview)Field(page, "_review")!).Selection.After.RewardId;
                 var staleConfirm = Find(page, "run-contacts-confirm");
+                int beforeConfirm = shellLists;
                 await Click(staleConfirm);
+                Require(shellLists == beforeConfirm + 1, "Contact confirmation must synchronize the roster exactly once.");
                 long savedRevision = coordinator.State.ContentRevision;
                 Require(savedRevision > entry.Runner.ContentRevision && savedRevision == coordinator.State.SavedRevision, "Confirm must really save.");
                 await Click(staleConfirm);
@@ -272,13 +277,19 @@ internal static partial class AfterRunAuthorityHarness
                 }
                 int commitsBeforeRemoval = timing.Commits;
                 timing.FailReadAfterNextAppliedCommit = true;
+                int beforeRemovalConfirm = shellLists;
                 await Click(Find(page, "run-contacts-confirm"));
+                Require(shellLists == beforeRemovalConfirm + 1,
+                    "A saved selection with a failed contact read must synchronize the roster exactly once.");
                 string savedMessage = Sr5CareerFlowStrings.Text("Contact selection saved. Reload the runner to see the updated selection.");
                 Require(IssuedElements(page).OfType<Label>().Count(label => label.Text == savedMessage) == 1
                     && !IssuedElements(page).OfType<Button>().Any(button => button.AutomationId is
                         "run-contacts-confirm" or "run-contacts-review" or "run-contacts-recover" or "run-contacts-retry"),
                     "A failed refresh after a verified save must offer read-only reload without a second mutation.");
+                int beforeRecoveryReload = shellLists;
                 await Click(Find(page, "run-contacts-reload"));
+                Require(shellLists == beforeRecoveryReload + 1,
+                    "Reload after a saved selection's failed read must synchronize the roster exactly once.");
                 Require(Contact(a).IsChecked && !Contact(b).IsChecked && timing.Commits == commitsBeforeRemoval + 1,
                     "Reload after a saved selection must restore exactly the accepted choices without dispatch.");
                 Contact(b).IsChecked = true;
