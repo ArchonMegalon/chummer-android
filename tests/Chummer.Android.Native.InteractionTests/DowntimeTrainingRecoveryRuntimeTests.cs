@@ -1,6 +1,8 @@
 using System.Globalization;
 using System.Reflection;
+using System.Text.Json;
 using Chummer.Android.Native;
+using Chummer.Contracts.Characters;
 using Chummer.Contracts.Workspaces;
 using Chummer.Infrastructure.Workspaces;
 using Chummer.Presentation;
@@ -258,7 +260,283 @@ internal static partial class AfterRunAuthorityHarness
             }
         });
         await CheckTrainingCalendarReturnAsync(contentRoot);
+        await CheckTrainingSkillGroupHandoffAsync(contentRoot);
         await CheckTrainingScreenAfterRunnerSwitchAsync(contentRoot);
+    }
+
+    private sealed class TrainingGroupHandoffBackend : ISr5CareerCommandJournalBackend, ISr5CareerCheckpointBackend
+    {
+        internal string Payload = string.Empty;
+        internal bool FailNextWrite, LoseNextWriteResponse, FailNextRemove;
+        internal Action? BeforeNextWrite;
+        public string Read() => Payload;
+        public void Remove()
+        {
+            if (FailNextRemove)
+            {
+                FailNextRemove = false;
+                throw new IOException("Simulated handoff delete failure.");
+            }
+            Payload = string.Empty;
+        }
+        public void Write(string payload)
+        {
+            var before = BeforeNextWrite;
+            BeforeNextWrite = null;
+            before?.Invoke();
+            if (FailNextWrite)
+            {
+                FailNextWrite = false;
+                throw new IOException("Simulated handoff write failure.");
+            }
+            Payload = payload;
+            if (LoseNextWriteResponse)
+            {
+                LoseNextWriteResponse = false;
+                throw new IOException("Simulated lost handoff write response.");
+            }
+        }
+    }
+
+    private sealed class TrainingGroupHandoffPresenter(RunnerSessionCoordinator coordinator,
+        CareerSkillGroupAdvanceEditorState editor) : ISr5CareerSkillGroupPresenter
+    {
+        internal int Advances, Lookups;
+        internal CharacterCareerSkillGroupAdvanceCommand? LastLookup;
+        public Sr5CareerRunnerBinding Binding => new RunnerSessionSr5CareerSkillGroupPresenter(coordinator).Binding;
+        public Task<CareerSkillGroupAdvanceEditorState?> LoadSkillGroupsAsync(CancellationToken token)
+            => Task.FromResult<CareerSkillGroupAdvanceEditorState?>(editor);
+        public Task<CharacterCareerSkillGroupAdvanceResult?> AdvanceAsync(CharacterCareerSkillGroupAdvanceCommand command,
+            CancellationToken token)
+        {
+            Advances++;
+            throw new InvalidOperationException("Recovery must never submit a skill-group advancement.");
+        }
+        public Task<CharacterCareerSkillGroupAdvanceResult?> LookupAsync(CharacterCareerSkillGroupAdvanceCommand command,
+            CancellationToken token)
+        {
+            Lookups++;
+            LastLookup = command;
+            return Task.FromResult<CharacterCareerSkillGroupAdvanceResult?>(null);
+        }
+    }
+
+    // Failure injection and page/store recreation; this is not native process-death evidence.
+    private static async Task CheckTrainingSkillGroupHandoffAsync(string contentRoot)
+    {
+        using var ui = new IssuedPageUiContext();
+        await ui.RunAsync(async () =>
+        {
+            using var account = new ActualAccountFixture();
+            await account.Owner.InitializeAsync();
+            await using var runtime = new NativeRewardRuntime(contentRoot, governedConsequences: true,
+                linkedOwners: account.Owner, accountService: account.Account);
+            await runtime.Coordinator.InitializeAsync();
+            await runtime.LoadRunnerAsync();
+            var coordinator = runtime.Coordinator;
+            var owner = coordinator.State.DisplayOwnerContext!.Value.Owner.NormalizedValue;
+            var binding = (await new RunnerSessionSr5DowntimeCalendarAuthority(coordinator).LoadAsync(default)).Binding!;
+            var documents = new FileWorkspaceStore(runtime.StateDirectory);
+            var original = documents.Get(runtime.Id).Value!;
+            var input = new CharacterCareerSkillGroupAdvanceInput(new(Guid.NewGuid()), Created: true,
+                RulesetId: "sr5", TargetOwnedByCharacter: true, MemberProjectionIsExact: true,
+                Name: "Close Combat", BasePoints: 2, KarmaPoints: 1, RatingMaximum: 6, AvailableKarma: 40,
+                Disabled: false, Broken: false, Settings: new(5, 5),
+                Members: [new(Guid.NewGuid(), 3, true, "Physical Active"), new(Guid.NewGuid(), 3, true, "Physical Active")],
+                Modifiers: [], RawSourceState: "<skills />", RawRuleState: "<settings />");
+            Require(CharacterCareerSkillGroupAdvanceRules.TryCreateQuote(input, out var quote) && quote.CanAdvance,
+                "SETUP: Core must supply an exact skill-group quote.");
+            var editor = new CareerSkillGroupAdvanceEditorState(runtime.Id, binding.WorkspaceRevision, [quote], 0);
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            var pageType = typeof(Sr5DowntimeTrainingCompletionPage);
+
+            foreach (string failure in new[] { "checkpoint", "link-before", "link-after", "review", "pending", "missing", "different",
+                "cancel-marker", "cancel-before", "cancel-after", "cancel-delete" })
+            {
+                var planBackend = new TrainingGroupHandoffBackend();
+                var checkpointBackend = new TrainingGroupHandoffBackend();
+                var mutationBackend = new TrainingGroupHandoffBackend();
+                var plans = new Sr5DowntimeTrainingStore(planBackend);
+                var plan = plans.Confirm(plans.Review(owner, binding, Sr5TrainingSubject.SkillGroup,
+                    "Group handoff", new DateOnly(2080, 1, 1), new DateOnly(2080, 1, 8), "GM approved schedule"), owner, binding);
+                var groupOwner = coordinator.CreateSkillGroupCheckpointOwnerAuthority();
+                var presenter = new TrainingGroupHandoffPresenter(coordinator, editor);
+                Sr5DowntimeTrainingCompletionPage? page = null;
+                Sr5CareerSkillGroupCheckpointStore groups = null!;
+                Sr5DowntimeTrainingPlan ReadPlan() => plans.Read(owner, runtime.Id.Value).Single();
+                T Find<T>(string id) where T : Element => IssuedElements(page!).OfType<T>()
+                    .Single(e => e.AutomationId == "sr5-training-completion-" + id);
+                async Task Click(string id)
+                {
+                    var button = Find<Button>(id);
+                    Require(button.IsEnabled && MinimalVisible(page!).Contains(button), "Handoff action is unavailable: " + id);
+                    await ui.BeginAsyncVoid(() => ((IButtonController)button).SendClicked());
+                    await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(TimeSpan.FromSeconds(45));
+                }
+                async Task Open()
+                {
+                    if (page is not null) IssuedPageLifecycle(page, "OnDisappearing");
+                    plans = new Sr5DowntimeTrainingStore(planBackend);
+                    page = new Sr5DowntimeTrainingCompletionPage(coordinator, plans, ReadPlan());
+                    _ = new Window(new NavigationPage(page));
+                    await ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing"));
+                    await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(TimeSpan.FromSeconds(45));
+                    // Use a coherent synthetic quote and a read-only presenter, with the
+                    // production training authority and the actual account's owner lease.
+                    pageType.GetField("_groupOwner", flags)!.SetValue(page, groupOwner);
+                    pageType.GetField("_groupEditor", flags)!.SetValue(page, editor);
+                    pageType.GetField("_binding", flags)!.SetValue(page, binding);
+                    var authority = (ISr5CareerSkillGroupCheckpointAuthority)pageType
+                        .GetMethod("CreateSkillGroupCheckpointAuthority", flags)!.Invoke(page, [presenter])!;
+                    groups = new(checkpointBackend, authority, new Sr5CareerMutationOwnerStore(mutationBackend));
+                    pageType.GetField("_groupCheckpoints", flags)!.SetValue(page, groups);
+                    pageType.GetField("_groupCareer", flags)!.SetValue(page, new Sr5CareerSkillGroupCoordinator(presenter, authority));
+                    Find<Picker>("group").ItemsSource = new[] { quote.Name };
+                    Find<Picker>("group").SelectedIndex = 0;
+                    Find<Entry>("date").Text = "2080-01-08";
+                    Find<Entry>("gm").Text = "GM approved completion";
+                    pageType.GetMethod("Refresh", flags)!.Invoke(page, null);
+                }
+
+                try
+                {
+                    await Open();
+                    checkpointBackend.FailNextWrite = failure == "checkpoint";
+                    planBackend.FailNextWrite = failure == "link-before";
+                    planBackend.LoseNextWriteResponse = failure == "link-after";
+                    bool linkedAfterCheckpoint = false;
+                    planBackend.BeforeNextWrite = () => linkedAfterCheckpoint = groups.TryRead(out var saved, out _)
+                        && saved.Phase == Sr5CareerCheckpointPhase.Reviewed && saved.Draft.OwnerId == groupOwner.CurrentOwnerId;
+                    await Click("review");
+                    if (failure == "checkpoint")
+                    {
+                        Require(ReadPlan().Digest == plan.Digest && checkpointBackend.Payload.Length == 0
+                            && !linkedAfterCheckpoint, "A failed checkpoint write linked or changed the training plan.");
+                        await Open();
+                        await Click("review");
+                    }
+                    Require(linkedAfterCheckpoint && groups.TryRead(out _, out _),
+                        "Training linked before its exact ordinary checkpoint was durable.");
+                    Require(groups.TryRead(out var reviewed, out var blocker), blocker);
+                    string reviewPayload = checkpointBackend.Payload;
+                    await Open();
+                    Require(checkpointBackend.Payload == reviewPayload && presenter.Advances == 0,
+                        "Reopening replaced the original review or resent its advancement.");
+                    if (failure == "link-before")
+                    {
+                        Require(ReadPlan().Digest == plan.Digest && reviewed.TryResume(editor, out _, out _),
+                            "An interrupted link stranded or changed the ordinary Career review.");
+                        await Click("review");
+                        Require(checkpointBackend.Payload == reviewPayload && ReadPlan().Digest == plan.Digest,
+                            "Another review replaced the unlinked ordinary Career operation.");
+                        Require(groups.TryDeleteReviewed(Sr5CareerSkillGroupCheckpointCas.From(reviewed), out blocker), blocker);
+                        continue;
+                    }
+                    var linked = ReadPlan();
+                    Require(linked.SkillGroupAdvancement is { Receipt: null } link
+                        && JsonSerializer.Serialize(link.Checkpoint) == reviewPayload,
+                        "The plan did not retain the exact durable owner, operation and review.");
+                    if (failure == "pending")
+                        Require(groups.TryBeginApply(Sr5CareerSkillGroupCheckpointCas.From(reviewed), out _, out blocker), blocker);
+                    if (failure is "missing" or "different")
+                    {
+                        // Model an older linked plan with no matching checkpoint, without
+                        // deleting the retained checkpoint from the preceding fixture.
+                        checkpointBackend = new TrainingGroupHandoffBackend();
+                        if (failure == "different")
+                        {
+                            Require(Sr5CareerSkillGroupDraft.TryCreate(editor, quote, groupOwner.CurrentOwnerId, Guid.NewGuid(),
+                                new DateTime(2080, 1, 8), out var other, out blocker), blocker);
+                            checkpointBackend.Payload = JsonSerializer.Serialize(Sr5CareerSkillGroupCheckpoint.FromDraft(other));
+                        }
+                    }
+                    string retainedCheckpoint = checkpointBackend.Payload, retainedMutation = mutationBackend.Payload;
+                    await Open();
+                    await Click("recover");
+                    Require(ReadPlan().Digest == linked.Digest && checkpointBackend.Payload == retainedCheckpoint
+                        && mutationBackend.Payload == retainedMutation && presenter.Advances == 0,
+                        "Recovery replaced an operation, changed its ownership or resent advancement.");
+                    if (failure is "pending" or "missing" or "different")
+                    {
+                        Require(!Find<Button>("apply").IsEnabled, "An unresolved operation became available for apply.");
+                        await Click("cancel");
+                        Require(ReadPlan().Digest == linked.Digest && checkpointBackend.Payload == retainedCheckpoint
+                            && mutationBackend.Payload == retainedMutation && presenter.Advances == 0,
+                            "An absent receipt permitted cancellation or cleared the pending owner.");
+                        if (failure == "pending")
+                            Require(presenter.Lookups == 2 && JsonSerializer.Serialize(presenter.LastLookup)
+                                == JsonSerializer.Serialize(reviewed.Draft.ToCommand()), "Recovery queried another operation.");
+                    }
+                    else
+                    {
+                        Require(Find<Button>("apply").IsEnabled && presenter.Lookups == 0,
+                            "An ordinary review lost confirmation or queried an unsubmitted operation.");
+                        checkpointBackend.FailNextWrite = failure == "cancel-marker";
+                        checkpointBackend.FailNextRemove = failure == "cancel-delete";
+                        planBackend.FailNextWrite = failure == "cancel-before";
+                        planBackend.LoseNextWriteResponse = failure == "cancel-after";
+                        bool cancelledBeforeUnlink = false;
+                        planBackend.BeforeNextWrite = () => cancelledBeforeUnlink = groups.TryRead(out var saved, out _)
+                            && saved.TrainingCancellationPlanId == plan.OperationId
+                            && !saved.TryResume(editor, out _, out _);
+                        await Click("cancel");
+                        if (failure == "cancel-marker")
+                        {
+                            Require(!cancelledBeforeUnlink && ReadPlan().Digest == linked.Digest
+                                && checkpointBackend.Payload == reviewPayload && mutationBackend.Payload == retainedMutation,
+                                "A failed cancellation receipt write unlinked or removed the actionable review.");
+                            await Open();
+                            await Click("recover");
+                            await Click("cancel");
+                        }
+                        else if (failure is "cancel-before" or "cancel-after" or "cancel-delete")
+                        {
+                            Require(cancelledBeforeUnlink && ReadPlan().Digest == (failure == "cancel-before" ? linked.Digest : plan.Digest)
+                                && groups.TryRead(out var cancelled, out blocker)
+                                && cancelled.TrainingCancellationPlanId == plan.OperationId
+                                && cancelled.Draft.Plan.TransactionId == reviewed.Draft.Plan.TransactionId
+                                && cancelled.Version == reviewed.Version + 1
+                                && !cancelled.TryResume(editor, out _, out _),
+                                "An interrupted cancellation lost its exact terminal checkpoint or changed the wrong plan.");
+                            string cancellationPayload = checkpointBackend.Payload;
+                            Require(groups.TryRead(out var terminal, out blocker), blocker);
+                            var terminalCas = Sr5CareerSkillGroupCheckpointCas.From(terminal);
+                            bool unlinkedAnotherPlan = false;
+                            Require(!groups.TryBeginApply(Sr5CareerSkillGroupCheckpointCas.From(reviewed), out _, out _)
+                                && !groups.TryBeginApply(terminalCas, out _, out _)
+                                && !groups.TryDeleteReviewed(terminalCas, out _)
+                                && !groups.TryCancelTrainingReview(terminalCas, Guid.NewGuid(), () => unlinkedAnotherPlan = true, out _)
+                                && !unlinkedAnotherPlan && checkpointBackend.Payload == cancellationPayload
+                                && mutationBackend.Payload == retainedMutation && presenter.Advances == 0 && presenter.Lookups == 0,
+                                "A cancelled review could apply, disappear, or authorize another plan's unlink.");
+                            await Open();
+                            if (failure == "cancel-before")
+                                await Click("recover");
+                            else
+                            {
+                                // The unlink committed. A fresh explicit review can retire
+                                // its terminal receipt, but must never revive the old action.
+                                await Click("review");
+                                Require(groups.TryRead(out var next, out blocker)
+                                    && next.TrainingCancellationPlanId is null && next.TryResume(editor, out _, out _)
+                                    && next.Draft.Plan.TransactionId != reviewed.Draft.Plan.TransactionId,
+                                    "Reopening an unlinked cancellation revived the cancelled advancement.");
+                                await Click("cancel");
+                            }
+                        }
+                        Require(cancelledBeforeUnlink, "Training unlinked before its cancellation receipt was durable.");
+                        Require(ReadPlan().Digest == plan.Digest && checkpointBackend.Payload.Length == 0
+                            && mutationBackend.Payload.Length == 0 && presenter.Advances == 0 && presenter.Lookups == 0,
+                            "The original owner could not cancel the retained review without changing the plan.");
+                    }
+                }
+                finally
+                {
+                    if (page is not null) IssuedPageLifecycle(page, "OnDisappearing");
+                    RequireSameRewardDocument(original, documents.Get(runtime.Id).Value!);
+                }
+            }
+        });
     }
 
     private static async Task CheckTrainingCalendarReturnAsync(string contentRoot)
