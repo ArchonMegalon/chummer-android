@@ -7,6 +7,25 @@ namespace Chummer.Android.Native;
 
 public sealed partial class CareerMagicPage
 {
+    // The settled read contains current effects in both arrays, not a grade preview.
+    // The caller has already checked the screen binding and excluded pending/review UI.
+    private void OwnedMetamagics(CharacterCareerMagicRead catalog)
+    {
+        if (catalog.Family != CharacterCareerInitiationFamily.Magic
+            || catalog.OwnedMetamagics is not { Count: > 0 } owned) return;
+        MetamagicLine(PhoneStrings.Get("CareerMagicOwnedBenefits", "Owned benefits"));
+        foreach (var update in owned)
+        {
+            MetamagicIdentity(update);
+            var effects = MetamagicEffects(update.EffectsAfter, update.InstanceId);
+            if (effects is null)
+                MetamagicLine(S("Effect details cannot be displayed here."));
+            else
+                foreach (var effect in effects)
+                    MetamagicLine(F("{0}: {1}.", effect.Label, SignedEffect(effect.Value)));
+        }
+    }
+
     // Display the reviewed Core snapshots only. Never compile SourceXml, evaluate
     // Rating, change the acquisition grade, or read a modified character to infer effects.
     private void RecompiledMetamagics(CharacterCareerInitiationQuote quote, bool saved = false)
@@ -22,12 +41,7 @@ public sealed partial class CareerMagicPage
                 && before.Select(x => x.Key).Distinct().Count() == before.Length
                 && before.Select(x => x.Key).Order(StringComparer.Ordinal)
                     .SequenceEqual(after.Select(x => x.Key).Order(StringComparer.Ordinal));
-            var instance = MetamagicSnapshot(update.InstanceXml, "metamagic");
-            string name = instance?.Element("name")?.Value ?? "";
-            MetamagicLine(string.IsNullOrWhiteSpace(name) ? S("Owned metamagic")
-                : F("Owned benefit: {0}", MagicCatalogStrings.OptionName("metamagic", update.SourceId.ToString("D"), name)));
-            if (int.TryParse(instance?.Element("grade")?.Value, NumberStyles.None, CultureInfo.InvariantCulture, out int grade))
-                MetamagicLine(F("Learned at initiation grade {0}.", grade));
+            MetamagicIdentity(update);
             if (before is null || after is null)
                 MetamagicLine(S("Effect details cannot be displayed here."));
             else if (paired)
@@ -53,6 +67,16 @@ public sealed partial class CareerMagicPage
                     MetamagicLine(F(saved ? "{0}: {1}." : "After: {0}: {1}.", effect.Label, SignedEffect(effect.Value)));
             }
         }
+    }
+
+    private void MetamagicIdentity(CharacterCareerInitiationMetamagicRecompilation update)
+    {
+        var instance = MetamagicSnapshot(update.InstanceXml, "metamagic");
+        string name = instance?.Element("name")?.Value ?? "";
+        MetamagicLine(string.IsNullOrWhiteSpace(name) ? S("Owned metamagic")
+            : F("Owned benefit: {0}", MagicCatalogStrings.OptionName("metamagic", update.SourceId.ToString("D"), name)));
+        if (int.TryParse(instance?.Element("grade")?.Value, NumberStyles.None, CultureInfo.InvariantCulture, out int grade))
+            MetamagicLine(F("Learned at initiation grade {0}.", grade));
     }
 
     private void MetamagicLine(string text)
