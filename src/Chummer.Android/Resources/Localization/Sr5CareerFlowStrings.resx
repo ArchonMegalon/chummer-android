@@ -873,6 +873,15 @@ Preview: {3}…</value></data>
   <data name="Choose compatible modifications" xml:space="preserve"><value>Choose compatible modifications</value></data>
   <data name="Choose one exact vehicle or drone" xml:space="preserve"><value>Choose one exact vehicle or drone</value></data>
   <data name="Choose vehicle or drone chassis" xml:space="preserve"><value>Choose vehicle or drone chassis</value></data>
+  <data name="Drones" xml:space="preserve"><value>Drones</value></data>
+  <data name="Vehicles" xml:space="preserve"><value>Vehicles</value></data>
+  <data name="Unavailable chassis" xml:space="preserve"><value>Unavailable chassis</value></data>
+  <data name="Unavailable modifications" xml:space="preserve"><value>Unavailable modifications</value></data>
+  <data name="Unavailable components" xml:space="preserve"><value>Unavailable components</value></data>
+  <data name="This chassis is not available in the workshop." xml:space="preserve"><value>This chassis is not available in the workshop.</value></data>
+  <data name="This modification is not available in the workshop." xml:space="preserve"><value>This modification is not available in the workshop.</value></data>
+  <data name="This component is not available in the workshop." xml:space="preserve"><value>This component is not available in the workshop.</value></data>
+  <data name="{0} · {1} {2}" xml:space="preserve"><value>{0} · {1} {2}</value></data>
   <data name="Confirm exact vehicle purchase" xml:space="preserve"><value>Confirm exact vehicle purchase</value></data>
   <data name="Core applies only the saved rules-profile price multipliers. Manual markup or discount is not available in this wizard." xml:space="preserve"><value>Core applies only the saved rules-profile price multipliers. Manual markup or discount is not available in this wizard.</value></data>
   <data name="Custom vehicle name" xml:space="preserve"><value>Custom vehicle name</value></data>

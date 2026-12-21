@@ -432,11 +432,26 @@ public sealed class Sr5CareerVehicleChassisPage : Sr5CareerVehicleWorkshopSelect
         if (!snapshot.CanEditSelection || snapshot.Preparation is null)
             return;
         var runSelectionAction = CaptureSelectionAction(snapshot);
+        bool unavailableShown = false;
+        CharacterVehicleChassisKind? previousKind = null;
         foreach (CharacterVehicleWorkshopChassisEntry chassis in snapshot.Preparation.Chassis
-                     .OrderBy(candidate => candidate.Kind)
+                     .OrderBy(candidate => candidate.ProjectionStatus != CharacterVehicleWorkshopProjectionStatus.Exact)
+                     .ThenBy(candidate => candidate.Kind)
                      .ThenBy(candidate => candidate.Name, StringComparer.CurrentCultureIgnoreCase))
         {
             bool exact = chassis.ProjectionStatus == CharacterVehicleWorkshopProjectionStatus.Exact;
+            if (!exact && !unavailableShown)
+            {
+                _body.Add(NativeTheme.Title(Text("Unavailable chassis"), 20));
+                unavailableShown = true;
+                previousKind = null;
+            }
+            if (previousKind != chassis.Kind)
+            {
+                _body.Add(NativeTheme.Title(chassis.Kind == CharacterVehicleChassisKind.Drone
+                    ? Text("Drones") : Text("Vehicles"), 18));
+                previousKind = chassis.Kind;
+            }
             string kind = chassis.Kind == CharacterVehicleChassisKind.Drone ? Text("Drone") : Text("Vehicle");
             _body.Add(NativeTheme.NavigationRow(
                 chassis.Name,
@@ -444,7 +459,8 @@ public sealed class Sr5CareerVehicleChassisPage : Sr5CareerVehicleWorkshopSelect
                     ? Format("{0} · {1} · slots {2} · {3} {4}", kind,
                         string.Format(CultureInfo.CurrentCulture, "{0:#,##0.############################} ¥", chassis.Cost),
                         chassis.ModificationSlots, chassis.SourceBook, chassis.Page)
-                    : chassis.UnsupportedReason,
+                    : Format("{0} · {1} · {2} {3}", kind,
+                        Text("This chassis is not available in the workshop."), chassis.SourceBook, chassis.Page),
                 () => runSelectionAction(async () =>
                 {
                     if (!exact) return;
@@ -490,23 +506,34 @@ public sealed class Sr5CareerVehicleModificationPage : Sr5CareerVehicleWorkshopS
             return;
         var runSelectionAction = CaptureSelectionAction(snapshot);
         CharacterVehicleChassisSourceId chassisId = snapshot.Selection.ChassisSourceId;
+        bool unavailableShown = false;
         foreach (CharacterVehicleWorkshopModificationEntry source in snapshot.Preparation.Modifications
-                     .OrderBy(candidate => candidate.Category, StringComparer.CurrentCultureIgnoreCase)
+                     .OrderBy(candidate => candidate.ProjectionStatus != CharacterVehicleWorkshopProjectionStatus.Exact
+                         || (candidate.AllowedChassis.Count != 0 && !candidate.AllowedChassis.Contains(chassisId)))
+                     .ThenBy(candidate => candidate.Category, StringComparer.CurrentCultureIgnoreCase)
                      .ThenBy(candidate => candidate.Name, StringComparer.CurrentCultureIgnoreCase))
         {
-            bool compatible = source.ProjectionStatus == CharacterVehicleWorkshopProjectionStatus.Exact
+            bool exact = source.ProjectionStatus == CharacterVehicleWorkshopProjectionStatus.Exact;
+            bool compatible = exact
                 && (source.AllowedChassis.Count == 0 || source.AllowedChassis.Contains(chassisId));
+            if (!compatible && !unavailableShown)
+            {
+                _body.Add(NativeTheme.Title(Text("Unavailable modifications"), 20));
+                unavailableShown = true;
+            }
             CharacterVehicleWorkshopModificationSelection? selected = snapshot.Selection.Modifications
                 .SingleOrDefault(candidate => candidate.SourceId == source.SourceId);
             VerticalStackLayout card = new() { Spacing = 6 };
             card.Add(NativeTheme.Title(source.Name, 18));
-            card.Add(NativeTheme.Body(compatible
+            card.Add(NativeTheme.Body(exact
                 ? Format("{0} · rating {1}–{2} · {3} {4}", source.Category,
                     source.MinimumRating, source.MaximumRating, source.SourceBook, source.Page)
-                : source.UnsupportedReason.Length == 0
-                    ? Text("Not compatible with the selected chassis")
-                    : source.UnsupportedReason,
+                : Format("{0} · {1} {2}", source.Category, source.SourceBook, source.Page),
                 NativeTheme.Muted));
+            if (!compatible)
+                card.Add(NativeTheme.Body(exact
+                    ? Text("Not compatible with the selected chassis")
+                    : Text("This modification is not available in the workshop."), NativeTheme.Danger));
             if (selected is null)
             {
                 Button add = NativeTheme.SecondaryButton(Text("Add modification"));
@@ -533,14 +560,14 @@ public sealed class Sr5CareerVehicleModificationPage : Sr5CareerVehicleWorkshopS
                     selected.Rating.ToString(CultureInfo.InvariantCulture)));
                 HorizontalStackLayout actions = new() { Spacing = 8 };
                 Button lower = NativeTheme.SecondaryButton(Text("Lower rating"));
-                lower.IsEnabled = selected.Rating > source.MinimumRating;
+                lower.IsEnabled = compatible && selected.Rating > source.MinimumRating;
                 lower.Clicked += async (_, _) => await runSelectionAction(() =>
-                    selected.Rating > source.MinimumRating
+                    compatible && selected.Rating > source.MinimumRating
                         ? ChangeRating(snapshot, selected, selected.Rating - 1) : Task.CompletedTask);
                 Button raise = NativeTheme.SecondaryButton(Text("Raise rating"));
-                raise.IsEnabled = selected.Rating < source.MaximumRating;
+                raise.IsEnabled = compatible && selected.Rating < source.MaximumRating;
                 raise.Clicked += async (_, _) => await runSelectionAction(() =>
-                    selected.Rating < source.MaximumRating
+                    compatible && selected.Rating < source.MaximumRating
                         ? ChangeRating(snapshot, selected, selected.Rating + 1) : Task.CompletedTask);
                 Button remove = NativeTheme.SecondaryButton(Text("Remove"));
                 remove.Clicked += async (_, _) => await runSelectionAction(() =>
@@ -837,18 +864,24 @@ public sealed class Sr5CareerVehicleWeaponMountComponentPage : Sr5CareerVehicleW
             .Where(component => current is null || component.InstanceId != current.InstanceId)
             .Select(component => component.SourceId)
             .ToArray();
-        foreach (CharacterVehicleWeaponMountComponentEntry entry in snapshot.Preparation
-                     .WeaponMountComponents
-                     .Where(candidate => candidate.Kind == _kind)
-                     .OrderBy(candidate => candidate.Name, StringComparer.CurrentCultureIgnoreCase))
-        {
-            bool exact = entry.ProjectionStatus == CharacterVehicleWorkshopProjectionStatus.Exact;
-            bool chassisCompatible = entry.AllowedChassis.Count == 0
-                || entry.AllowedChassis.Contains(chassis.SourceId);
-            bool directConflict = entry.ForbiddenComponents.Any(otherIds.Contains)
+        bool ChassisCompatible(CharacterVehicleWeaponMountComponentEntry entry)
+            => entry.AllowedChassis.Count == 0 || entry.AllowedChassis.Contains(chassis.SourceId);
+        bool DirectConflict(CharacterVehicleWeaponMountComponentEntry entry)
+            => entry.ForbiddenComponents.Any(otherIds.Contains)
                 || snapshot.Preparation.WeaponMountComponents
                     .Where(candidate => otherIds.Contains(candidate.SourceId))
                     .Any(candidate => candidate.ForbiddenComponents.Contains(entry.SourceId));
+        bool unavailableShown = false;
+        foreach (CharacterVehicleWeaponMountComponentEntry entry in snapshot.Preparation
+                     .WeaponMountComponents
+                     .Where(candidate => candidate.Kind == _kind)
+                     .OrderBy(candidate => candidate.ProjectionStatus != CharacterVehicleWorkshopProjectionStatus.Exact
+                         || !ChassisCompatible(candidate) || DirectConflict(candidate))
+                     .ThenBy(candidate => candidate.Name, StringComparer.CurrentCultureIgnoreCase))
+        {
+            bool exact = entry.ProjectionStatus == CharacterVehicleWorkshopProjectionStatus.Exact;
+            bool chassisCompatible = ChassisCompatible(entry);
+            bool directConflict = DirectConflict(entry);
             string[] unmetRequired = entry.RequiredComponents
                 .Where(required => !otherIds.Contains(required))
                 .Select(required => snapshot.Preparation.WeaponMountComponents
@@ -856,20 +889,26 @@ public sealed class Sr5CareerVehicleWeaponMountComponentPage : Sr5CareerVehicleW
                     ?? Text("Unknown"))
                 .ToArray();
             bool enabled = exact && chassisCompatible && !directConflict;
+            if (!enabled && !unavailableShown)
+            {
+                _body.Add(NativeTheme.Title(Text("Unavailable components"), 20));
+                unavailableShown = true;
+            }
             VerticalStackLayout card = new() { Spacing = 6 };
             card.Add(NativeTheme.Title(entry.Name, 18));
-            card.Add(NativeTheme.Body(
-                Format("{0} · slots {1} · capacity {2} · availability {3} · {4} · {5} {6}",
+            card.Add(NativeTheme.Body(exact
+                ? Format("{0} · slots {1} · capacity {2} · availability {3} · {4} · {5} {6}",
                     Nuyen(entry.Cost), entry.Slots, entry.Capacity, entry.Availability.Value,
-                    Legality(entry.Availability.Legality), entry.SourceBook, entry.Page),
+                    Legality(entry.Availability.Legality), entry.SourceBook, entry.Page)
+                : Format("{0} · {1} {2}", localizedKind, entry.SourceBook, entry.Page),
                 NativeTheme.Muted));
             if (!exact)
-                card.Add(NativeTheme.Body(entry.UnsupportedReason, NativeTheme.Danger));
+                card.Add(NativeTheme.Body(Text("This component is not available in the workshop."), NativeTheme.Danger));
             else if (!chassisCompatible)
                 card.Add(NativeTheme.Body(Text("Not compatible with the selected chassis"), NativeTheme.Danger));
             else if (directConflict)
                 card.Add(NativeTheme.Body(Text("Conflicts with another selected mount component"), NativeTheme.Danger));
-            if (unmetRequired.Length != 0)
+            if (exact && unmetRequired.Length != 0)
                 card.Add(NativeTheme.Body(
                     Format("Requires: {0}", string.Join(", ", unmetRequired)), NativeTheme.Muted));
             Button choose = NativeTheme.SecondaryButton(
