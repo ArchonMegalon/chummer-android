@@ -3825,6 +3825,12 @@ Nach: lokale Ausrüstung dieser Drohne</value>
   <data name="Pilot awareness of this contact" xml:space="preserve">
     <value>Wahrnehmung dieses Kontakts durch den Piloten</value>
   </data>
+  <data name="View saved advancement for {0}" xml:space="preserve"><value>Gespeicherte Steigerung für {0} ansehen</value></data>
+  <data name="Review original advancement for {0}" xml:space="preserve"><value>Ursprüngliche Steigerung für {0} prüfen</value></data>
+  <data name="Choose an attribute for {0}" xml:space="preserve"><value>Attribut für {0} auswählen</value></data>
+  <data name="Choose a skill group for {0}" xml:space="preserve"><value>Fertigkeitsgruppe für {0} auswählen</value></data>
+  <data name="Choose a knowledge skill or language for {0}" xml:space="preserve"><value>Wissensfertigkeit oder Sprache für {0} auswählen</value></data>
+  <data name="Choose an active skill for {0}" xml:space="preserve"><value>Aktionsfertigkeit für {0} auswählen</value></data>
   <data name="Planned" xml:space="preserve">
     <value>Geplant</value>
   </data>

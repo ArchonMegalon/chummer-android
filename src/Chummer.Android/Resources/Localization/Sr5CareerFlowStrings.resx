@@ -3823,6 +3823,12 @@ To: this drone’s local gear</value>
   <data name="Pilot awareness of this contact" xml:space="preserve">
     <value>Pilot awareness of this contact</value>
   </data>
+  <data name="View saved advancement for {0}" xml:space="preserve"><value>View saved advancement for {0}</value></data>
+  <data name="Review original advancement for {0}" xml:space="preserve"><value>Review original advancement for {0}</value></data>
+  <data name="Choose an attribute for {0}" xml:space="preserve"><value>Choose an attribute for {0}</value></data>
+  <data name="Choose a skill group for {0}" xml:space="preserve"><value>Choose a skill group for {0}</value></data>
+  <data name="Choose a knowledge skill or language for {0}" xml:space="preserve"><value>Choose a knowledge skill or language for {0}</value></data>
+  <data name="Choose an active skill for {0}" xml:space="preserve"><value>Choose an active skill for {0}</value></data>
   <data name="Planned" xml:space="preserve">
     <value>Planned</value>
   </data>
