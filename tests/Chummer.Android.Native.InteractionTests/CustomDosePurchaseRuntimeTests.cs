@@ -63,9 +63,15 @@ internal static partial class AfterRunAuthorityHarness
                     service.CatalogUnavailable = false;
                     await Click("reload");
                     Require(!Has("reload") && service.Catalogs == 2, "A loaded catalog must not offer a destructive refresh.");
+                    var quantitySummaries = body.Children.OfType<Label>().Where(x => x.AutomationId == prefix + "row")
+                        .Select(x => x.Text).ToArray();
+                    Require(quantitySummaries.Length == 2 && quantitySummaries[0] != quantitySummaries[1],
+                        "The saved recipes must have distinct quantity summaries for selection checks.");
                     await JoinIssuedPageAsync(Tap(Find<Button>("select-" + service.Target.ToString("N"))));
                     await ui.DrainDispatchedAsyncVoidAsync();
                     Require(!Has("reload") && Has("change-item"), "Quantity entry needs a recipe chooser, not catalog reload.");
+                    Require(Find<Label>("current-quantity").Text == quantitySummaries[0],
+                        "Quantity entry must show the selected recipe's saved quantity from its catalog row.");
                     var amount = Find<Entry>("quantity");
                     var review = Find<Button>("preview");
                     var hint = Find<Label>("quantity-error");
@@ -95,6 +101,16 @@ internal static partial class AfterRunAuthorityHarness
                         && Find<Entry>("quantity").Text == "2,50" && Find<Label>("notice").IsVisible,
                         "A refused quote must retain the user's entry and allow correction.");
                     Require(!Has("reload"), "A quantity or funds refusal must not offer a draft-discarding reload.");
+                    var refusedAmount = Find<Entry>("quantity");
+                    var refusedReview = Find<Button>("preview");
+                    refusedAmount.Text = "invalid";
+                    Require(!Has("notice") && Find<Label>("quantity-error").IsVisible && !refusedReview.IsEnabled
+                        && !Has("cost") && !Has("confirm") && service.Previews == 1,
+                        "Editing a refused quantity must replace the obsolete quote notice with the current input error without another quote.");
+                    refusedAmount.Text = "2,50";
+                    Require(ReferenceEquals(Find<Entry>("quantity"), refusedAmount) && refusedReview.IsEnabled
+                        && !Find<Label>("quantity-error").IsVisible && !Has("notice") && service.Previews == 1,
+                        "Correcting the quantity must clear obsolete errors without rebuilding the entry or quoting automatically.");
 
                     const string exactQuantity = " 02,500 ";
                     service.PreviewError = null;
@@ -125,7 +141,7 @@ internal static partial class AfterRunAuthorityHarness
                         waiting = null;
                         await ui.DrainDispatchedAsyncVoidAsync();
                         Require(service.Previews == previewsBeforeEdit + 1 && service.Commits == 0 && service.OtherCalls == 0
-                            && !Has("confirm") && !Has("cancel") && !Has("reload") && Has("quantity")
+                            && !Has("confirm") && !Has("cancel") && !Has("cost") && !Has("reload") && Has("quantity")
                             && Find<Entry>("quantity").Text == finalQuantity && Find<Button>("preview").IsEnabled
                             && !delayedProgress.IsRunning && body.IsEnabled,
                             "Any edit, including formatting or edit-then-revert, must retire the old price, preserve exact text and require fresh review with zero commits.");
@@ -151,6 +167,11 @@ internal static partial class AfterRunAuthorityHarness
                     var firstSelection = service.LastSelection!;
                     Require(Has("confirm") && Has("cancel") && !Has("reload") && !Has("quantity")
                         && service.OtherCalls == 0, "An offered quote requires explicit review without reload or dispatch.");
+                    Require(Find<Label>("doses-before").Text == Sr5CareerFlowStrings.Format("Doses before purchase: {0}", "2")
+                        && Find<Label>("doses-additional").Text == Sr5CareerFlowStrings.Format("Additional doses: {0}", "2,500")
+                        && Find<Label>("doses-after").Text == Sr5CareerFlowStrings.Format("Doses after purchase: {0}", "4,500")
+                        && Find<Label>("cost").Text == Sr5CareerFlowStrings.Format("Purchase cost: {0} Nuyen", "25,000"),
+                        "Confirmation must display the selected recipe's quoted quantities and cost using the current culture.");
                     Require(firstRequest.TargetDrugId == service.Target && firstRequest.AdditionalQuantity == 2.50m
                         && firstSelection.Binding.OwnerId == entry.Owner.Owner.NormalizedValue
                         && firstSelection.Binding.WorkspaceId == entry.Runner.WorkspaceId
@@ -178,6 +199,8 @@ internal static partial class AfterRunAuthorityHarness
                         "Choosing another recipe must return to the existing catalog without a cancellation notice or reload.");
                     await Click("select-" + service.OtherTarget.ToString("N"));
                     Require(Find<Entry>("quantity").Text == "1", "A different recipe must start with its own default quantity.");
+                    Require(Find<Label>("current-quantity").Text == quantitySummaries[1],
+                        "Choosing another recipe must replace the saved quantity summary with that recipe's own row.");
                     Find<Entry>("quantity").Text = "3,00";
                     service.PreviewError = "custom_drug_catalog_selection_stale";
                     await Click("preview");
@@ -279,7 +302,7 @@ internal static partial class AfterRunAuthorityHarness
                 query.ExpectedWorkspaceRevision, digest, digest, digest, digest, digest, "profile", digest, digest);
             var row = new CharacterCareerCustomDrugPurchaseCatalogRow(Target, "Saved recipe", "Standard", 2m, true,
                 new(CharacterCareerCustomDrugPurchaseQuantityUnit.Dose, 2, 0.01m, 8m, 0.01m, 1m, 10m), [], new(Target, binding));
-            var other = row with { TargetDrugId = OtherTarget, Name = "Other saved recipe", Selection = new(OtherTarget, binding) };
+            var other = row with { TargetDrugId = OtherTarget, Name = "Other saved recipe", CurrentQuantity = 5m, Selection = new(OtherTarget, binding) };
             return new(CharacterCareerCustomDrugPurchaseOutcome.Available, new(binding, [row, other]), query.ExpectedWorkspaceRevision, []);
         }
 
