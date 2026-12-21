@@ -109,7 +109,69 @@ internal static partial class AfterRunAuthorityHarness
                         "Reloading a contact selection must leave the runner unchanged.");
                 }
                 CheckBox Contact(Guid id) => IssuedElements(page).OfType<CheckBox>().Single(x => x.AutomationId == "run-contact-" + id.ToString("N"));
+                Sr5RunContactsDraft Draft() => (Sr5RunContactsDraft)Field(page, "_draft")!;
+                async Task ReappearContacts()
+                {
+                    IssuedPageLifecycle(page, "OnDisappearing");
+                    await navigation.PushAsync(new ContentPage());
+                    await navigation.PopAsync();
+                    await Appear(page);
+                }
+                async Task ReappearContactsWithSnapshot(Func<CharacterRunContactsSnapshot, CharacterRunContactsSnapshot> change)
+                {
+                    var before = (Sr5RunContactsFrame)Field(page, "_frame")!;
+                    var capability = typeof(RunnerSessionCoordinator).GetField("_runContactWorkspaces", BindingFlags.Instance | BindingFlags.NonPublic)!;
+                    var original = (IWorkspaceWizardMutationCapability)capability.GetValue(coordinator)!;
+                    var probe = new PreparationReadProbe(original)
+                    {
+                        Result = (read, _) => read with { Snapshot = change(read.Snapshot!) }
+                    };
+                    capability.SetValue(coordinator, probe);
+                    try { await ReappearContacts(); }
+                    finally { capability.SetValue(coordinator, original); }
+                    var after = (Sr5RunContactsFrame)Field(page, "_frame")!;
+                    Require(probe.Reads > 0 && probe.NonReadCalls == 0
+                        && after.Entry.Owner == before.Entry.Owner
+                        && after.Entry.Runner.SameSelection(before.Entry.Runner)
+                        && after.Entry.Runner.ContentRevision == before.Entry.Runner.ContentRevision
+                        && after.Entry.Runner.SavedRevision == before.Entry.Runner.SavedRevision
+                        && after.Snapshot!.ContentRevision == before.Snapshot!.ContentRevision,
+                        "Synthetic appearance refresh must keep the same binding and revision and perform reads only.");
+                }
                 Require(IssuedElements(page).OfType<CheckBox>().Count() == 2, "Only unique saved IDs can be chosen, even when names match.");
+                Contact(a).IsChecked = true;
+                Guid unsavedRewardId = Draft().RewardId;
+                await ReappearContacts();
+                Require(Contact(a).IsChecked && !Contact(b).IsChecked && Draft().RewardId == unsavedRewardId
+                    && coordinator.State.ContentRevision == entry.Runner.ContentRevision,
+                    "Returning to an unchanged runner must retain unsaved choices and run identity without saving.");
+                await ReappearContactsWithSnapshot(snapshot => snapshot with { Contacts = snapshot.Contacts.Reverse().ToArray() });
+                Require(Contact(a).IsChecked && !Contact(b).IsChecked && Draft().RewardId == unsavedRewardId,
+                    "Equivalent contact contents in a new order must retain unsaved choices and run identity.");
+                await ReappearContactsWithSnapshot(snapshot => snapshot with
+                {
+                    Contacts = snapshot.Contacts.Where(contact => contact.ContactId != a).ToArray()
+                });
+                Require(Draft().Selected.Count == 0
+                    && !IssuedElements(page).Any(item => item.AutomationId == "run-contact-" + a.ToString("N")),
+                    "Changed contact contents at the same revision must discard a selected ID that no longer has a control.");
+                await ReappearContacts();
+                Contact(a).IsChecked = true;
+                unsavedRewardId = Draft().RewardId;
+                await ReappearContactsWithSnapshot(snapshot => snapshot with
+                {
+                    Contacts = snapshot.Contacts.Select(contact => contact.ContactId == a
+                        ? contact with { Available = false } : contact).ToArray()
+                });
+                Require(Draft().Selected.Count == 0 && !Contact(a).IsChecked && !Contact(a).IsEnabled
+                    && Draft().RewardId != unsavedRewardId,
+                    "Changed availability at the same revision must discard an unsaved choice that can no longer be selected.");
+                await ReappearContacts();
+                Contact(a).IsChecked = true;
+                unsavedRewardId = Draft().RewardId;
+                await Click(Find(page, "run-contacts-reload"));
+                Require(!Contact(a).IsChecked && !Contact(b).IsChecked && Draft().RewardId != unsavedRewardId,
+                    "Explicit reload must discard an unsaved selection and its unprepared run identity.");
                 Contact(a).IsChecked = true;
                 var previousContact = Contact(b);
                 previousContact.IsChecked = true;
@@ -133,6 +195,22 @@ internal static partial class AfterRunAuthorityHarness
                 catch (InvalidOperationException) { refused = true; }
                 Require(refused, "Canceled review must lose confirmation authority.");
                 await Click(Find(page, "run-contacts-review"));
+                var abandonedReview = (Sr5RunContactsReview)Field(page, "_review")!;
+                var abandonedConfirm = Find(page, "run-contacts-confirm");
+                await ReappearContacts();
+                Require(Contact(a).IsChecked && Contact(b).IsChecked
+                    && Draft().RewardId == abandonedReview.Selection.After.RewardId
+                    && Field(page, "_review") is null
+                    && !IssuedElements(page).Any(item => item.AutomationId == "run-contacts-confirm"),
+                    "Appearance must retain draft intent but require a new review before confirmation.");
+                await Click(abandonedConfirm);
+                Require(coordinator.State.ContentRevision == entry.Runner.ContentRevision,
+                    "A confirmation control retained across appearance must not save the preserved draft.");
+                refused = false;
+                try { await coordinator.ConfirmRunContactsAsync(abandonedReview, () => true, default); }
+                catch (InvalidOperationException) { refused = true; }
+                Require(refused, "A review abandoned on disappearance must lose coordinator confirmation authority.");
+                await Click(Find(page, "run-contacts-review"));
                 Guid rewardId = ((Sr5RunContactsReview)Field(page, "_review")!).Selection.After.RewardId;
                 var staleConfirm = Find(page, "run-contacts-confirm");
                 await Click(staleConfirm);
@@ -154,8 +232,34 @@ internal static partial class AfterRunAuthorityHarness
                 await returningReward.InitializeAsync();
                 Require(returningReward.RewardId == rewardId, "An admitted plan must replace the draft identity.");
                 await ReviewRunContactNoAwardAsync(returningReward, ui, "Returning draft");
+                await Click(Find(page, "run-contacts-clear"));
+                await ReappearContactsWithSnapshot(snapshot => snapshot with
+                {
+                    Contacts = snapshot.Contacts.Reverse().ToArray(),
+                    Plan = snapshot.Plan! with { ContactIds = snapshot.Plan!.ContactIds.Reverse().ToArray() }
+                });
+                Require(Draft().Selected.Count == 0 && Draft().RewardId == rewardId,
+                    "Equivalent saved selection contents must preserve an unsaved empty selection and prepared identity.");
+                await ReappearContactsWithSnapshot(snapshot => snapshot with
+                {
+                    Plan = snapshot.Plan! with { ContactIds = [b] }
+                });
+                Require(!Contact(a).IsChecked && Contact(b).IsChecked && Draft().RewardId == rewardId,
+                    "Changed saved IDs at the same revision and reward identity must replace the old draft with the refreshed selection.");
+                await Click(Find(page, "run-contacts-reload"));
                 phase = "remove-b";
+                await Click(Find(page, "run-contacts-clear"));
+                await ReappearContacts();
+                Require(!Contact(a).IsChecked && !Contact(b).IsChecked && Draft().RewardId == rewardId
+                    && coordinator.State.ContentRevision == savedRevision,
+                    "An unsaved empty selection must survive appearance with the prepared identity and no write.");
+                await Click(Find(page, "run-contacts-reload"));
+                Require(Contact(a).IsChecked && Contact(b).IsChecked && Draft().RewardId == rewardId,
+                    "Explicit reload must restore the saved complete selection and prepared identity.");
                 Contact(b).IsChecked = false;
+                await ReappearContacts();
+                Require(Contact(a).IsChecked && !Contact(b).IsChecked && Draft().RewardId == rewardId,
+                    "Appearance must retain an unsaved removal from a saved plan.");
                 await Click(Find(page, "run-contacts-review"));
                 var removal = (Sr5RunContactsReview)Field(page, "_review")!;
                 Require(removal.Selection.Removed.Single().ContactId == b && removal.Selection.Selected.Single().ContactId == a,
@@ -177,6 +281,15 @@ internal static partial class AfterRunAuthorityHarness
                 await Click(Find(page, "run-contacts-reload"));
                 Require(Contact(a).IsChecked && !Contact(b).IsChecked && timing.Commits == commitsBeforeRemoval + 1,
                     "Reload after a saved selection must restore exactly the accepted choices without dispatch.");
+                Contact(b).IsChecked = true;
+                timing.FailNextRead = true;
+                await ReappearContacts();
+                Require(Field(page, "_draft") is null && Field(page, "_review") is null,
+                    "A failed appearance read must invalidate retained draft intent and review.");
+                await ReappearContacts();
+                Require(Contact(a).IsChecked && !Contact(b).IsChecked && Draft().RewardId == rewardId
+                    && timing.Commits == commitsBeforeRemoval + 1,
+                    "Appearance after a failed read must use saved state without resurrecting unsaved choices or saving.");
                 if (focused)
                 {
                     Require(coordinator.State.ContentRevision == savedRevision + 1
@@ -210,18 +323,21 @@ internal static partial class AfterRunAuthorityHarness
                 Require(fault.Commits == 1 && fault.Lookups == 1,
                     "An uncertain contact save must check once without resending the selection.");
                 Require(Find(page, "run-contacts-recover").IsEnabled && !RetryVisible()
+                    && Field(page, "_draft") is null && Field(page, "_review") is null
                     && !IssuedElements(page).Any(e => e.AutomationId is "run-contacts-confirm" or "run-contacts-review"),
                     "An unavailable result must keep the original check and block new saves.");
                 IssuedPageLifecycle(page, "OnDisappearing");
                 await navigation.PopAsync();
                 typeof(RunnerSessionCoordinator).GetField("_runContactsJournal", BindingFlags.Instance | BindingFlags.NonPublic)!
                     .SetValue(coordinator, new Sr5RunContactsJournal(Path.Combine(runtime.StateDirectory, "run-contact-plan")));
-                page = new Sr5BeforeRunContactsPage(coordinator, coordinator.CaptureBeforeRunEntry()!);
+                // Return to the same page while the original dispatch is still unresolved.
                 await navigation.PushAsync(page);
                 fault.MissNextLookup = true;
                 await Appear(page);
                 bool RetryVisible() => IssuedElements(page).OfType<Button>().Any(x => x.AutomationId == "run-contacts-retry");
                 Require(fault.Commits == 1 && fault.Lookups == 2, "Reopen must check the pending selection exactly once.");
+                Require(Field(page, "_draft") is null && Field(page, "_review") is null,
+                    "Pending recovery must not restore editable draft intent or a previous review.");
                 Require(RetryVisible(), "A missing receipt at the reviewed revision may offer the original retry.");
                 var previousRetry = Find(page, "run-contacts-retry");
                 fault.FailNextLookup = true;
@@ -255,6 +371,7 @@ internal static partial class AfterRunAuthorityHarness
                 reward = coordinator.CreateAfterRunRewardModel(DateTime.Now);
                 await reward.InitializeAsync();
                 Require(reward.RewardId == rewardId, "Clear must preserve the same run identity.");
+                Contact(a).IsChecked = true;
                 await ReviewRunContactNoAwardAsync(reward, ui, "Run complete");
                 await VerifyPreparedRewardRecoveryAsync(runtime, reward);
                 await reward.ConfirmAsync();
@@ -262,6 +379,14 @@ internal static partial class AfterRunAuthorityHarness
                 var next = await coordinator.LoadRunContactsAsync(coordinator.CaptureBeforeRunEntry()!, default);
                 Require(next.Snapshot!.Completed && new Sr5RunContactsDraft(next.Snapshot).RewardId != rewardId,
                     "A completed run must allow a new reward identity.");
+                await ReappearContacts();
+                Require(!Contact(a).IsChecked && !Contact(b).IsChecked && Draft().RewardId != rewardId,
+                    "Completion must discard unsaved intent and the completed run identity on appearance.");
+                Guid nextRewardId = Draft().RewardId;
+                Contact(b).IsChecked = true;
+                await ReappearContacts();
+                Require(!Contact(a).IsChecked && Contact(b).IsChecked && Draft().RewardId == nextRewardId,
+                    "An unchanged completed snapshot must preserve the new run's unsaved choice and identity.");
                 Require(!returningReward.CanConfirm, "A changed saved revision must invalidate the old reward review.");
                 await returningReward.InitializeAsync();
                 Require(returningReward.CanEdit && returningReward.RewardId == draftRewardId
@@ -281,6 +406,10 @@ internal static partial class AfterRunAuthorityHarness
                 try { await coordinator.ConfirmRunContactsAsync(staleReview, () => true, default); }
                 catch (InvalidOperationException) { refused = true; }
                 Require(refused, "Owner/grant or workspace changes must invalidate issued review.");
+                await ReappearContacts();
+                Require(Field(page, "_draft") is null && Field(page, "_review") is null
+                    && !IssuedElements(page).Any(item => item.AutomationId is "run-contacts-review" or "run-contacts-confirm"),
+                    "A different owner or runner binding must discard the previous page's draft and review.");
                 IssuedPageLifecycle(page, "OnDisappearing");
                 GC.KeepAlive(navigation);
                 Console.WriteLine($"PASS run contacts: linked={linked}, real page, cancel, save/reopen, removal/empty, read admission, completed identity, issued/recorded recovery, NoAward, stale owner/workspace.");
