@@ -14,6 +14,10 @@ internal interface ISr5CareerQualityCheckpointAuthority :
     bool OwnsResolution(
         Sr5CareerQualityCheckpoint checkpoint,
         Sr5CareerQualityRecoveryStatus status);
+    bool OwnsResolution(Sr5CareerQualityCheckpoint checkpoint, Sr5CareerQualityRecoveryResolution resolution)
+        => OwnsResolution(checkpoint, resolution.Status);
+    bool OwnsAcknowledgement(Sr5CareerQualityCheckpoint checkpoint, CharacterCareerQualityReceipt receipt)
+        => OwnsCurrentRunner(checkpoint);
     bool OwnsCorrected(
         Sr5CareerQualityCheckpoint checkpoint,
         CharacterCareerQualityReceipt receipt,
@@ -109,15 +113,13 @@ internal sealed class Sr5CareerQualityLiveCheckpointAuthority(
                 binding.ContentRevision == expected
                 && binding.SavedRevision == expected,
             Sr5CareerCheckpointPhase.Applying =>
-                binding.ContentRevision == expected
-                    && binding.SavedRevision == expected
-                || expected < long.MaxValue
-                    && binding.ContentRevision == expected + 1
-                    && binding.SavedRevision == binding.ContentRevision,
+                // Later clean revisions admit read-only outcome lookup. The
+                // dispatch lease below still requires the original revision.
+                binding.ContentRevision >= expected
+                && binding.SavedRevision == binding.ContentRevision,
             Sr5CareerCheckpointPhase.Applied =>
                 expected < long.MaxValue
-                && (binding.ContentRevision == expected + 1
-                    || expected <= long.MaxValue - 2 && binding.ContentRevision == expected + 2)
+                && binding.ContentRevision >= expected + 1
                 && binding.SavedRevision == binding.ContentRevision,
             _ => false
         };
@@ -153,6 +155,40 @@ internal sealed class Sr5CareerQualityLiveCheckpointAuthority(
                 && binding.SavedRevision == expected,
             _ => false
         };
+    }
+
+    public bool OwnsAcknowledgement(Sr5CareerQualityCheckpoint checkpoint, CharacterCareerQualityReceipt receipt)
+    {
+        Sr5CareerRunnerBinding binding = _currentBinding();
+        return checkpoint.Phase == Sr5CareerCheckpointPhase.Applied
+            && OwnsCurrentRunner(checkpoint)
+            && (binding.ContentRevision == checkpoint.Draft.ExpectedWorkspaceRevision + 1
+                || OwnsSavedReceipt(checkpoint, receipt, binding))
+            && _currentBinding() == binding;
+    }
+
+    public bool OwnsResolution(Sr5CareerQualityCheckpoint checkpoint, Sr5CareerQualityRecoveryResolution resolution)
+    {
+        if (OwnsResolution(checkpoint, resolution.Status)) return true;
+        return checkpoint.Phase == Sr5CareerCheckpointPhase.Applying
+            && resolution.Status == Sr5CareerQualityRecoveryStatus.AppliedVerified
+            && resolution.Receipt is { } receipt
+            && OwnsSavedReceipt(checkpoint, receipt, _currentBinding());
+    }
+
+    private bool OwnsSavedReceipt(Sr5CareerQualityCheckpoint checkpoint,
+        CharacterCareerQualityReceipt receipt, Sr5CareerRunnerBinding binding)
+    {
+        Guid owner = CurrentOwnerId;
+        return checkpoint.IsStructurallyValid()
+            && owner != Guid.Empty && checkpoint.Draft.OwnerId == owner
+            && Sr5CareerWizardCatalog.IsSr5CareerRunner(binding.Created, binding.GameEdition)
+            && binding.WorkspaceId == checkpoint.Draft.WorkspaceId
+            && binding.ContentRevision > checkpoint.Draft.ExpectedWorkspaceRevision
+            && binding.SavedRevision == binding.ContentRevision
+            && !binding.IsDirty && string.IsNullOrWhiteSpace(binding.Error)
+            && Sr5CareerQualityCoordinator.HasSavedReceiptEvidence(checkpoint, receipt, binding)
+            && CurrentOwnerId == owner && _currentBinding() == binding;
     }
 
     public bool OwnsCorrected(
@@ -309,7 +345,7 @@ public sealed class Sr5CareerQualityCheckpointStore
                     || !TryReadLocked(out Sr5CareerQualityCheckpoint current, out _)
                     || !DurablyEquivalent(current, checkpoint)
                     || _authority is null
-                    || !_authority.OwnsCurrentRunner(current))
+                    || !_authority.OwnsResolution(current, Sr5CareerQualityRecoveryStatus.NotAppliedVerified))
                 {
                     throw new InvalidOperationException(
                         "The exact durable Applying checkpoint no longer owns this runner.");
@@ -504,7 +540,7 @@ public sealed class Sr5CareerQualityCheckpointStore
                             out Sr5CareerQualityCheckpoint current,
                             out casBlocker)
                         || _authority is null
-                        || !_authority.OwnsResolution(current, resolution.Status)
+                        || !_authority.OwnsResolution(current, resolution)
                         || !ResolutionMatches(current, resolution))
                     {
                         return (false, string.IsNullOrWhiteSpace(casBlocker)
@@ -613,7 +649,7 @@ public sealed class Sr5CareerQualityCheckpointStore
                             out Sr5CareerQualityCheckpoint current,
                             out casBlocker)
                         || _authority is null
-                        || !_authority.OwnsCurrentRunner(current)
+                        || !_authority.OwnsAcknowledgement(current, receipt)
                         || !Sr5CareerQualityCoordinator.ReceiptMatchesDraft(current.Draft, receipt))
                     {
                         return (false, string.IsNullOrWhiteSpace(casBlocker)

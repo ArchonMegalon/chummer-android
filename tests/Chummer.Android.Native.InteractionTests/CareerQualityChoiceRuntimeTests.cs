@@ -16,6 +16,7 @@ internal static partial class AfterRunAuthorityHarness
         using var culture = new QualityTestCulture("en-GB");
         await ui.RunAsync(async () =>
         {
+            await AssertCareerQualityLaterReceiptAsync(contentRoot, ui);
             // Prove unaffordability using real Core state, rather than assuming
             // the generously funded mutation fixture must contain blocked quotes.
             await using (var constrained = new NativeRewardRuntime(contentRoot,
@@ -352,6 +353,239 @@ internal static partial class AfterRunAuthorityHarness
             ui.AssertHealthy();
             Console.WriteLine("PASS Career quality choices: exact admitted families/levels, hidden blocked authority, retained unavailable review, explicit superseded review discard, actual level 0→1→2 handlers, reconstructed receipt/no replay, per-instance removals and owner ABA callbacks");
         });
+    }
+
+    private static async Task AssertCareerQualityLaterReceiptAsync(string contentRoot, IssuedPageUiContext ui)
+    {
+        foreach (bool lostAcknowledgement in new[] { false, true })
+        {
+            var owners = new ControlledLinkedOwner();
+            owners.Set(OwnerScope.LocalSingleUser);
+            await using var runtime = new NativeRewardRuntime(contentRoot, linkedOwners: owners,
+                careerQualityWorkspaceFactory: client => new AndroidCareerQualityAtomicWorkspace(client));
+            await runtime.Coordinator.InitializeAsync();
+            await AccountStartupTask(runtime.Coordinator).WaitAsync(TimeSpan.FromSeconds(10));
+            await runtime.LoadRunnerAsync($"""
+                <character><name>Quality history</name><gameedition>SR5</gameedition>
+                <settings>{CharacterCreationBootstrapProfiles.PrioritySettingsProfileId}</settings>
+                <metatype>Human</metatype><metatypeguid>a53d885d-a4a4-443d-b6a6-b0a55b0a96c7</metatypeguid>
+                <buildmethod>Priority</buildmethod><createdversion>5.225.0</createdversion><appversion>5.225.0</appversion>
+                <created>True</created><karma>100</karma><nuyen>1000</nuyen>
+                <qualities/><improvements/><contacts/><expenses/><notes>Original notes</notes></character>
+                """);
+            var presenter = new RunnerSessionSr5CareerQualityPresenter(runtime.Coordinator);
+            var authority = new Sr5CareerQualityCoordinator(presenter, presenter);
+            var editor = (await authority.PrepareAsync())!;
+            var quote = editor.Quotes.Single(row => row.Definition.Name == "Erased"
+                && row.Operation == CharacterCareerQualityOperation.AcquireLevel);
+            var draft = await authority.ReviewAsync(editor, quote, Guid.NewGuid(), new DateTime(2026, 12, 21, 12, 0, 0));
+            var backend = new MemoryBackend();
+            var ownerBackend = new MemoryBackend();
+            var live = new Sr5CareerQualityLiveCheckpointAuthority(presenter, editor, () => presenter.Binding);
+            var journal = new Sr5CareerQualityCheckpointStore(backend, live, new Sr5CareerMutationOwnerStore(ownerBackend));
+            Require(journal.TryCreate(Sr5CareerQualityCheckpoint.FromDraft(draft), out var retained, out var blocker), blocker);
+            Require(journal.TryBeginApply(Sr5CareerQualityCheckpointCas.From(retained), out retained, out blocker), blocker);
+            var applied = await authority.ApplyAsync(draft, retained, journal);
+            Require(applied.Status == Sr5CareerQualityApplyStatus.Applied && applied.Receipt is not null,
+                "SETUP: real quality purchase was not saved.");
+            if (!lostAcknowledgement)
+                Require(journal.TryRecordAuthoritativeResolution(Sr5CareerQualityCheckpointCas.From(retained),
+                    applied.Resolution, out retained, out blocker), blocker);
+
+            var files = new FileWorkspaceStore(runtime.StateDirectory);
+            var originalEntry = files.Get(runtime.Id).Value!.Document.AuxiliaryState.CharacterCareerQualityTransactions!
+                .Single(row => row.Plan.TransactionId == draft.TransactionId);
+            string originalHistory = JsonSerializer.Serialize(originalEntry);
+            Require(CharacterCareerQualityRules.TryPlan(quote, quote.LogicalRevision, quote.SourceRevision,
+                quote.RuleDigest, quote.Binding.RuntimeFingerprint, quote.Binding.ContentDigest,
+                draft.ExpectedWorkspaceRevision, draft.ExpectedSavedRevision, true, false,
+                draft.TransactionId, draft.ExpenseDateLocal.AddMinutes(1), out var conflictingPlan),
+                "SETUP: coherent conflicting operation could not be planned.");
+            Sr5CareerQualityRecoveryResolution? previous = null;
+            for (int saves = 1; saves <= 2; saves++)
+            {
+                var state = runtime.Coordinator.State;
+                Require(await runtime.Coordinator.ApplyCharacterNotesEditAsync(new(runtime.Id, state.ContentRevision,
+                    $"Later ordinary save {saves}", string.Empty, string.Empty) { OriginalOwner = state.DisplayOwnerContext }),
+                    "SETUP: real later Notes save failed.");
+                var saved = files.Get(runtime.Id).Value!;
+                Require(saved.ContentRevision == draft.ExpectedWorkspaceRevision + 1 + saves
+                    && saved.SavedRevision == saved.ContentRevision
+                    && JsonSerializer.Serialize(saved.Document.AuxiliaryState.CharacterCareerQualityTransactions!
+                        .Single(row => row.Plan.TransactionId == draft.TransactionId)) == originalHistory,
+                    "The ordinary save changed or lost the original operation history.");
+                byte[] savedBytes = JsonSerializer.SerializeToUtf8Bytes(saved);
+                string journalBytes = backend.Read(), ownerBytes = ownerBackend.Read();
+                var reopened = new RunnerSessionSr5CareerQualityPresenter(runtime.Coordinator);
+                var observed = new QualityHistoryReadPresenter(reopened);
+                var currentAuthority = new Sr5CareerQualityCoordinator(observed, reopened);
+                var currentEditor = (await currentAuthority.PrepareAsync())!;
+                Sr5CareerRunnerBinding? bindingOverride = null;
+                Guid? ownerOverride = null;
+                var currentOwner = new QualityDiscardOwner(() => ownerOverride ?? reopened.CurrentOwnerId);
+                var currentLive = new Sr5CareerQualityLiveCheckpointAuthority(currentOwner, currentEditor,
+                    () => bindingOverride ?? reopened.Binding);
+                var currentJournal = new Sr5CareerQualityCheckpointStore(backend, currentLive,
+                    new Sr5CareerMutationOwnerStore(ownerBackend));
+                Require(currentJournal.TryRead(out retained, out blocker), blocker);
+                var cas = Sr5CareerQualityCheckpointCas.From(retained);
+                Require(currentLive.OwnsCurrentRunner(retained)
+                    && !currentLive.OwnsResolution(retained, Sr5CareerQualityRecoveryStatus.NotAppliedVerified)
+                    && !currentEditor.RecoverableReceipts.Any(row => row.TransactionId == draft.TransactionId)
+                    && (await reopened.ReadRecoverySnapshotAsync(default))!.PersistedReceipts
+                        .Count(row => row.Receipt.TransactionId == draft.TransactionId) == 1,
+                    "SETUP: later history must exist independently of current actionable receipts.");
+                Require(!currentJournal.TryDeleteApplied(cas, applied.Receipt!, out _),
+                    "The old receipt acknowledged a later revision without fresh history evidence.");
+                if (lostAcknowledgement)
+                {
+                    bool dispatchRejected = false;
+                    try { using var lease = await currentJournal.AcquireDurableApplyingLeaseAsync(retained, default); }
+                    catch (InvalidOperationException) { dispatchRejected = true; }
+                    Require(dispatchRejected, "Later read-only recovery admitted another dispatch lease.");
+                }
+                if (previous is not null)
+                {
+                    Require(!currentJournal.TryDeleteApplied(cas, previous.Receipt!, out _)
+                        && (!lostAcknowledgement || !currentJournal.TryRecordAuthoritativeResolution(cas, previous, out _, out _)),
+                        "Evidence from an earlier clean revision was reused after another save.");
+                }
+
+                string[] faults = !lostAcknowledgement && saves == 2
+                    ? ["missing history", "duplicate history", "reserved history", "wrong operation", "lookup unavailable", "changed readback"]
+                    : [];
+                foreach (string fault in faults)
+                {
+                    int reads = 0;
+                    observed.Snapshot = snapshot => fault switch
+                    {
+                        "missing history" => snapshot with { PersistedReceipts = [] },
+                        "duplicate history" => snapshot with { PersistedReceipts = [.. snapshot.PersistedReceipts, .. snapshot.PersistedReceipts] },
+                        "reserved history" => snapshot with { PersistedReceipts = [], ReservedTransactionIds = [draft.TransactionId] },
+                        "changed readback" when ++reads == 2 => snapshot with { PersistedReceipts = [] },
+                        _ => snapshot
+                    };
+                    observed.Recovery = result => fault switch
+                    {
+                        "wrong operation" => result with { Entry = result.Entry! with { Plan = conflictingPlan } },
+                        "lookup unavailable" => new(CharacterCareerQualityCommitOutcome.Unavailable),
+                        _ => result
+                    };
+                    bool rejected = false;
+                    try { rejected = (await currentAuthority.ResolveAsync(retained)).Status == Sr5CareerQualityRecoveryStatus.OutcomeUnknown; }
+                    catch (InvalidOperationException) { rejected = true; }
+                    Require(rejected && backend.Read() == journalBytes && ownerBackend.Read() == ownerBytes
+                        && savedBytes.SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(files.Get(runtime.Id).Value)),
+                        $"Incomplete/conflicting historical evidence was accepted or wrote data ({fault}).");
+                }
+                observed.Snapshot = null;
+                observed.Recovery = null;
+                if (!lostAcknowledgement && saves == 2)
+                {
+                    var changedDraft = draft with { ExpenseDateLocal = draft.ExpenseDateLocal.AddMinutes(1) };
+                    var changedInput = retained with { Draft = changedDraft, IdempotencyKey = changedDraft.ActionPlan.IdempotencyKey };
+                    Require(changedInput.IsStructurallyValid()
+                        && (await currentAuthority.ResolveAsync(changedInput)).Status == Sr5CareerQualityRecoveryStatus.OutcomeUnknown,
+                        "The original operation lookup accepted a different expense input with the same transaction ID.");
+                }
+                var resolution = await currentAuthority.ResolveAsync(retained);
+                Require(resolution.Status == Sr5CareerQualityRecoveryStatus.AppliedVerified
+                    && JsonSerializer.Serialize(resolution.Receipt) == JsonSerializer.Serialize(originalEntry.Receipt)
+                    && observed.RecoveryCalls > 0 && observed.SnapshotCalls > 0,
+                    "Later recovery did not independently verify the unchanged original operation and historical receipt.");
+                var receipt = resolution.Receipt!;
+                Require(!currentJournal.TryDeleteApplied(cas, receipt with { }, out _),
+                    "A receipt copy acquired acknowledgement authority without the fresh observation.");
+                foreach (var invalid in new[]
+                {
+                    reopened.Binding with { IsDirty = true },
+                    reopened.Binding with { SavedRevision = reopened.Binding.SavedRevision - 1 },
+                    reopened.Binding with { WorkspaceId = new("foreign-quality-runner") },
+                    reopened.Binding with { Error = "Synthetic unavailable runner" }
+                })
+                {
+                    bindingOverride = invalid;
+                    Require(!currentJournal.TryDeleteApplied(cas, receipt, out _)
+                        && (!lostAcknowledgement || !currentJournal.TryRecordAuthoritativeResolution(cas, resolution, out _, out _)),
+                        "Historical evidence crossed a dirty, foreign, unsaved or unavailable runner fence.");
+                }
+                bindingOverride = null;
+                ownerOverride = Guid.NewGuid();
+                Require(!currentJournal.TryDeleteApplied(cas, receipt, out _)
+                    && (!lostAcknowledgement || !currentJournal.TryRecordAuthoritativeResolution(cas, resolution, out _, out _)),
+                    "Historical evidence crossed the authenticated owner fence.");
+                ownerOverride = null;
+                bool undoRejected = false;
+                try { await currentAuthority.CorrectAsync(retained, receipt, Guid.NewGuid(), "Later undo must fail"); }
+                catch (InvalidOperationException) { undoRejected = true; }
+                Require(undoRejected && observed.ConfirmCalls == 0 && observed.CorrectionCalls == 0
+                    && backend.Read() == journalBytes && ownerBackend.Read() == ownerBytes
+                    && savedBytes.SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(files.Get(runtime.Id).Value)),
+                    "Historical recovery replayed, enabled a later undo, or changed retained state.");
+                previous = resolution;
+                if (saves == 2)
+                {
+                    if (lostAcknowledgement)
+                        Require(currentJournal.TryRecordAuthoritativeResolution(cas, resolution, out retained, out blocker), blocker);
+                    var home = new ContentPage();
+                    var nav = new NavigationPage(home);
+                    var window = new Window(nav);
+                    var history = new Sr5CareerQualityReceiptPage(runtime.Coordinator, receipt, retained,
+                        currentAuthority, currentJournal, currentLive);
+                    await nav.PushAsync(history, false);
+                    using (var dialogs = new QualityPageDialogs(history, window))
+                    {
+                        await AppearQualityPageAsync(ui, history);
+                        Require(QualityButton(history, "acknowledge").IsEnabled && !QualityButton(history, "correct").IsEnabled,
+                            "Freshly verified history must allow acknowledgement alone.");
+                        await QueuedQualityClickAsync(ui, QualityButton(history, "acknowledge"));
+                        Require(ReferenceEquals(nav.CurrentPage, home) && dialogs.AlertCount == 0 && dialogs.PromptCount == 0,
+                            "Acknowledging the original saved receipt did not return to Career.");
+                    }
+                    if (IssuedPageField<int>(history, "_subscribed") != 0) IssuedPageLifecycle(history, "OnDisappearing");
+                    Require(string.IsNullOrEmpty(backend.Read()) && string.IsNullOrEmpty(ownerBackend.Read())
+                        && savedBytes.SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(files.Get(runtime.Id).Value)),
+                        "Acknowledgement changed the runner or failed to release the quality action.");
+                    var next = currentEditor.Quotes.First(row => row.CanApply);
+                    var nextDraft = await new Sr5CareerQualityCoordinator(reopened, reopened).ReviewAsync(
+                        currentEditor, next, Guid.NewGuid(), DateTime.Now);
+                    Require(currentJournal.TryCreate(Sr5CareerQualityCheckpoint.FromDraft(nextDraft), out var nextReview, out blocker), blocker);
+                    Require(currentJournal.TryDeleteReviewed(nextReview, out blocker), blocker);
+                    var observedBinding = reopened.Binding;
+                    owners.Set(new OwnerScope("quality-history-other"));
+                    owners.Set(OwnerScope.LocalSingleUser);
+                    Require(!Sr5CareerQualityCoordinator.HasSavedReceiptEvidence(retained, receipt, observedBinding),
+                        "Owner ABA revived historical acknowledgement evidence from the original owner session.");
+                }
+            }
+        }
+        Console.WriteLine("PASS quality historical acknowledgement: real later Notes saves, independent operation/history lookup, lost acknowledgement, stale/foreign/incomplete evidence rejected, no replay or later undo");
+    }
+
+    private sealed class QualityHistoryReadPresenter(ISr5CareerQualityPresenter inner) : ISr5CareerQualityPresenter
+    {
+        internal Func<CareerQualityAuthoritySnapshot, CareerQualityAuthoritySnapshot>? Snapshot;
+        internal Func<CharacterCareerQualityCommitResult, CharacterCareerQualityCommitResult>? Recovery;
+        internal int SnapshotCalls, RecoveryCalls, ConfirmCalls, CorrectionCalls;
+        public Sr5CareerRunnerBinding Binding => inner.Binding;
+        public Task<CareerQualityEditorState?> LoadAsync(CancellationToken ct) => inner.LoadAsync(ct);
+        public Task<CareerQualityReview> ReviewAsync(CareerQualityDraft draft, CancellationToken ct) => inner.ReviewAsync(draft, ct);
+        public async Task<CareerQualityAuthoritySnapshot?> ReadRecoverySnapshotAsync(CancellationToken ct)
+        {
+            SnapshotCalls++;
+            var snapshot = await inner.ReadRecoverySnapshotAsync(ct);
+            return snapshot is null ? null : Snapshot?.Invoke(snapshot) ?? snapshot;
+        }
+        public async Task<CharacterCareerQualityCommitResult?> RecoverReceiptAsync(CharacterCareerQualityPlan plan, CancellationToken ct)
+        {
+            RecoveryCalls++;
+            var recovered = await inner.RecoverReceiptAsync(plan, ct);
+            return recovered is null ? null : Recovery?.Invoke(recovered) ?? recovered;
+        }
+        public Task<CareerQualityConfirmation> ConfirmAndRefreshAsync(CareerQualityReview review, Guid id, DateTime date, CancellationToken ct)
+        { ConfirmCalls++; throw new InvalidOperationException("Recovery must never dispatch a quality write."); }
+        public Task<CareerQualityCorrectionConfirmation> CorrectAndRefreshAsync(CareerQualityCorrectionRequest request, CancellationToken ct)
+        { CorrectionCalls++; throw new InvalidOperationException("Historical acknowledgement must never dispatch an undo."); }
     }
 
     private static async Task AssertCareerQualitySupersededReviewAsync(IssuedPageUiContext ui,

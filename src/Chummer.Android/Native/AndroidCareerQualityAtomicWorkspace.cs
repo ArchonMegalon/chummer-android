@@ -88,7 +88,7 @@ public sealed class AndroidCareerQualityAtomicWorkspace : ICareerQualityAtomicWo
             var after = await ReadRequiredAsync(authority, workspace, ct).ConfigureAwait(false);
             _ = RequireCompleteProjection(after);
             if (!ExactPayloadEquals(before, after)) return null;
-            _ = CareerQualityWorkflow.ValidateSavedReceiptRecovery(plan, recovered, after.Binding);
+            _ = ValidateSavedReceiptSnapshot(plan, recovered, after);
             return recovered;
         }
         finally { _gate.Release(); }
@@ -353,6 +353,33 @@ public sealed class AndroidCareerQualityAtomicWorkspace : ICareerQualityAtomicWo
             JsonSerializer.Serialize(expected, ExactJson),
             JsonSerializer.Serialize(actual, ExactJson),
             StringComparison.Ordinal);
+
+    internal static CharacterCareerQualityReceipt ValidateSavedReceiptSnapshot(
+        CharacterCareerQualityPlan plan,
+        CharacterCareerQualityCommitResult recovered,
+        CareerQualityAuthoritySnapshot snapshot)
+    {
+        _ = RequireCompleteProjection(snapshot);
+        var receipt = CareerQualityWorkflow.ValidateSavedReceiptRecovery(plan, recovered, snapshot.Binding);
+        var entry = recovered.Entry!;
+        var rows = snapshot.PersistedReceipts
+            .Where(row => row.Receipt.TransactionId == plan.TransactionId).Take(2).ToArray();
+        bool sameRuntime = snapshot.Binding.RuntimeFingerprint == plan.ExpectedRuntimeFingerprint;
+        // The operation lookup and the independently read historical projection
+        // must agree. A retired runtime reserves the original ID instead; only
+        // Core's owner-bound recovery can attest that locally retained entry.
+        if (!ExactPayloadEquals(plan, entry.Plan)
+            || snapshot.PersistedCorrections.Any(row => row.Correction.OriginalTransactionId == plan.TransactionId)
+            || (sameRuntime
+                ? rows.Length != 1 || snapshot.ReservedTransactionIds.Contains(plan.TransactionId)
+                    || !ExactPayloadEquals(rows[0], new CareerQualityPersistedReceiptProjection(
+                        entry.Receipt, entry.ObservedPostState, entry.ObservedExpense))
+                : rows.Length != 0 || !snapshot.ReservedTransactionIds.Contains(plan.TransactionId)))
+        {
+            throw new InvalidOperationException("The original quality operation and saved receipt history disagree.");
+        }
+        return receipt;
+    }
 
     private void ThrowIfDisposed()
         => ObjectDisposedException.ThrowIf(_disposed, this);
