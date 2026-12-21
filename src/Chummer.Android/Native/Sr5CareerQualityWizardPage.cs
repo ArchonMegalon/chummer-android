@@ -590,6 +590,8 @@ public sealed class Sr5CareerQualityWizardPage : NativePageBase
             // A review is a read, not a committed mutation. Do not retain or
             // navigate its result after this appearance has been retired.
             if (!CanAcceptReview(appearance, selected)) return;
+            if (!SameQuote(draft.Review.Quote, selected))
+                throw new InvalidOperationException(Text("These choices are out of date. Reopen the quality list for the runner you want to change."));
             Sr5CareerQualityCheckpoint candidate = Sr5CareerQualityCheckpoint.FromDraft(draft);
             var created = await Task.Run(() =>
             {
