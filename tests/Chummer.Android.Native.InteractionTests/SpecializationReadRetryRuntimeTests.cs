@@ -269,8 +269,10 @@ internal static partial class AfterRunAuthorityHarness
         var quote = Control<Button>("quote");
         var apply = Control<Button>("apply");
         var review = Control<Label>("review-status");
+        var status = Control<Label>("recovery");
+        string? catalogStatus = null;
         void RequireNoReview(string reason) => Require(!apply.IsVisible && !apply.IsEnabled
-            && string.IsNullOrEmpty(review.Text), reason);
+            && string.IsNullOrEmpty(review.Text) && status.Text == catalogStatus, reason);
         async Task ReviewAsync()
         {
             Require(quote.IsEnabled, "The current specialization must be reviewable.");
@@ -281,6 +283,8 @@ internal static partial class AfterRunAuthorityHarness
                 ? new CharacterCareerSkillSpecializationSelection(custom.Text ?? string.Empty, CharacterCareerSkillSpecializationOptionKind.Custom, null)
                 : new CharacterCareerSkillSpecializationSelection(skill.AvailableOptions[options.SelectedIndex].Name,
                     skill.AvailableOptions[options.SelectedIndex].Kind, skill.AvailableOptions[options.SelectedIndex].OptionIdentity);
+            Require(!string.IsNullOrEmpty(status.Text) && status.Text != catalogStatus,
+                "A current cost review must explain how to save it.");
             Require(apply.IsVisible && apply.IsEnabled && command.Request.SkillIdentity == skill.Identity
                 && command.Request.Selection == selection && review.Text.Contains(selection.Name, StringComparison.Ordinal),
                 "Review lost the selected skill or structured/custom specialization identity.");
@@ -298,6 +302,7 @@ internal static partial class AfterRunAuthorityHarness
             await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
             Require(skills.Items.Count == 3 && options.Items.Count == 3 && skills.SelectedIndex == 0,
                 "The selection fixture needs structured options and two custom-only skills.");
+            catalogStatus = status.Text;
             options.SelectedIndex = 1;
             await ReviewAsync();
             await RefreshAsync();
