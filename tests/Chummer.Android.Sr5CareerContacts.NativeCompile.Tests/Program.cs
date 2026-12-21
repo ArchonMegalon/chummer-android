@@ -552,7 +552,7 @@ internal static partial class Program
         if (available) Check(controls[0].IsVisible && controls[0].IsEnabled, "available action is visible and enabled: " + id);
     }
 
-    private static async Task PreviewFailureRetainsDraftAsync(bool edit, string recovery)
+    private static Task PreviewFailureRetainsDraftAsync(bool edit, string recovery) => OnContactsUiThreadAsync(async () =>
     {
         var coordinator = new RunnerSessionCoordinator();
         var page = await OpenAsync(coordinator);
@@ -573,7 +573,7 @@ internal static partial class Program
         if (recovery != "clear")
             coordinator.ActionsReads.Enqueue(() => throw new IOException("private journal error"));
         var detachedPreview = Button(page, "sr5-career-contact-preview");
-        await ClickAsync(page, detachedPreview);
+        await PreviewWithLateInputsAsync(detachedPreview);
         AssertDraft();
         AssertPreviewChoices(coordinator.PreviewChanges.Single());
         Check(!VisibleText(page).Contains("private"), "preview exception details stay private");
@@ -610,7 +610,7 @@ internal static partial class Program
         else
         {
             AssertDraft();
-            await ClickAsync(page, Button(page, "sr5-career-contact-preview"));
+            await PreviewWithLateInputsAsync(Button(page, "sr5-career-contact-preview"));
             Equal(2, coordinator.Previews, "only explicit retry previews again");
             AssertPreviewChoices(coordinator.PreviewChanges[1]);
             Equal(coordinator.PreviewChanges[0], coordinator.PreviewChanges[1],
@@ -626,6 +626,10 @@ internal static partial class Program
 
         void AssertDraft()
         {
+            foreach (var entry in Views(page).OfType<Microsoft.Maui.Controls.Entry>())
+                Check(entry.IsEnabled, "failed preview restores editable fields");
+            foreach (var check in Views(page).OfType<Microsoft.Maui.Controls.CheckBox>())
+                Check(check.IsEnabled, "failed preview restores editable flags");
             Equal("Entered name", Find<Microsoft.Maui.Controls.Entry>(page, "sr5-career-contact-draft-name").Text!, "name retained");
             Equal("Entered notes", Find<Microsoft.Maui.Controls.Entry>(page, "sr5-career-contact-draft-notes").Text!, "notes retained");
             Equal("4", Find<Microsoft.Maui.Controls.Entry>(page, "sr5-career-contact-draft-connection").Text!, "connection retained");
@@ -643,7 +647,58 @@ internal static partial class Program
             Equal<bool?>(true, change.Blackmail, "preview sends selected Blackmail");
             Equal("Entered group name", change.Identity?.GroupName, "preview sends exact group name");
         }
-    }
+
+        async Task PreviewWithLateInputsAsync(Microsoft.Maui.Controls.Button preview)
+        {
+            var oldEntries = Views(page).OfType<Microsoft.Maui.Controls.Entry>().ToArray();
+            var oldFlags = Views(page).OfType<Microsoft.Maui.Controls.CheckBox>().ToArray();
+            var expectedText = oldEntries.Select(entry => (entry.AutomationId, entry.Text)).ToArray();
+            var expectedFlags = oldFlags.Select(check => (check.AutomationId, check.IsChecked)).ToArray();
+            var held = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            coordinator.PreviewWaits.Enqueue(() => held.Task);
+            ((Microsoft.Maui.Controls.IButtonController)preview).SendClicked();
+            var pending = page.LastAction;
+            try
+            {
+                Check(!pending.IsCompleted, "controlled preview remains pending");
+                foreach (var entry in Views(page).OfType<Microsoft.Maui.Controls.Entry>())
+                {
+                    Check(!entry.IsEnabled, "pending preview freezes every visible text and rating field");
+                    entry.Text = "Late input"; // Programmatic callbacks must respect the disabled gate too.
+                }
+                foreach (var check in Views(page).OfType<Microsoft.Maui.Controls.CheckBox>())
+                {
+                    Check(!check.IsEnabled, "pending preview freezes every visible flag");
+                    check.IsChecked = !check.IsChecked;
+                }
+                foreach (var entry in oldEntries) entry.Text = "Detached input";
+                foreach (var check in oldFlags) check.IsChecked = !check.IsChecked;
+                Check(!Button(page, "sr5-career-contact-preview").IsEnabled, "pending preview cannot be repeated");
+                Check(!Button(page, "sr5-career-contact-cancel-draft").IsEnabled, "pending action cannot discard its draft");
+                Check(Button(page, "sr5-career-contacts-close").IsEnabled, "Close remains available during preview");
+
+                page.NotifyCoordinatorChanged();
+                foreach (var expected in expectedText)
+                {
+                    var entry = Find<Microsoft.Maui.Controls.Entry>(page, expected.AutomationId);
+                    Equal(expected.Text, entry.Text, "late text events cannot change the previewed draft");
+                    Check(!entry.IsEnabled, "rerender cannot reopen pending preview inputs");
+                }
+                foreach (var expected in expectedFlags)
+                {
+                    var check = Find<Microsoft.Maui.Controls.CheckBox>(page, expected.AutomationId);
+                    Equal(expected.IsChecked, check.IsChecked, "late flag events cannot change the previewed draft");
+                    Check(!check.IsEnabled, "rerender cannot reopen pending preview flags");
+                }
+                Equal(0, coordinator.Confirms + coordinator.Writes.Count, "pending preview never confirms or saves");
+            }
+            finally
+            {
+                held.TrySetResult();
+                await pending.WaitAsync(TimeSpan.FromSeconds(5));
+            }
+        }
+    });
 
     private static async Task RetainedDraftChangeAsync(string change)
     {

@@ -58,6 +58,20 @@ internal static partial class Program
         Equal(VisibleText(fresh), VisibleText(page), "retry removes obsolete learning instructions");
         Equal(0, coordinator.ComplexFormPreviews.Count + coordinator.ComplexFormConfirmations.Count,
             "retry must only read sources");
+
+        Find<DatePicker>(page, ComplexFormPrefix + "expense-date").Date = null;
+        await ClickAsync(page, ComplexFormRows(page).First(row => row.IsEnabled));
+        var dateWarning = Sr5CareerFlowStrings.Text("Choose an expense date.");
+        Check(VisibleText(page).Contains(dateWarning), "missing date shows validation without previewing");
+        var correctedDate = DateTime.Today.AddDays(-1);
+        Find<DatePicker>(page, ComplexFormPrefix + "expense-date").Date = correctedDate;
+        await ClickAsync(page, Button(page, ComplexFormPrefix + "reload"));
+        Check(!VisibleText(page).Contains(dateWarning), "explicit reload removes the obsolete date warning");
+        Equal<DateTime?>(correctedDate, Find<DatePicker>(page, ComplexFormPrefix + "expense-date").Date,
+            "reload preserves the corrected expense date");
+        Check(ComplexFormRows(page).Any(row => row.IsEnabled), "reload keeps available choices usable");
+        Equal(0, coordinator.ComplexFormPreviews.Count + coordinator.ComplexFormConfirmations.Count,
+            "date validation and reload do not submit learning");
     }
 
     private static async Task ComplexFormChooserAsync()
