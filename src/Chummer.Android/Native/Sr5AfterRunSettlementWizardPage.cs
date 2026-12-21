@@ -417,11 +417,14 @@ public sealed class Sr5AfterRunSettlementWizardPage : NativePageBase
 
     private bool CanPresentResolution(long appearance, Sr5AfterRunSettlementCheckpoint checkpoint)
         => IsCurrentAppearanceGeneration(appearance)
+            && !Coordinator.State.IsBusy
             && Navigation.ModalStack.Count == 0
             && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this)
             && Coordinator.CaptureAfterRunRewardBinding(_checkpointAuthority.CurrentOwnerId).SameSelection(_runner)
             && Coordinator.State.DisplayOwnerContext == _ownerContext
-            && _checkpointAuthority.OwnsCurrentRunner(checkpoint);
+            && (checkpoint.Phase == Sr5CareerCheckpointPhase.Applied
+                ? _checkpointAuthority.OwnsRecordedReceipt(checkpoint)
+                : _checkpointAuthority.OwnsRecoveryLookup(checkpoint));
 
     private async Task ResolveAsync()
     {
@@ -934,8 +937,10 @@ public sealed class Sr5AfterRunSettlementReviewPage : NativePageBase
     private void RefreshEnabledState()
     {
         _apply.IsEnabled = !_applying && !_resolving
+            && !Coordinator.State.IsBusy
             && _checkpoint.Phase == Sr5CareerCheckpointPhase.Reviewed
             && _checkpointAuthority.OwnsReviewed(_checkpoint)
+            && IsOriginalRunnerCurrent(_checkpoint)
             && _draft.Matches(
                 Coordinator.State.WorkspaceId,
                 Coordinator.State.ContentRevision)
@@ -949,12 +954,18 @@ public sealed class Sr5AfterRunSettlementReviewPage : NativePageBase
 
     private bool CanPresentResult(long appearance, Sr5AfterRunSettlementCheckpoint checkpoint)
         => IsCurrentAppearanceGeneration(appearance)
+            && !Coordinator.State.IsBusy
             && Navigation.ModalStack.Count == 0
             && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this)
-            && IsOriginalRunnerCurrent(checkpoint);
+            && Coordinator.CaptureAfterRunRewardBinding(_checkpointAuthority.CurrentOwnerId).SameSelection(_runner)
+            && Coordinator.State.DisplayOwnerContext == _ownerContext
+            && (checkpoint.Phase == Sr5CareerCheckpointPhase.Applied
+                ? _checkpointAuthority.OwnsRecordedReceipt(checkpoint)
+                : _checkpointAuthority.OwnsRecoveryLookup(checkpoint));
 
     private bool IsOriginalRunnerCurrent(Sr5AfterRunSettlementCheckpoint checkpoint)
-        => Coordinator.CaptureAfterRunRewardBinding(_checkpointAuthority.CurrentOwnerId).SameSelection(_runner)
+        => !Coordinator.State.IsBusy
+            && Coordinator.CaptureAfterRunRewardBinding(_checkpointAuthority.CurrentOwnerId).SameSelection(_runner)
             && Coordinator.State.DisplayOwnerContext == _ownerContext
             && _checkpointAuthority.OwnsCurrentRunner(checkpoint);
 
@@ -1019,7 +1030,7 @@ public sealed class Sr5AfterRunSettlementReviewPage : NativePageBase
 
     private async Task ApplyAsync()
     {
-        if (_applying || _resolving) return;
+        if (_applying || _resolving || Coordinator.State.IsBusy) return;
         long appearance = CaptureAppearanceGeneration();
         var expected = Sr5AfterRunSettlementCheckpointCas.From(_checkpoint);
         _applying = true;
@@ -1037,9 +1048,16 @@ public sealed class Sr5AfterRunSettlementReviewPage : NativePageBase
             // Do not cancel an in-progress fence or turn departure into a retry.
             var transition = await Task.Run(() =>
             {
-                bool began = _store.TryBeginApply(expected, out var saved, out var failure);
-                return (Began: began, Saved: saved, Blocker: failure);
+                // A -> B -> A can restore the revision without restoring the
+                // captured selection. Reject it before taking Applying custody.
+                if (!IsOriginalRunnerCurrent(_checkpoint))
+                    return (Began: false, Saved: _checkpoint,
+                        Pending: (Sr5AfterRunSettlementCheckpointStore.PendingApply?)null,
+                        Blocker: Text("The selected runner changed. Reopen After Run for the current saved runner."));
+                bool began = _store.TryBeginApplyForDispatch(expected, out var saved, out var pending, out var failure);
+                return (Began: began, Saved: saved, Pending: pending, Blocker: failure);
             });
+            using var pendingApply = transition.Pending;
             if (!transition.Began)
             {
                 _status.Text = transition.Blocker;
@@ -1050,7 +1068,30 @@ public sealed class Sr5AfterRunSettlementReviewPage : NativePageBase
             _checkpoint = applying;
             // The player already confirmed. Leaving this page can suppress the
             // receipt, but must not strand the saved operation before dispatch.
-            if (!IsOriginalRunnerCurrent(applying)) return;
+            // A clean successor can recover a receipt, but original dispatch
+            // still requires the exact reviewed save. Withdraw before taking
+            // the execution lease consumes the pending release capability.
+            if (!IsOriginalRunnerCurrent(applying)
+                || Coordinator.State.ContentRevision != _draft.ExpectedWorkspaceRevision
+                || Coordinator.State.SavedRevision != _draft.ExpectedWorkspaceRevision
+                || Coordinator.State.IsDirty)
+            {
+                if (pendingApply is not null)
+                {
+                    var withdrawal = await Task.Run(() =>
+                    {
+                        bool released = _store.TryReleaseBeforeDispatch(pendingApply, out var reviewed, out var failure);
+                        return (Released: released, Reviewed: reviewed, Blocker: failure);
+                    });
+                    if (withdrawal.Released) _checkpoint = withdrawal.Reviewed;
+                    else blocker = withdrawal.Blocker;
+                }
+                _status.Text = string.IsNullOrWhiteSpace(blocker)
+                    ? Text("The selected runner changed. Reopen After Run for the current saved runner.")
+                    : blocker;
+                NativeTheme.BindColor(_status, global::Microsoft.Maui.Controls.Label.TextColorProperty, NativeTheme.Danger);
+                return;
+            }
             result = await _authority.ApplyAsync(_draft, applying, _store);
         }
         finally
@@ -1061,6 +1102,7 @@ public sealed class Sr5AfterRunSettlementReviewPage : NativePageBase
             _apply.Text = Text("Confirm and settle once");
             RefreshEnabledState();
         }
+        if (Coordinator.State.IsBusy) return;
         if (result.Status == Sr5AfterRunSettlementApplyStatus.OutcomeUnknown
             || !_store.TryRecordAuthoritativeResolution(
                 Sr5AfterRunSettlementCheckpointCas.From(applying),

@@ -129,7 +129,7 @@ public sealed class Sr5CareerWizardPage : NativePageBase
         _body.Add(NativeTheme.NavigationRow(
             Sr5CareerFlowStrings.Text("After the run"),
             PhoneStrings.Get("AfterRunEntryDetail", "Record rewards or settle the run. Resolve any pending changes first."),
-            () => Current() ? RunAsync(OpenAfterRunSettlementAsync) : Task.CompletedTask,
+            () => Current() ? RunAsync(() => OpenAfterRunSettlementAsync(Current)) : Task.CompletedTask,
             enabled: canOpenAfterRun,
             automationId: "sr5-career-action-after-run"));
         if (reload is null && !string.IsNullOrWhiteSpace(_afterRunEntryBlocker))
@@ -150,7 +150,7 @@ public sealed class Sr5CareerWizardPage : NativePageBase
         _body.Add(NativeTheme.NavigationRow(
             PhoneStrings.Get("AfterRunGovernedEntryTitle", "Recorded run result"),
             PhoneStrings.Get("AfterRunGovernedEntryDetail", "Advanced: review an existing run proposal or enter its exact recorded IDs and approvals. Pending transactions take priority; this does not grant rewards again."),
-            () => Current() ? RunAsync(() => OpenAfterRunSettlementAsync(requestGovernedProposal: true)) : Task.CompletedTask,
+            () => Current() ? RunAsync(() => OpenAfterRunSettlementAsync(Current, requestGovernedProposal: true)) : Task.CompletedTask,
             enabled: canOpenAfterRun,
             automationId: "sr5-career-action-after-run-governed"));
 
@@ -345,10 +345,9 @@ public sealed class Sr5CareerWizardPage : NativePageBase
             automationId: "sr5-after-run-reload-saved");
     }
 
-    private Task OpenAfterRunSettlementAsync() => OpenAfterRunSettlementAsync(requestGovernedProposal: false);
-
-    private async Task OpenAfterRunSettlementAsync(bool requestGovernedProposal)
+    private async Task OpenAfterRunSettlementAsync(Func<bool> current, bool requestGovernedProposal = false)
     {
+        if (!current()) return;
         RunnerSessionSr5AfterRunSettlementPresenter presenter = new(Coordinator);
         if (!Sr5AfterRunSettlementEntryGuard.TryValidate(
                 presenter.Binding,
@@ -368,6 +367,7 @@ public sealed class Sr5CareerWizardPage : NativePageBase
         }
         catch (InvalidOperationException)
         {
+            if (!current()) return;
             if (Sr5AfterRunSettlementEntryGuard.TryValidate(
                     presenter.Binding,
                     out blocker))
@@ -379,10 +379,20 @@ public sealed class Sr5CareerWizardPage : NativePageBase
             return;
         }
 
+        if (!current()) return;
         _afterRunEntryBlocker = null;
-        Page destination = await Sr5AfterRunSettlementWizardPage
-            .CreateEntryDestinationAsync(Coordinator, editor,
-                requestGovernedProposal: requestGovernedProposal);
+        Page destination;
+        try
+        {
+            destination = await Sr5AfterRunSettlementWizardPage
+                .CreateEntryDestinationAsync(Coordinator, editor,
+                    requestGovernedProposal: requestGovernedProposal);
+        }
+        catch (InvalidOperationException) when (!current())
+        {
+            return;
+        }
+        if (!current()) return;
         await Navigation.PushAsync(destination);
     }
 

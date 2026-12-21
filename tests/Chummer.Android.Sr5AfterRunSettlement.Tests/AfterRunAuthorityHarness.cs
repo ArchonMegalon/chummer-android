@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Chummer.Android.Native;
 using Chummer.Application.Characters;
 using Chummer.Application.Owners;
@@ -47,6 +48,14 @@ internal static partial class AfterRunAuthorityHarness
                 () => Sync(DiscardReviewRetainsOwnerPhaseAndCasBoundaries)),
             (nameof(RestartLooksUpOnlyExactCommandAndRecoversReceiptAsync),
                 RestartLooksUpOnlyExactCommandAndRecoversReceiptAsync),
+            (nameof(LaterCleanSavesRecoverOriginalReceiptWithoutDispatchAsync),
+                LaterCleanSavesRecoverOriginalReceiptWithoutDispatchAsync),
+            (nameof(LaterRecoveryRejectsMissingMismatchedAndStaleResultsAsync),
+                LaterRecoveryRejectsMissingMismatchedAndStaleResultsAsync),
+            (nameof(LaterRecoveryBindsObservedRevisionAcrossPersistenceAsync),
+                LaterRecoveryBindsObservedRevisionAcrossPersistenceAsync),
+            (nameof(FailedResolutionRollbackRetainsCustodyAcrossReopenAsync),
+                FailedResolutionRollbackRetainsCustodyAcrossReopenAsync),
 #if !DURABILITY_MODEL
             (nameof(ManualProposalPublishesToBothSeamsAndSurvivesRestart),
                 () => Sync(ManualProposalPublishesToBothSeamsAndSurvivesRestart)),
@@ -565,6 +574,251 @@ internal static partial class AfterRunAuthorityHarness
             "Restart recovery stored a different receipt.");
     }
 
+    private static async Task LaterCleanSavesRecoverOriginalReceiptWithoutDispatchAsync()
+    {
+        foreach (long revision in new[] { 43L, 47L, long.MaxValue })
+        {
+            var f = new LaterRecoveryFixture();
+            await f.LoseResponseAsync();
+            f.Presenter.Binding = Binding(revision);
+            // Restart with the persisted original command, even when today's
+            // catalog no longer describes the reviewed proposal/revision.
+            var authority = new Sr5AfterRunSettlementLiveCheckpointAuthority(
+                f.Owner, f.Editor with { WorkspaceRevision = revision, Candidates = [] },
+                () => f.Presenter.Binding);
+            var restarted = new Sr5AfterRunSettlementCheckpointStore(
+                f.Backend, authority, new Sr5CareerMutationOwnerStore(f.OwnerBackend));
+            Require(restarted.TryReadOwnedRecovery(out var applying, out string blocker), blocker);
+            Require(applying.Draft.SemanticallyEquals(f.Draft)
+                && authority.OwnsRecoveryLookup(applying) && !authority.OwnsCurrentRunner(applying),
+                "A later save changed original intent or broadened dispatch authority.");
+            bool refused = false;
+            try { await f.Coordinator.ApplyAsync(f.Draft, applying, restarted); }
+            catch (InvalidOperationException) { refused = true; }
+            Require(refused && f.Dispatches == 1, "A changed runner admitted repeated dispatch.");
+            Require(!restarted.TryBeginApply(Sr5AfterRunSettlementCheckpointCas.From(applying), out _, out _)
+                && !restarted.TryDeleteApplied(Sr5AfterRunSettlementCheckpointCas.From(applying), out _),
+                "An unresolved checkpoint admitted fresh apply or deletion.");
+            var resolution = await f.Coordinator.ResolveAsync(applying, restarted);
+            Require(resolution.Status == Sr5AfterRunSettlementRecoveryStatus.AppliedVerified
+                && resolution.ObservedWorkspaceRevision == revision, resolution.Message);
+            Require(restarted.TryRecordAuthoritativeResolution(
+                Sr5AfterRunSettlementCheckpointCas.From(applying), resolution, out var applied, out blocker), blocker);
+            Require(applied.Receipt?.ReceiptDigest == f.Receipt.ReceiptDigest
+                && applied.Draft.SemanticallyEquals(f.Draft) && f.OwnerBackend.Payload.Length == 0
+                && restarted.TryReadOwnedRecordedReceipt(out _, out _)
+                && f.Lookups == 1 && f.Dispatches == 1,
+                "Later recovery lost the original receipt, custody, or dispatch boundary.");
+        }
+    }
+
+    private static async Task LaterRecoveryRejectsMissingMismatchedAndStaleResultsAsync()
+    {
+        foreach (string change in new[] { "missing", "lineage", "receipt", "other-receipt", "command", "quote", "other-intent", "digest",
+            "result-revision", "applied", "owner", "runner", "dirty", "unsaved", "error", "not-career", "edition", "advanced" })
+        {
+            var f = new LaterRecoveryFixture();
+            await f.LoseResponseAsync();
+            f.Presenter.Binding = Binding(43);
+            string journal = f.Backend.Payload;
+            string custody = f.OwnerBackend.Payload;
+            f.Presenter.LookupHandler = command =>
+            {
+                f.Lookups++;
+                var result = SuccessResult(f.Draft, f.Receipt, command, replayed: true, observedRevision: 43);
+                switch (change)
+                {
+                    case "missing": return null;
+                    // Core uses IdempotencyConflict when the saved lineage cannot replay the receipt.
+                    case "lineage": return result with { Outcome = CharacterAfterRunSettlementServiceOutcome.IdempotencyConflict, Receipt = null };
+                    case "receipt": return result with { Receipt = null };
+                    case "other-receipt": return SuccessResult(f.Draft,
+                        Receipt(Draft(Editor(Input() with { CurrentHeat = 2 }))), command,
+                        replayed: true, observedRevision: 43);
+                    case "command": return result with { TransactionId = Guid.NewGuid() };
+                    case "quote": return result with { ReviewedQuote = null };
+                    case "other-intent":
+                        var other = Draft(Editor(Input() with { HeatDelta = 3 }));
+                        return SuccessResult(other, Receipt(other), other.ToCommand(), replayed: true, observedRevision: 43);
+                    case "digest": return result with { ResultDigest = new string('0', 64) };
+                    case "result-revision": return SuccessResult(f.Draft, f.Receipt, command, replayed: true, observedRevision: 42);
+                    case "applied": return SuccessResult(f.Draft, f.Receipt, command, replayed: false, observedRevision: 43);
+                    case "owner": f.Owner.CurrentOwnerId = Guid.NewGuid(); break;
+                    case "runner": f.Presenter.Binding = Binding(43) with { WorkspaceId = new CharacterWorkspaceId("another-runner") }; break;
+                    case "dirty": f.Presenter.Binding = Binding(43) with { IsDirty = true }; break;
+                    case "unsaved": f.Presenter.Binding = Binding(43) with { SavedRevision = 42 }; break;
+                    case "error": f.Presenter.Binding = Binding(43) with { Error = "Reload failed" }; break;
+                    case "not-career": f.Presenter.Binding = Binding(43) with { Created = false }; break;
+                    case "edition": f.Presenter.Binding = Binding(43) with { GameEdition = "SR6" }; break;
+                    case "advanced": f.Presenter.Binding = Binding(44); break;
+                }
+                return result;
+            };
+            var resolution = await f.Coordinator.ResolveAsync(f.Applying, f.Store);
+            Require(resolution.Status == Sr5AfterRunSettlementRecoveryStatus.OutcomeUnknown,
+                $"Later recovery accepted {change}.");
+            Require(!f.Store.TryRecordAuthoritativeResolution(
+                Sr5AfterRunSettlementCheckpointCas.From(f.Applying), resolution, out _, out _)
+                && f.Backend.Payload == journal && f.OwnerBackend.Payload == custody
+                && f.Dispatches == 1 && f.Lookups == 1,
+                $"Unresolved {change} lost custody or dispatched another command.");
+        }
+    }
+
+    private static async Task LaterRecoveryBindsObservedRevisionAcrossPersistenceAsync()
+    {
+        foreach (string race in new[] { "before-persist", "owner-read", "journal-write" })
+        {
+            var f = new LaterRecoveryFixture();
+            await f.LoseResponseAsync();
+            f.Presenter.Binding = Binding(43);
+            var resolution = await f.Coordinator.ResolveAsync(f.Applying, f.Store);
+            Require(resolution.Status == Sr5AfterRunSettlementRecoveryStatus.AppliedVerified, resolution.Message);
+            string journal = f.Backend.Payload;
+            string custody = f.OwnerBackend.Payload;
+            Action advance = () => f.Presenter.Binding = Binding(44);
+            if (race == "before-persist") advance();
+            else if (race == "owner-read")
+                f.OwnerBackend.BeforeRead = () => { f.OwnerBackend.BeforeRead = null; advance(); };
+            else
+                f.Backend.BeforeWrite = () => { f.Backend.BeforeWrite = null; advance(); };
+            Require(!f.Store.TryRecordAuthoritativeResolution(
+                Sr5AfterRunSettlementCheckpointCas.From(f.Applying), resolution, out _, out _)
+                && f.Backend.Payload == journal && f.OwnerBackend.Payload == custody,
+                $"A {race} race persisted a receipt against an unobserved revision or released custody.");
+            Require(!f.Store.TryRecordAuthoritativeResolution(
+                Sr5AfterRunSettlementCheckpointCas.From(f.Applying),
+                resolution with { ObservedWorkspaceRevision = 44 }, out _, out _),
+                "Changing the observed revision bypassed the authority proof.");
+            // Only another explicit lookup can authorize the newly saved revision.
+            var fresh = await f.Coordinator.ResolveAsync(f.Applying, f.Store);
+            Require(fresh.ObservedWorkspaceRevision == 44 && f.Store.TryRecordAuthoritativeResolution(
+                Sr5AfterRunSettlementCheckpointCas.From(f.Applying), fresh, out _, out _)
+                && f.Dispatches == 1 && f.Lookups == 2,
+                "A rejected persistence race stranded recovery or caused redispatch.");
+        }
+    }
+
+    private static async Task FailedResolutionRollbackRetainsCustodyAcrossReopenAsync()
+    {
+        var f = new LaterRecoveryFixture();
+        await f.LoseResponseAsync();
+        f.Presenter.Binding = Binding(43);
+        var resolution = await f.Coordinator.ResolveAsync(f.Applying, f.Store);
+        Require(resolution.Status == Sr5AfterRunSettlementRecoveryStatus.AppliedVerified, resolution.Message);
+        string custody = f.OwnerBackend.Payload;
+        int writes = 0;
+        f.Backend.BeforeWrite = () =>
+        {
+            if (++writes == 1) f.Presenter.Binding = Binding(44);
+            else throw new IOException("Injected rollback write failure.");
+        };
+        Require(!f.Store.TryRecordAuthoritativeResolution(
+            Sr5AfterRunSettlementCheckpointCas.From(f.Applying), resolution, out _, out _)
+            && writes == 2 && f.OwnerBackend.Payload == custody,
+            "A failed authorization and rollback released custody or reported success.");
+        string pending = f.Backend.Payload;
+        // Old schema readers must also see the original Applying proof, while
+        // the staged candidate retains the original receipt for inspection.
+        var legacy = JsonSerializer.Deserialize<Sr5AfterRunSettlementCheckpoint>(pending)!;
+        Require(legacy.IsStructurallyValid() && legacy.Phase == Sr5CareerCheckpointPhase.Applying
+            && Sr5AfterRunSettlementCheckpointCas.From(f.Applying).Matches(legacy)
+            && legacy.Draft.SemanticallyEquals(f.Draft),
+            "The uncertain transition lost its original Applying checkpoint or schema compatibility.");
+        using var document = JsonDocument.Parse(pending);
+        var candidate = document.RootElement.GetProperty("PendingResolution")
+            .Deserialize<Sr5AfterRunSettlementCheckpoint>()!;
+        Require(candidate.IsStructurallyValid() && candidate.Receipt?.ReceiptDigest == f.Receipt.ReceiptDigest,
+            "The uncertain transition lost the original candidate receipt.");
+
+        var authority = new Sr5AfterRunSettlementLiveCheckpointAuthority(f.Owner, f.Editor, () => f.Presenter.Binding);
+        var reopened = new Sr5AfterRunSettlementCheckpointStore(
+            f.Backend, authority, new Sr5CareerMutationOwnerStore(f.OwnerBackend));
+        Require(reopened.TryRead(out var applying, out string blocker)
+            && applying.Phase == Sr5CareerCheckpointPhase.Applying
+            && reopened.TryReadOwnedRecovery(out applying, out blocker), blocker);
+        Require(!reopened.TryReadOwnedRecordedReceipt(out _, out _)
+            && !reopened.TryBeginApply(Sr5AfterRunSettlementCheckpointCas.From(applying), out _, out _)
+            && !reopened.TryDeleteApplied(Sr5AfterRunSettlementCheckpointCas.From(candidate), out _)
+            && f.Backend.Payload == pending && f.OwnerBackend.Payload == custody
+            && f.Lookups == 1 && f.Dispatches == 1,
+            "Reopen exposed an unconfirmed receipt, released custody, or replayed the command.");
+        // Even a return to the original revision cannot turn this guarded
+        // Applying checkpoint into dispatch permission.
+        f.Presenter.Binding = Binding(f.Draft.ExpectedWorkspaceRevision);
+        bool refused = false;
+        try { await f.Coordinator.ApplyAsync(f.Draft, applying, reopened); }
+        catch (InvalidOperationException) { refused = true; }
+        Require(refused && f.Dispatches == 1, "A pending resolution authorized a resend.");
+        f.Presenter.Binding = Binding(44);
+        f.Backend.BeforeWrite = null;
+        Require(!reopened.TryRecordAuthoritativeResolution(
+            Sr5AfterRunSettlementCheckpointCas.From(applying), resolution, out _, out _)
+            && !reopened.TryRecordAuthoritativeResolution(
+                Sr5AfterRunSettlementCheckpointCas.From(applying),
+                resolution with { ObservedWorkspaceRevision = 44 }, out _, out _)
+            && f.Backend.Payload == pending && f.OwnerBackend.Payload == custody,
+            "Reopen reused a stale or altered authority proof.");
+        var fresh = await f.Coordinator.ResolveAsync(applying, reopened);
+        Require(fresh.ObservedWorkspaceRevision == 44, fresh.Message);
+        Require(reopened.TryRecordAuthoritativeResolution(
+            Sr5AfterRunSettlementCheckpointCas.From(applying), fresh, out var applied, out blocker), blocker);
+        Require(applied.Receipt?.ReceiptDigest == f.Receipt.ReceiptDigest
+            && applied.Draft.SemanticallyEquals(f.Draft) && f.OwnerBackend.Payload.Length == 0
+            && reopened.TryReadOwnedRecordedReceipt(out _, out _)
+            && f.Dispatches == 1 && f.Lookups == 2,
+            "Fresh explicit recovery stranded the receipt or changed the original command.");
+    }
+
+    private sealed class LaterRecoveryFixture
+    {
+        public readonly Sr5AfterRunSettlementEditorState Editor = AfterRunAuthorityHarness.Editor(Input());
+        public readonly Sr5AfterRunSettlementDraft Draft;
+        public readonly CharacterAfterRunSettlementReceipt Receipt;
+        public readonly FakePresenter Presenter = new(Binding(41));
+        public readonly TestOwner Owner = new(OwnerId);
+        public readonly MemoryBackend Backend = new();
+        public readonly MemoryBackend OwnerBackend = new();
+        public readonly Sr5AfterRunSettlementCheckpointStore Store;
+        public readonly Sr5AfterRunSettlementCoordinator Coordinator;
+        public readonly Sr5AfterRunSettlementCheckpoint Applying;
+        public int Dispatches;
+        public int Lookups;
+
+        public LaterRecoveryFixture()
+        {
+            Draft = AfterRunAuthorityHarness.Draft(Editor);
+            Receipt = AfterRunAuthorityHarness.Receipt(Draft);
+            var authority = new Sr5AfterRunSettlementLiveCheckpointAuthority(Owner, Editor, () => Presenter.Binding);
+            Store = new(Backend, authority, new Sr5CareerMutationOwnerStore(OwnerBackend));
+            Coordinator = new(Presenter, Owner);
+            Require(Store.TryCreate(Sr5AfterRunSettlementCheckpoint.FromDraft(Draft), out var reviewed, out string blocker), blocker);
+            Require(Store.TryBeginApply(Sr5AfterRunSettlementCheckpointCas.From(reviewed), out var applying, out blocker), blocker);
+            Applying = applying;
+            Presenter.SettleHandler = command =>
+            {
+                Require(command == Draft.ToCommand(), "Dispatch changed the original command.");
+                Dispatches++;
+                Presenter.Binding = Binding(42);
+                throw new IOException("Injected lost response after n+1 committed.");
+            };
+            Presenter.LookupHandler = command =>
+            {
+                Require(command == Draft.ToCommand(), "Recovery changed the original command.");
+                Lookups++;
+                return SuccessResult(Draft, Receipt, command, replayed: true,
+                    observedRevision: Presenter.Binding.ContentRevision);
+            };
+        }
+
+        public async Task LoseResponseAsync()
+        {
+            var result = await Coordinator.ApplyAsync(Draft, Applying, Store);
+            Require(result.Status == Sr5AfterRunSettlementApplyStatus.OutcomeUnknown && Dispatches == 1,
+                "Lost acknowledgement did not retain an unknown Applying settlement.");
+        }
+    }
+
 #if !DURABILITY_MODEL
     private static void ManualProposalPublishesToBothSeamsAndSurvivesRestart()
     {
@@ -1074,7 +1328,8 @@ internal static partial class AfterRunAuthorityHarness
         Sr5AfterRunSettlementDraft draft,
         CharacterAfterRunSettlementReceipt receipt,
         CharacterAfterRunSettlementCommand command,
-        bool replayed)
+        bool replayed,
+        long? observedRevision = null)
     {
         Require(CharacterAfterRunSettlementServiceIntegrity.TryComputeCommandDigest(
             command,
@@ -1086,7 +1341,7 @@ internal static partial class AfterRunAuthorityHarness
                 : CharacterAfterRunSettlementServiceOutcome.Applied,
             draft.WorkspaceId,
             draft.ExpectedWorkspaceRevision,
-            draft.ExpectedWorkspaceRevision + 1,
+            observedRevision ?? draft.ExpectedWorkspaceRevision + 1,
             draft.Quote.Identity,
             draft.Plan.TransactionId,
             commandDigest,
@@ -1283,7 +1538,7 @@ internal static partial class AfterRunAuthorityHarness
 
     private sealed class TestOwner(Guid ownerId) : ISr5CareerCheckpointOwnerAuthority
     {
-        public Guid CurrentOwnerId { get; } = ownerId;
+        public Guid CurrentOwnerId { get; set; } = ownerId;
     }
 
     private sealed class MemoryBackend : ISr5CareerCheckpointBackend
@@ -1291,8 +1546,10 @@ internal static partial class AfterRunAuthorityHarness
         public string Payload { get; set; } = string.Empty;
         public bool FailRemove { get; set; }
         public Action? BeforeRemove { get; set; }
-        public string Read() => Payload;
-        public void Write(string payload) => Payload = payload;
+        public Action? BeforeRead { get; set; }
+        public Action? BeforeWrite { get; set; }
+        public string Read() { BeforeRead?.Invoke(); return Payload; }
+        public void Write(string payload) { BeforeWrite?.Invoke(); Payload = payload; }
         public void Remove()
         {
             if (FailRemove) throw new IOException("Injected owner release failure.");

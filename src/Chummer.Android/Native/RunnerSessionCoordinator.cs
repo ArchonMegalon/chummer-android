@@ -6153,7 +6153,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
             selectionGeneration = _afterRunRewardSelectionGeneration;
         }
 
-        void RequireOriginalSelection(bool beforeDispatch = false)
+        void RequireOriginalSelection(bool requireOriginalRevision = false)
         {
             lock (_afterRunRewardSelectionGate)
             {
@@ -6164,8 +6164,9 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
                     || current.DisplayOwnerContext != original.DisplayOwnerContext
                     || current.Session.OwnerContext != original.Session.OwnerContext
                     || !IsNativePersistenceOwnerCurrent(original.DisplayOwnerContext)
-                    || (beforeDispatch && (current.IsDirty
-                        || current.ContentRevision != original.ContentRevision
+                    || current.IsBusy || current.IsDirty
+                    || !string.IsNullOrWhiteSpace(current.Error)
+                    || (requireOriginalRevision && (current.ContentRevision != original.ContentRevision
                         || current.SavedRevision != original.SavedRevision)))
                 {
                     throw new InvalidOperationException(
@@ -6174,14 +6175,19 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
             }
         }
 
+        // A later clean save may observe the original receipt only. Even an
+        // idempotent Settle call must never be dispatched from changed state.
         if (!CharacterAfterRunSettlementServiceIntegrity.TryComputeCommandDigest(
                 command,
                 out string commandDigest)
             || original.WorkspaceId != command.WorkspaceId
+            || original.IsBusy
             || original.IsDirty
+            || !string.IsNullOrWhiteSpace(original.Error)
             || original.SavedRevision != original.ContentRevision
-            || original.ContentRevision < command.ExpectedWorkspaceRevision
-            || original.ContentRevision > command.ExpectedWorkspaceRevision + 1)
+            || (lookupOnly
+                ? original.ContentRevision < command.ExpectedWorkspaceRevision
+                : original.ContentRevision != command.ExpectedWorkspaceRevision))
         {
             throw new InvalidOperationException(
                 "The atomic After Run command does not own this exact clean saved runner revision.");
@@ -6196,7 +6202,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         CharacterAfterRunSettlementResult result = await Task.Run(
             () =>
             {
-                RequireOriginalSelection(beforeDispatch: true);
+                RequireOriginalSelection(requireOriginalRevision: true);
                 return lookupOnly ? ((ICharacterAfterRunSettlementRecoveryService)service).Lookup(command) : service.Settle(command);
             },
             cancellationToken).ConfigureAwait(false);
@@ -6214,13 +6220,14 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
                 "Core returned an After Run result for another command or runner.");
         }
 
-        RequireOriginalSelection();
+        RequireOriginalSelection(requireOriginalRevision: true);
         await _workspaceActivationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            // Selection may have changed while another activation held the gate.
-            // Never reload or publish a late result into that runner's session.
-            RequireOriginalSelection();
+            // Selection or edits may have changed while Core or another activation
+            // held us up. Recheck the captured clean revision before any reload.
+            // After our own reload, the clean Core successor is allowed instead.
+            RequireOriginalSelection(requireOriginalRevision: true);
             if (result.CurrentWorkspaceRevision > 0
                 && result.CurrentWorkspaceRevision != State.ContentRevision)
             {

@@ -8,11 +8,12 @@ internal interface ISr5AfterRunSettlementCheckpointAuthority :
 {
     bool OwnsReviewed(Sr5AfterRunSettlementCheckpoint checkpoint);
     bool OwnsCurrentRunner(Sr5AfterRunSettlementCheckpoint checkpoint);
+    bool OwnsRecoveryLookup(Sr5AfterRunSettlementCheckpoint checkpoint);
     bool OwnsRecordedReceipt(Sr5AfterRunSettlementCheckpoint checkpoint);
     bool OwnsDiscardableReview(Sr5AfterRunSettlementCheckpoint checkpoint);
     bool OwnsResolution(
         Sr5AfterRunSettlementCheckpoint checkpoint,
-        Sr5AfterRunSettlementRecoveryStatus status);
+        Sr5AfterRunSettlementRecoveryResolution resolution);
 }
 
 internal sealed class Sr5AfterRunSettlementLiveCheckpointAuthority(
@@ -69,6 +70,19 @@ internal sealed class Sr5AfterRunSettlementLiveCheckpointAuthority(
         };
     }
 
+    // Admission to read the original command's receipt is never dispatch authority.
+    public bool OwnsRecoveryLookup(Sr5AfterRunSettlementCheckpoint checkpoint)
+    {
+        ArgumentNullException.ThrowIfNull(checkpoint);
+        Sr5CareerRunnerBinding binding = _currentBinding();
+        return checkpoint.Phase == Sr5CareerCheckpointPhase.Applying
+            && checkpoint.IsStructurallyValid()
+            && CurrentOwnerId != Guid.Empty
+            && checkpoint.Draft.OwnerId == CurrentOwnerId
+            && OwnsCleanRunner(binding, checkpoint.Draft.WorkspaceId.Value)
+            && binding.ContentRevision >= checkpoint.Draft.ExpectedWorkspaceRevision;
+    }
+
     // Historical receipt display/acknowledgment is not permission to resume or
     // replay a settlement. Keep OwnsCurrentRunner's exact successor rule intact.
     public bool OwnsRecordedReceipt(Sr5AfterRunSettlementCheckpoint checkpoint)
@@ -101,7 +115,7 @@ internal sealed class Sr5AfterRunSettlementLiveCheckpointAuthority(
 
     public bool OwnsResolution(
         Sr5AfterRunSettlementCheckpoint checkpoint,
-        Sr5AfterRunSettlementRecoveryStatus status)
+        Sr5AfterRunSettlementRecoveryResolution resolution)
     {
         ArgumentNullException.ThrowIfNull(checkpoint);
         Sr5CareerRunnerBinding binding = _currentBinding();
@@ -109,16 +123,17 @@ internal sealed class Sr5AfterRunSettlementLiveCheckpointAuthority(
             || !checkpoint.IsStructurallyValid()
             || CurrentOwnerId == Guid.Empty
             || checkpoint.Draft.OwnerId != CurrentOwnerId
+            || binding.ContentRevision != resolution.ObservedWorkspaceRevision
             || !OwnsCleanRunner(binding, checkpoint.Draft.WorkspaceId.Value))
         {
             return false;
         }
         long expected = checkpoint.Draft.ExpectedWorkspaceRevision;
-        return status switch
+        return resolution.Status switch
         {
             Sr5AfterRunSettlementRecoveryStatus.AppliedVerified =>
                 expected < long.MaxValue
-                && binding.ContentRevision == expected + 1,
+                && binding.ContentRevision > expected,
             Sr5AfterRunSettlementRecoveryStatus.NotAppliedVerified =>
                 binding.ContentRevision == expected,
             _ => false
@@ -187,11 +202,16 @@ public sealed record Sr5AfterRunSettlementCheckpointCas(
 /// <summary>
 /// Durable CAS journal for a single After Run transaction. A malformed payload
 /// is a replay-blocking lock. The shared cross-lane owner is released only
-/// after an exact authoritative resolution survives write/read-back.
+/// after an exact authoritative resolution or a proven undispatched withdrawal
+/// survives write/read-back.
 /// </summary>
 public sealed class Sr5AfterRunSettlementCheckpointStore
 {
+    private const string PendingResolutionProperty = "PendingResolution";
     private static readonly object Gate = new();
+    // Keep capability bookkeeping independent of journal IO and async leases.
+    private static readonly object PendingGate = new();
+    private static readonly Dictionary<Sr5CareerMutationOwner, PendingApply> PendingApplies = new();
     private readonly ISr5CareerCheckpointBackend _backend;
     private readonly ISr5AfterRunSettlementCheckpointAuthority? _authority;
     private readonly Sr5CareerMutationOwnerStore _mutationOwners;
@@ -251,7 +271,9 @@ public sealed class Sr5AfterRunSettlementCheckpointStore
         bool owned = _authority is not null
             && (checkpoint.Phase == Sr5CareerCheckpointPhase.Reviewed
                 ? _authority.OwnsReviewed(checkpoint)
-                : _authority.OwnsCurrentRunner(checkpoint));
+                : checkpoint.Phase == Sr5CareerCheckpointPhase.Applying
+                    ? _authority.OwnsRecoveryLookup(checkpoint)
+                    : _authority.OwnsCurrentRunner(checkpoint));
         if (owned)
         {
             blocker = string.Empty;
@@ -346,9 +368,25 @@ public sealed class Sr5AfterRunSettlementCheckpointStore
         Sr5AfterRunSettlementCheckpointCas expected,
         out Sr5AfterRunSettlementCheckpoint stored,
         out string blocker)
+        => TryBeginApply(expected, false, out stored, out _, out blocker);
+
+    internal bool TryBeginApplyForDispatch(
+        Sr5AfterRunSettlementCheckpointCas expected,
+        out Sr5AfterRunSettlementCheckpoint stored,
+        out PendingApply? pending,
+        out string blocker)
+        => TryBeginApply(expected, true, out stored, out pending, out blocker);
+
+    private bool TryBeginApply(
+        Sr5AfterRunSettlementCheckpointCas expected,
+        bool trackBeforeDispatch,
+        out Sr5AfterRunSettlementCheckpoint stored,
+        out PendingApply? pending,
+        out string blocker)
     {
         ArgumentNullException.ThrowIfNull(expected);
         stored = null!;
+        pending = null;
         blocker = string.Empty;
         Sr5CareerMutationOwner owner;
         lock (Gate)
@@ -370,12 +408,19 @@ public sealed class Sr5AfterRunSettlementCheckpointStore
         }
 
         Sr5AfterRunSettlementCheckpoint? durable = null;
+        PendingApply? begun = null;
         bool began = _mutationOwners.TryBegin(
             owner,
-            () =>
+            newlyReserved =>
             {
                 lock (Gate)
                 {
+                    InvalidatePendingApply(owner);
+                    if (trackBeforeDispatch && !newlyReserved)
+                    {
+                        return new Sr5CareerMutationBeginResult(false, false,
+                            "An existing After Run mutation owner requires reconciliation; it cannot begin a new dispatch.");
+                    }
                     if (!TryRequireCasLocked(
                             expected,
                             out Sr5AfterRunSettlementCheckpoint current,
@@ -403,8 +448,13 @@ public sealed class Sr5AfterRunSettlementCheckpointStore
                     if (wrote)
                     {
                         durable = written;
+                        if (trackBeforeDispatch && newlyReserved)
+                        {
+                            begun = new PendingApply(this, owner, written);
+                            lock (PendingGate) PendingApplies.Add(owner, begun);
+                        }
                     }
-                    bool restored = !wrote
+                    bool restored = newlyReserved && !wrote
                         && TryReadLocked(out Sr5AfterRunSettlementCheckpoint restoredCheckpoint, out _)
                         && DurablyEquivalent(restoredCheckpoint, current);
                     return new Sr5CareerMutationBeginResult(
@@ -419,15 +469,96 @@ public sealed class Sr5AfterRunSettlementCheckpointStore
             return false;
         }
         stored = durable;
+        pending = begun;
+        return true;
+    }
+
+    // This process-local capability is issued only for a newly reserved marker.
+    // It cannot be reconstructed from a journal, and any execution/lookup lease
+    // (including one through another store instance) consumes it before awaiting.
+    internal sealed class PendingApply(
+        Sr5AfterRunSettlementCheckpointStore store,
+        Sr5CareerMutationOwner owner,
+        Sr5AfterRunSettlementCheckpoint checkpoint) : IDisposable
+    {
+        internal Sr5AfterRunSettlementCheckpointStore Store { get; } = store;
+        internal Sr5CareerMutationOwner Owner { get; } = owner;
+        internal Sr5AfterRunSettlementCheckpoint Checkpoint { get; } = checkpoint;
+
+        public void Dispose()
+        {
+            ConsumePendingApply(this);
+        }
+    }
+
+    private static void InvalidatePendingApply(Sr5CareerMutationOwner owner)
+    {
+        lock (PendingGate) PendingApplies.Remove(owner);
+    }
+
+    private static bool ConsumePendingApply(PendingApply pending)
+    {
+        lock (PendingGate)
+        {
+            if (!PendingApplies.TryGetValue(pending.Owner, out PendingApply? current)
+                || !ReferenceEquals(current, pending)) return false;
+            PendingApplies.Remove(pending.Owner);
+            return true;
+        }
+    }
+
+    internal bool TryReleaseBeforeDispatch(
+        PendingApply pending,
+        out Sr5AfterRunSettlementCheckpoint stored,
+        out string blocker)
+    {
+        stored = null!;
+        if (!ReferenceEquals(pending.Store, this))
+        {
+            blocker = "Only the invocation that began this After Run marker may release it before dispatch.";
+            return false;
+        }
+        Sr5AfterRunSettlementCheckpoint? durable = null;
+        bool completed = _mutationOwners.TryComplete(pending.Owner, () =>
+        {
+            lock (Gate)
+            {
+                if (!ConsumePendingApply(pending))
+                    return (false, "The After Run attempt may have dispatched; keep its Applying custody.");
+                if (!TryReadLocked(out Sr5AfterRunSettlementCheckpoint current, out string readBlocker,
+                        allowPendingResolution: false)
+                    || !Sr5AfterRunSettlementCheckpointCas.From(pending.Checkpoint).Matches(current)
+                    || !DurablyEquivalent(current, pending.Checkpoint))
+                    return (false, string.IsNullOrWhiteSpace(readBlocker)
+                        ? "The newly begun After Run marker changed; keep its custody."
+                        : readBlocker);
+
+                // This is withdrawal of undispatched local intent, not an
+                // authoritative service result. Do not require the now-stale
+                // selection/owner context or grant it any new dispatch authority.
+                bool wrote = TryWriteAndReadBackLocked(current with
+                {
+                    Version = checked(current.Version + 1),
+                    Phase = Sr5CareerCheckpointPhase.Reviewed
+                }, current, out Sr5AfterRunSettlementCheckpoint written, out string writeBlocker);
+                if (wrote) durable = written;
+                return (wrote, writeBlocker);
+            }
+        }, out blocker);
+        pending.Dispose(); // A busy gate or uncertain write is never silently retried.
+        if (!completed || durable is null) return false;
+        stored = durable;
         return true;
     }
 
     internal async Task<IDisposable> AcquireDurableApplyingLeaseAsync(
         Sr5AfterRunSettlementCheckpoint checkpoint,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool lookupOnly = false)
     {
         ArgumentNullException.ThrowIfNull(checkpoint);
         Sr5CareerMutationOwner owner = MutationOwnerFromApplying(checkpoint);
+        InvalidatePendingApply(owner);
         IDisposable lease = await _mutationOwners.AcquireExecutionLeaseAsync(
             owner,
             cancellationToken).ConfigureAwait(false);
@@ -435,14 +566,19 @@ public sealed class Sr5AfterRunSettlementCheckpointStore
         {
             lock (Gate)
             {
+                // A begin may have been completing when this lease first queued.
+                InvalidatePendingApply(owner);
                 if (checkpoint.Phase != Sr5CareerCheckpointPhase.Applying
                     || !checkpoint.IsStructurallyValid()
                     || !TryReadLocked(
                         out Sr5AfterRunSettlementCheckpoint current,
-                        out _)
+                        out _,
+                        allowPendingResolution: lookupOnly)
                     || !DurablyEquivalent(current, checkpoint)
                     || _authority is null
-                    || !_authority.OwnsCurrentRunner(current))
+                    || !(lookupOnly
+                        ? _authority.OwnsRecoveryLookup(current)
+                        : _authority.OwnsCurrentRunner(current)))
                 {
                     throw new InvalidOperationException(
                         "The exact durable After Run Applying checkpoint no longer owns this runner.");
@@ -476,7 +612,7 @@ public sealed class Sr5AfterRunSettlementCheckpointStore
                 || current.Phase != Sr5CareerCheckpointPhase.Applying
                 || !ResolutionMatches(current, resolution)
                 || _authority is null
-                || !_authority.OwnsResolution(current, resolution.Status))
+                || !_authority.OwnsResolution(current, resolution))
             {
                 blocker = string.IsNullOrWhiteSpace(blocker)
                     ? "Only an exact authoritative After Run resolution may advance Applying."
@@ -499,7 +635,7 @@ public sealed class Sr5AfterRunSettlementCheckpointStore
                             out string casBlocker)
                         || !ResolutionMatches(current, resolution)
                         || _authority is null
-                        || !_authority.OwnsResolution(current, resolution.Status))
+                        || !_authority.OwnsResolution(current, resolution))
                     {
                         return (false, string.IsNullOrWhiteSpace(casBlocker)
                             ? "The Applying After Run checkpoint changed before resolution."
@@ -528,7 +664,8 @@ public sealed class Sr5AfterRunSettlementCheckpointStore
                         next,
                         current,
                         out Sr5AfterRunSettlementCheckpoint written,
-                        out string writeBlocker);
+                        out string writeBlocker,
+                        () => _authority.OwnsResolution(current, resolution));
                     if (wrote)
                     {
                         durable = written;
@@ -611,7 +748,8 @@ public sealed class Sr5AfterRunSettlementCheckpointStore
 
     private bool TryReadLocked(
         out Sr5AfterRunSettlementCheckpoint checkpoint,
-        out string blocker)
+        out string blocker,
+        bool allowPendingResolution = true)
     {
         checkpoint = null!;
         try
@@ -622,12 +760,19 @@ public sealed class Sr5AfterRunSettlementCheckpointStore
                 blocker = string.Empty;
                 return false;
             }
-            checkpoint = JsonSerializer.Deserialize<Sr5AfterRunSettlementCheckpoint>(
-                payload)!;
+            using JsonDocument document = JsonDocument.Parse(payload);
+            checkpoint = document.RootElement.Deserialize<Sr5AfterRunSettlementCheckpoint>()!;
             if (checkpoint is null || !checkpoint.IsStructurallyValid())
             {
                 checkpoint = null!;
                 blocker = "The durable After Run checkpoint is malformed or prior-schema and remains replay-blocking.";
+                return false;
+            }
+            if (document.RootElement.TryGetProperty(PendingResolutionProperty, out _)
+                && (checkpoint.Phase != Sr5CareerCheckpointPhase.Applying || !allowPendingResolution))
+            {
+                checkpoint = null!;
+                blocker = "The uncertain After Run resolution requires an explicit result lookup; it cannot authorize dispatch.";
                 return false;
             }
             blocker = string.Empty;
@@ -644,7 +789,8 @@ public sealed class Sr5AfterRunSettlementCheckpointStore
         Sr5AfterRunSettlementCheckpoint checkpoint,
         Sr5AfterRunSettlementCheckpoint? rollback,
         out Sr5AfterRunSettlementCheckpoint stored,
-        out string blocker)
+        out string blocker,
+        Func<bool>? stillAuthorized = null)
     {
         stored = null!;
         string? rollbackPayload = rollback is null
@@ -652,15 +798,39 @@ public sealed class Sr5AfterRunSettlementCheckpointStore
             : JsonSerializer.Serialize(rollback);
         try
         {
-            _backend.Write(JsonSerializer.Serialize(checkpoint));
-            if (TryReadLocked(out Sr5AfterRunSettlementCheckpoint readBack, out blocker)
-                && DurablyEquivalent(readBack, checkpoint))
+            bool authorized = true;
+            if (stillAuthorized is not null)
             {
-                stored = readBack;
-                return true;
+                // Keep the original Applying proof at the root, including its
+                // version/CAS, so even older readers retain custody on restart.
+                // The candidate receipt survives a failed rollback, but only a
+                // fresh explicit lookup may recover this unconfirmed stage.
+                if (rollback?.Phase != Sr5CareerCheckpointPhase.Applying)
+                    throw new InvalidOperationException("A guarded resolution requires its original Applying checkpoint.");
+                var pending = JsonSerializer.SerializeToNode(rollback)!;
+                pending[PendingResolutionProperty] = JsonSerializer.SerializeToNode(checkpoint);
+                string pendingPayload = pending.ToJsonString();
+                _backend.Write(pendingPayload);
+                authorized = string.Equals(_backend.Read(), pendingPayload, StringComparison.Ordinal)
+                    && stillAuthorized();
+            }
+            blocker = string.Empty;
+            if (authorized)
+            {
+                // Authorization commits the exactly read-back stage. A later
+                // runner edit makes this a historical receipt; it cannot turn
+                // a failed authorization into a resolved journal on reopen.
+                _backend.Write(JsonSerializer.Serialize(checkpoint));
+                if (TryReadLocked(out Sr5AfterRunSettlementCheckpoint readBack, out blocker,
+                        allowPendingResolution: false)
+                    && DurablyEquivalent(readBack, checkpoint))
+                {
+                    stored = readBack;
+                    return true;
+                }
             }
             blocker = string.IsNullOrWhiteSpace(blocker)
-                ? "The After Run checkpoint write did not survive exact read-back."
+                ? "The After Run checkpoint write or observed runner revision did not survive exact read-back."
                 : blocker;
         }
         catch (Exception exception)
