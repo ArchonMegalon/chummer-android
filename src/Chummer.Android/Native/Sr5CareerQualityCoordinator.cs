@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -261,11 +262,12 @@ public sealed class Sr5CareerQualityCoordinator(
             ownerAuthority.CurrentOwnerId);
         if (ownerAuthority.CurrentOwnerId != checkpoint.Draft.OwnerId)
             return Unknown(checkpoint, "The quality recovery owner changed during lookup.");
-        if (editor.RuntimeFingerprint != checkpoint.Draft.Review.Draft.ExpectedRuntimeFingerprint
-            && editor.ContentDigest == checkpoint.Draft.Review.Draft.ExpectedContentDigest
+        if (editor.ContentDigest == checkpoint.Draft.Review.Draft.ExpectedContentDigest
             && checkpoint.Phase is (Sr5CareerCheckpointPhase.Applying or Sr5CareerCheckpointPhase.Applied)
             && checkpoint.Draft.ExpectedWorkspaceRevision < long.MaxValue
-            && after.ContentRevision == checkpoint.Draft.ExpectedWorkspaceRevision + 1
+            && after.ContentRevision >= checkpoint.Draft.ExpectedWorkspaceRevision + 1
+            && (after.ContentRevision > checkpoint.Draft.ExpectedWorkspaceRevision + 1
+                || editor.RuntimeFingerprint != checkpoint.Draft.Review.Draft.ExpectedRuntimeFingerprint)
             && after.SavedRevision == after.ContentRevision)
         {
             // Recreate only the exact old request identity for read-only lookup.
@@ -277,22 +279,43 @@ public sealed class Sr5CareerQualityCoordinator(
                     draft.ExpectedWorkspaceRevision, draft.ExpectedSavedRevision, true, false,
                     draft.TransactionId, draft.ExpenseDateLocal, out var plan))
                 return Unknown(checkpoint, "The retained quality request is not coherent.");
+            var snapshot = await presenter.ReadRecoverySnapshotAsync(cancellationToken).ConfigureAwait(false);
+            if (snapshot is null || JsonSerializer.Serialize(CareerQualityWorkflow.Project(snapshot)) != JsonSerializer.Serialize(editor))
+                return Unknown(checkpoint, "The saved quality history no longer matches the current runner projection.");
             var recovered = await presenter.RecoverReceiptAsync(plan, cancellationToken).ConfigureAwait(false);
+            var readback = await presenter.ReadRecoverySnapshotAsync(cancellationToken).ConfigureAwait(false);
             if (presenter.Binding != after || ownerAuthority.CurrentOwnerId != draft.OwnerId)
                 return Unknown(checkpoint, "The runner or owner changed during saved receipt recovery.");
-            if (recovered?.Outcome != CharacterCareerQualityCommitOutcome.Replayed)
+            if (recovered?.Outcome != CharacterCareerQualityCommitOutcome.Replayed
+                || readback is null || JsonSerializer.Serialize(snapshot) != JsonSerializer.Serialize(readback))
                 return Unknown(checkpoint, "The saved quality receipt could not be verified under current source authority.");
-            var receipt = CareerQualityWorkflow.ValidateSavedReceiptRecovery(plan, recovered,
-                new(editor.OwnerId, editor.WorkspaceId.Value, editor.WorkspaceRevision, editor.SavedRevision,
-                    editor.RuntimeFingerprint, editor.ContentDigest));
+            var receipt = AndroidCareerQualityAtomicWorkspace.ValidateSavedReceiptSnapshot(plan, recovered, readback);
             if (!ReceiptMatchesDraft(draft, receipt))
                 return Unknown(checkpoint, "The saved quality receipt conflicts with the retained review.");
+            // Acknowledgement takes a receipt, not a resolution. Retain the
+            // exact clean observation with this returned instance so an older
+            // page cannot acknowledge it after another save or owner change.
+            receipt = receipt with { };
+            SavedReceiptEvidence.Add(receipt, new(draft, after, ownerAuthority));
             return Sr5CareerQualityRecoveryProof.Create(checkpoint,
                 Sr5CareerQualityRecoveryStatus.AppliedVerified, receipt,
-                "The exact locally saved quality transaction was verified after the app update without replay.");
+                "The original locally saved quality transaction was verified at the current clean revision without replay.");
         }
         return Resolve(checkpoint, after, editor);
     }
+
+    private sealed record SavedReceiptObservation(Sr5CareerQualityDraft Draft, Sr5CareerRunnerBinding Binding,
+        ISr5CareerCheckpointOwnerAuthority Owner);
+    private static readonly ConditionalWeakTable<CharacterCareerQualityReceipt, SavedReceiptObservation>
+        SavedReceiptEvidence = new();
+
+    internal static bool HasSavedReceiptEvidence(Sr5CareerQualityCheckpoint checkpoint,
+        CharacterCareerQualityReceipt receipt, Sr5CareerRunnerBinding binding)
+        => SavedReceiptEvidence.TryGetValue(receipt, out var observed)
+            && checkpoint.MatchesActionDraft(observed.Draft)
+            && observed.Binding == binding
+            && observed.Owner.CurrentOwnerId == checkpoint.Draft.OwnerId
+            && ReceiptMatchesDraft(checkpoint.Draft, receipt);
 
     public async Task<Sr5CareerQualitySavedCorrection?> ResolveCorrectionAsync(
         Sr5CareerQualityCheckpoint checkpoint, CancellationToken cancellationToken = default)
