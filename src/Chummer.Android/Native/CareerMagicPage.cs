@@ -139,6 +139,7 @@ public sealed partial class CareerMagicPage : NativePageBase
         }
         if (_review is not null) { RenderConfirmation(screen, CurrentSelection); return; }
         if (_initiationOpen) { RenderInitiation(screen, CurrentSelection); return; }
+        OwnedMetamagics(catalog);
         if (!IsResonance && (catalog.IsAdept || catalog.OwnedPowers.Count > 0)) RenderPowers(screen, CurrentSelection, allowChanges: catalog.IsAdept);
         AddButton(FamilyText("Initiation", "Submersion"), "career-magic-initiation", () => ActAsync(async (current, token) =>
         {

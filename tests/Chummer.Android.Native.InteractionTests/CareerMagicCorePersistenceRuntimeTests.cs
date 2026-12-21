@@ -491,7 +491,14 @@ internal static partial class AfterRunAuthorityHarness
     {
         public int Quotes;
         public int Commits;
-        public CharacterCareerMagicRead? Read(OwnerContextStamp owner, CharacterWorkspaceId workspace) => inner.Read(owner, workspace);
+        public int Reads;
+        public Func<CharacterCareerMagicRead, CharacterCareerMagicRead?>? ReadPresentation;
+        public CharacterCareerMagicRead? Read(OwnerContextStamp owner, CharacterWorkspaceId workspace)
+        {
+            Reads++;
+            var read = inner.Read(owner, workspace);
+            return read is not null && ReadPresentation is { } presentation ? presentation(read) : read;
+        }
         public CharacterCareerInitiationQuote? QuoteInitiation(OwnerContextStamp owner, CharacterWorkspaceId workspace,
             CharacterCareerInitiationSelection selection) { Quotes++; return inner.QuoteInitiation(owner, workspace, selection); }
         public CharacterCareerPowerReview ReviewPower(OwnerContextStamp owner, CharacterWorkspaceId workspace,
