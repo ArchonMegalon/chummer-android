@@ -127,6 +127,7 @@ public sealed class CareerCreateExpensePage : NativePageBase
     private readonly Label _summary;
     private readonly CareerExpenseReview _review;
     private bool _reviewing;
+    private bool _reviewInvalidated;
     private bool _retired;
     private bool _clearingDraft;
     private bool _attempted;
@@ -181,7 +182,7 @@ public sealed class CareerCreateExpensePage : NativePageBase
             BackgroundColor = NativeTheme.Surface,
             TextColor = NativeTheme.Text
         }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.Entry.TextColorProperty);
-        _amount.TextChanged += (_, _) => RefreshEnabledState();
+        _amount.TextChanged += (_, _) => OnDraftInputChanged();
         // Preserve the full input for validation; clipping can change a transaction.
         _draft.Add(_amount);
         _amountValidation = NativeTheme.Body(
@@ -200,7 +201,7 @@ public sealed class CareerCreateExpensePage : NativePageBase
             BackgroundColor = NativeTheme.Surface,
             TextColor = NativeTheme.Text
         }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.Entry.TextColorProperty);
-        _percent.TextChanged += (_, _) => RefreshEnabledState();
+        _percent.TextChanged += (_, _) => OnDraftInputChanged();
         _percentValidation = NativeTheme.Body(
             Sr5CareerFlowStrings.Format("Enter a percentage from {0} to {1} with up to {2} decimal places.",
                 CharacterCareerCreateExpenseRules.MinimumPercent, CharacterCareerCreateExpenseRules.MaximumPercent,
@@ -255,7 +256,7 @@ public sealed class CareerCreateExpensePage : NativePageBase
             if (_clearingDraft) return;
             if (_attempted || !MatchesRunner())
             {
-                RefreshEnabledState();
+                OnDraftInputChanged();
                 return;
             }
             if (args.Value)
@@ -276,7 +277,7 @@ public sealed class CareerCreateExpensePage : NativePageBase
             {
                 _forceCareerVisible.IsToggled = false;
             }
-            RefreshEnabledState();
+            OnDraftInputChanged();
         };
 
         _review = new CareerExpenseReview("career-create-expense");
@@ -306,7 +307,17 @@ public sealed class CareerCreateExpensePage : NativePageBase
             NativeTheme.Muted));
 
         Content = new ScrollView { Content = body };
-        _reason.TextChanged += (_, _) => RefreshEnabledState();
+        _reason.TextChanged += (_, _) => OnDraftInputChanged();
+        _date.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(DatePicker.Date)) OnDraftInputChanged();
+        };
+        _time.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(TimePicker.Time)) OnDraftInputChanged();
+        };
+        _refund.Toggled += (_, _) => OnDraftInputChanged();
+        _forceCareerVisible.Toggled += (_, _) => OnDraftInputChanged();
         RefreshEnabledState();
     }
 
@@ -396,6 +407,18 @@ public sealed class CareerCreateExpensePage : NativePageBase
         => (_saving || _recorded) && MatchesRunnerIdentity()
            && _editor.ContentRevision < long.MaxValue
            && Coordinator.State.ContentRevision == _editor.ContentRevision + 1;
+
+    private void OnDraftInputChanged()
+    {
+        if (_clearingDraft) return;
+        if (_reviewing)
+        {
+            // Queued native callbacks can change disabled controls, even just after Confirm.
+            _reviewInvalidated = true;
+            _review.Dismiss();
+        }
+        RefreshEnabledState();
+    }
 
     private void RefreshEnabledState()
     {
@@ -589,11 +612,12 @@ public sealed class CareerCreateExpensePage : NativePageBase
             amount, percent, _exchange.IsToggled, request.Reason, localDate);
         if (review is null) return;
         bool confirmed;
+        _reviewInvalidated = false;
         _reviewing = true;
         try { confirmed = await ReviewAsync(review, appearance); }
         finally { _reviewing = false; }
         RefreshEnabledState();
-        if (!confirmed || !CanReturn(appearance) || !MatchesRunner()) return;
+        if (!confirmed || _reviewInvalidated || !CanReturn(appearance) || !MatchesRunner()) return;
         // Freeze the admitted request before any await. An uncertain result requires
         // reopening the runner; this retained page must never replay the mutation.
         _attempted = true;

@@ -29,6 +29,10 @@ internal static partial class AfterRunAuthorityHarness
                     foreach (var operation in new[] { CharacterCareerCreateExpenseOperation.KarmaSpent,
                         CharacterCareerCreateExpenseOperation.NuyenSpent })
                         await CheckBalanceAsync(operation);
+                    foreach (var operation in new[] { CharacterCareerCreateExpenseOperation.KarmaGained,
+                        CharacterCareerCreateExpenseOperation.KarmaSpent, CharacterCareerCreateExpenseOperation.NuyenGained,
+                        CharacterCareerCreateExpenseOperation.NuyenSpent })
+                        await CheckDraftReviewAsync(operation);
                     foreach (bool returning in new[] { false, true })
                     foreach (bool heldReview in new[] { false, true }) await CheckOwnerAsync(returning, heldReview);
                     foreach (bool heldReview in new[] { false, true }) await CheckRunnerTransitionAsync(heldReview);
@@ -232,6 +236,103 @@ internal static partial class AfterRunAuthorityHarness
                 NumericLifecycle(menu, "OnDisappearing");
                 await ui.DrainDispatchedAsyncVoidAsync();
             }
+        }
+
+        async Task CheckDraftReviewAsync(CharacterCareerCreateExpenseOperation operation)
+        {
+            await using var runtime = new NativeRewardRuntime(contentRoot);
+            await runtime.Coordinator.InitializeAsync();
+            await runtime.LoadRunnerAsync();
+            var editor = (await runtime.Coordinator.PrepareCareerCreateExpenseEditAsync(operation))!;
+            var page = new CareerCreateExpensePage(runtime.Coordinator, editor);
+            var navigation = new NavigationPage(new ContentPage());
+            await navigation.PushAsync(page, false);
+            var window = new Window(navigation);
+            using var alerts = new IssuedPageAlerts(page, window);
+            await alerts.PreflightAsync();
+            await ui.BeginAsyncVoid(() => NumericLifecycle(page, "OnAppearing")).WaitAsync(TimeSpan.FromSeconds(15));
+            var store = new FileWorkspaceStore(runtime.StateDirectory);
+            var before = store.Get(runtime.Id).Value!;
+            var amount = Find<Entry>(page, "amount");
+            var date = Find<DatePicker>(page, "date");
+            var time = Find<TimePicker>(page, "time");
+            var action = Find<Button>(page, "ok");
+            Task? pending = null;
+            try
+            {
+                amount.Text = "1.5";
+                Require(!action.IsEnabled && Find<Label>(page, "amount-validation").IsVisible,
+                    "Invalid amount did not disable submission with visible validation.");
+                amount.Text = "1";
+                Require(action.IsEnabled && !Find<Label>(page, "amount-validation").IsVisible,
+                    "Correcting the amount retained stale validation or disabled submission.");
+                foreach (string change in new[] { "amount", "invalid-amount", "date", "date-cleared", "time", "time-cleared",
+                    "confirmed-amount-aba", "confirmed-date-aba" })
+                {
+                    amount.Text = "1";
+                    date.Date = new DateTime(2026, 12, 12);
+                    time.Time = new TimeSpan(21, 43, 0);
+                    pending = BeginExpenseReview(ui, page);
+                    RequireExpenseReview(page, CurrentReview());
+                    Button oldConfirm = Find<Button>(page, "review-confirm");
+                    Button oldCancel = Find<Button>(page, "review-cancel");
+                    // A queued native change may arrive after Confirm but before its continuation.
+                    if (change.StartsWith("confirmed-", StringComparison.Ordinal))
+                        ((IButtonController)oldConfirm).SendClicked();
+                    switch (change)
+                    {
+                        case "amount": amount.Text = "2"; break;
+                        case "invalid-amount": amount.Text = "1.5"; break;
+                        case "date": date.Date = date.Date!.Value.AddDays(-1); break;
+                        case "date-cleared": date.Date = null; break;
+                        case "time": time.Time = TimeSpan.FromMinutes(1); break;
+                        case "time-cleared": time.Time = null; break;
+                        case "confirmed-amount-aba":
+                            amount.Text = "2";
+                            amount.Text = "1";
+                            break;
+                        case "confirmed-date-aba":
+                            date.Date = date.Date!.Value.AddDays(-1);
+                            date.Date = new DateTime(2026, 12, 12);
+                            break;
+                    }
+                    RequireExpenseReviewCleared(page);
+                    PropagateExpenseClick(oldConfirm);
+                    await pending;
+                    pending = null;
+                    RequireSameRewardDocument(before, store.Get(runtime.Id).Value!);
+                    Require(action.IsEnabled == (change != "invalid-amount")
+                        && amount.IsEnabled && date.IsEnabled && time.IsEnabled,
+                        "Changing a reviewed input consumed the attempt or left the draft frozen.");
+                    if (change == "invalid-amount") amount.Text = "1";
+                    Require(action.IsEnabled && !Find<Label>(page, "amount-validation").IsVisible,
+                        "Correcting a reviewed amount retained stale validation or disabled submission.");
+                    pending = BeginExpenseReview(ui, page);
+                    RequireExpenseReview(page, CurrentReview());
+                    PropagateExpenseClick(oldConfirm);
+                    PropagateExpenseClick(oldCancel);
+                    Require(!pending.IsCompleted, "A retained callback completed the corrected draft's review.");
+                    ((IButtonController)Find<Button>(page, "review-cancel")).SendClicked();
+                    await pending;
+                    pending = null;
+                    RequireExpenseReviewCleared(page);
+                    RequireSameRewardDocument(before, store.Get(runtime.Id).Value!);
+                    Require(action.IsEnabled && alerts.Titles.Count == 0
+                        && navigation.Navigation.NavigationStack.Count == 2,
+                        "Correcting a reviewed draft wrote, alerted, navigated or prevented further editing.");
+                }
+            }
+            finally
+            {
+                NumericLifecycle(page, "OnDisappearing");
+                if (pending is not null) await pending;
+                await ui.DrainDispatchedAsyncVoidAsync();
+            }
+
+            string CurrentReview() => CareerExpenseReviewText.Create(editor.Expense, operation,
+                int.Parse(amount.Text, CultureInfo.InvariantCulture), 100m, false,
+                Find<Editor>(page, "description").Text!,
+                (date.Date ?? DateTime.Today).Date.Add(time.Time ?? TimeSpan.Zero))!;
         }
 
         async Task CheckBalanceAsync(CharacterCareerCreateExpenseOperation operation)
