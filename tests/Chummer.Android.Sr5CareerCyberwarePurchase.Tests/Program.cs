@@ -31,7 +31,9 @@ internal static class Program
             ProductionCheckpointStorePreservesInvalidRecords();
             LegacyCatalogBindingSurvivesConsecutiveLoads();
             LegacyCatalogBindingRequiresExactVerification();
-            Console.WriteLine("SR5 Career Cyberware purchase Android orchestration tests passed (12 scenarios).");
+            ReceiptEssenceSurvivesColdReopen();
+            UnverifiedReceiptEssenceStaysUnknown();
+            Console.WriteLine("SR5 Career Cyberware purchase Android orchestration tests passed (14 scenarios).");
             return 0;
         }
         catch (Exception exception)
@@ -493,6 +495,7 @@ internal static class Program
             string normalized = Preferences.Default.Get(PreferenceKey, "missing");
             Assert(verified.CanUndo && verified.CanReopen && !verified.IsUndoExpired
                 && verified.Preparation!.CatalogDigest != receipt.CatalogDigest
+                && verified.ReceiptInstalledEssence is null
                 && verified.Checkpoint!.BoundCatalogDigest == receipt.CatalogDigest
                 && verified.Checkpoint.BoundContentRevision == receipt.ContentRevision
                 && verified.Checkpoint.BoundCharacterDigest == receipt.CharacterDigest,
@@ -503,6 +506,7 @@ internal static class Program
             var captured = restarted.CaptureLoad(WorkspaceId)!;
             var page = restarted.CompleteLoad(captured, restarted.PrepareLoad(captured));
             Assert(next.CanUndo && next.CanReopen && page.CanUndo && page.CanReopen
+                && next.ReceiptInstalledEssence is null && page.ReceiptInstalledEssence is null
                 && next.Checkpoint == verified.Checkpoint && page.Checkpoint == verified.Checkpoint
                 && Preferences.Default.Get(PreferenceKey, "missing") == normalized
                 && fixture.Authority.UndoCalls == verifiedCalls + 2,
@@ -567,7 +571,8 @@ internal static class Program
         var service = fixture.FreshService();
         var loaded = service.Load(WorkspaceId);
         Assert(!loaded.CanReopen && !loaded.CanUndo && !loaded.CanReview && !loaded.CanConfirm
-            && !loaded.CanEditSelection && !loaded.IsUndoExpired, name + " stays locked");
+            && !loaded.CanEditSelection && !loaded.IsUndoExpired && loaded.ReceiptInstalledEssence is null,
+            name + " stays locked without an unverified Essence display");
         AssertRefused(() => service.Reopen(WorkspaceId), name + " reopen");
         AssertRefused(() => service.Undo(WorkspaceId), name + " Undo");
         AssertRefused(() => service.Review(WorkspaceId), name + " review");
@@ -579,6 +584,119 @@ internal static class Program
         Assert(fixture.Authority.CommitCalls == 1 && fixture.Authority.UndoCalls == undoCalls
             && fixture.Workspaces.Xml == xml && fixture.Workspaces.Revision == revision
             && fixture.Workspaces.SavedRevision == savedRevision, name + " performs no replay or write");
+    }
+
+    private static void ReceiptEssenceSurvivesColdReopen()
+    {
+        foreach (bool laterSave in new[] { false, true })
+        foreach (bool pageLoad in new[] { false, true })
+        {
+            var fixture = CompletedPurchase();
+            var receipt = fixture.Applied.Checkpoint!.Receipt!;
+            var originalPreparation = fixture.Authority.QuoteRequests.First().Preparation;
+            var originalQuote = CharacterCyberwarePurchaseRules.Quote(originalPreparation, receipt.Selection);
+            Assert(originalQuote.Exact && originalQuote.QuoteDigest == receipt.QuoteDigest
+                && fixture.Applied.ReceiptInstalledEssence == originalQuote.InstalledEssence,
+                "the immediate receipt displays only the verified original Core Essence");
+            if (laterSave) LaterOrdinarySave(fixture);
+
+            // Persist only the existing checkpoint schema; no snapshot or quote
+            // survives into the new service, authority or workspace store.
+            var store = ProductionStore();
+            store.Write(fixture.Applied.Checkpoint);
+            string payload = Preferences.Default.Get(PreferenceKey, "missing");
+            Assert(!payload.Contains("ReceiptInstalledEssence", StringComparison.Ordinal),
+                "display data is not added to durable receipt storage");
+            FakeAuthority authority = new() { EssenceHoleRating = 50, EssenceAntiHoleRating = 20 };
+            FakeWorkspaceStore workspaces = new(fixture.Workspaces.Xml, fixture.Workspaces.Revision);
+            var restarted = new Sr5CareerCyberwarePurchaseService(authority, workspaces,
+                new PreferencesSr5CareerCyberwarePurchaseCheckpointStore(new CareerCommerceOwnerAdmission()));
+            var loaded = LoadReceipt(restarted, pageLoad);
+            Assert(loaded.ReceiptInstalledEssence == originalQuote.InstalledEssence
+                && loaded.HasAppliedReceipt && loaded.CanReopen && loaded.IsUndoExpired == laterSave
+                && loaded.CanUndo == !laterSave && !loaded.CanConfirm && !loaded.CanReview,
+                "cold reopen retains historical Essence without changing receipt actions");
+            var historical = authority.QuoteRequests.Single(request =>
+                request.Preparation.ContentRevision == receipt.PreviousContentRevision);
+            Assert(historical.Selection == receipt.Selection
+                && historical.Preparation.CharacterDigest == receipt.PreviousCharacterDigest
+                && historical.Preparation.CatalogDigest == receipt.CatalogDigest
+                && historical.Preparation.AvailableNuyen == receipt.PreviousAvailableNuyen
+                && historical.Preparation.EssenceHoleRating == receipt.PreviousEssenceHoleRating
+                && historical.Preparation.EssenceAntiHoleRating == receipt.PreviousEssenceAntiHoleRating
+                && loaded.Preparation!.AvailableNuyen != receipt.PreviousAvailableNuyen
+                && loaded.Preparation.EssenceHoleRating != receipt.PreviousEssenceHoleRating
+                && loaded.Preparation.EssenceAntiHoleRating != receipt.PreviousEssenceAntiHoleRating
+                && loaded.Quote!.QuoteDigest != receipt.QuoteDigest,
+                "Core receives the exact historical selection, balances and holes, never the current quote");
+            Assert(authority.PrepareCalls == 1 && authority.QuoteRequests.Count == 2
+                && authority.UndoCalls == (laterSave ? 0 : 1) && authority.CommitCalls == 0
+                && workspaces.Xml == fixture.Workspaces.Xml && workspaces.Revision == fixture.Workspaces.Revision,
+                "receipt display adds no duplicate preparation, historical quote, Undo proof or workspace write");
+
+            var again = LoadReceipt(restarted, pageLoad);
+            Assert(again.ReceiptInstalledEssence == loaded.ReceiptInstalledEssence
+                && again.Checkpoint == loaded.Checkpoint && authority.PrepareCalls == 2
+                && authority.QuoteRequests.Count == 4 && authority.UndoCalls == (laterSave ? 0 : 2),
+                "consecutive loads reverify the display while reusing each load's receipt proof");
+        }
+    }
+
+    private static Sr5CareerCyberwarePurchaseSnapshot LoadReceipt(
+        Sr5CareerCyberwarePurchaseService service, bool pageLoad)
+    {
+        if (!pageLoad) return service.Load(WorkspaceId);
+        var captured = service.CaptureLoad(WorkspaceId)!;
+        return service.CompleteLoad(captured, service.PrepareLoad(captured));
+    }
+
+    private static void UnverifiedReceiptEssenceStaysUnknown()
+    {
+        (string Name, Func<CharacterCyberwarePurchaseQuote, CharacterCyberwarePurchaseQuote> Change)[] cases =
+        [
+            ("inexact history", quote => quote with { Exact = false }),
+            ("wrong quote digest", quote => quote with { QuoteDigest = new string('f', 64) }),
+            ("wrong source", quote => quote with { SourceId = new(Guid.NewGuid()) }),
+            ("wrong grade", quote => quote with { GradeId = new(Guid.NewGuid()) }),
+            ("wrong rating", quote => quote with { Rating = quote.Rating + 1 }),
+            ("wrong nuyen delta", quote => quote with { NuyenDelta = -1m }),
+            ("wrong charged amount", quote => quote with { ChargedCost = quote.ChargedCost + 1m }),
+            ("invalid Essence", quote => quote with { InstalledEssence = -1m }),
+            ("unsupported history", _ => throw new NotSupportedException("historical quote unavailable")),
+            ("malformed history", _ => throw new FormatException("invalid historical value"))
+        ];
+        foreach (var (name, change) in cases)
+        {
+            var fixture = CompletedPurchase();
+            var checkpoint = fixture.Applied.Checkpoint!;
+            fixture.Authority.QuoteOverride = (preparation, quote) =>
+                preparation.ContentRevision == checkpoint.Receipt!.PreviousContentRevision ? change(quote) : quote;
+            var loaded = fixture.FreshService().Load(WorkspaceId);
+            Assert(loaded.ReceiptInstalledEssence is null && loaded.Quote is { Exact: true }
+                && loaded.HasAppliedReceipt && loaded.CanUndo && loaded.CanReopen && !loaded.IsUndoExpired
+                && loaded.Checkpoint == checkpoint && fixture.Workspaces.Revision == checkpoint.Receipt!.ContentRevision
+                && fixture.Authority.CommitCalls == 1,
+                name + " keeps the unknown display despite a current quote, without changing receipt actions");
+        }
+
+        // Expiry's existing decision must not be tightened by display-only
+        // selection/amount checks, and its historical quote must be reused.
+        foreach (var (name, change) in cases.Where(test => test.Name is
+            "wrong source" or "wrong grade" or "wrong rating" or "wrong charged amount" or "invalid Essence"))
+        {
+            var fixture = CompletedPurchase();
+            LaterOrdinarySave(fixture);
+            var receipt = fixture.Applied.Checkpoint!.Receipt!;
+            fixture.Authority.QuoteRequests.Clear();
+            fixture.Authority.QuoteOverride = (preparation, quote) =>
+                preparation.ContentRevision == receipt.PreviousContentRevision ? change(quote) : quote;
+            var loaded = fixture.FreshService().Load(WorkspaceId);
+            Assert(loaded.IsUndoExpired && loaded.CanReopen && !loaded.CanUndo
+                && loaded.ReceiptInstalledEssence is null
+                && fixture.Authority.QuoteRequests.Count(request =>
+                    request.Preparation.ContentRevision == receipt.PreviousContentRevision) == 1,
+                name + " cannot change Undo expiry or trigger a second historical quote");
+        }
     }
 
     private static void AssertRefused(Action action, string name)
@@ -644,6 +762,13 @@ internal static class Program
 
     private sealed class FakeAuthority : ICharacterCyberwarePurchaseAuthority
     {
+        public int PrepareCalls { get; private set; }
+        public List<(CharacterCyberwarePurchasePreparation Preparation, CharacterCyberwarePurchaseSelection Selection)>
+            QuoteRequests { get; } = [];
+        public Func<CharacterCyberwarePurchasePreparation, CharacterCyberwarePurchaseQuote,
+            CharacterCyberwarePurchaseQuote>? QuoteOverride { get; set; }
+        public int? EssenceHoleRating { get; init; }
+        public int? EssenceAntiHoleRating { get; init; }
         public int CommitCalls { get; private set; }
         public int UndoCalls { get; private set; }
         public bool ExactPreparation { get; set; } = true;
@@ -653,6 +778,7 @@ internal static class Program
 
         public CharacterCyberwarePurchasePreparation Prepare(string characterXml, long contentRevision)
         {
+            PrepareCalls++;
             decimal nuyen = decimal.Parse(XDocument.Parse(characterXml).Root!.Element("nuyen")!.Value,
                 CultureInfo.InvariantCulture);
             return new(
@@ -665,8 +791,8 @@ internal static class Program
                 CyberwareXmlDigest: new string('b', 64),
                 AvailableNuyen: nuyen,
                 ExCon: false,
-                EssenceHoleRating: null,
-                EssenceAntiHoleRating: null,
+                EssenceHoleRating: EssenceHoleRating,
+                EssenceAntiHoleRating: EssenceAntiHoleRating,
                 new CharacterCyberwarePurchaseSettings(false, false, 1m, false, 1m, 2, false, []),
                 Entries:
                 [
@@ -691,7 +817,11 @@ internal static class Program
         public CharacterCyberwarePurchaseQuote Quote(
             CharacterCyberwarePurchasePreparation preparation,
             CharacterCyberwarePurchaseSelection selection)
-            => CharacterCyberwarePurchaseRules.Quote(preparation, selection);
+        {
+            QuoteRequests.Add((preparation, selection));
+            var quote = CharacterCyberwarePurchaseRules.Quote(preparation, selection);
+            return QuoteOverride is null ? quote : QuoteOverride(preparation, quote);
+        }
 
         public CharacterCyberwarePurchaseCommitResult Commit(
             string characterXml,

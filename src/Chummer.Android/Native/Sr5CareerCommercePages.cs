@@ -670,9 +670,10 @@ public sealed class Sr5CareerCyberwarePurchasePage : CareerCommerceCatalogPage<S
             snapshot.IsUndoExpired ? Text("Nuyen at purchase (before / after)") : Text("Nuyen before / after"),
             Format("{0} / {1}", Nuyen(receipt.PreviousAvailableNuyen),
                 Nuyen(receipt.PreviousAvailableNuyen + receipt.NuyenDelta))));
-        // The receipt does not contain installed Essence. A fresh quote can
-        // describe a different purchase after the saved runner has changed.
-        card.Add(NativeTheme.Metric(Text("Installed Essence"), Text("Not recorded on this receipt")));
+        card.Add(NativeTheme.Metric(Text("Installed Essence"),
+            snapshot.ReceiptInstalledEssence is { } installedEssence
+                ? installedEssence.ToString("0.####", CultureInfo.CurrentCulture)
+                : Text("Not recorded on this receipt")));
         if (snapshot.Preparation is { Exact: true } preparation
             && preparation.ContentRevision == receipt.ContentRevision
             && string.Equals(preparation.CharacterDigest, receipt.CharacterDigest, StringComparison.Ordinal))

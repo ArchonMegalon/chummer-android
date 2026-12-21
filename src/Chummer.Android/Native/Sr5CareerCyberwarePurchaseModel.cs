@@ -140,6 +140,10 @@ public sealed record Sr5CareerCyberwarePurchaseSnapshot(
     string Notice,
     IReadOnlyList<string> Blockers)
 {
+    // Display-only Core result, reconstructed after receipt verification.
+    // This is never persisted in the checkpoint or used to admit an action.
+    public decimal? ReceiptInstalledEssence { get; init; }
+
     // A routine refresh after editing reads the same saved draft as a restart.
     // Only that exact edit can suppress the restoration message.
     public string NoticeAfterEdit(Sr5CareerCyberwarePurchaseCheckpoint? edited)
