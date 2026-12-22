@@ -5,9 +5,11 @@ using System.Xml.Linq;
 using Chummer.Android.Native;
 using Chummer.Android.Platform;
 using Chummer.Application.Characters;
+using Chummer.Application.Owners;
 using Chummer.Application.Workspaces;
 using Chummer.Contracts.Characters;
 using Chummer.Contracts.Workspaces;
+using Chummer.Desktop.Runtime;
 using Chummer.Infrastructure.Workspaces;
 using Chummer.Presentation.Creation;
 using Chummer.Run.Contracts.Completion;
@@ -17,6 +19,13 @@ internal static partial class AfterRunAuthorityHarness
 {
     internal static async Task RunCompletionQualityNative8539Async(string contentRoot, bool verifyDiagnostics = true,
         bool profileSources = false)
+    {
+        if (!profileSources) await RunCompletionQualitySynchronizedColdAsync(contentRoot);
+        await RunCompletionQualitySynchronized8539Async(contentRoot, verifyDiagnostics, profileSources);
+    }
+
+    private static async Task RunCompletionQualitySynchronized8539Async(string contentRoot, bool verifyDiagnostics,
+        bool profileSources)
     {
         Console.WriteLine("START actual native Complete V5 Quality journey (synthetic peer/advice)");
         // Actual coordinator, account signing, Complete V5 Core, durable custody
@@ -36,21 +45,38 @@ internal static partial class AfterRunAuthorityHarness
             })), productionDeadlines: true);
         accountFixture = fixture;
         await fixture.LinkAsync("subject", "quality-native8539");
+        WorkspaceRuleEnvironmentClient? ruleEnvironments = null;
         await using var runtime = new NativeRewardRuntime(contentRoot, linkedOwners: fixture.Owner,
-            accountService: fixture.Account, creationCompletion: true, creationFinalization: true,
-            productionCreationOverview: true);
+            accountService: fixture.Account, retainedRuleSources: true, creationCompletion: true, creationFinalization: true,
+            productionCreationOverview: true,
+            ruleEnvironmentsFactory: services => ruleEnvironments = new WorkspaceRuleEnvironmentClient(
+                services.GetRequiredService<IWorkspaceStore>(), services.GetRequiredService<IOwnerContextAccessor>(),
+                services.GetRequiredService<ICharacterSourceDataResolver>(), services.GetRequiredService<ICharacterFileQueries>()));
         var before = PrepareActualFinalizationReadyContext(runtime, stopBeforeAttributes: false);
         CloneFinalizationRecordFixture(runtime, fixture.Owner.Capture().Owner, before);
         await runtime.Shell.InitializeAsync(default);
         await runtime.Presenter.InitializeAsync(default);
         await runtime.Presenter.LoadAsync(runtime.Id, default);
         var owner = fixture.Owner.Capture();
-        var exporter = new WorkspaceContinuationExportService(new FileWorkspaceStore(runtime.StateDirectory), fixture.Owner);
+        var exporter = new WorkspaceContinuationExportService(runtime.Services.GetRequiredService<IWorkspaceStore>(), fixture.Owner);
         var exported = exporter.Export(owner, runtime.Id);
         Require(exported.Success && exported.Value is not null, "SETUP real owner export unavailable.");
-        fixture.ListRows = new JsonArray(ContinuationRow(exported.Value!));
+        using (var bundle = await ruleEnvironments!.ExportAsync(owner, runtime.Id, default))
+        {
+            Require(exported.Value!.SnapshotDigest == bundle.Continuation.SnapshotDigest,
+                "SETUP synchronized sources must match the real owner export.");
+            var row = JsonSerializer.SerializeToNode(
+                WorkspaceRoamingRuleEnvironmentSnapshot.From(bundle.Continuation, bundle.Transfer), RoundTestJson)!.AsObject();
+            row["remoteRevision"] = 1;
+            row["serverToken"] = new string('b', 64);
+            fixture.ListRows = new JsonArray(row);
+            var selected = (await fixture.Transport.ListContinuationsAsync(owner)).Single();
+            Require(selected.Continuation is null && RunnerSessionCoordinator.CompletionSourceMatches(owner, selected, bundle),
+                "SETUP real synchronized pointer unavailable.");
+        }
         var loaded = await runtime.Coordinator.LoadCreationCompletionPolicyInputsAsync();
-        Require(loaded.Value?.RuleSourceExecutionSchema == CharacterCreationCompletionReviewSchemas.RuleSourceExecutionV4,
+        Require(loaded.Value is { RuleSourceExecutionSchema: CharacterCreationCompletionReviewSchemas.RuleSourceExecutionV4,
+                SourcebookSelection: not null },
             "SETUP real result inputs unavailable: " + string.Join(",", loaded.Blockers));
         var inputs = loaded.Value!;
         Console.WriteLine("INFO native8539 real Core inputs loaded");
@@ -141,6 +167,174 @@ internal static partial class AfterRunAuthorityHarness
         Console.WriteLine("PASS exact quality confirmation, fresh Complete native review, atomic Career save/reopen and cold stored Career state");
     }
 
+    private static async Task RunCompletionQualitySynchronizedColdAsync(string contentRoot)
+    {
+        Console.WriteLine("START cold native Quality recovery from synchronized rules (synthetic peer/advice)");
+        string directory = Directory.CreateTempSubdirectory("chummer-quality-source-cold-").FullName;
+        ContinuationAccountFixture? accountFixture = null;
+        using var fixture = new ContinuationAccountFixture(() =>
+            new AndroidNativeCampaignHttpTransport(new Native1154SignedHandler(accountFixture!, (request, _) =>
+            {
+                Require(CompletionNativeCampaignProtocol.ValidResultRequest(request), "Unexpected cold recovery campaign protocol.");
+                return Native564Json(Native551Response(request) with { Schema = CompletionNativeCampaignProtocol.ResultSchema });
+            })), productionDeadlines: true);
+        accountFixture = fixture;
+        await fixture.LinkAsync("subject", "quality-synchronized-cold");
+        void AssertReadOnlyContinuationTraffic()
+        {
+            Require(fixture.LastWrite is null && fixture.ContinuationRequests > 0
+                && fixture.BusinessPaths.Count == fixture.ContinuationRequests
+                && fixture.BusinessPaths.All(path => path == "/api/v2/install-linking/continuation/workspaces/list"),
+                "Cold Quality journey wrote a continuation or used an unexpected continuation route.");
+        }
+        WorkspaceRuleEnvironmentClient? ruleEnvironments = null;
+        NativeRewardRuntime CreateRuntime() => new(contentRoot, linkedOwners: fixture.Owner,
+            accountService: fixture.Account, retainedStateDirectory: directory, retainedRuleSources: true,
+            creationCompletion: true, creationFinalization: true, productionCreationOverview: true,
+            ruleEnvironmentsFactory: services => ruleEnvironments = new WorkspaceRuleEnvironmentClient(
+                services.GetRequiredService<IWorkspaceStore>(), services.GetRequiredService<IOwnerContextAccessor>(),
+                services.GetRequiredService<ICharacterSourceDataResolver>(), services.GetRequiredService<ICharacterFileQueries>()));
+        try
+        {
+            CharacterWorkspaceId workspace;
+            CompletionRoundCustody retained;
+            NativeCompletionQualitySnapshot original;
+            JsonObject synchronizedRow, staleRow;
+            NativeQualityPeerCounters peer;
+            await using (var first = CreateRuntime())
+            {
+                var before = PrepareActualFinalizationReadyContext(first, stopBeforeAttributes: false);
+                CloneFinalizationRecordFixture(first, fixture.Owner.Capture().Owner, before);
+                await first.Shell.InitializeAsync(default);
+                await first.Presenter.InitializeAsync(default);
+                await first.Presenter.LoadAsync(first.Id, default);
+                workspace = first.Id;
+                var owner = fixture.Owner.Capture();
+                using (var bundle = await ruleEnvironments!.ExportAsync(owner, workspace, default))
+                {
+                    JsonObject Row(WorkspaceRuleEnvironmentTransfer transfer)
+                    {
+                        var row = JsonSerializer.SerializeToNode(
+                            WorkspaceRoamingRuleEnvironmentSnapshot.From(bundle.Continuation, transfer), RoundTestJson)!.AsObject();
+                        row["remoteRevision"] = 1;
+                        row["serverToken"] = new string('b', 64);
+                        return row;
+                    }
+                    synchronizedRow = Row(bundle.Transfer);
+                    staleRow = Row(bundle.Transfer with { Binding = bundle.Transfer.Binding with
+                        { CurrentEnvironmentDigest = CharacterCreationFinalizationDigest.Compute("stale-cold-source") } });
+                    fixture.ListRows = new JsonArray(synchronizedRow.DeepClone());
+                    var selected = (await fixture.Transport.ListContinuationsAsync(owner)).Single();
+                    Require(selected.Continuation is null && RunnerSessionCoordinator.CompletionSourceMatches(owner, selected, bundle),
+                        "SETUP cold recovery requires a genuine synchronized pointer without an inline continuation.");
+                }
+                var loaded = await first.Coordinator.LoadCreationCompletionPolicyInputsAsync();
+                Require(loaded.Value is { RuleSourceExecutionSchema: CharacterCreationCompletionReviewSchemas.RuleSourceExecutionV4,
+                        SourcebookSelection: not null }, "SETUP cold retained inputs unavailable: " + string.Join(",", loaded.Blockers));
+                var inputs = loaded.Value!;
+                var intent = new CompletionAssistantIntent(owner, inputs.SnapshotDigest, CompletionAssistantRules.GeneralSurvivor,
+                    new([], []), new()) { MaximumAdditionalPurchaseSpend = 0m, MaximumAdditionalPowerPointKarmaSpend = 0 };
+                var files = CompletionFiles(first);
+                peer = InstallNativeQualityPeer(fixture, first, inputs, suggestNewQuality: false);
+                try
+                {
+                    var built = await first.Coordinator.BuildCreationCompletionAiProposalAsync(inputs, intent, true, () => true);
+                    Require(built.Value is null && built.Blockers.Contains(RunnerSessionCoordinator.QualityReviewRequired),
+                        "SETUP synchronized Quality handoff failed: " + string.Join(",", built.Blockers));
+                }
+                finally { first.Coordinator.ObserveNativeIntentRoundtrip1480 = null; }
+                original = first.Coordinator.CreationCompletionQualitySnapshot()
+                    ?? throw new InvalidOperationException("SETUP synchronized Quality editor unavailable.");
+                retained = first.CompletionCustody.ReadActiveRounds().Single();
+                Require(original is { PendingCommand: false, Status.Quote.CanConfirm: true }
+                    && retained.Quality is { Confirmed: false, PendingCommand: null }
+                    && peer.OpenCalls == 1 && peer.RoundCalls == 2 && peer.QualityReads == 1
+                    && peer.Reviews == 0 && peer.QualityConfirmCalls == 0,
+                    "SETUP synchronized recovery requires an unconfirmed, settled Quality suggestion.");
+                AssertCompletionFilesUnchanged(first, files);
+                AssertReadOnlyContinuationTraffic();
+            }
+
+            // The original coordinator is disposed. Only the synthetic peer's
+            // already quoted response survives; recovery may only read status.
+            var respond = fixture.CompletionResponse!;
+            fixture.CompletionResponse = (path, body) =>
+            {
+                Require(path.EndsWith("/status", StringComparison.Ordinal), "Cold Quality recovery dispatched a new request or mutation.");
+                return respond(path, body);
+            };
+            await using var cold = CreateRuntime();
+            cold.Id = workspace;
+            await cold.Shell.InitializeAsync(default);
+            await cold.Presenter.InitializeAsync(default);
+            await cold.Presenter.LoadAsync(workspace, default);
+            var unchanged = CompletionFiles(cold);
+            string retainedDigest = CharacterCreationFinalizationDigest.Compute(retained);
+            Require(cold.Coordinator.CreationCompletionQualitySnapshot() is null
+                && CharacterCreationFinalizationDigest.Compute(cold.CompletionCustody.ReadActiveRounds().Single()) == retainedDigest,
+                "Cold coordinator reused a live editor or lost the original custody.");
+
+            var staleIdentity = synchronizedRow.DeepClone().AsObject();
+            staleIdentity["serverToken"] = new string('c', 64);
+            fixture.ListRows = new JsonArray(staleIdentity);
+            int calls = fixture.CompletionRequests;
+            int continuationCalls = fixture.ContinuationRequests;
+            var refused = await cold.Coordinator.RecoverCreationCompletionAiAsync(cancel: false);
+            Require(refused.Value is null && refused.Blockers.SequenceEqual(["completion.android.selection-unavailable"])
+                && cold.Coordinator.CreationCompletionQualitySnapshot() is null
+                && fixture.CompletionRequests == calls + 1 && peer.QualityReads == 2
+                && fixture.ContinuationRequests == continuationCalls + 1
+                && CharacterCreationFinalizationDigest.Compute(cold.CompletionCustody.ReadActiveRounds().Single()) == retainedDigest,
+                "A changed synchronized roster token restored Quality state, changed custody or retried status.");
+            AssertCompletionFilesUnchanged(cold, unchanged);
+            AssertReadOnlyContinuationTraffic();
+
+            fixture.ListRows = new JsonArray(staleRow.DeepClone());
+            var coldOwner = fixture.Owner.Capture();
+            var stale = (await fixture.Transport.ListContinuationsAsync(coldOwner)).Single();
+            using (var local = await ruleEnvironments!.ExportAsync(coldOwner, workspace, default))
+                Require(stale.Continuation is null && stale.RuleEnvironment is not null
+                    && stale.RemoteRevision == retained.Original.Open!.Selection.RemoteRevision
+                    && stale.ServerToken == retained.Original.Open.Selection.ServerToken
+                    && local.Continuation.SnapshotDigest == retained.Original.Open.Selection.ContinuationDigest
+                    && !RunnerSessionCoordinator.CompletionSourceMatches(coldOwner, stale, local),
+                    "SETUP stale source must retain the original runner/roster identity and differ only in rules.");
+            calls = fixture.CompletionRequests;
+            continuationCalls = fixture.ContinuationRequests;
+            refused = await cold.Coordinator.RecoverCreationCompletionAiAsync(cancel: false);
+            Require(refused.Value is null && refused.Blockers.SequenceEqual(["completion.android.source-sync-required"])
+                && cold.Coordinator.CreationCompletionQualitySnapshot() is null
+                && fixture.CompletionRequests == calls + 1 && peer.QualityReads == 3
+                && fixture.ContinuationRequests == continuationCalls + 1
+                && CharacterCreationFinalizationDigest.Compute(cold.CompletionCustody.ReadActiveRounds().Single()) == retainedDigest,
+                "Stale synchronized source restored Quality state, changed custody or retried status.");
+            AssertCompletionFilesUnchanged(cold, unchanged);
+            AssertReadOnlyContinuationTraffic();
+
+            fixture.ListRows = new JsonArray(synchronizedRow.DeepClone());
+            calls = fixture.CompletionRequests;
+            continuationCalls = fixture.ContinuationRequests;
+            var recovered = await cold.Coordinator.RecoverCreationCompletionAiAsync(cancel: false);
+            var restored = cold.Coordinator.CreationCompletionQualitySnapshot();
+            Require(recovered.Value is null && recovered.Blockers.SequenceEqual([RunnerSessionCoordinator.QualityReviewRequired])
+                && restored is { PendingCommand: false } && restored.Identity == original.Identity
+                && CharacterCreationFinalizationDigest.Compute(restored.Status) == CharacterCreationFinalizationDigest.Compute(original.Status)
+                && cold.Coordinator.IsCreationCompletionQualityCurrent(restored.Identity)
+                && !cold.Coordinator.TryGetPendingCreationCompletion(out _, out _, out _)
+                && cold.Coordinator.State.Profile?.Created == false
+                && CharacterCreationFinalizationDigest.Compute(cold.CompletionCustody.ReadActiveRounds().Single()) == retainedDigest
+                && fixture.CompletionRequests == calls + 1 && peer.QualityReads == 4
+                && fixture.ContinuationRequests == continuationCalls + 1
+                && peer.OpenCalls == 1 && peer.RoundCalls == 2 && peer.Reviews == 0 && peer.QualityConfirmCalls == 0,
+                "Cold synchronized pointer did not restore the exact unconfirmed Quality editor without mutation/replay: "
+                    + string.Join(",", recovered.Blockers));
+            AssertCompletionFilesUnchanged(cold, unchanged);
+            AssertReadOnlyContinuationTraffic();
+            Console.WriteLine("PASS cold native Quality recovery from real synchronized rules without inline continuation; stale roster/source refused; exact editor/custody retained without dispatch, retry or character writes");
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
     private sealed class NativeQualityPeerCounters
     {
         internal int OpenCalls, RoundCalls, QualityReads, Reviews, QualityConfirmCalls, ConfirmedQualityReads;
@@ -200,7 +394,7 @@ internal static partial class AfterRunAuthorityHarness
         bool keepAnotherQuality = false)
     {
         var owner = fixture.Owner.Capture();
-        var exporter = new WorkspaceContinuationExportService(new FileWorkspaceStore(runtime.StateDirectory), fixture.Owner);
+        var exporter = new WorkspaceContinuationExportService(runtime.Services.GetRequiredService<IWorkspaceStore>(), fixture.Owner);
         CompletionOodaPreparedContext? prepared = null;
         CompletionRoundRequest? open = null;
         CompletionRoundResponse? selected = null;
