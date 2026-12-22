@@ -11,6 +11,7 @@ using Chummer.Application.Characters;
 using Chummer.Application.Owners;
 using Chummer.Application.Workspaces;
 using Chummer.Contracts.Api;
+using Chummer.Contracts.Owners;
 using Chummer.Contracts.Characters;
 using Chummer.Contracts.Workspaces;
 using Chummer.Desktop.Runtime;
@@ -643,10 +644,27 @@ internal static partial class AfterRunAuthorityHarness
         }
     }
 
+    // Pause before the real lease is acquired. No lock is held across an await.
+    private sealed class ReopenOwnerProbe(IOwnerContextLeaseAccessor inner) : IOwnerContextLeaseAccessor
+    {
+        internal readonly TaskCompletionSource<bool> Entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal readonly TaskCompletionSource Release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal bool Pause;
+        public OwnerScope Current => inner.Current;
+        public OwnerContextStamp Capture() => inner.Capture();
+        public bool TryAcquire(OwnerContextStamp expected,
+            [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out IOwnerContextLease? lease)
+        {
+            if (Pause && Entered.TrySetResult(SynchronizationContext.Current is IssuedPageUiContext))
+                Release.Task.WaitAsync(TimeSpan.FromSeconds(10)).GetAwaiter().GetResult();
+            return inner.TryAcquire(expected, out lease);
+        }
+    }
+
     private static async Task RunSavedRunnerReopenProcessesAsync(string contentRoot)
     {
         bool baseline = Environment.GetEnvironmentVariable("CHUMMER_SAVED_REOPEN_BASELINE") == "1";
-        foreach (string scenario in baseline ? new[] { "offline" } : new[] { "offline", "offline-open", "retained-offline-open", "retained-offline-purchase", "retained-lost-response-newer", "clean", "imported", "owner", "unknown", "unknown-offline", "unknown-newer", "unknown-newer-offline", "coalesced", "remote-conflict", "cancel-open", "switch-open", "edit-open", "save-open", "owner-open", "owner-aba-open" })
+        foreach (string scenario in baseline ? new[] { "offline" } : new[] { "offline", "offline-open", "retained-offline-open", "retained-offline-purchase", "retained-lost-response-newer", "clean", "imported", "owner", "unknown", "unknown-offline", "unknown-newer", "unknown-newer-offline", "coalesced", "remote-conflict", "cancel-open", "switch-inspection", "switch-open", "edit-open", "save-open", "owner-open", "owner-aba-open" })
         {
             if (Environment.GetEnvironmentVariable("CHUMMER_SAVED_REOPEN_CASE") is { } only && !only.Split(',').Contains(scenario)) continue;
             var directory = Directory.CreateTempSubdirectory("saved-runner-cold-");
@@ -729,7 +747,8 @@ internal static partial class AfterRunAuthorityHarness
         var owner = account.Owner.Capture();
         var store = new FileWorkspaceStore(statePath);
         var exporter = new WorkspaceContinuationExportService(store, account.Owner);
-        var sync = new AndroidWorkspaceContinuationRoamingSync(account.Owner, exporter, account.Transport, statePath);
+        var inspection = new ReopenOwnerProbe(account.Owner);
+        var sync = new AndroidWorkspaceContinuationRoamingSync(inspection, exporter, account.Transport, statePath);
         typeof(AndroidAccountLinkService).GetMethod("ConfigureRuleEnvironmentTransfers", BindingFlags.Instance | BindingFlags.NonPublic)!
             .Invoke(account.Account, [statePath, null, null]);
         string remotePath = Path.Combine(packet, "remote.json");
@@ -787,6 +806,7 @@ internal static partial class AfterRunAuthorityHarness
             return ContinuationJsonResponse(proof);
         };
         RetainedSyncInterruptedTransport? amendedUpload = null;
+        IOwnerBoundWorkspaceRuleEnvironmentClient? retainedRules = null;
         await using var runtime = new NativeRewardRuntime(contentRoot, linkedOwners: account.Owner,
             persistenceRoaming: sync, accountService: account.Account, retainedStateDirectory: statePath, localRosterMetadata: true,
             retainedRuleSources: retained, careerGearPurchases: purchaseScenario, persistenceRoamingFactory: retained ? services =>
@@ -795,6 +815,7 @@ internal static partial class AfterRunAuthorityHarness
                 var queries = services.GetRequiredService<ICharacterFileQueries>();
                 var rules = new WorkspaceRuleEnvironmentClient(retainedStore, account.Owner,
                     services.GetRequiredService<ICharacterSourceDataResolver>(), queries);
+                retainedRules = rules;
                 amendedUpload = new RetainedSyncInterruptedTransport(account.Transport, queries, statePath)
                 {
                     Purchase = purchase,
@@ -945,6 +966,34 @@ internal static partial class AfterRunAuthorityHarness
         using var cancellation = new CancellationTokenSource();
         var rowToOpen = runtime.Coordinator.State.OpenWorkspaces.Single(row => row.Id == id);
         int offlineListsBeforeOpen = offlineLists;
+        if (scenario == "switch-inspection")
+        {
+            var other = new CharacterWorkspaceId("new-selection-during-inspection");
+            Require(store.CreateWorkspaceDocument(owner.Owner, other, store.Get(owner.Owner, id).Value!.Document).Success
+                && store.SaveCheckpoint(owner.Owner, other, 1).Success, "Second saved runner preparation failed.");
+            using var ui = new IssuedPageUiContext();
+            int requests = account.ContinuationRequests;
+            inspection.Pause = true;
+            var open = ui.RunAsync(async () =>
+            {
+                var receipt = await runtime.Coordinator.SwitchWorkspaceAsync(rowToOpen, cancellation.Token);
+                Require(receipt is null, "A stale open was accepted after runner replacement.");
+            });
+            try
+            {
+                Require(!await inspection.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10)),
+                    "Reopening inspected sync files on the UI thread.");
+                await ui.RunAsync(() => runtime.Presenter.LoadAsync(other, default)).WaitAsync(TimeSpan.FromSeconds(5));
+                Require(runtime.Coordinator.State.WorkspaceId == other, "Selection did not change while inspection waited.");
+            }
+            finally { inspection.Release.TrySetResult(); }
+            await open.WaitAsync(TimeSpan.FromSeconds(10));
+            await runtime.Coordinator.AutomaticSavedRunnerSync.WaitAsync(TimeSpan.FromSeconds(10));
+            Require(account.ContinuationRequests == requests && publishAttempts == 0 && recoveries == 0
+                && runtime.Coordinator.State.WorkspaceId == other && JsonSerializer.Serialize(ReadLocal()) == before,
+                "Late inspection touched transport, the selected runner or the original saved checkpoint.");
+            return;
+        }
         Observe("opening");
         var activation = await runtime.Coordinator.SwitchWorkspaceAsync(rowToOpen, cancellation.Token)
             .WaitAsync(TimeSpan.FromSeconds(retained ? 100 : 5));
@@ -1050,7 +1099,7 @@ internal static partial class AfterRunAuthorityHarness
                     "The amended lost-response case entered the plain publication transport.");
                 return;
             }
-            await CheckAmendedReconnectAsync(runtime, owner, id, packet, amendedUpload!);
+            await CheckAmendedReconnectAsync(runtime, owner, id, packet, amendedUpload!, retainedRules!, statePath);
             Observe("reconnect-checked");
         }
         if (scenario == "unknown-newer-offline")
@@ -1263,12 +1312,42 @@ internal static partial class AfterRunAuthorityHarness
     // Exercise the real retained export and lineage checks after the failed
     // offline preflight. First simulate a lost response and an uncertain lookup.
     private static async Task CheckAmendedReconnectAsync(NativeRewardRuntime runtime,
-        OwnerContextStamp owner, CharacterWorkspaceId id, string packet, RetainedSyncInterruptedTransport transport)
+        OwnerContextStamp owner, CharacterWorkspaceId id, string packet, RetainedSyncInterruptedTransport transport,
+        IOwnerBoundWorkspaceRuleEnvironmentClient rules, string statePath)
     {
         var sync = (AndroidWorkspaceContinuationRoamingSync)runtime.Services.GetRequiredService<IDesktopWorkspaceRoamingSync>();
         Require(runtime.Coordinator.CanSyncSavedRunner && runtime.Coordinator.ShouldOfferSavedRunnerSync,
             "Offline reopen did not expose the native saved-runner action.");
-        await runtime.Coordinator.SyncSavedRunnerAsync();
+        // Use the real Home action for the first post-purchase upload. Supply
+        // the same rule service and journal as the saved-runner transport.
+        if (transport.Purchase is not null)
+        {
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            typeof(RunnerSessionCoordinator).GetField("_ruleEnvironments", flags)!.SetValue(runtime.Coordinator, rules);
+            typeof(RunnerSessionCoordinator).GetField("_ruleEnvironmentJournal", flags)!
+                .SetValue(runtime.Coordinator, new AndroidRuleEnvironmentTransferJournal(statePath));
+            using var ui = new IssuedPageUiContext();
+            await ui.RunAsync(async () =>
+            {
+                var home = new SavedRunnerSyncHomePage(runtime.Coordinator);
+                var window = new Window(home);
+                await ui.BeginAsyncVoid(() => IssuedPageLifecycle(home, "OnAppearing"));
+                try
+                {
+                    var section = await home.RenderSyncSectionAsync();
+                    var button = section.Children.OfType<Button>().Single(b => b.AutomationId == "home-sync-saved-runner");
+                    Require(button.IsEnabled && section.IsVisible, "Offline amended purchase lost its Home sync action.");
+                    await ui.BeginAsyncVoid(() => ((IButtonController)button).SendClicked());
+                    await ui.DrainDispatchedAsyncVoidAsync();
+                }
+                finally
+                {
+                    IssuedPageLifecycle(home, "OnDisappearing");
+                    window.Page = null;
+                }
+            });
+        }
+        else await runtime.Coordinator.SyncSavedRunnerAsync();
         Require(transport.Attempts == 1 && transport.Operation != Guid.Empty && transport.Owner == owner
             && transport.ExpectedRevision == 1 && transport.ExpectedToken == new string('a', 64)
             && transport.LegacyAttempts == 0 && transport.Lookups == 0

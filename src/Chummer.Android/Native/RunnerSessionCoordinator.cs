@@ -3245,7 +3245,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
                 if (!IsWorkspaceOwnerInitialized()) return false;
                 RestorePlayState();
                 _ = TraceStartupStageTiming("play-state-restore", startupStage);
-                StartReopenedSavedRunnerSync(startupToken);
+                await StartReopenedSavedRunnerSyncAsync(startupToken);
                 return true;
             }
         }
@@ -3568,7 +3568,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
 
                 if (WorkspaceIsActive(State, workspace.Id)
                     && (!authorityRequired || authority?.Matches(State) == true))
-                    StartReopenedSavedRunnerSync(cancellationToken);
+                    await StartReopenedSavedRunnerSyncAsync(cancellationToken);
                 return WorkspaceIsActive(State, workspace.Id)
                        && (!authorityRequired || authority?.Matches(State) == true)
                     ? new NativeWorkspaceActivationReceipt(
