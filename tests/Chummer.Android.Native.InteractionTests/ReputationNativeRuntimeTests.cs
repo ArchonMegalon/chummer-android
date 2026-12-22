@@ -6,6 +6,7 @@ using Chummer.Android.Native;
 using Chummer.Application.Characters;
 using Chummer.Application.Workspaces;
 using Chummer.Contracts.Characters;
+using Chummer.Contracts.Owners;
 using Chummer.Contracts.Workspaces;
 using Chummer.Infrastructure.Workspaces;
 using Microsoft.Maui.Controls;
@@ -16,6 +17,9 @@ internal static partial class AfterRunAuthorityHarness
     private static async Task NativeReputationContinuationPersistsAndReturnsAsync(string contentRoot)
     {
         using var ui = new IssuedPageUiContext();
+        foreach (string scenario in new[] { "same", "depart", "reappear", "rerender", "covered",
+            "owner-b", "owner-aba", "runner-b", "runner-aba" })
+            await ui.RunAsync(() => NativeMaintenanceReputationEntryAsync(contentRoot, ui, scenario));
         await ui.RunAsync(() => NativeReputationContinuationPersistsAndReturnsOnUiAsync(contentRoot, ui));
         await ui.RunAsync(() => NativeReputationActionsOnUiAsync(contentRoot, ui));
         await ui.RunAsync(() => NativeReputationAccountScopeAsync(contentRoot));
@@ -25,6 +29,126 @@ internal static partial class AfterRunAuthorityHarness
         await ui.RunAsync(() => NativeReputationLegacyLinkedScopeAsync(contentRoot));
         await ui.RunAsync(() => NativeReputationLegacyScopeAsync(contentRoot));
     }
+
+    private static async Task NativeMaintenanceReputationEntryAsync(
+        string contentRoot, IssuedPageUiContext ui, string scenario)
+    {
+        var owners = new ControlledLinkedOwner();
+        owners.Set(ContactsOwnerB);
+        owners.Set(OwnerScope.LocalSingleUser);
+        BlockingNativeReputationRead? gate = null;
+        await using var runtime = new NativeRewardRuntime(contentRoot, reputation: true,
+            linkedOwners: owners, reputationDecorator: service => gate = new(service));
+        await runtime.LoadRunnerAsync();
+        var originalId = runtime.Id;
+        var replacementId = originalId;
+        if (scenario.StartsWith("runner-", StringComparison.Ordinal))
+        {
+            await runtime.LoadRunnerAsync();
+            replacementId = runtime.Id;
+            Require(replacementId != originalId, "SETUP: replacement runner reused the original identity.");
+            runtime.Id = originalId;
+            await runtime.Presenter.LoadAsync(originalId, default);
+        }
+        var store = new FileWorkspaceStore(runtime.StateDirectory);
+        var original = store.Get(originalId).Value!;
+        var replacement = store.Get(replacementId).Value!;
+        string journal = ReputationJournalBytes(runtime);
+        var page = new BuildPage(runtime.Coordinator);
+        var navigation = new NavigationPage(page);
+        var window = new Window(navigation);
+        using var alerts = new IssuedPageAlerts(page, window);
+        await alerts.PreflightAsync();
+        InstallManagedMaintenanceReputationAppearance(page, 1);
+        Button entry = IssuedElements(page).OfType<Button>()
+            .Single(button => button.AutomationId == "build-career-reputation");
+        var actionGate = IssuedPageField<NativePageActionGate>(page, "_actionGate");
+        CancellationToken cancellation = ((CancellationTokenSource)typeof(BuildPage)
+            .GetField("_creationDashboardRouteReadyLifetime", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .GetValue(page)!).Token;
+        Task? pending = null;
+        try
+        {
+            pending = ui.BeginAsyncVoid(() => ((IButtonController)entry).SendClicked());
+            await gate!.Entered.Task.WaitAsync(TimeSpan.FromSeconds(15));
+            Require(actionGate.IsClaimed && !pending.IsCompleted,
+                "Maintenance reputation preparation did not retain the page action gate.");
+            // Deliver the actual retained handler again while preparation is blocked.
+            ((IButtonController)entry).SendClicked();
+            Require(gate.Reads == 1, "A repeated Maintenance reputation tap started another preparation.");
+            if (scenario is "depart" or "reappear")
+            {
+                RetireManagedMaintenanceReputationAppearance(page);
+                Require(cancellation.IsCancellationRequested, "Departure did not cancel reputation preparation.");
+                if (scenario == "reappear") InstallManagedMaintenanceReputationAppearance(page, 2);
+            }
+            else if (scenario == "rerender")
+            {
+                var render = typeof(BuildPage).GetField("_dossierRenderGeneration",
+                    BindingFlags.Instance | BindingFlags.NonPublic)!;
+                render.SetValue(page, (long)render.GetValue(page)! + 1);
+            }
+            else if (scenario == "covered")
+                await navigation.PushAsync(new ContentPage(), false);
+            else if (scenario is "owner-b" or "owner-aba")
+            {
+                owners.Set(ContactsOwnerB);
+                if (scenario == "owner-aba") owners.Set(OwnerScope.LocalSingleUser);
+            }
+            else if (scenario is "runner-b" or "runner-aba")
+            {
+                await runtime.Presenter.LoadAsync(replacementId, default);
+                if (scenario == "runner-aba") await runtime.Presenter.LoadAsync(originalId, default);
+            }
+            var displayed = runtime.Coordinator.State;
+            Page[] stack = navigation.Navigation.NavigationStack.ToArray();
+            gate.Release.Set();
+            await JoinIssuedPageAsync(pending);
+            Require(!actionGate.IsClaimed && alerts.Titles.Count == 0
+                && ReferenceEquals(displayed, runtime.Coordinator.State),
+                "Maintenance reputation entry leaked its gate, alerted, or replaced the current runner view.");
+            if (scenario == "same")
+            {
+                Require(navigation.Navigation.NavigationStack.Count == 2
+                    && ReferenceEquals(navigation.Navigation.NavigationStack[0], page)
+                    && navigation.Navigation.NavigationStack[1] is Sr5CareerReputationWizardPage destination
+                    && ReputationField<Sr5CareerReputationPhoneModel>(destination, "_model").CanEdit,
+                    "Current Maintenance reputation entry did not push exactly one prepared wizard.");
+            }
+            else Require(navigation.Navigation.NavigationStack.SequenceEqual(stack),
+                "A retired Maintenance reputation entry pushed a late destination: " + scenario);
+            RequireSameRewardDocument(original, store.Get(originalId).Value!);
+            RequireSameRewardDocument(replacement, store.Get(replacementId).Value!);
+            Require(gate.Reads == 1 && gate.Previews == 0 && gate.Commits == 0
+                && ReputationJournalBytes(runtime) == journal,
+                "Maintenance reputation navigation changed canonical data or dispatched another operation.");
+            Console.WriteLine("PASS actual Maintenance reputation button: " + scenario);
+        }
+        finally
+        {
+            gate!.Release.Set();
+            try { if (pending is not null) await JoinIssuedPageAsync(pending); }
+            finally { RetireManagedMaintenanceReputationAppearance(page); }
+        }
+    }
+
+    // Controlled managed appearance; the production row, button callback, action
+    // runner, coordinator preparation and navigation execute without OS handlers.
+    private static void InstallManagedMaintenanceReputationAppearance(BuildPage page, long generation)
+    {
+        typeof(NativePageBase).GetField("_appearanceGeneration", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(page, generation);
+        typeof(NativePageBase).GetField("_subscribed", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(page, 1);
+        typeof(BuildPage).GetMethod("BeginRunnerLoad", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(page, null);
+        typeof(BuildPage).GetMethod("AddDossier", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(page, null);
+    }
+
+    private static void RetireManagedMaintenanceReputationAppearance(BuildPage page)
+        => typeof(BuildPage).GetMethod("OnDisappearing", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(page, null);
 
     private static async Task<Sr5CareerReputationPhoneModel> ReviewScopedReputationAsync(
         NativeRewardRuntime runtime, string reason)

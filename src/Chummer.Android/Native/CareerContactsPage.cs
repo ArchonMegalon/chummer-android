@@ -56,15 +56,31 @@ public sealed partial class CareerContactsPage : NativePageBase
     private Task EnsureAppearanceReadAsync(long appearance)
     {
         if (appearance != _readAppearance || !IsCurrentAppearanceGeneration(appearance)
-            || !IsTopPage() || !Coordinator.IsCareerSocialEntryCurrent(_entry)
+            || !IsTopPage()
             || _contactsLifetime is not { IsCancellationRequested: false } lifetime)
             return Task.CompletedTask;
         // Appearance and navigation completion share one read, even when it is pending.
         if (_appearanceRead is not null) return _appearanceRead;
+        if (!TryRecaptureSavedContactsEntry(appearance)) return Task.CompletedTask;
         var read = ReadAppearanceAsync(appearance, lifetime.Token);
         _appearanceRead = read;
         if (!read.IsCompleted) Refresh();
         return read;
+    }
+
+    private bool TryRecaptureSavedContactsEntry(long appearance)
+    {
+        if (!ContactsPageCurrent(appearance)) return false;
+        if (Coordinator.IsCareerSocialEntryCurrent(_entry)) return true;
+        // A departed save callback stays retired. Only a new appearance may
+        // adopt a clean saved revision on the original owner/activation.
+        if (Coordinator.CaptureCareerSocialEntry() is not { } saved
+            || saved.Owner != _entry.Owner || !saved.Runner.SameSelection(_entry.Runner)
+            || !ContactsPageCurrent(appearance) || !Coordinator.IsCareerSocialEntryCurrent(saved))
+            return false;
+        _entry = saved;
+        _message = null;
+        return true;
     }
 
     private async Task ReadAppearanceAsync(long appearance, CancellationToken cancellationToken)

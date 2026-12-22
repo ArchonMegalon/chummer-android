@@ -16,7 +16,8 @@ public sealed partial class CareerContactsPage
     private bool ContactsPageCurrent(long appearance) => IsCurrentAppearanceGeneration(appearance)
         && IsTopPage() && Coordinator.IsCareerContactsIdentityCurrent(_entry);
 
-    private Button ContactAction(string text, string id, bool enabled, long render, long appearance, Func<Task> action)
+    private Button ContactAction(string text, string id, bool enabled, long render, long appearance,
+        Func<Task> action, string? pendingText = null)
     {
         var button = NativeTheme.SecondaryButton(Sr5CareerFlowStrings.Text(text));
         button.AutomationId = id;
@@ -29,6 +30,11 @@ public sealed partial class CareerContactsPage
             await RunAsync(async () =>
             {
                 if (render != _renderGeneration || !ContactsPageCurrent(appearance)) return;
+                if (pendingText is not null)
+                {
+                    button.Text = pendingText;
+                    button.IsEnabled = false;
+                }
                 try { await action(); }
                 catch (OperationCanceledException) { }
                 catch (Exception error) when (error is not OutOfMemoryException)
@@ -41,6 +47,14 @@ public sealed partial class CareerContactsPage
                         // values until journal readback establishes whether recovery is needed.
                         _review = null;
                         await ReloadContactsActionsSafelyAsync(appearance);
+                    }
+                }
+                finally
+                {
+                    if (pendingText is not null && render == _renderGeneration && ContactsPageCurrent(appearance))
+                    {
+                        button.Text = Sr5CareerFlowStrings.Text(text);
+                        button.IsEnabled = Coordinator.IsCareerSocialEntryCurrent(_entry);
                     }
                 }
             });
@@ -166,7 +180,7 @@ public sealed partial class CareerContactsPage
             if (!ContactsPageCurrent(appearance)) return;
             _review = null;
             await ApplyContactResolutionAsync(result, appearance);
-        }));
+        }, pendingText: PhoneStrings.Get("SavingRunnerSync", "Saving runner…")));
         _body.Add(ContactAction("Cancel change", "sr5-career-contact-cancel-review", true, render, appearance, async () =>
         {
             bool canceled = await Coordinator.CancelCareerContactsReviewAsync(review, () => ContactsPageCurrent(appearance), ContactsToken);
@@ -190,7 +204,7 @@ public sealed partial class CareerContactsPage
             var result = await Coordinator.RecoverCareerContactsAsync(actions,
                 () => ContactsPageCurrent(appearance), ContactsToken);
             if (ContactsPageCurrent(appearance)) await ApplyContactResolutionAsync(result, appearance);
-        }));
+        }, pendingText: Sr5CareerFlowStrings.Text("Checking…")));
     }
 
     private async Task ApplyContactResolutionAsync(CareerContactsResolution? result, long appearance)

@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Reflection;
+using System.Runtime.ExceptionServices;
 using System.Xml.Linq;
 using Chummer.Android.Native;
 using Chummer.Application.Characters;
@@ -7,17 +8,25 @@ using Chummer.Application.Owners;
 using Chummer.Application.Workspaces;
 using Chummer.Contracts.Characters;
 using Chummer.Contracts.Owners;
+using Chummer.Contracts.Rulesets;
 using Chummer.Contracts.Workspaces;
 using Chummer.Infrastructure.Files;
 using Chummer.Infrastructure.Workspaces;
 using Chummer.Presentation;
 using Chummer.Presentation.Overview;
+using Chummer.Presentation.Shell;
 using Microsoft.Maui.Controls;
 using Microsoft.Extensions.DependencyInjection;
 
 internal static partial class AfterRunAuthorityHarness
 {
-    public static async Task RunBeforeRunContactSelectionAsync(string contentRoot, string? clonedLocalFixture = null)
+    public static Task RunBeforeRunContactSelectionAsync(string contentRoot, string? clonedLocalFixture = null)
+        => RunContactSelectionFixtureAsync(contentRoot, clonedLocalFixture, careerReturn: false);
+
+    public static Task RunCareerContactReturnAsync(string contentRoot)
+        => RunContactSelectionFixtureAsync(contentRoot, null, careerReturn: true);
+
+    private static async Task RunContactSelectionFixtureAsync(string contentRoot, string? clonedLocalFixture, bool careerReturn)
     {
         using var ui = new IssuedPageUiContext();
         await ui.RunAsync(async () =>
@@ -40,6 +49,14 @@ internal static partial class AfterRunAuthorityHarness
                 else await runtime.LoadRunnerAsync(runnerXml);
                 await runtime.Coordinator.SwitchWorkspaceAsync(runtime.Coordinator.State.OpenWorkspaces.Single(x => x.Id == runtime.Id));
                 var coordinator = runtime.Coordinator;
+                if (careerReturn)
+                {
+                    // Keep the new saved revision and the change of selection out
+                    // of the separate Before Run preparation fixture.
+                    await AdmitRunContactFixtureAsync(runtime);
+                    await VerifyCareerContactsSamePageReturnAsync(runtime, ui, a, account);
+                    continue;
+                }
                 RunContactTimingProbe? timing = null;
                 if (focused)
                 {
@@ -426,6 +443,187 @@ internal static partial class AfterRunAuthorityHarness
                 Console.WriteLine($"PASS run contacts: linked={linked}, real page, cancel, save/reopen, removal/empty, read admission, completed identity, issued/recorded recovery, NoAward, stale owner/workspace.");
             }
         });
+    }
+
+    private static async Task VerifyCareerContactsSamePageReturnAsync(NativeRewardRuntime runtime,
+        IssuedPageUiContext ui, Guid contactId, ActualAccountFixture? account)
+    {
+        var coordinator = runtime.Coordinator;
+        var service = DispatchProxy.Create<ICharacterCareerContactsService, CareerContactsReturnServiceProbe>();
+        var probe = (CareerContactsReturnServiceProbe)(object)service;
+        probe.Inner = runtime.Services.GetRequiredService<ICharacterCareerContactsService>();
+        var shell = DispatchProxy.Create<IShellPresenter, LearningRecoveryShellProbe>();
+        var shellProbe = (LearningRecoveryShellProbe)(object)shell;
+        shellProbe.Inner = runtime.Shell;
+        var originals = new Dictionary<FieldInfo, object?>();
+        void Replace(string name, object value)
+        {
+            var field = typeof(RunnerSessionCoordinator).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!;
+            originals.Add(field, field.GetValue(coordinator));
+            field.SetValue(coordinator, value);
+        }
+        var entry = coordinator.CaptureCareerSocialEntry()
+            ?? throw new InvalidOperationException("Contact return requires a clean saved Career runner.");
+        var page = new CareerContactsPage(coordinator, entry);
+        var navigation = new NavigationPage(new ContentPage());
+        object? Field(string name) => typeof(CareerContactsPage).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page);
+        Button Find(string id) => IssuedElements(page).OfType<Button>().Single(button => button.AutomationId == id);
+        Task Appear() => JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+        async Task Click(Button button, string? expectedPending = null)
+        {
+            await ui.DrainDispatchedAsyncVoidAsync();
+            var click = ui.BeginAsyncVoid(() => ((IButtonController)button).SendClicked());
+            if (expectedPending is not null)
+            {
+                bool pending = !button.IsEnabled && button.Text == expectedPending;
+                await ObserveRunContactCallbackAsync(ui, click, button.AutomationId!);
+                Require(pending, "The active contact action must show progress and reject another tap.");
+            }
+            else
+                await JoinIssuedPageAsync(click);
+            await ui.DrainDispatchedAsyncVoidAsync();
+        }
+        try
+        {
+            // Install actual runtime capabilities; never manufacture a screen,
+            // review, receipt, owner stamp or selection binding for admission.
+            Replace("_careerContacts", service);
+            Replace("_careerContactsJournal", new CareerContactsJournal(Path.Combine(runtime.StateDirectory, "career-contacts-return")));
+            Replace("_careerContactsWorkspaceCodecs", runtime.Services.GetRequiredService<IRulesetWorkspaceCodecResolver>());
+            Replace("_shellPresenter", shell);
+            await navigation.PushAsync(page);
+            await Appear();
+            var screen = (CareerContactsScreen)Field("_screen")!;
+            int index = Enumerable.Range(0, screen.Section.Contacts.Count)
+                .Single(i => Guid.TryParse(screen.Section.Contacts[i].Guid, out var id) && id == contactId);
+            var retiredEdit = Find("sr5-career-contact-edit-" + index.ToString(CultureInfo.InvariantCulture));
+            var retiredClose = Find("sr5-career-contacts-close");
+            await Click(retiredEdit);
+            var retiredNotes = IssuedElements(page).OfType<Entry>().Single(input => input.AutomationId == "sr5-career-contact-draft-notes");
+            const string savedNotes = "Saved during contact return regression";
+            retiredNotes.Text = savedNotes;
+            await Click(Find("sr5-career-contact-preview"));
+            var retiredConfirm = Find("sr5-career-contact-confirm");
+            async Task TapRetiredConfirm()
+            {
+                // MAUI suppresses Clicked on a disabled control. Send the actual tap
+                // without requiring a new async handler to start.
+                Require(!retiredConfirm.IsEnabled, "An old Confirm must stay disabled after leaving during save.");
+                ((IButtonController)retiredConfirm).SendClicked();
+                await ui.DrainDispatchedAsyncVoidAsync();
+            }
+            bool departedAfterRefresh = false;
+            shellProbe.BeforeSync = _ =>
+            {
+                departedAfterRefresh = coordinator.State.ContentRevision > entry.Runner.ContentRevision
+                    && coordinator.State.SavedRevision == coordinator.State.ContentRevision;
+                IssuedPageLifecycle(page, "OnDisappearing");
+            };
+            await Click(retiredConfirm, PhoneStrings.Get("SavingRunnerSync", "Saving runner…"));
+            Require(departedAfterRefresh && probe.Commits == 1 && probe.Lookups == 1
+                && ReferenceEquals(Field("_entry"), entry) && !coordinator.IsCareerSocialEntryCurrent(entry),
+                "A real contact save must advance the presenter while its departed callback leaves the page entry stale.");
+            var saved = ReadRunContactFixture(runtime);
+            Require(XElement.Parse(saved.Document.Content).Element("contacts")!.Elements("contact")
+                .Single(contact => Guid.TryParse((string?)contact.Element("guid"), out var id) && id == contactId)
+                .Element("notes")?.Value == savedNotes,
+                "The contact-return regression must observe the actual saved edit.");
+            int reads = probe.Reads, previews = probe.Previews;
+            await navigation.PushAsync(new ContentPage());
+            await navigation.PopAsync();
+            await Appear();
+            var returned = (CareerContactsScreen)Field("_screen")!;
+            var actions = (CareerContactsActions)Field("_actions")!;
+            Require(ReferenceEquals(navigation.CurrentPage, page) && returned.Entry.Owner == entry.Owner
+                && returned.Entry.Runner.SameSelection(entry.Runner)
+                && returned.Entry.Runner.SavedRevision == saved.SavedRevision
+                && coordinator.IsCareerContactsScreenCurrent(returned)
+                && returned.Section.Contacts.Single(contact => Guid.TryParse(contact.Guid, out var id) && id == contactId).Notes == savedNotes
+                && actions.Pending is { Command.ExplicitlyConfirmed: true }
+                && Field("_draft") is null && Field("_review") is null
+                && probe.Reads > reads && probe.Previews == previews && probe.Commits == 1 && probe.Lookups == 1,
+                "Returning to the same page must read the clean saved revision and retain pending evidence without replay.");
+            int calls = probe.Calls;
+            retiredNotes.Text = "Retired input";
+            await Click(retiredEdit);
+            await TapRetiredConfirm();
+            await Click(retiredClose);
+            Require(probe.Calls == calls && ReferenceEquals(navigation.CurrentPage, page)
+                && ReferenceEquals(Field("_screen"), returned) && Field("_draft") is null && Field("_review") is null,
+                "Controls retained across the save and appearance must neither mutate nor close the returned page.");
+            await Click(Find("sr5-career-contact-recover"), Sr5CareerFlowStrings.Text("Checking…"));
+            Require(probe.Commits == 1 && probe.Lookups == 2
+                && Field("_actions") is CareerContactsActions { Pending: null },
+                "An explicit check must resolve the original saved operation without another commit.");
+            RequireSameRewardDocument(saved, ReadRunContactFixture(runtime));
+
+            var beforeAba = (CareerSocialEntry)Field("_entry")!;
+            var guardedEdit = Find("sr5-career-contact-edit-" + index.ToString(CultureInfo.InvariantCulture));
+            IssuedPageLifecycle(page, "OnDisappearing");
+            await navigation.PushAsync(new ContentPage());
+            var originalWorkspace = runtime.Id;
+            if (account is not null)
+            {
+                await account.Account.UnlinkAsync();
+                await AwaitNativeAccountOwnerInitializationAsync(runtime, account, account.Owner.Capture());
+                await account.LinkAsync("run-contacts-A", "run-contacts-grant-A");
+                await AwaitNativeAccountOwnerInitializationAsync(runtime, account, account.Owner.Capture());
+            }
+            else
+            {
+                await runtime.LoadRunnerAsync();
+                runtime.Id = originalWorkspace;
+            }
+            await coordinator.SwitchWorkspaceAsync(coordinator.State.OpenWorkspaces.Single(workspace => workspace.Id == originalWorkspace));
+            var afterAba = coordinator.CaptureCareerSocialEntry()!;
+            Require(afterAba.Runner.WorkspaceId == beforeAba.Runner.WorkspaceId
+                && (account is not null
+                    ? afterAba.Owner.Owner == beforeAba.Owner.Owner && afterAba.Owner != beforeAba.Owner
+                    : afterAba.Owner == beforeAba.Owner && !afterAba.Runner.SameSelection(beforeAba.Runner)),
+                "The negative return case must exercise an actual owner or runner-selection ABA transition.");
+            calls = probe.Calls;
+            await navigation.PopAsync();
+            await Appear();
+            await Click(guardedEdit);
+            await TapRetiredConfirm();
+            Require(probe.Calls == calls && ReferenceEquals(Field("_entry"), beforeAba)
+                && Field("_screen") is null && Field("_actions") is null
+                && Field("_draft") is null && Field("_review") is null && Field("_message") is null
+                && !IssuedElements(page).Any(item => item.AutomationId == "sr5-career-contacts-reload"
+                    || item.AutomationId?.StartsWith("sr5-career-contact-", StringComparison.Ordinal) == true)
+                && !IssuedElements(page).OfType<Label>().Any(label => label.Text == savedNotes),
+                "Owner/selection ABA must keep the old page blocked without reads, stale controls or contact disclosure.");
+            Console.WriteLine($"PASS saved Career contact return: linked={account is not null}, one commit, explicit lookup, stale controls and selection changes blocked.");
+        }
+        finally
+        {
+            shellProbe.BeforeSync = null;
+            IssuedPageLifecycle(page, "OnDisappearing");
+            foreach (var original in originals) original.Key.SetValue(coordinator, original.Value);
+            GC.KeepAlive(navigation);
+        }
+    }
+
+    public class CareerContactsReturnServiceProbe : DispatchProxy
+    {
+        internal ICharacterCareerContactsService Inner = null!;
+        internal int Calls, Reads, Previews, Commits, Lookups;
+
+        protected override object? Invoke(MethodInfo? method, object?[]? args)
+        {
+            ArgumentNullException.ThrowIfNull(method);
+            Calls++;
+            switch (method.Name)
+            {
+                case "Read": Reads++; break;
+                case "Preview": Previews++; break;
+                case "Commit": Commits++; break;
+                case "Lookup": Lookups++; break;
+            }
+            try { return method.Invoke(Inner, args); }
+            catch (TargetInvocationException error) when (error.InnerException is not null)
+            { ExceptionDispatchInfo.Capture(error.InnerException).Throw(); throw; }
+        }
     }
 
     // Observation only: this bound does not cancel, retry or declare a write
