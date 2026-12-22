@@ -333,28 +333,59 @@ public sealed partial class RunnerSessionCoordinator
         if (display.DisplayOwnerContext is not { } owner || _completionContinuationExporter is null
             || _nativeCompletionReader is null || custody.Original.Open is not { } open
             || custody.RequestSemantics is not { } retainedSemantics
+            || display.WorkspaceId is not { } workspace || custody.Workspace != workspace.Value
+            || open.Selection.WorkspaceId != custody.Workspace
+            || display.ContentRevision != custody.ContentRevision || display.SavedRevision != custody.SavedRevision
             || !callerCurrent()) return AiBlocked("completion.ooda.stale");
         var credential = account.OwnerAuthority.Capture();
+        bool DisplayCurrent() => !_disposed && !ct.IsCancellationRequested && callerCurrent()
+            && CompletionDisplayCurrent(display) && account.Snapshot.IsLinked
+            && ReferenceEquals(account.OwnerAuthority.Capture(), credential);
+        if (credential is null || !DisplayCurrent()) return AiBlocked("completion.ooda.stale");
         await RefreshContinuationCatalogAsync(ct, includeCampaigns: false).ConfigureAwait(false);
+        if (!DisplayCurrent()) return AiBlocked("completion.ooda.stale");
         var catalog = Volatile.Read(ref _continuationCatalog);
         long generation = Volatile.Read(ref _continuationCatalogGeneration);
         var matches = catalog?.Items.Where(x => x.Character.WorkspaceId == custody.Workspace).ToArray();
         if (catalog?.Owner != owner || matches is not { Length: 1 }
-            || matches[0].RemoteRevision != open.Selection.RemoteRevision
-            || matches[0].ServerToken != open.Selection.ServerToken
-            || matches[0].Continuation?.SnapshotDigest != open.Selection.ContinuationDigest)
+            || matches[0] is not { RemoteRevision: >= 1, ServerToken: { Length: > 0 } } selected
+            || selected.UnavailableReason is not null
+            || selected.RemoteRevision != open.Selection.RemoteRevision
+            || selected.ServerToken != open.Selection.ServerToken
+            || selected.Continuation is not null && selected.RuleEnvironment is not null)
             return AiBlocked("completion.android.selection-unavailable");
-        bool Current() => !ct.IsCancellationRequested && callerCurrent() && CompletionDisplayCurrent(display)
-            && ReferenceEquals(account.OwnerAuthority.Capture(), credential)
+        bool Current() => DisplayCurrent()
             && ReferenceEquals(Volatile.Read(ref _continuationCatalog), catalog)
             && Volatile.Read(ref _continuationCatalogGeneration) == generation;
-        if (!Current() || await ReadNativePendingCompletionAsync(owner, ct).ConfigureAwait(false))
-            return AiBlocked("completion.android.original-recovery-required");
-        var exported = _completionContinuationExporter.Export(owner, display.WorkspaceId!.Value);
-        if (!exported.Success || exported.Value?.SnapshotDigest != open.Selection.ContinuationDigest)
+        if (!Current()) return AiBlocked("completion.android.original-recovery-required");
+        var pending = await ReadNativePendingCompletionAsync(owner, ct).ConfigureAwait(false);
+        if (!Current()) return AiBlocked("completion.ooda.stale");
+        if (pending) return AiBlocked("completion.android.original-recovery-required");
+        var remote = selected.Continuation;
+        if (remote is null)
+        {
+            if (selected.RuleEnvironment is null) return AiBlocked("completion.android.selection-unavailable");
+            // A signed synchronized pointer has no inline continuation. Verify its
+            // exact local rules/bytes before comparing it with the retained selection.
+            if (!Current()) return AiBlocked("completion.ooda.stale");
+            remote = await ReadSynchronizedCompletionAsync(owner, workspace, selected, ct).ConfigureAwait(false);
+            if (!Current()) return AiBlocked("completion.ooda.stale");
+            if (remote is null) return AiBlocked("completion.android.source-sync-required");
+        }
+        if (remote.SnapshotDigest != open.Selection.ContinuationDigest
+            || remote.Snapshot.Workspace.Id != workspace
+            || remote.Snapshot.Workspace.ContentRevision != display.ContentRevision
+            || remote.Snapshot.Workspace.SavedRevision != display.SavedRevision || !Current())
+            return AiBlocked("completion.android.selection-unavailable");
+        var exported = _completionContinuationExporter.Export(owner, workspace);
+        if (!exported.Success || exported.Value is not { } continuation
+            || continuation.SnapshotDigest != open.Selection.ContinuationDigest
+            || continuation.Snapshot.Workspace.Id != workspace
+            || continuation.Snapshot.Workspace.ContentRevision != display.ContentRevision
+            || continuation.Snapshot.Workspace.SavedRevision != display.SavedRevision || !Current())
             return AiBlocked("completion.android.selection-unavailable");
         // Local canonical export: use the bounded reconstruction budget without a wire round trip.
-        byte[] bytes = WorkspaceContinuationCodec.Encode(exported.Value!, WorkspaceContinuationTransport.MaximumCanonicalBytes);
+        byte[] bytes = WorkspaceContinuationCodec.Encode(continuation, WorkspaceContinuationTransport.MaximumCanonicalBytes);
         WorkspaceContinuationCompletionResult loaded;
         try
         {
@@ -364,7 +395,7 @@ public sealed partial class RunnerSessionCoordinator
                     or CompletionOodaRequestSemantics.ResultExecutionV5);
         }
         finally { System.Security.Cryptography.CryptographicOperations.ZeroMemory(bytes); }
-        if (!loaded.Success || loaded.Inputs is not { } inputs || inputs.SnapshotDigest != custody.InputsDigest)
+        if (!loaded.Success || loaded.Inputs is not { } inputs || inputs.SnapshotDigest != custody.InputsDigest || !Current())
             return AiBlocked("completion.ooda.stale");
         var wire = open.Intent;
         var intent = new CompletionAssistantIntent(owner, inputs.SnapshotDigest, wire.ArchetypeId,
@@ -379,8 +410,10 @@ public sealed partial class RunnerSessionCoordinator
             PreferredStream = wire.PreferredStream, StartingLifestyleId = wire.StartingLifestyleId
         };
         // These fresh admissions never reuse the old live campaign/source context.
+        if (!Current()) return AiBlocked("completion.ooda.stale");
         var preparation = await PrepareNativeCompletionCampaignAsync(account, owner, open.Selection,
-            exported.Value!, inputs, intent, Current, ct, retainedRequestSemantics: retainedSemantics).ConfigureAwait(false);
+            continuation, inputs, intent, Current, ct, retainedRequestSemantics: retainedSemantics).ConfigureAwait(false);
+        if (!Current()) return AiBlocked("completion.ooda.stale");
         if (preparation.Value is not { } prepared)
             return new(preparation.Outcome, null, preparation.Blockers);
         if (prepared.RequestSemantics != retainedSemantics) return AiBlocked("completion.ooda.stale");
@@ -391,8 +424,11 @@ public sealed partial class RunnerSessionCoordinator
         Interlocked.Exchange(ref _completionRoundAdvice, lifetime)?.Retire();
         if (!ObserveNativeQuality(new(display, prepared, custody, status.Response!, lifetime), status, out var observed)
             || observed is null) { lifetime.Retire(); return AiBlocked("completion.android.original-recovery-required"); }
-        return observed.Custody.Quality is { Confirmed: true, PendingCommand: null }
-            ? await FinishNativeQualityAsync(account, observed, lifetime.Current, ct).ConfigureAwait(false)
-            : AiBlocked(QualityReviewRequired);
+        if (observed.Custody.Quality is not { Confirmed: true, PendingCommand: null })
+            return AiBlocked(QualityReviewRequired);
+        if (!lifetime.Current()) { lifetime.Retire(); return AiBlocked("completion.ooda.stale"); }
+        var finished = await FinishNativeQualityAsync(account, observed, lifetime.Current, ct).ConfigureAwait(false);
+        if (!lifetime.Current()) { lifetime.Retire(); return AiBlocked("completion.ooda.stale"); }
+        return finished;
     }
 }
