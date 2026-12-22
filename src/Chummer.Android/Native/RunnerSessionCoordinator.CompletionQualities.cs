@@ -12,6 +12,18 @@ namespace Chummer.Android.Native;
 
 public sealed partial class RunnerSessionCoordinator
 {
+    internal static NativeQualityPlanningReads CreateNativeQualityPlanningScope(
+        AndroidAccountLinkService account, OwnerContextStamp owner, CompletionRoundSelection selection,
+        CharacterCreationCampaignBinding binding, IOwnerContextLeaseAccessor owners, Func<bool> current,
+        CharacterCreationCampaignObservation? previousObservation, string? schema, bool sourcebooks,
+        string? resultSchema, TimeProvider? clock = null)
+        => new(owner, binding, owners, current, previousObservation,
+            (phase, token) => account.AdmitNativeCampaignOperationAsync(owner, selection, binding.RetainedIdentity,
+                current, token, admittedPhase: phase,
+                purchaseExecution: schema != CharacterCreationCompletionReviewSchemas.RuleSourceExecutionV1,
+                sourcebookSelection: sourcebooks, nativeResultSchema: resultSchema,
+                clock: clock, singleObservation: true).GetAwaiter().GetResult());
+
     // Read-only planning composition. Never used by Apply or persisted in a
     // proposal. The sequence retains comparison evidence, not a live operation.
     internal sealed class NativeQualityPlanningReads(
@@ -241,11 +253,8 @@ public sealed partial class RunnerSessionCoordinator
             var execution = new CompletionOodaCampaignExecution(binding,
                 (phase, token) => CharacterCreationCampaignExecutionContext.Capture(
                     activeReads ?? throw new InvalidOperationException(CharacterCreationCampaignExecutionContext.Blocker), phase, token));
-            NativeQualityPlanningReads ReadScope() => new(owner, binding, owners, current, previousObservation,
-                (phase, token) => account.AdmitNativeCampaignOperationAsync(owner, selection, binding.RetainedIdentity,
-                    current, token, admittedPhase: phase,
-                    purchaseExecution: schema != CharacterCreationCompletionReviewSchemas.RuleSourceExecutionV1,
-                    sourcebookSelection: sourcebooks, nativeResultSchema: resultSchema).GetAwaiter().GetResult());
+            NativeQualityPlanningReads ReadScope() => CreateNativeQualityPlanningScope(account, owner, selection,
+                binding, owners, current, previousObservation, schema, sourcebooks, resultSchema);
             void FinishReads(NativeQualityPlanningReads reads)
             {
                 if (reads.HasFailed || reads.InitialObservation is null || !current())
