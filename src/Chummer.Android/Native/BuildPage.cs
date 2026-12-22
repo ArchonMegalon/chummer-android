@@ -4775,16 +4775,38 @@ public sealed class BuildPage : NativePageBase
                 automationId: "build-career-calendar"));
             if (Coordinator.SupportsCareerReputationEntry)
             {
+                CancellationToken reputationCancellation = _creationDashboardRouteReadyLifetime?.Token
+                    ?? new CancellationToken(canceled: true);
+                var reputationRunner = Coordinator.CaptureAfterRunRewardBinding(Guid.Empty);
+                bool ReputationEntryCurrent() => !reputationCancellation.IsCancellationRequested
+                    && render == _dossierRenderGeneration
+                    && IsCurrentAppearanceGeneration(appearance)
+                    && Coordinator.IsCreationFinalizationDisplayCurrent(original)
+                    && Coordinator.CaptureAfterRunRewardBinding(Guid.Empty).SameSelection(reputationRunner)
+                    && Navigation.ModalStack.Count == 0
+                    && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this);
                 _body.Add(NativeTheme.NavigationRow(
                     PhoneStrings.Get("ReputationWizardTitle", "Career · Reputation"),
                     PhoneStrings.Get("ReputationWizardIntro", "Review local reputation changes before saving."),
-                    async () =>
+                    () => RunWithConditionalRefreshAsync(async () =>
                     {
-                        var model = await Coordinator.PrepareCareerReputationEntryAsync();
-                        var destination = new Sr5CareerReputationWizardPage(Coordinator, model);
-                        destination.RequireCurrentEntry(default);
+                        if (!ReputationEntryCurrent()) return false;
+                        Sr5CareerReputationWizardPage destination;
+                        try
+                        {
+                            var model = await Coordinator.PrepareCareerReputationEntryAsync(reputationCancellation);
+                            if (!ReputationEntryCurrent()) return false;
+                            destination = new Sr5CareerReputationWizardPage(Coordinator, model);
+                            destination.RequireCurrentEntry(reputationCancellation);
+                        }
+                        catch (InvalidOperationException) when (!ReputationEntryCurrent())
+                        {
+                            return false;
+                        }
+                        if (!ReputationEntryCurrent()) return false;
                         await Navigation.PushAsync(destination);
-                    },
+                        return ReputationEntryCurrent();
+                    }),
                     automationId: "build-career-reputation"));
             }
         }

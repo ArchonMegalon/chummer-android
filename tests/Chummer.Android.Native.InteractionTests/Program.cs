@@ -377,6 +377,11 @@ if (args.Length == 2 && args[0] == "--saved-drug-dose-content-root")
     await AfterRunAuthorityHarness.RunSavedDrugDosePageAsync(args[1]);
     return;
 }
+if (args.Length == 2 && args[0] == "--career-contact-return-content-root")
+{
+    await AfterRunAuthorityHarness.RunCareerContactReturnAsync(args[1]);
+    return;
+}
 if (args.Length == 2 && args[0] == "--before-run-contacts-content-root")
 {
     await AfterRunAuthorityHarness.RunBeforeRunContactSelectionAsync(args[1]);
