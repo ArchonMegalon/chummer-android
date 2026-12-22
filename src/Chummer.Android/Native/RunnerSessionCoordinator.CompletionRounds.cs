@@ -357,6 +357,16 @@ public sealed partial class RunnerSessionCoordinator
                         return AiBlocked("completion.ooda.stale");
                     result = await resumeAccount.ResumeCompletionRoundAsync(owner, command, ct).ConfigureAwait(false);
                 }
+                // A settled Quality checkpoint needs its current, authenticated quote.
+                // The original hosted round only recorded the transition to review.
+                // Keep unresolved mutations on their original operation lookup.
+                else if (!cancel && originalRevision && row.Quality is { PendingCommand: null }
+                    && row.Original.Open?.QualityReviewSchema == CompletionQualityBundleQuote.SchemaV1
+                    && _account is AndroidAccountLinkService linked && linked.Snapshot.IsLinked)
+                {
+                    if (!Current()) return AiBlocked("completion.ooda.stale");
+                    result = await linked.ReadCompletionQualityBundleAsync(owner, command, ct).ConfigureAwait(false);
+                }
                 else result = await SendCreationCompletionCommandAsync(owner, command, cancel, !cancel,
                     consent: false, Current, ct).ConfigureAwait(false);
                 if (!Current()) return AiBlocked("completion.ooda.stale");
