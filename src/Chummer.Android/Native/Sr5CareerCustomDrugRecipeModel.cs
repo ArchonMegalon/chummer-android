@@ -15,6 +15,7 @@ public static class Sr5CareerCustomDrugRecipeNotices
     public const string ReviewReady = "custom-drug-recipe-review-ready";
     public const string CommitApplied = "custom-drug-recipe-commit-applied";
     public const string CommitRecovered = "custom-drug-recipe-commit-recovered";
+    public const string HistoricalReceipt = "custom-drug-recipe-historical-receipt";
     public const string CommitNotApplied = "custom-drug-recipe-commit-not-applied";
     public const string RecoveryUnknown = "custom-drug-recipe-recovery-unknown";
     public const string UndoApplied = "custom-drug-recipe-undo-applied";
@@ -84,27 +85,53 @@ public sealed record Sr5CareerCustomDrugRecipeCheckpoint(
             // may never turn an uncertain write into a fresh editable draft.
             Sr5CareerCustomDrugRecipePhase.Applying => true,
             Sr5CareerCustomDrugRecipePhase.RecoveryUnknown => true,
-            Sr5CareerCustomDrugRecipePhase.Applied => AppliedReceiptIsValid(),
+            // A damaged finalized receipt must reach recovery, never be discarded
+            // by the preferences adapter as though it were an editable draft.
+            Sr5CareerCustomDrugRecipePhase.Applied => true,
             _ => false
         };
 
-    private bool AppliedReceiptIsValid()
+    public bool AppliedReceiptIsValid()
+        => ReceiptMatchesCommand() && Receipt is { } receipt
+           && receipt.ContentRevision == BoundContentRevision
+           && string.Equals(receipt.CharacterDigest, BoundCharacterDigest, StringComparison.Ordinal)
+           && string.Equals(receipt.CatalogDigest, BoundCatalogDigest, StringComparison.Ordinal)
+           && string.Equals(receipt.RulesDigest, BoundRulesDigest, StringComparison.Ordinal);
+
+    public bool ReceiptMatchesCommand()
     {
         if (Command is not { } command || Receipt is not { } receipt)
             return false;
-        if (command.Selection is null
+        if (command.ExpectedContentRevision < 0 || command.ExpectedContentRevision == long.MaxValue
+            || string.IsNullOrWhiteSpace(command.IdempotencyKey)
+            || command.Selection is null
             || command.Selection.Components is null
+            || command.Selection.Components.Any(static component => component is null)
             || command.NewComponentInstanceIds is null
             || receipt.ComponentInstanceIds is null)
             return false;
         return Sr5CareerCustomDrugRecipeSelections.Equal(command.Selection, Selection)
+               && command.Selection.Quantity == 1m
+               && command.NewDrugInstanceId.Value != Guid.Empty
+               && command.NewComponentInstanceIds.Count == command.Selection.Components.Count
+               && command.NewComponentInstanceIds.All(id => id != Guid.Empty && id != command.NewDrugInstanceId.Value)
+               && command.NewComponentInstanceIds.Distinct().Count() == command.NewComponentInstanceIds.Count
                && receipt.PreviousContentRevision == command.ExpectedContentRevision
-               && receipt.ContentRevision == BoundContentRevision
+               && receipt.ContentRevision == command.ExpectedContentRevision + 1
+               && receipt.DrugInstanceId == command.NewDrugInstanceId
+               && receipt.ComponentInstanceIds.SequenceEqual(command.NewComponentInstanceIds)
+               && CharacterCustomDrugRules.IsCanonicalDigest(receipt.DrugXmlDigest)
+               && CharacterCustomDrugRules.IsCanonicalDigest(receipt.PreviousCharacterDigest)
+               && CharacterCustomDrugRules.IsCanonicalDigest(receipt.CharacterDigest)
+               && CharacterCustomDrugRules.IsCanonicalDigest(receipt.CatalogDigest)
+               && CharacterCustomDrugRules.IsCanonicalDigest(receipt.RulesDigest)
+               && CharacterCustomDrugRules.IsCanonicalDigest(receipt.QuoteDigest)
                && string.Equals(receipt.PreviousCharacterDigest, command.ExpectedCharacterDigest, StringComparison.Ordinal)
-               && string.Equals(receipt.CharacterDigest, BoundCharacterDigest, StringComparison.Ordinal)
-               && string.Equals(receipt.CatalogDigest, BoundCatalogDigest, StringComparison.Ordinal)
-               && string.Equals(receipt.RulesDigest, BoundRulesDigest, StringComparison.Ordinal)
+               && string.Equals(receipt.CatalogDigest, command.ExpectedCatalogDigest, StringComparison.Ordinal)
+               && string.Equals(receipt.RulesDigest, command.ExpectedRulesDigest, StringComparison.Ordinal)
                && string.Equals(receipt.QuoteDigest, command.ExpectedQuoteDigest, StringComparison.Ordinal)
+               && string.Equals(receipt.IdempotencyKeyDigest,
+                   CharacterCustomDrugRules.ComputeIdempotencyKeyDigest(command.IdempotencyKey), StringComparison.Ordinal)
                && string.Equals(
                    receipt.CommandDigest,
                    CharacterCustomDrugRules.ComputeCommandDigest(command),
@@ -139,7 +166,11 @@ public sealed record Sr5CareerCustomDrugRecipeSnapshot(
         {
             Phase: Sr5CareerCustomDrugRecipePhase.Applied,
             Receipt: { }
-        };
+        } && Checkpoint.BelongsTo(WorkspaceId) && Checkpoint.AppliedReceiptIsValid();
+
+    public bool CanUndo => IsReady && HasAppliedReceipt
+        && Preparation!.ContentRevision == Checkpoint!.Receipt!.ContentRevision
+        && string.Equals(Preparation.CharacterDigest, Checkpoint.Receipt.CharacterDigest, StringComparison.Ordinal);
 
     public bool IsRecoveryUnknown
         => Checkpoint?.Phase == Sr5CareerCustomDrugRecipePhase.RecoveryUnknown;

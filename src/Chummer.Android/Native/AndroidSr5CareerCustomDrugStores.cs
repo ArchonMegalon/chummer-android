@@ -61,9 +61,10 @@ public sealed class PreferencesSr5CareerCustomDrugRecipeCheckpointStore(CareerCo
 
     public Sr5CareerCustomDrugRecipeCheckpoint? Read(CharacterWorkspaceId workspaceId)
     {
-        string payload = Preferences.Default.Get(Key(workspaceId), string.Empty);
-        if (string.IsNullOrWhiteSpace(payload))
+        string key = Key(workspaceId);
+        if (!Preferences.Default.ContainsKey(key))
             return null;
+        string payload = Preferences.Default.Get(key, string.Empty);
         try
         {
             Sr5CareerCustomDrugRecipeCheckpoint? checkpoint =
@@ -83,10 +84,11 @@ public sealed class PreferencesSr5CareerCustomDrugRecipeCheckpointStore(CareerCo
         }
         catch (JsonException)
         {
-            // Corrupt local state grants no recipe authority and is discarded below.
+            // Present but unreadable bytes may conceal a completed write.
         }
-        Preferences.Default.Remove(Key(workspaceId));
-        return null;
+        // Keep the original bytes and lock recovery without adopting an invalid
+        // checkpoint's command or receipt (including another workspace's data).
+        return ProtectedUnknown(workspaceId);
     }
 
     public void Write(Sr5CareerCustomDrugRecipeCheckpoint checkpoint)
@@ -104,18 +106,18 @@ public sealed class PreferencesSr5CareerCustomDrugRecipeCheckpointStore(CareerCo
 
     private static Sr5CareerCustomDrugRecipeCheckpoint ProtectedUnknown(
         CharacterWorkspaceId workspaceId,
-        Sr5CareerCustomDrugRecipeCheckpoint checkpoint)
+        Sr5CareerCustomDrugRecipeCheckpoint? checkpoint = null)
         => new(
             Sr5CareerCustomDrugRecipeSchemas.CheckpointV1,
             workspaceId,
-            Math.Max(0, checkpoint.BoundContentRevision),
-            checkpoint.BoundCharacterDigest ?? string.Empty,
-            checkpoint.BoundCatalogDigest ?? string.Empty,
-            checkpoint.BoundRulesDigest ?? string.Empty,
-            SafeSelection(checkpoint.Selection),
+            Math.Max(0, checkpoint?.BoundContentRevision ?? 0),
+            checkpoint?.BoundCharacterDigest ?? string.Empty,
+            checkpoint?.BoundCatalogDigest ?? string.Empty,
+            checkpoint?.BoundRulesDigest ?? string.Empty,
+            SafeSelection(checkpoint?.Selection),
             Sr5CareerCustomDrugRecipePhase.RecoveryUnknown,
-            checkpoint.Command,
-            checkpoint.Receipt);
+            checkpoint?.Command,
+            checkpoint?.Receipt);
 
     private static CharacterCustomDrugSelection SafeSelection(
         CharacterCustomDrugSelection? selection)

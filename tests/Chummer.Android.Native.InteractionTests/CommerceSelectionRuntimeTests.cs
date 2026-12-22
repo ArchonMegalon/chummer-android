@@ -159,8 +159,102 @@ internal static class CommerceSelectionRuntimeTests
             {
                 Require(cyberStore.Read(id)?.Selection.MarkupPercent == 42
                     && drugStore.Read(id)?.Selection.Name == "linked draft", "Linked draft failed to restore.");
+                string recipeKey = admission.CheckpointKey("chummer.android.sr5-career-custom-drug-recipe.v1.", id);
+                using var fixture = new Fixture();
+                var recipes = new Sr5CareerCustomDrugRecipeService(fixture, fixture, drugStore);
+                var loaded = recipes.Load(id);
+                var editing = recipes.UpdateSelection(id, loaded.Selection with
+                {
+                    Name = "checkpoint recovery fixture",
+                    Components = [new(fixture.FoundationId, 1)]
+                }).Checkpoint!;
+                var reviewed = recipes.Review(id).Checkpoint!;
+
+                // Structural round trips do not claim that an Applied receipt is valid.
+                foreach (var checkpoint in new[]
+                {
+                    editing, reviewed,
+                    reviewed with { Phase = Sr5CareerCustomDrugRecipePhase.Applying },
+                    reviewed with { Phase = Sr5CareerCustomDrugRecipePhase.Applied },
+                    reviewed with { Phase = Sr5CareerCustomDrugRecipePhase.RecoveryUnknown }
+                })
+                {
+                    drugStore.Write(checkpoint);
+                    string payload = settings.Get(recipeKey, string.Empty);
+                    Require(JsonSerializer.Serialize(drugStore.Read(id)) == payload
+                        && settings.Get(recipeKey, string.Empty) == payload,
+                        "Reading a structurally bound recipe changed its checkpoint or bytes.");
+                }
+
+                (string Name, string Payload)[] damaged =
+                [
+                    ("empty", ""), ("whitespace", " \r\n\t"), ("null", "null"),
+                    ("malformed JSON", "{"), ("non-object", "[]"), ("missing fields", "{}"),
+                    ("wrong workspace", JsonSerializer.Serialize(reviewed with { WorkspaceId = new("another-runner") })),
+                    ("wrong pending workspace", JsonSerializer.Serialize(reviewed with
+                    {
+                        WorkspaceId = new("another-runner"), Phase = Sr5CareerCustomDrugRecipePhase.Applying
+                    })),
+                    ("wrong schema", JsonSerializer.Serialize(reviewed with { SchemaId = "unknown-schema" })),
+                    ("unknown phase", JsonSerializer.Serialize(reviewed with { Phase = (Sr5CareerCustomDrugRecipePhase)999 })),
+                    ("invalid editing", JsonSerializer.Serialize(reviewed with { Phase = Sr5CareerCustomDrugRecipePhase.Editing })),
+                    ("invalid review", JsonSerializer.Serialize(reviewed with { Command = null })),
+                    ("null selection", JsonSerializer.Serialize(editing with { Selection = null! })),
+                    ("null components", JsonSerializer.Serialize(editing with { Selection = editing.Selection with { Components = null! } })),
+                    ("null component", JsonSerializer.Serialize(editing with { Selection = editing.Selection with { Components = [null!] } })),
+                    ("malformed Applied", JsonSerializer.Serialize(reviewed with
+                    {
+                        Phase = Sr5CareerCustomDrugRecipePhase.Applied, Selection = null!
+                    }))
+                ];
+                foreach (var (name, payload) in damaged)
+                {
+                    settings.Set(recipeKey, payload);
+                    for (int attempt = 0; attempt < 2; attempt++)
+                    {
+                        var checkpoint = drugStore.Read(id);
+                        Require(checkpoint is { Phase: Sr5CareerCustomDrugRecipePhase.RecoveryUnknown,
+                                Command: null, Receipt: null }
+                            && checkpoint.BelongsTo(id), name + ": damaged recipe acquired checkpoint authority.");
+                        var snapshot = recipes.Load(id);
+                        Require(snapshot.IsReady && snapshot.IsRecoveryUnknown
+                            && snapshot.Notice == Sr5CareerCustomDrugRecipeNotices.RecoveryUnknown
+                            && !snapshot.CanReview && !snapshot.CanConfirm && !snapshot.CanUndo && !snapshot.HasAppliedReceipt,
+                            name + ": damaged recipe became actionable after load.");
+                        Reject(() => recipes.UpdateSelection(id, reviewed.Selection));
+                        Reject(() => recipes.Review(id));
+                        Reject(() => recipes.Confirm(id));
+                        Reject(() => recipes.Undo(id));
+                        Reject(() => recipes.Reopen(id));
+                        Require(settings.ContainsKey(recipeKey) && settings.Get(recipeKey, string.Empty) == payload,
+                            name + ": recovery erased or rewrote the original bytes.");
+                        Require(fixture.RuleMutations == 0 && fixture.WorkspaceWrites == 0,
+                            name + ": recovery attempted a rule or workspace mutation.");
+                    }
+                }
+
+                foreach (var phase in new[] { Sr5CareerCustomDrugRecipePhase.Applying, Sr5CareerCustomDrugRecipePhase.RecoveryUnknown })
+                {
+                    var pending = reviewed with
+                    {
+                        SchemaId = "damaged-schema", BoundContentRevision = -1,
+                        BoundCharacterDigest = null!, Phase = phase,
+                        Selection = reviewed.Selection with { Components = [null!, .. reviewed.Selection.Components] }
+                    };
+                    string payload = JsonSerializer.Serialize(pending);
+                    settings.Set(recipeKey, payload);
+                    var salvaged = drugStore.Read(id);
+                    Require(salvaged is { Phase: Sr5CareerCustomDrugRecipePhase.RecoveryUnknown, BoundContentRevision: 0 }
+                        && salvaged.BelongsTo(id) && salvaged.BoundCharacterDigest == string.Empty
+                        && salvaged.Selection.Components.SequenceEqual(reviewed.Selection.Components)
+                        && JsonSerializer.Serialize(salvaged.Command) == JsonSerializer.Serialize(reviewed.Command)
+                        && settings.Get(recipeKey, string.Empty) == payload,
+                        "Same-workspace pending recipe lost its safe selection, recovery command, or original bytes.");
+                }
                 cyberStore.Clear(id);
                 drugStore.Clear(id);
+                Require(drugStore.Read(id) is null && recipes.Load(id).Checkpoint is null && !settings.ContainsKey(recipeKey),
+                    "An actually absent recipe checkpoint became a recovery lock.");
             }
             owners.Set(OwnerScope.LocalSingleUser);
             Require(admission.TryEnter(owners.Capture(), id, out scope), "Local restore lease failed.");
