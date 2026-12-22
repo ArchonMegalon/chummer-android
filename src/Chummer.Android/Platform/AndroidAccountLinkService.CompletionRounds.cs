@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Chummer.Application.Owners;
+using Chummer.Contracts.Characters;
 using Chummer.Presentation.Creation;
 using Chummer.Run.Contracts.Completion;
 
@@ -428,7 +429,9 @@ public sealed partial class AndroidAccountLinkService
             || value.Feedback.Any(row => row is null || !CompletionText(row.CandidateId, 80)
                 || !CompletionText(row.Outcome, 80) || row.Blockers is null || row.Blockers.Count > 32
                 || row.Blockers.Any(blocker => !CompletionText(blocker, 256))
-                || row.PlanDigest is not null && !CompletionDigest(row.PlanDigest))
+                // Plan feedback uses Core's tagged digest. Older hosts sent bare hex.
+                || row.PlanDigest is not null && !CharacterCreationFinalizationDigest.IsCanonical(row.PlanDigest)
+                    && !CompletionDigest(row.PlanDigest))
             || value.Feedback.Select(row => row.CandidateId).Distinct(StringComparer.Ordinal).Count()
                 != value.Feedback.Count) return false;
         if (!ValidCompletionQualityProjection(value, original, action)) return false;

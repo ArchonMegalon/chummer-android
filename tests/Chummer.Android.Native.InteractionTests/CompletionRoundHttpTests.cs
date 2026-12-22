@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Chummer.Android.Platform;
 using Chummer.Application.Owners;
+using Chummer.Contracts.Characters;
 using Chummer.Run.Contracts.Completion;
 
 internal static partial class AfterRunAuthorityHarness
@@ -153,10 +154,25 @@ internal static partial class AfterRunAuthorityHarness
         await fixture.LinkAsync("subject", "round-invalid");
         var original = CompletionAttempt(CompletionOpen(fixture));
         var valid = CompletionObservation(original, 3, 2);
+        var planDigest = CharacterCreationFinalizationDigest.ComputeUtf8("starter proposal");
+        var evaluated = valid with { Feedback = [new("candidate", "success", [], planDigest)] };
+        fixture.CompletionResponse = (_, _) => CompletionReply(evaluated);
+        var firstRound = await fixture.Account.RunCompletionRoundAsync(fixture.Owner.Capture(), original, true);
+        Require(firstRound.Response?.Feedback.Single().PlanDigest == planDigest && fixture.CompletionRequests == 1,
+            "The first round rejected or changed Core's plan digest.");
+
+        string MalformedPlan(string digest) => JsonSerializer.Serialize(
+            valid with { Feedback = [new("candidate", "success", [], digest)] }, RoundTestJson);
         string json = JsonSerializer.Serialize(valid, RoundTestJson);
         var invalid = new[]
         {
             "{", "null", "{\"code\":\"completion.round.complete-capability-unavailable\"}",
+            MalformedPlan("sha512:" + planDigest[7..]),
+            MalformedPlan("SHA256:" + planDigest[7..]),
+            MalformedPlan(planDigest[..^1]),
+            MalformedPlan(planDigest + "0"),
+            MalformedPlan(planDigest[..^1] + "A"),
+            MalformedPlan(planDigest[..^1] + "g"),
             JsonSerializer.Serialize(valid with { OpenId = "22222222222222222222222222222222" }, RoundTestJson),
             JsonSerializer.Serialize(valid with { Schema = "chummer.completion-round/v2" }, RoundTestJson),
             JsonSerializer.Serialize(valid with { Version = 0 }, RoundTestJson),
