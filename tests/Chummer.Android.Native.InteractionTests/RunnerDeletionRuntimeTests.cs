@@ -1,8 +1,10 @@
 using System.Reflection;
 using Chummer.Android.Native;
+using Chummer.Application.Workspaces;
 using Chummer.Contracts.Owners;
 using Chummer.Contracts.Workspaces;
 using Chummer.Infrastructure.Workspaces;
+using Chummer.Presentation;
 using Chummer.Presentation.Overview;
 using Microsoft.Maui.Controls;
 
@@ -134,6 +136,7 @@ internal static partial class AfterRunAuthorityHarness
         using var ui = new IssuedPageUiContext();
         await ui.RunAsync(async () =>
         {
+            await RunBusyRunnerDeletionAsync(contentRoot);
             foreach (string decision in new[] { "cancel", "confirm", "departure" })
             {
                 using var account = new ActualAccountFixture();
@@ -186,5 +189,228 @@ internal static partial class AfterRunAuthorityHarness
             }
             Console.WriteLine("Exported seven synthetic saved runners for isolated API36 smoke.");
         }
+    }
+
+    private static async Task RunBusyRunnerDeletionAsync(string contentRoot)
+    {
+        foreach (string scenario in new[] { "idle", "still-busy", "cancel-wait", "cancel-review", "left-page",
+                     "revision", "revision-aba", "owner-b", "owner-aba", "detached", "detached-aba", "replaced",
+                     "queued-revision-aba", "queued-owner-aba", "queued-timeout", "review-busy", "busy-again", "lost-receipt" })
+        {
+            var owners = new ControlledLinkedOwner();
+            owners.Set(ContactsOwnerA);
+            await using var runtime = new NativeRewardRuntime(contentRoot, linkedOwners: owners);
+            await runtime.LoadRunnerAsync();
+            var coordinator = runtime.Coordinator;
+            var original = coordinator.State;
+            var row = original.Session.FindWorkspace(runtime.Id)!;
+            var gesture = coordinator.CaptureRunnerDeletionRequest(row)!;
+            var before = PersistencePartitionSnapshots(new FileWorkspaceStore(runtime.StateDirectory), runtime.Id);
+            var presenter = DispatchProxy.Create<IRunnerDeletionPresenterProbe, RunnerDeletionPresenterProbe>();
+            var probe = (RunnerDeletionPresenterProbe)presenter;
+            probe.Inner = runtime.Presenter;
+            probe.UiContext = SynchronizationContext.Current
+                ?? throw new InvalidOperationException("Busy deletion test requires the UI context.");
+            probe.LoseReceipt = scenario == "lost-receipt";
+            var presenterField = typeof(RunnerSessionCoordinator).GetField("_presenter",
+                BindingFlags.Instance | BindingFlags.NonPublic)!;
+            presenterField.SetValue(coordinator, presenter);
+            var clock = new RunnerDeletionClock();
+            coordinator.RunnerDeletionTimeProvider = clock;
+            using var cancellation = new CancellationTokenSource();
+            var gate = (SemaphoreSlim)typeof(RunnerSessionCoordinator).GetField("_workspaceActivationGate",
+                BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(coordinator)!;
+            bool queued = scenario.StartsWith("queued-", StringComparison.Ordinal);
+            bool gateHeld = queued;
+            if (queued) await gate.WaitAsync();
+            int prompts = 0;
+            bool present = true;
+            bool deleted = false;
+            Exception? failure = null;
+            Task<bool>? pending = null;
+            bool Current()
+            {
+                Require(ReferenceEquals(SynchronizationContext.Current, probe.UiContext),
+                    "Deletion page-lifetime check left the UI context.");
+                return present;
+            }
+            Task<bool> Confirm()
+            {
+                Require(ReferenceEquals(SynchronizationContext.Current, probe.UiContext)
+                    && !coordinator.State.IsBusy, "Deletion confirmation ran busy or outside the UI context.");
+                prompts++;
+                if (scenario == "review-busy") probe.Publish(original with { IsBusy = true });
+                else Require(probe.Refreshes == 1, "Busy deletion asked for consent before its single refresh.");
+                if (scenario == "busy-again") probe.Publish(coordinator.State with { IsBusy = true });
+                return Task.FromResult(scenario != "cancel-review");
+            }
+            void PublishRow(OpenWorkspaceState? replacement)
+            {
+                OpenWorkspaceState[] rows = replacement is null ? [] : [replacement];
+                probe.Publish(original with
+                {
+                    IsBusy = true,
+                    ContentRevision = replacement?.ContentRevision ?? original.ContentRevision,
+                    OpenWorkspaces = rows,
+                    Session = original.Session with { OpenWorkspaces = rows }
+                });
+            }
+            try
+            {
+                if (scenario != "review-busy") probe.Publish(original with { IsBusy = true });
+                pending = coordinator.DeleteRunnerFromListAsync(gesture, Confirm, Current, cancellation.Token);
+                Require(!pending.IsCompleted && probe.Subscriptions == 1 && clock.ActiveTimers == 1
+                    && probe.Refreshes == 0 && probe.Deletions == 0 && prompts == (scenario == "review-busy" ? 1 : 0),
+                    "Busy deletion failed to wait without refreshing, prompting or deleting: " + scenario);
+                switch (scenario)
+                {
+                    case "still-busy":
+                    case "queued-timeout":
+                        clock.Expire();
+                        break;
+                    case "cancel-wait":
+                        cancellation.Cancel();
+                        break;
+                    case "left-page":
+                        present = false;
+                        probe.Publish(null);
+                        break;
+                    case "revision":
+                    case "revision-aba":
+                    case "queued-revision-aba":
+                        PublishRow(row with { ContentRevision = row.ContentRevision + 1 });
+                        if (scenario != "revision") probe.Publish(null);
+                        break;
+                    case "owner-b":
+                    case "owner-aba":
+                    case "queued-owner-aba":
+                        owners.Set(ContactsOwnerB);
+                        probe.Publish(original with { IsBusy = true });
+                        if (scenario != "owner-b") owners.Set(ContactsOwnerA);
+                        probe.Publish(null);
+                        break;
+                    case "detached":
+                    case "detached-aba":
+                        PublishRow(null);
+                        if (scenario == "detached-aba") probe.Publish(null);
+                        break;
+                    case "replaced":
+                        PublishRow(row with { Name = "Replacement runner" });
+                        break;
+                    default:
+                        probe.Publish(null);
+                        break;
+                }
+                if (gateHeld && scenario != "queued-timeout") { gate.Release(); gateHeld = false; }
+                try { deleted = await pending.WaitAsync(TimeSpan.FromSeconds(20)); }
+                catch (Exception error) when (error is InvalidOperationException or OperationCanceledException or IOException)
+                { failure = error; }
+
+                bool shouldDelete = scenario is "idle" or "review-busy";
+                bool dispatched = shouldDelete || scenario == "lost-receipt";
+                bool reviewed = dispatched || scenario is "cancel-review" or "busy-again";
+                Require(deleted == shouldDelete && prompts == (reviewed ? 1 : 0)
+                    && probe.Refreshes == (reviewed ? 1 : 0) && probe.Deletions == (dispatched ? 1 : 0),
+                    "Busy deletion did not preserve the single refresh, consent or dispatch: " + scenario);
+                Require(ReadPersistencePartition(new FileWorkspaceStore(runtime.StateDirectory), ContactsOwnerA,
+                    runtime.Id).Success == !dispatched, "Busy deletion changed unexpected stored bytes: " + scenario);
+                var after = PersistencePartitionSnapshots(new FileWorkspaceStore(runtime.StateDirectory), runtime.Id);
+                Require(before.All(pair => pair.Key == ContactsOwnerA && dispatched
+                        ? pair.Value != after[pair.Key] : pair.Value == after[pair.Key]),
+                    "Busy deletion changed a canceled target or another owner's partition: " + scenario);
+                Require(scenario == "cancel-wait" ? failure is OperationCanceledException
+                    : scenario == "lost-receipt" ? failure is IOException
+                    : shouldDelete || scenario is "cancel-review" or "left-page" ? failure is null
+                    : failure is InvalidOperationException,
+                    "Busy deletion returned the wrong failure: " + scenario);
+                Require(probe.Subscriptions == 0 && clock.ActiveTimers == 0 && owners.ActiveLeases == 0,
+                    "Busy deletion leaked a state subscription, timeout or owner lease: " + scenario);
+                if (gateHeld) { gate.Release(); gateHeld = false; }
+                Require(gate.Wait(0), "Busy deletion leaked the activation gate: " + scenario);
+                gate.Release();
+                Require(!await coordinator.DeleteRunnerAsync(gesture, true), "Busy deletion replayed the retained gesture.");
+                Console.WriteLine("PASS busy runner deletion: " + scenario);
+            }
+            finally
+            {
+                cancellation.Cancel();
+                if (gateHeld) gate.Release();
+                if (pending is not null)
+                    try { await pending.WaitAsync(TimeSpan.FromSeconds(20)); }
+                    catch (Exception error) when (error is InvalidOperationException or OperationCanceledException or IOException) { }
+                presenterField.SetValue(coordinator, runtime.Presenter);
+            }
+        }
+    }
+
+    private sealed class RunnerDeletionClock : TimeProvider
+    {
+        private readonly List<Timer> _timers = [];
+        public int ActiveTimers => _timers.Count(timer => timer.Active);
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            Require(dueTime == TimeSpan.FromSeconds(5) && period == Timeout.InfiniteTimeSpan,
+                "Deletion wait must have one bounded, non-repeating timeout.");
+            var timer = new Timer(callback, state);
+            _timers.Add(timer);
+            return timer;
+        }
+        public void Expire() => _timers.Single(timer => timer.Active).Fire();
+        private sealed class Timer(TimerCallback callback, object? state) : ITimer
+        {
+            public bool Active { get; private set; } = true;
+            public void Fire() { Active = false; callback(state); }
+            public bool Change(TimeSpan dueTime, TimeSpan period)
+            { Active = dueTime != Timeout.InfiniteTimeSpan; return true; }
+            public void Dispose() => Active = false;
+            public ValueTask DisposeAsync() { Dispose(); return ValueTask.CompletedTask; }
+        }
+    }
+}
+
+public interface IRunnerDeletionPresenterProbe : ICharacterOverviewPresenter, IOwnerBoundWorkspaceCleanupPresenter,
+    IOwnerBoundWorkspaceRefreshPresenter, IOwnerBoundWorkspaceRosterRefreshPresenter { }
+
+public class RunnerDeletionPresenterProbe : DispatchProxy
+{
+    internal ICharacterOverviewPresenter Inner = null!;
+    internal SynchronizationContext UiContext = null!;
+    internal bool LoseReceipt;
+    internal int Refreshes, Deletions, Subscriptions;
+    private CharacterOverviewState? _published;
+    private event EventHandler? Changed;
+    internal void Publish(CharacterOverviewState? state)
+    { _published = state; Changed?.Invoke(this, EventArgs.Empty); }
+    protected override object? Invoke(MethodInfo? method, object?[]? args)
+    {
+        switch (method!.Name)
+        {
+            case "get_State": return _published ?? Inner.State;
+            case "add_StateChanged":
+                Changed += (EventHandler)args![0]!;
+                Inner.StateChanged += (EventHandler)args[0]!;
+                Subscriptions++;
+                return null;
+            case "remove_StateChanged":
+                Changed -= (EventHandler)args![0]!;
+                Inner.StateChanged -= (EventHandler)args[0]!;
+                Subscriptions--;
+                return null;
+            case nameof(IOwnerBoundWorkspaceRosterRefreshPresenter.TryRefreshRosterAsync):
+                Refreshes++;
+                break;
+            case nameof(IOwnerBoundWorkspaceCleanupPresenter.DeleteStoredWorkspaceAsync):
+                Deletions++;
+                return DeleteAsync(method, args);
+        }
+        return method.Invoke(Inner, args);
+    }
+    private async Task<WorkspaceStoredDeletionResult> DeleteAsync(MethodInfo method, object?[]? args)
+    {
+        if (!ReferenceEquals(SynchronizationContext.Current, UiContext))
+            throw new InvalidOperationException("Deletion dispatch left the UI context.");
+        var result = await (Task<WorkspaceStoredDeletionResult>)method.Invoke(Inner, args)!;
+        if (LoseReceipt) throw new IOException("Synthetic lost deletion receipt after commit.");
+        return result;
     }
 }

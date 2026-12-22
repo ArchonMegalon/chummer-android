@@ -36,6 +36,10 @@ internal static partial class AfterRunAuthorityHarness
             var presenter = new RunnerSessionSr5CareerQualityPresenter(runtime.Coordinator);
             var authority = new Sr5CareerQualityCoordinator(presenter, presenter);
             var editor = (await authority.PrepareAsync())!;
+            var snapshot = await presenter.ReadRecoverySnapshotAsync(default);
+            Require(snapshot is not null
+                && JsonSerializer.Serialize(CareerQualityWorkflow.Project(snapshot)) == JsonSerializer.Serialize(editor),
+                "Owner-bound snapshot projection differs from the editor load used by existing recovery routes.");
             var quote = editor.Quotes.Single(row => row.Definition.Name == "Erased"
                 && row.Operation == CharacterCareerQualityOperation.AcquireLevel);
             var draft = await authority.ReviewAsync(editor, quote, Guid.NewGuid(), new DateTime(2026, 12, 21, 12, 0, 0));
@@ -46,21 +50,43 @@ internal static partial class AfterRunAuthorityHarness
             Require(journal.TryCreate(Sr5CareerQualityCheckpoint.FromDraft(draft), out var checkpoint, out var blocker), blocker);
             Require(journal.TryBeginApply(Sr5CareerQualityCheckpointCas.From(checkpoint), out checkpoint, out blocker), blocker);
             string applying = seed.Payload, applyingOwner = seedOwner.Read();
+            await AssertQualityCheckpointReadsAsync(presenter, checkpoint, Sr5CareerQualityRecoveryStatus.NotAppliedVerified);
             var applied = await authority.ApplyAsync(draft, checkpoint, journal);
             Require(applied.Status == Sr5CareerQualityApplyStatus.Applied, "SETUP: quality purchase failed.");
             Require(journal.TryRecordAuthoritativeResolution(Sr5CareerQualityCheckpointCas.From(checkpoint),
                 applied.Resolution, out checkpoint, out blocker), blocker);
             string saved = seed.Payload, savedOwner = seedOwner.Read();
-            var state = runtime.Coordinator.State;
-            Require(await runtime.Coordinator.ApplyCharacterNotesEditAsync(new(runtime.Id, state.ContentRevision,
-                "Later ordinary save", string.Empty, string.Empty) { OriginalOwner = state.DisplayOwnerContext }),
-                "SETUP: later save failed.");
+            await AssertQualityCheckpointReadsAsync(presenter, checkpoint, Sr5CareerQualityRecoveryStatus.AppliedVerified);
+            var receiptPage = new Sr5CareerQualityReceiptPage(runtime.Coordinator, applied.Receipt!, checkpoint,
+                authority, journal, live);
+            var receiptNavigation = new NavigationPage(new ContentPage());
+            await receiptNavigation.PushAsync(receiptPage, false);
+            var receiptWindow = new Window(receiptNavigation);
+            using (var dialogs = new QualityPageDialogs(receiptPage, receiptWindow))
+            {
+                await AppearQualityPageAsync(ui, receiptPage);
+                Require(QualityButton(receiptPage, "correct").IsEnabled, "SETUP: exact receipt cannot undo.");
+                var state = runtime.Coordinator.State;
+                Require(await runtime.Coordinator.ApplyCharacterNotesEditAsync(new(runtime.Id, state.ContentRevision,
+                    "Later ordinary save", string.Empty, string.Empty) { OriginalOwner = state.DisplayOwnerContext }),
+                    "SETUP: later save failed.");
+                await ui.DrainDispatchedAsyncVoidAsync();
+                Require(!QualityButton(receiptPage, "correct").IsEnabled,
+                    "A later ordinary save left the retained receipt's undo control enabled.");
+                await QueuedQualityClickAsync(ui, QualityButton(receiptPage, "correct"));
+                Require(dialogs.PromptCount == 0 && dialogs.AlertCount == 0 && seed.Payload == saved,
+                    "A queued undo after a later save opened a prompt or changed the checkpoint.");
+                IssuedPageLifecycle(receiptPage, "OnDisappearing");
+            }
             editor = (await authority.PrepareAsync())!;
             var files = new FileWorkspaceStore(runtime.StateDirectory);
             string originalDocument = JsonSerializer.Serialize(files.Get(runtime.Id).Value!);
             var other = await runtime.Client.ImportAsync(new WorkspaceImportDocument(
                 files.Get(runtime.Id).Value!.Document.Content, "sr5"), default);
             Require((await runtime.Client.SaveAsync(other.Id, default)).Success, "SETUP: alternate runner failed.");
+            await AssertQualityCheckpointReadsAsync(presenter, checkpoint, Sr5CareerQualityRecoveryStatus.AppliedVerified,
+                snapshotReads: 2, recoveries: 1);
+            await AssertQualityRecoveryDriftAsync(presenter, checkpoint);
 
             foreach (bool isApplied in new[] { false, true })
             foreach (string ending in new[] { "quick", "complete", "depart", "owner", "workspace" })
@@ -68,7 +94,7 @@ internal static partial class AfterRunAuthorityHarness
                 using var culture = new QualityTestCulture(ending == "depart" ? "de-AT"
                     : ending == "owner" ? "es-ES" : "en-GB");
                 var owner = new QualityDisplayOwner(presenter);
-                var delayed = new HeldCareerQualityRecoveryPresenter(presenter, isApplied);
+                var delayed = new HeldCareerQualityRecoveryPresenter(presenter);
                 var checking = new Sr5CareerQualityCoordinator(delayed, owner);
                 bool holdLease = ending == "complete";
                 var current = new Sr5CareerQualityLiveCheckpointAuthority(
@@ -159,9 +185,16 @@ internal static partial class AfterRunAuthorityHarness
                     Require(!timer.IsRunning && !elapsed.IsVisible && elapsed.Text == retiredText && alerts.Titles.Count == 0,
                         "Completed feedback accepted a queued tick or raised an unexpected alert.");
                     if (completes)
+                    {
                         Require(navigation.CurrentPage is Sr5CareerQualityReceiptPage
                             && JsonSerializer.Deserialize<Sr5CareerQualityCheckpoint>(backend.Payload)!.Phase == Sr5CareerCheckpointPhase.Applied,
                             "Verified recovery did not display the receipt and retain Applied custody.");
+                        Require(delayed.Loads == 0 && delayed.Snapshots == 2 && delayed.Recoveries == 1,
+                            "Later-save recovery repeated the initial editor/snapshot read or skipped readback.");
+                        Require(!QualityButton(navigation.CurrentPage, "correct").IsEnabled
+                            && QualityButton(navigation.CurrentPage, "acknowledge").IsEnabled,
+                            "A recovered historical receipt must allow acknowledgement but disable undo.");
+                    }
                     else
                         Require(navigation.CurrentPage == page && delayed.Reads == reads
                             && backend.ReadCount == journalReads && backend.MutationCount == writes,
@@ -178,6 +211,76 @@ internal static partial class AfterRunAuthorityHarness
                 }
             }
         });
+    }
+
+    private static async Task AssertQualityCheckpointReadsAsync(RunnerSessionSr5CareerQualityPresenter presenter,
+        Sr5CareerQualityCheckpoint checkpoint, Sr5CareerQualityRecoveryStatus status,
+        int snapshotReads = 1, int recoveries = 0)
+    {
+        var observed = new HeldCareerQualityRecoveryPresenter(presenter);
+        observed.Release.TrySetResult();
+        var authority = new Sr5CareerQualityCoordinator(observed, presenter);
+        // A second operation must obtain a fresh snapshot, even at the same revision.
+        for (int operation = 1; operation <= 2; operation++)
+        {
+            var result = await authority.ResolveCheckpointAsync(checkpoint);
+            Require(result.Correction is null && result.Resolution?.Status == status
+                && observed.Loads == 0 && observed.Snapshots == operation * snapshotReads
+                && observed.Recoveries == operation * recoveries,
+                "Checkpoint recovery reused an earlier observation, repeated its initial read or skipped verification.");
+        }
+        if (snapshotReads == 1)
+        {
+            var loadOnly = new HeldCareerQualityRecoveryPresenter(presenter) { SnapshotResult = (_, _) => null };
+            loadOnly.Release.TrySetResult();
+            var fallback = await new Sr5CareerQualityCoordinator(loadOnly, presenter).ResolveCheckpointAsync(checkpoint);
+            Require(fallback.Correction is null && fallback.Resolution?.Status == status
+                && loadOnly.Loads == 1 && loadOnly.Snapshots == 1 && loadOnly.Recoveries == 0,
+                "A presenter without snapshot support lost its existing editor-based recovery route.");
+        }
+    }
+
+    private static async Task AssertQualityRecoveryDriftAsync(RunnerSessionSr5CareerQualityPresenter presenter,
+        Sr5CareerQualityCheckpoint checkpoint)
+    {
+        foreach (string change in new[] { "readback", "incomplete", "owner", "cancel" })
+        {
+            using var cancellation = new CancellationTokenSource();
+            var owner = new QualityDisplayOwner(presenter);
+            var observed = new HeldCareerQualityRecoveryPresenter(presenter);
+            observed.Release.TrySetResult();
+            observed.SnapshotResult = (read, snapshot) => snapshot is null ? null
+                : change == "readback" && read == 2
+                    ? snapshot with { Binding = snapshot.Binding with { ContentDigest = new string('a', 64) } }
+                : change == "incomplete" && read == 1
+                    ? snapshot with { Candidates = snapshot.Candidates.Concat(snapshot.Candidates.Take(1)).ToArray() }
+                : snapshot;
+            observed.AfterRecovery = () =>
+            {
+                if (change == "owner") owner.Revoked = true;
+                if (change == "cancel") cancellation.Cancel();
+            };
+            var authority = new Sr5CareerQualityCoordinator(observed, owner);
+            bool rejected = false;
+            try
+            {
+                var result = await authority.ResolveCheckpointAsync(checkpoint, cancellation.Token);
+                rejected = change is "readback" or "owner"
+                    && result.Correction is null && result.Resolution?.Status == Sr5CareerQualityRecoveryStatus.OutcomeUnknown;
+            }
+            catch (OperationCanceledException) when (change == "cancel" && cancellation.IsCancellationRequested)
+            {
+                rejected = true;
+            }
+            catch (InvalidOperationException) when (change == "incomplete")
+            {
+                rejected = true;
+            }
+            Require(rejected && observed.Loads == 0
+                && observed.Snapshots == (change == "readback" ? 2 : 1)
+                && observed.Recoveries == (change == "incomplete" ? 0 : 1),
+                $"Recovery accepted {change} drift or continued reading after losing authority.");
+        }
     }
 
     internal static async Task RunCareerQualityAsync(string contentRoot)
@@ -327,6 +430,14 @@ internal static partial class AfterRunAuthorityHarness
                 var correctionReadback = await correctedAuthority.ResolveCorrectionAsync(interrupted);
                 Require(correctionReadback?.Correction.CorrectionId == correction.CorrectionId,
                     "The committed correction was not recovered from actual Core files.");
+                var correctionReads = new HeldCareerQualityRecoveryPresenter(correctedPresenter);
+                correctionReads.Release.TrySetResult();
+                var combinedCorrection = await new Sr5CareerQualityCoordinator(correctionReads, correctedPresenter)
+                    .ResolveCheckpointAsync(interrupted);
+                Require(combinedCorrection.Resolution is null
+                    && JsonSerializer.Serialize(combinedCorrection.Correction) == JsonSerializer.Serialize(correctionReadback)
+                    && correctionReads.Loads == 0 && correctionReads.Snapshots == 1 && correctionReads.Recoveries == 0,
+                    "Combined correction recovery did not preserve the exact inverse proof with one snapshot.");
                 Require(correctedJournal.TryDeleteCorrected(Sr5CareerQualityCheckpointCas.From(interrupted),
                     correctionReadback!.Receipt, correctionReadback.Correction, out blocker), blocker);
                 var final = (linked ? new FileWorkspaceStore(runtime.StateDirectory).Get(scope, runtime.Id)
@@ -708,7 +819,7 @@ internal static partial class AfterRunAuthorityHarness
             CancellationToken ct) => inner.CorrectAndRefreshAsync(request, ct);
     }
 
-    private sealed class HeldCareerQualityRecoveryPresenter(ISr5CareerQualityPresenter inner, bool holdSnapshot)
+    private sealed class HeldCareerQualityRecoveryPresenter(ISr5CareerQualityPresenter inner)
         : ISr5CareerQualityPresenter
     {
         internal readonly TaskCompletionSource Entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -716,25 +827,29 @@ internal static partial class AfterRunAuthorityHarness
         internal CancellationToken ReadToken;
         internal bool HeldOffUiThread;
         internal int Reads;
+        internal int Loads;
+        internal int Snapshots;
+        internal int Recoveries;
+        internal Func<int, CareerQualityAuthoritySnapshot?, CareerQualityAuthoritySnapshot?>? SnapshotResult;
+        internal Action? AfterRecovery;
         private int _held;
         public Sr5CareerRunnerBinding Binding => inner.Binding;
-        public async Task<CareerQualityEditorState?> LoadAsync(CancellationToken ct)
+        public Task<CareerQualityEditorState?> LoadAsync(CancellationToken ct)
         {
             ct.ThrowIfCancellationRequested();
-            bool offUiThread = SynchronizationContext.Current is not IssuedPageUiContext;
             Interlocked.Increment(ref Reads);
-            var result = await inner.LoadAsync(ct).ConfigureAwait(false);
-            if (!holdSnapshot) await HoldAsync(ct, offUiThread);
-            return result;
+            Interlocked.Increment(ref Loads);
+            return inner.LoadAsync(ct);
         }
         public async Task<CareerQualityAuthoritySnapshot?> ReadRecoverySnapshotAsync(CancellationToken ct)
         {
             ct.ThrowIfCancellationRequested();
             bool offUiThread = SynchronizationContext.Current is not IssuedPageUiContext;
             Interlocked.Increment(ref Reads);
+            int read = Interlocked.Increment(ref Snapshots);
             var result = await inner.ReadRecoverySnapshotAsync(ct).ConfigureAwait(false);
-            if (holdSnapshot) await HoldAsync(ct, offUiThread);
-            return result;
+            await HoldAsync(ct, offUiThread);
+            return SnapshotResult is { } transform ? transform(read, result) : result;
         }
         private async Task HoldAsync(CancellationToken ct, bool offUiThread)
         {
@@ -746,11 +861,14 @@ internal static partial class AfterRunAuthorityHarness
             // exercise the page's stale-result guard, without polling or sleeps.
             await Release.Task.ConfigureAwait(false);
         }
-        public Task<CharacterCareerQualityCommitResult?> RecoverReceiptAsync(CharacterCareerQualityPlan plan, CancellationToken ct)
+        public async Task<CharacterCareerQualityCommitResult?> RecoverReceiptAsync(CharacterCareerQualityPlan plan, CancellationToken ct)
         {
             ct.ThrowIfCancellationRequested();
             Interlocked.Increment(ref Reads);
-            return inner.RecoverReceiptAsync(plan, ct);
+            Interlocked.Increment(ref Recoveries);
+            var result = await inner.RecoverReceiptAsync(plan, ct).ConfigureAwait(false);
+            AfterRecovery?.Invoke();
+            return result;
         }
         public Task<CareerQualityReview> ReviewAsync(CareerQualityDraft draft, CancellationToken ct)
             => throw new InvalidOperationException("Recovery must not review a new change.");

@@ -247,18 +247,11 @@ public sealed class Sr5CareerQualityCoordinator(
     {
         ArgumentNullException.ThrowIfNull(checkpoint);
         Sr5CareerRunnerBinding before = presenter.Binding;
-        RequireCleanSr5(before);
-        if (!checkpoint.IsStructurallyValid()
-            || ownerAuthority.CurrentOwnerId == Guid.Empty
-            || ownerAuthority.CurrentOwnerId != checkpoint.Draft.OwnerId
-            || before.WorkspaceId != checkpoint.Draft.WorkspaceId)
-        {
-            throw new InvalidOperationException(
-                "The quality recovery lock does not belong to this authenticated SR5 owner and runner.");
-        }
+        RequireRecoveryOwner(checkpoint, before);
 
         CareerQualityEditorState? editor = await presenter.LoadAsync(cancellationToken)
             .ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
         Sr5CareerRunnerBinding after = presenter.Binding;
         RequireCleanSr5(after);
         if (before != after)
@@ -269,6 +262,59 @@ public sealed class Sr5CareerQualityCoordinator(
             ownerAuthority.CurrentOwnerId);
         if (ownerAuthority.CurrentOwnerId != checkpoint.Draft.OwnerId)
             return Unknown(checkpoint, "The quality recovery owner changed during lookup.");
+        return await ResolveLoadedAsync(checkpoint, after, editor, null, cancellationToken).ConfigureAwait(false);
+    }
+
+    internal async Task<(Sr5CareerQualitySavedCorrection? Correction, Sr5CareerQualityRecoveryResolution? Resolution)>
+        ResolveCheckpointAsync(Sr5CareerQualityCheckpoint checkpoint, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(checkpoint);
+        cancellationToken.ThrowIfCancellationRequested();
+        var before = presenter.Binding;
+        RequireRecoveryOwner(checkpoint, before);
+        // The owner-bound adapter supplies the same complete Core snapshot used
+        // by LoadAsync. Project it once for this lookup only; never retain it on
+        // the presenter or reuse it for another operation.
+        var snapshot = await presenter.ReadRecoverySnapshotAsync(cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        var after = presenter.Binding;
+        RequireCleanSr5(after);
+        if (before != after || ownerAuthority.CurrentOwnerId != checkpoint.Draft.OwnerId)
+            return (null, Unknown(checkpoint, "The runner or owner changed during authoritative quality outcome lookup."));
+        // Load-only presenters retain their existing recovery route. A missing
+        // snapshot cannot supply correction or saved-history evidence.
+        if (snapshot is null)
+            return (null, await ResolveAsync(checkpoint, cancellationToken).ConfigureAwait(false));
+
+        var editor = CareerQualityWorkflow.Project(snapshot);
+        ValidateEditor(after, editor, ownerAuthority.CurrentOwnerId);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (presenter.Binding != after || ownerAuthority.CurrentOwnerId != checkpoint.Draft.OwnerId)
+            return (null, Unknown(checkpoint, "The runner or owner changed during quality outcome lookup."));
+        if (CanResolveCorrection(checkpoint, after)
+            && ResolveCorrection(checkpoint, after, snapshot) is { } correction)
+            return (correction, null);
+        return (null, await ResolveLoadedAsync(checkpoint, after, editor, snapshot, cancellationToken).ConfigureAwait(false));
+    }
+
+    private void RequireRecoveryOwner(Sr5CareerQualityCheckpoint checkpoint, Sr5CareerRunnerBinding binding)
+    {
+        RequireCleanSr5(binding);
+        if (!checkpoint.IsStructurallyValid()
+            || ownerAuthority.CurrentOwnerId == Guid.Empty
+            || ownerAuthority.CurrentOwnerId != checkpoint.Draft.OwnerId
+            || binding.WorkspaceId != checkpoint.Draft.WorkspaceId)
+            throw new InvalidOperationException(
+                "The quality recovery lock does not belong to this authenticated SR5 owner and runner.");
+    }
+
+    private async Task<Sr5CareerQualityRecoveryResolution> ResolveLoadedAsync(
+        Sr5CareerQualityCheckpoint checkpoint, Sr5CareerRunnerBinding after, CareerQualityEditorState editor,
+        CareerQualityAuthoritySnapshot? snapshot, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (presenter.Binding != after || ownerAuthority.CurrentOwnerId != checkpoint.Draft.OwnerId)
+            return Unknown(checkpoint, "The runner or owner changed during quality outcome lookup.");
         if (editor.ContentDigest == checkpoint.Draft.Review.Draft.ExpectedContentDigest
             && checkpoint.Phase is (Sr5CareerCheckpointPhase.Applying or Sr5CareerCheckpointPhase.Applied)
             && checkpoint.Draft.ExpectedWorkspaceRevision < long.MaxValue
@@ -286,11 +332,21 @@ public sealed class Sr5CareerQualityCoordinator(
                     draft.ExpectedWorkspaceRevision, draft.ExpectedSavedRevision, true, false,
                     draft.TransactionId, draft.ExpenseDateLocal, out var plan))
                 return Unknown(checkpoint, "The retained quality request is not coherent.");
-            var snapshot = await presenter.ReadRecoverySnapshotAsync(cancellationToken).ConfigureAwait(false);
-            if (snapshot is null || JsonSerializer.Serialize(CareerQualityWorkflow.Project(snapshot)) != JsonSerializer.Serialize(editor))
-                return Unknown(checkpoint, "The saved quality history no longer matches the current runner projection.");
+            if (snapshot is null)
+            {
+                snapshot = await presenter.ReadRecoverySnapshotAsync(cancellationToken).ConfigureAwait(false);
+                cancellationToken.ThrowIfCancellationRequested();
+                if (snapshot is null || JsonSerializer.Serialize(CareerQualityWorkflow.Project(snapshot)) != JsonSerializer.Serialize(editor))
+                    return Unknown(checkpoint, "The saved quality history no longer matches the current runner projection.");
+            }
+            if (presenter.Binding != after || ownerAuthority.CurrentOwnerId != draft.OwnerId)
+                return Unknown(checkpoint, "The runner or owner changed during saved receipt recovery.");
             var recovered = await presenter.RecoverReceiptAsync(plan, cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (presenter.Binding != after || ownerAuthority.CurrentOwnerId != draft.OwnerId)
+                return Unknown(checkpoint, "The runner or owner changed during saved receipt recovery.");
             var readback = await presenter.ReadRecoverySnapshotAsync(cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
             if (presenter.Binding != after || ownerAuthority.CurrentOwnerId != draft.OwnerId)
                 return Unknown(checkpoint, "The runner or owner changed during saved receipt recovery.");
             if (recovered?.Outcome != CharacterCareerQualityCommitOutcome.Replayed
@@ -330,28 +386,38 @@ public sealed class Sr5CareerQualityCoordinator(
         ArgumentNullException.ThrowIfNull(checkpoint);
         var before = presenter.Binding;
         RequireCleanSr5(before);
-        if (!checkpoint.IsStructurallyValid() || checkpoint.Phase != Sr5CareerCheckpointPhase.Applied
-            || checkpoint.Draft.ExpectedWorkspaceRevision > long.MaxValue - 2
-            || ownerAuthority.CurrentOwnerId != checkpoint.Draft.OwnerId
-            || before.WorkspaceId != checkpoint.Draft.WorkspaceId
-            || before.ContentRevision != checkpoint.Draft.ExpectedWorkspaceRevision + 2
-            || before.SavedRevision != before.ContentRevision) return null;
+        if (!CanResolveCorrection(checkpoint, before)) return null;
 
         // Read-only reconciliation. The actual Core history must prove the
         // original purchase AND its exact inverse; never resend either operation.
         var snapshot = await presenter.ReadRecoverySnapshotAsync(cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
         var after = presenter.Binding;
         RequireCleanSr5(after);
         if (snapshot is null || before != after || ownerAuthority.CurrentOwnerId != checkpoint.Draft.OwnerId) return null;
         var editor = CareerQualityWorkflow.Project(snapshot);
         ValidateEditor(after, editor, ownerAuthority.CurrentOwnerId);
+        return ResolveCorrection(checkpoint, after, snapshot);
+    }
+
+    private bool CanResolveCorrection(Sr5CareerQualityCheckpoint checkpoint, Sr5CareerRunnerBinding binding)
+        => checkpoint.IsStructurallyValid() && checkpoint.Phase == Sr5CareerCheckpointPhase.Applied
+            && checkpoint.Draft.ExpectedWorkspaceRevision <= long.MaxValue - 2
+            && ownerAuthority.CurrentOwnerId == checkpoint.Draft.OwnerId
+            && binding.WorkspaceId == checkpoint.Draft.WorkspaceId
+            && binding.ContentRevision == checkpoint.Draft.ExpectedWorkspaceRevision + 2
+            && binding.SavedRevision == binding.ContentRevision;
+
+    private static Sr5CareerQualitySavedCorrection? ResolveCorrection(Sr5CareerQualityCheckpoint checkpoint,
+        Sr5CareerRunnerBinding binding, CareerQualityAuthoritySnapshot snapshot)
+    {
         var matches = snapshot.PersistedCorrections.Where(row =>
             row.Correction.OriginalTransactionId == checkpoint.Draft.TransactionId).Take(2).ToArray();
         if (matches.Length != 1 || !ReceiptMatchesDraft(checkpoint.Draft, matches[0].OriginalReceipt)) return null;
         var saved = matches[0];
         var confirmation = CareerQualityWorkflow.ValidateAtomicCorrection(saved.OriginalReceipt, saved.Correction,
             new(saved.Correction, saved.ObservedRestoredState, saved.ObservedExpense, snapshot));
-        if (confirmation.PersistedState.WorkspaceRevision != before.ContentRevision
+        if (confirmation.PersistedState.WorkspaceRevision != binding.ContentRevision
             || saved.Correction.ExpectedWorkspaceRevision != checkpoint.Draft.ExpectedWorkspaceRevision + 1)
             return null;
         return new(saved.OriginalReceipt, saved.Correction);
