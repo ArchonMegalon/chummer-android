@@ -171,6 +171,9 @@ public sealed class Sr5BeforeRunSustainedSpellsPage : NativePageBase
                 await ReloadAsync(token);
             }, container: checkActions);
             _body.Add(checkActions);
+            // A recovered terminal needs only an exact lookup and saved-runner
+            // reload. It cannot authorize another cancellation or confirmation.
+            if (retained.IsResolved) return;
             var cancelActions = new VerticalStackLayout { Spacing = 8 };
             cancelActions.Add(NativeTheme.Body(Get("Sr5SustainedAbandonHelp", "Abandon the original action only if you no longer want it. A saved result is kept; an unsaved action is permanently prevented from applying. Cancelling the wait alone does not abandon it.")));
             AddButton(Get("Sr5SustainedAbandon", "Abandon original action"), "sustained5111-cancel-original", async token =>

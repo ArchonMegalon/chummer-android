@@ -54,7 +54,7 @@ public sealed class Sr5BeforeRunSustainedSpellJournal
             Sr5CareerMutationOwnerStore.CreateDefault(), core);
 
     internal bool TryInspect(OwnerContextStamp owner, CharacterWorkspaceId workspace,
-        out Sr5BeforeRunSustainedSpellCheckpoint? retained, out string error)
+        out Sr5BeforeRunSustainedSpellCheckpoint? retained, out string error, long? refreshRevision = null)
     {
         Sr5BeforeRunSustainedSpellCheckpoint? observed = null, completed = null;
         bool restore = false;
@@ -80,6 +80,18 @@ public sealed class Sr5BeforeRunSustainedSpellJournal
                 }
                 observed = pending;
                 restore = pending is not null && active is null;
+                // A page may disappear after the receipt is durable but before its
+                // presenter reload. Keep that exact saved revision lookup-only;
+                // an already refreshed runner must not recover historical receipts.
+                if (observed is null && refreshRevision is { } revision)
+                    observed = ledger.Entries.LastOrDefault(e => e.Resolution is { } receipt
+                        && receipt.CommittedRevision > revision
+                        && Tx.MatchesOwner(owner.Owner, e.Command.Binding.Preparation)
+                        && e.Command.Binding.OwnerAuthorityInstanceId == owner.AuthorityInstanceId
+                        && e.Command.Binding.OwnerTransitionRevision == owner.TransitionRevision
+                        && e.Command.Binding.Preparation.WorkspaceId == workspace
+                        && e.Command.Binding.Preparation.ContentRevision == revision
+                        && e.Command.Binding.Preparation.SavedRevision == revision);
                 return (true, "");
             }
         }, out error);

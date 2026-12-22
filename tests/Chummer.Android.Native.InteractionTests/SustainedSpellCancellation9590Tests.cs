@@ -2,11 +2,14 @@ using System.Reflection;
 using Chummer.Android.Native;
 using Chummer.Application.Characters;
 using Chummer.Application.Owners;
+using Chummer.Application.Workspaces;
+using Microsoft.Extensions.DependencyInjection;
 using Chummer.Contracts.Characters;
 using Chummer.Contracts.Owners;
 using Chummer.Contracts.Workspaces;
 using Chummer.Infrastructure.Workspaces;
 using Microsoft.Maui.Controls;
+using SustainedTx = Chummer.Application.Characters.CharacterSustainedSpellTransaction;
 
 internal static partial class AfterRunAuthorityHarness
 {
@@ -114,6 +117,251 @@ internal static partial class AfterRunAuthorityHarness
             }
         });
         await RunSustainedFeedbackOwner1611Async(contentRoot);
+        await RunSustainedTerminalRefresh9590Async(contentRoot);
+    }
+
+    private static async Task RunSustainedTerminalRefresh9590Async(string contentRoot)
+    {
+        using var ui = new IssuedPageUiContext();
+        await ui.RunAsync(async () =>
+        {
+            foreach (bool navigateAway in new[] { false, true })
+            {
+                var core = new TerminalSustainedRead9590();
+                await using var runtime = new NativeRewardRuntime(contentRoot, sustainedSpellService: core);
+                await runtime.Coordinator.InitializeAsync();
+                await runtime.LoadRunnerAsync();
+                await runtime.Coordinator.SwitchWorkspaceAsync(runtime.Coordinator.State.OpenWorkspaces.Single(x => x.Id == runtime.Id));
+                var entry = runtime.Coordinator.CaptureBeforeRunEntry()
+                    ?? throw new InvalidOperationException("SETUP: saved sustained-spell entry missing.");
+                var saved = runtime.Coordinator.State;
+                core.Prepare(entry);
+                using var backend = new InterruptedSustainedJournal9590();
+                var journal = new Sr5BeforeRunSustainedSpellJournal(backend, Sr5CareerMutationOwnerStore.CreateIsolated(), core);
+                typeof(RunnerSessionCoordinator).GetField("_sustainedSpellJournal", BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .SetValue(runtime.Coordinator, journal);
+                Require(journal.TryStart(core.Receipt.Command, () => true, out var retained, out var error), error);
+
+                // Model an already applied command with a newer saved document, while
+                // the actual presenter still displays its original clean revision.
+                // This service tests interruption/reload, not spell rule execution.
+                var store = (FileWorkspaceStore)runtime.Services.GetRequiredService<IWorkspaceStore>();
+                var before = store.Get(runtime.Id).Value!;
+                Require(store.ReplaceWorkspaceDocumentAndCheckpoint(runtime.Id, before.ContentRevision,
+                    before.Document with { State = before.Document.State with { Payload = before.Document.Content + "\n" } }).Success,
+                    "SETUP: newer saved document could not be installed.");
+                var committed = store.Get(runtime.Id).Value!;
+                Require(committed.ContentRevision == core.Receipt.CommittedRevision
+                    && runtime.Coordinator.State.ContentRevision == entry.Runner.ContentRevision,
+                    "SETUP: saved terminal must precede the in-memory reload.");
+
+                Sr5BeforeRunSustainedSpellsPage Page()
+                {
+                    var selected = runtime.Coordinator.CaptureBeforeRunEntry()
+                        ?? throw new InvalidOperationException("The saved Before Run navigation entry was lost.");
+                    return new(runtime.Coordinator, new(selected.Owner, selected.Runner));
+                }
+                var page = Page();
+                var navigation = new NavigationPage(page);
+                var type = typeof(Sr5BeforeRunSustainedSpellsPage);
+                Task Appear(Sr5BeforeRunSustainedSpellsPage target) => (Task)type
+                    .GetMethod("PrepareForAppearanceRefreshAsync", BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .Invoke(target, [CancellationToken.None])!;
+                void Disappear(Sr5BeforeRunSustainedSpellsPage target) => type
+                    .GetMethod("OnDisappearing", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(target, null);
+                Sr5BeforeRunSustainedSpellFrame Frame(Sr5BeforeRunSustainedSpellsPage target)
+                    => (Sr5BeforeRunSustainedSpellFrame)type.GetField("_frame", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(target)!;
+                using var wait = new CancellationTokenSource();
+                Task<Sr5BeforeRunSustainedSpellResolution>? interrupted = null;
+                Sr5BeforeRunSustainedSpellsPage? reopened = null;
+                try
+                {
+                    await Appear(page);
+                    Require(Frame(page).Retained?.CustodyId == retained!.CustodyId, "SETUP: pending original was not recovered.");
+                    var pageLifetime = (CancellationTokenSource)type.GetField("_pageLifetime", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page)!;
+                    backend.HoldNextWrite();
+                    interrupted = runtime.Coordinator.ResolveBeforeRunSustainedSpellAsync(Frame(page),
+                        navigateAway ? pageLifetime.Token : wait.Token);
+                    await backend.Written.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                    if (navigateAway) Disappear(page);
+                    else wait.Cancel();
+                    backend.Release();
+                    bool cancelled = false;
+                    try { await interrupted.WaitAsync(TimeSpan.FromSeconds(5)); }
+                    catch (OperationCanceledException) { cancelled = true; }
+                    Require(cancelled && runtime.Coordinator.State.ContentRevision == saved.ContentRevision
+                        && runtime.Coordinator.State.SavedRevision == saved.SavedRevision,
+                        "Interrupted receipt persistence refreshed the cancelled view.");
+                    Require(journal.TryInspect(entry.Owner, runtime.Id, out var hidden, out error) && hidden is null,
+                        "SETUP: the ordinary journal inspection should have completed custody.");
+                    int writes = backend.Writes;
+                    if (!navigateAway) Disappear(page);
+
+                    // Reopening the destination uses the same stale saved selection;
+                    // it must find the terminal before reading a newer Core catalog.
+                    reopened = Page();
+                    navigation = new NavigationPage(reopened);
+                    await Appear(reopened);
+                    var recovery = Frame(reopened);
+                    Require(recovery.Retained is { Resolution: not null } terminal
+                        && terminal.CustodyId == retained.CustodyId && recovery.Catalog is null && core.Reads == 0,
+                        "Reopening hid the durable terminal behind a newer catalog/revision mismatch.");
+                    Require(IssuedElements(reopened).OfType<Button>().Select(b => b.AutomationId)
+                        .SequenceEqual(new[] { "sustained5111-check-original" }),
+                        "A terminal recovery must expose only the read-only original check.");
+
+                    int lookups = core.Lookups;
+                    foreach (var blocked in new[]
+                    {
+                        LoadoutRevision10819(saved, saved.ContentRevision + 1, saved.SavedRevision),
+                        LoadoutRevision10819(saved, saved.ContentRevision + 1, saved.SavedRevision + 1),
+                        saved with { WorkspaceId = new CharacterWorkspaceId("other-sustained-runner") }
+                    })
+                    {
+                        SetLoadoutState10819(runtime, blocked);
+                        var result = await runtime.Coordinator.ResolveBeforeRunSustainedSpellAsync(recovery);
+                        Require(!result.Resolved && ReferenceEquals(runtime.Coordinator.State, blocked) && core.Lookups == lookups,
+                            "Terminal recovery discarded unsaved work or crossed an exact revision/selection fence.");
+                    }
+                    SetLoadoutState10819(runtime, saved);
+                    // Visiting another runner and returning advances the selection generation.
+                    // Even an identical saved state must not reactivate the previous button.
+                    var stale = await runtime.Coordinator.ResolveBeforeRunSustainedSpellAsync(recovery);
+                    Require(!stale.Resolved && core.Lookups == lookups,
+                        "An obsolete selection checked the original after a workspace switch.");
+                    Disappear(reopened);
+                    reopened = Page();
+                    navigation = new NavigationPage(reopened);
+                    await Appear(reopened);
+                    recovery = Frame(reopened);
+                    Require(recovery.Retained?.CustodyId == retained.CustodyId && core.Reads == 0,
+                        "Reopening after a selection change lost the original terminal.");
+                    var detached = await runtime.Coordinator.ResolveBeforeRunSustainedSpellAsync(recovery, pageCurrent: () => false);
+                    using var cancelledRead = new CancellationTokenSource();
+                    cancelledRead.Cancel();
+                    var cancelledRecovery = await runtime.Coordinator.ResolveBeforeRunSustainedSpellAsync(recovery, cancelledRead.Token);
+                    Require(!detached.Resolved && !cancelledRecovery.Resolved && core.Lookups == lookups,
+                        "Detached or cancelled recovery looked up/refreshed a terminal.");
+                    foreach (var foreignOwner in new[]
+                    {
+                        entry.Owner with { Owner = ContactsOwnerB },
+                        entry.Owner with { AuthorityInstanceId = Guid.NewGuid().ToString("N") },
+                        entry.Owner with { TransitionRevision = entry.Owner.TransitionRevision + 1 }
+                    })
+                        Require(journal.TryInspect(foreignOwner, runtime.Id, out var foreign, out error,
+                            refreshRevision: saved.ContentRevision) && foreign is null,
+                            "A different owner/authority/transition adopted the terminal refresh.");
+
+                    core.LookupOutcome = CharacterSustainedSpellOutcome.NotFound;
+                    var missing = await runtime.Coordinator.ResolveBeforeRunSustainedSpellAsync(recovery);
+                    Require(core.Lookups == lookups + 1,
+                        $"Expected one terminal lookup, got {core.Lookups - lookups}. Current {runtime.Coordinator.IsBeforeRunSustainedSpellCurrent(recovery)}.");
+                    Require(!missing.Resolved && ReferenceEquals(runtime.Coordinator.State, saved)
+                        && journal.TryInspect(entry.Owner, runtime.Id, out var stillRetained, out error,
+                            refreshRevision: saved.ContentRevision) && stillRetained?.CustodyId == retained.CustodyId
+                        && backend.Writes == writes && core.Mutations == 0,
+                        "Missing independent evidence refreshed, rewrote or discarded the retained terminal.");
+                    core.LookupOutcome = CharacterSustainedSpellOutcome.Recorded;
+                    lookups = core.Lookups;
+
+                    var check = IssuedElements(reopened).OfType<Button>().Single(b => b.AutomationId == "sustained5111-check-original");
+                    Require(check.IsEnabled && runtime.Coordinator.IsBeforeRunSustainedSpellCurrent(recovery)
+                        && ReferenceEquals(reopened.Navigation.NavigationStack.LastOrDefault(), reopened),
+                        "Reopened terminal check is not active.");
+                    await ui.BeginAsyncVoid(() => ((IButtonController)check).SendClicked()).WaitAsync(TimeSpan.FromSeconds(10));
+                    Require(runtime.Coordinator.State.ContentRevision == committed.ContentRevision
+                        && runtime.Coordinator.State.SavedRevision == committed.SavedRevision
+                        && Frame(reopened) is { Retained: null, Blocker: null, Catalog: not null }
+                        && core.Lookups == lookups + 1 && core.Reads == 1,
+                        $"Terminal refresh revision {runtime.Coordinator.State.ContentRevision}/{committed.ContentRevision}, "
+                        + $"saved {runtime.Coordinator.State.SavedRevision}/{committed.SavedRevision}, retained {Frame(reopened).Retained != null}, "
+                        + $"blocked {Frame(reopened).Blocker != null}, catalog {Frame(reopened).Catalog != null}, "
+                        + $"additional lookups {core.Lookups - lookups}, reads {core.Reads}.");
+                    Require(backend.Writes == writes && core.Mutations == 0,
+                        "Recovery rewrote the journal or sent another confirmation/cancellation.");
+                    RequireSameRewardDocument(committed, store.Get(runtime.Id).Value!);
+                    Require(journal.TryInspect(entry.Owner, runtime.Id, out var historical, out error,
+                        refreshRevision: committed.ContentRevision) && historical is null,
+                        "The refreshed runner recovered a historical terminal again.");
+                    Console.WriteLine($"PASS sustained terminal interruption navigation={navigateAway}: exact read-only recovery, saved revision reload, no replay, dirty/selection/token fences.");
+                }
+                finally
+                {
+                    backend.Release();
+                    if (interrupted is not null)
+                        try { await interrupted.WaitAsync(TimeSpan.FromSeconds(5)); } catch (OperationCanceledException) { }
+                    Disappear(page);
+                    if (reopened is not null) Disappear(reopened);
+                    GC.KeepAlive(navigation);
+                }
+            }
+        });
+    }
+
+    private sealed class InterruptedSustainedJournal9590 : ISr5CareerCommandJournalBackend, IDisposable
+    {
+        private readonly ManualResetEventSlim _release = new(true);
+        private string _payload = "";
+        private bool _hold;
+        public int Writes;
+        public TaskCompletionSource Written { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public string Read() => _payload;
+        public void HoldNextWrite() { _hold = true; _release.Reset(); }
+        public void Release() => _release.Set();
+        public void Write(string payload)
+        {
+            _payload = payload;
+            Writes++;
+            if (!_hold) return;
+            _hold = false;
+            Written.TrySetResult();
+            if (!_release.Wait(TimeSpan.FromSeconds(15))) throw new TimeoutException("Terminal journal write was not joined.");
+        }
+        public void Dispose() => _release.Dispose();
+    }
+
+    private sealed class TerminalSustainedRead9590 : ICharacterSustainedSpellService
+    {
+        public CharacterSustainedSpellReceipt Receipt = null!;
+        public CharacterSustainedSpellOutcome LookupOutcome = CharacterSustainedSpellOutcome.Recorded;
+        public int Reads, Lookups, Mutations;
+        public void Prepare(CareerSocialEntry entry)
+        {
+            string digest = new('a', 64);
+            var preparation = new CharacterSustainedSpellPreparationBinding(entry.Owner.Owner.NormalizedValue,
+                entry.Owner.Owner.IsLocalSingleUser, entry.Runner.WorkspaceId, entry.Runner.ContentRevision,
+                entry.Runner.SavedRevision, digest, digest, digest);
+            var binding = new CharacterSustainedSpellBinding(preparation, digest, Guid.NewGuid().ToString("N"),
+                Guid.NewGuid().ToString("N"), entry.Owner.AuthorityInstanceId, entry.Owner.TransitionRevision);
+            var spell = Guid.NewGuid();
+            var review = new CharacterSustainedSpellPreparationReview(preparation, new(spell, 4, 2),
+                new("Spell", spell, 0), "Terminal fixture spell", 0, -2, "before", "after");
+            var command = new CharacterSustainedSpellCommand(Guid.NewGuid(), binding, review, true);
+            Receipt = new(command, SustainedTx.CommandDigest(command), preparation.ContentRevision + 1, digest, "");
+            Receipt = Receipt with { ReceiptDigest = SustainedTx.ReceiptDigest(Receipt) };
+        }
+        public CharacterSustainedSpellResult Read(OwnerContextStamp owner, CharacterWorkspaceId workspace)
+        {
+            Reads++;
+            var binding = Receipt.Command.Binding;
+            binding = binding with { Preparation = binding.Preparation with
+                { ContentRevision = Receipt.CommittedRevision, SavedRevision = Receipt.CommittedRevision } };
+            return new(CharacterSustainedSpellOutcome.Available, Catalog: new(binding, new([], [], 1, -2)));
+        }
+        public CharacterSustainedSpellResult Lookup(OwnerContextStamp owner, CharacterSustainedSpellLookup original)
+        {
+            Interlocked.Increment(ref Lookups);
+            Require(SustainedTx.MatchesOwner(owner.Owner, Receipt.Command.Binding.Preparation)
+                && original == SustainedTx.Original(Receipt.Command), "Recovery changed the original lookup.");
+            return LookupOutcome == CharacterSustainedSpellOutcome.Recorded
+                ? new(LookupOutcome, Receipt: Receipt) : new(LookupOutcome);
+        }
+        public CharacterSustainedSpellResult Preview(OwnerContextStamp owner, CharacterSustainedSpellBinding binding,
+            Guid id, CharacterSustainedSpellPreparationRequest request) => throw new InvalidOperationException("Unexpected preview.");
+        public CharacterSustainedSpellResult Confirm(OwnerContextStamp owner, CharacterSustainedSpellCommand command,
+            string digest, CancellationToken token = default) { Mutations++; throw new InvalidOperationException("Unexpected confirmation."); }
+        public CharacterSustainedSpellResult Cancel(OwnerContextStamp owner, CharacterSustainedSpellCommand command,
+            string digest, CancellationToken token = default) { Mutations++; throw new InvalidOperationException("Unexpected cancellation."); }
     }
 
     private static async Task RunSustainedFeedbackOwner1611Async(string contentRoot)
