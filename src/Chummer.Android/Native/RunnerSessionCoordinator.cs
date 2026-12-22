@@ -3590,58 +3590,138 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
                 ? new(this, owner, workspace) : null;
     }
 
+    // Only a failed read, a pre-dispatch refusal or a definite Core conflict can
+    // request a retry. A lost or mismatched deletion receipt must never do so.
+    private sealed class StaleDeletion : InvalidOperationException
+    {
+        public StaleDeletion() : base(PhoneStrings.Get("DeleteRunnerReview",
+            "The runner list changed. Check the runner before deleting it.")) { }
+    }
+
+    private bool IsDeletionRowCurrent(NativeRunnerDeletionRequest request)
+        => !State.IsBusy && State.Session.OwnerContext == request.Owner
+           && IsNativePersistenceOwnerCurrent(request.Owner)
+           && ReferenceEquals(State.Session.FindWorkspace(request.Workspace.Id), request.Workspace);
+
+    private async Task<long> ReadDeletionRevisionAsync(NativeRunnerDeletionRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (_client is not IOwnerBoundWorkspacePersistenceClient roster) throw new StaleDeletion();
+        var inventory = await roster.InspectLocalWorkspacesAsync(request.Owner, cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!inventory.Success || inventory.Value is null) throw new StaleDeletion();
+        var matches = inventory.Value.Where(item => item.Id == request.Workspace.Id).Take(2).ToArray();
+        if (matches.Length != 1 || matches[0].ContentRevision <= 0) throw new StaleDeletion();
+        return matches[0].ContentRevision;
+    }
+
     public async Task<NativeRunnerDeletionRequest> PrepareRunnerDeletionAsync(
         NativeRunnerDeletionRequest request, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
-        bool Current() => !State.IsBusy && State.Session.OwnerContext == request.Owner
-            && IsNativePersistenceOwnerCurrent(request.Owner)
-            && ReferenceEquals(State.Session.FindWorkspace(request.Workspace.Id), request.Workspace);
-        if (!request.TryClaim(this) || !Current())
-            throw new InvalidOperationException(PhoneStrings.Get("DeleteRunnerChanged",
-                "The runner or account changed. Open the runner list and try again."));
-        long revision = request.ExpectedRevision;
-        if (revision <= 0 && _client is IOwnerBoundWorkspacePersistenceClient roster)
-        {
-            // Restored, unopened roster entries intentionally have no revision.
-            // Read the exact owner's local inventory BEFORE asking for confirmation;
-            // never open/modify the runner or infer an expected revision afterwards.
-            var inventory = await roster.InspectLocalWorkspacesAsync(request.Owner, cancellationToken);
-            revision = inventory.Success
-                ? inventory.Value?.Where(item => item.Id == request.Workspace.Id)
-                    .Select(item => item.ContentRevision).SingleOrDefault() ?? 0 : 0;
-        }
+        if (!request.TryClaim(this)) throw new InvalidOperationException(PhoneStrings.Get("DeleteRunnerReview",
+            "The runner list changed. Check the runner before deleting it."));
+        if (!IsDeletionRowCurrent(request)) throw new StaleDeletion();
+        // An unopened row can lack counters. Establish the exact revision before
+        // asking for consent. A later refresh may only verify this same revision.
+        long revision = request.ExpectedRevision > 0 ? request.ExpectedRevision
+            : await ReadDeletionRevisionAsync(request, cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
-        if (revision <= 0 || !Current())
-            throw new InvalidOperationException(PhoneStrings.Get("DeleteRunnerChanged",
-                "The runner or account changed. Open the runner list and try again."));
+        if (!IsDeletionRowCurrent(request)) throw new StaleDeletion();
         return new(this, request.Owner, request.Workspace, revision);
     }
 
-    public async Task<bool> DeleteRunnerAsync(NativeRunnerDeletionRequest request, bool confirmed,
+    internal async Task<bool> DeleteRunnerFromListAsync(NativeRunnerDeletionRequest original,
+        Func<Task<bool>> confirm, Func<bool> current, CancellationToken cancellationToken = default)
+    {
+        var request = original;
+        bool confirmed = false;
+        for (int attempt = 0; current(); attempt++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                if (!confirmed)
+                {
+                    request = await PrepareRunnerDeletionAsync(request, cancellationToken);
+                    if (!current() || !await confirm()) return false;
+                    confirmed = true;
+                }
+                return current() && await DeleteRunnerAsync(request, true, current, cancellationToken);
+            }
+            catch (StaleDeletion) when (attempt == 0 && current())
+            {
+                // Both the list refresh and the deletion take the activation gate.
+                // Refresh outside the failed attempt, under the original account.
+                if (State.Session.OwnerContext != original.Owner || !IsNativePersistenceOwnerCurrent(original.Owner))
+                    throw;
+                if (!State.IsDirty && State.ConflictState is null)
+                    await RefreshLocalRunnersAsync(original.Owner, cancellationToken);
+                if (!current()) return false;
+                var row = State.Session.FindWorkspace(original.Workspace.Id);
+                var prior = original.Workspace;
+                if (row is null || row.Name != prior.Name || row.Alias != prior.Alias
+                    || row.ConflictState != prior.ConflictState
+                    || (prior.ContentRevision <= 0 && row.LastOpenedUtc != prior.LastOpenedUtc)
+                    || CaptureRunnerDeletionRequest(row) is not { } fresh || fresh.Owner != original.Owner)
+                    throw;
+                long observed = await ReadDeletionRevisionAsync(fresh, cancellationToken);
+                // A restored summary may omit the ruleset that the full display
+                // supplies. Resolve that omission from this exact stored runner.
+                string? previousRules = RulesetDefaults.NormalizeOptional(prior.RulesetId);
+                string? currentRules = RulesetDefaults.NormalizeOptional(row.RulesetId);
+                if (previousRules != currentRules)
+                {
+                    if ((previousRules is not null && currentRules is not null)
+                        || _client is not IOwnerBoundWorkspaceProjectionClient reader
+                        || !IsDeletionRowCurrent(fresh) || !current()) throw;
+                    var stored = await reader.GetWorkspaceAsync(original.Owner, row.Id, cancellationToken);
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (!stored.Success || stored.Outcome != WorkspaceOperationOutcome.Success
+                        || stored.Value is not { } snapshot || snapshot.Id != row.Id
+                        || snapshot.ContentRevision != observed
+                        || RulesetDefaults.NormalizeOptional(snapshot.Document.RulesetId) != (currentRules ?? previousRules))
+                        throw;
+                }
+                if (!IsDeletionRowCurrent(fresh)
+                    || (row.ContentRevision > 0 && row.ContentRevision != observed)
+                    || (request.ExpectedRevision > 0 && request.ExpectedRevision != observed))
+                    throw;
+                request = new(this, original.Owner, row, observed);
+            }
+        }
+        return false;
+    }
+
+    public Task<bool> DeleteRunnerAsync(NativeRunnerDeletionRequest request, bool confirmed,
         CancellationToken cancellationToken = default)
+        => DeleteRunnerAsync(request, confirmed, static () => true, cancellationToken);
+
+    private async Task<bool> DeleteRunnerAsync(NativeRunnerDeletionRequest request, bool confirmed,
+        Func<bool> current, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
         if (!request.TryClaim(this) || !confirmed) return false;
         return await WithWorkspaceActivationGateAsync(async () =>
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (request.ExpectedRevision <= 0 || State.IsBusy || State.Session.OwnerContext != request.Owner
-                || !IsNativePersistenceOwnerCurrent(request.Owner)
-                || !ReferenceEquals(State.Session.FindWorkspace(request.Workspace.Id), request.Workspace)
+            if (!current()) return false;
+            if (request.ExpectedRevision <= 0 || !IsDeletionRowCurrent(request)
                 || _presenter is not IOwnerBoundWorkspaceCleanupPresenter cleanup)
-                throw new InvalidOperationException(PhoneStrings.Get("DeleteRunnerChanged",
-                    "The runner or account changed. Open the runner list and try again."));
+                throw new StaleDeletion();
 
             // Core owns the exact revision-checked local deletion and retires
             // retained tabs/views. No remote delete or provider call is made.
             WorkspaceStoredDeletionResult result = await cleanup.DeleteStoredWorkspaceAsync(
                 request.Owner, request.Workspace.Id, request.ExpectedRevision, true, cancellationToken);
+            if (!result.Deletion.Success && result.Deletion.Value is null
+                && result.Deletion.Outcome == WorkspaceOperationOutcome.Conflict)
+                throw new StaleDeletion();
             if (!result.Deletion.Success || result.Deletion.Value is not { } receipt
                 || receipt.Id != request.Workspace.Id
                 || receipt.ContentRevision != request.ExpectedRevision)
-                throw new InvalidOperationException(PhoneStrings.Get("DeleteRunnerChanged",
-                    "The runner or account changed. Open the runner list and try again."));
+                throw new InvalidOperationException(PhoneStrings.Get("DeleteRunnerUnverified",
+                    "Couldn’t verify deletion on this device. Check the runner list before trying again."));
 
             // A committed deletion must not be replayed if refresh/cancellation
             // fails afterwards, nor publish a notice into a replacement account.

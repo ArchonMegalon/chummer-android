@@ -302,6 +302,8 @@ Aún sin guardar.</value></data>
   <data name="DeleteRunnerNamed" xml:space="preserve"><value>Eliminar runner {0}</value></data>
   <data name="DeleteRunnerQuestion" xml:space="preserve"><value>¿Eliminar «{0}» de este dispositivo, incluidos los cambios sin guardar? No se puede deshacer. Se conservan las copias y los libros en línea y los archivos exportados.</value></data>
   <data name="DeleteRunnerConfirm" xml:space="preserve"><value>Eliminar del dispositivo</value></data>
+  <data name="DeleteRunnerReview" xml:space="preserve"><value>La lista de runners ha cambiado. Revisa el runner antes de eliminarlo.</value></data>
+  <data name="DeleteRunnerUnverified" xml:space="preserve"><value>No se pudo confirmar la eliminación en este dispositivo. Revisa la lista de runners antes de volver a intentarlo.</value></data>
   <data name="DeleteRunnerChanged" xml:space="preserve"><value>El runner o la cuenta han cambiado. Abre la lista de runners e inténtalo de nuevo.</value></data>
   <data name="DeleteRunnerDone" xml:space="preserve"><value>Runner eliminado de este dispositivo. Se conservan las copias en línea.</value></data>
   <data name="DeleteRunnerRefresh" xml:space="preserve"><value>Runner eliminado de este dispositivo. Vuelve a abrir la lista para actualizarla.</value></data>

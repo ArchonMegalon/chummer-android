@@ -790,7 +790,10 @@ public sealed partial class RunnerSessionCoordinator
 
     // Explicit navigation, separate from original-operation recovery. A restore
     // can commit without activation, after this session's roster was loaded.
-    public async Task RefreshLocalRunnersAsync(CancellationToken ct = default)
+    public Task RefreshLocalRunnersAsync(CancellationToken ct = default)
+        => RefreshLocalRunnersAsync(null, ct);
+
+    private async Task RefreshLocalRunnersAsync(OwnerContextStamp? expectedOwner, CancellationToken ct)
     {
         await _workspaceActivationGate.WaitAsync(ct);
         try
@@ -798,6 +801,7 @@ public sealed partial class RunnerSessionCoordinator
             var original = State;
             if (!IsWorkspaceOwnerInitialized() || original.IsBusy
                 || original.Session.OwnerContext is not { IsValid: true } owner
+                || (expectedOwner is not null && expectedOwner != owner)
                 || !IsContinuationOwnerCurrent(owner)) return;
             if (original.IsDirty || original.ConflictState is not null)
                 throw new InvalidOperationException("Save or resolve the current runner before refreshing the local runner list.");

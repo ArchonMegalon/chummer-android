@@ -88,6 +88,49 @@ internal static partial class AfterRunAuthorityHarness
             Console.WriteLine("PASS runner deletion: " + scenario);
         }
 
+        foreach (string change in new[] { "before-review", "during-review", "cancel", "different-revision", "owner-aba", "left-page" })
+        {
+            var owners = new ControlledLinkedOwner();
+            owners.Set(ContactsOwnerA);
+            await using var runtime = new NativeRewardRuntime(contentRoot, linkedOwners: owners);
+            await runtime.LoadRunnerAsync();
+            var target = runtime.Id;
+            var coordinator = runtime.Coordinator;
+            var row = coordinator.State.Session.FindWorkspace(target)!;
+            var gesture = coordinator.CaptureRunnerDeletionRequest(row)
+                ?? throw new InvalidOperationException("Missing runner for the automatic refresh test.");
+            int prompts = 0;
+            bool present = true;
+            async Task RebuildAsync()
+            {
+                await runtime.Presenter.LoadAsync(target, default);
+                var next = coordinator.State.Session.FindWorkspace(target);
+                Require(next is not null && !ReferenceEquals(row, next) && next.ContentRevision == row.ContentRevision,
+                    "Expected the same stored runner with a newly rendered row.");
+            }
+            if (change is "before-review" or "cancel") await RebuildAsync();
+            async Task<bool> ConfirmAsync()
+            {
+                prompts++;
+                if (change == "during-review") await RebuildAsync();
+                if (change == "different-revision")
+                    await runtime.Presenter.UpdateMetadataAsync(PersistenceMetadata(), default);
+                if (change == "owner-aba") { owners.Set(ContactsOwnerB); owners.Set(ContactsOwnerA); }
+                if (change == "left-page") present = false;
+                return change != "cancel";
+            }
+            bool deleted = false;
+            try { deleted = await coordinator.DeleteRunnerFromListAsync(gesture, ConfirmAsync, () => present); }
+            catch (InvalidOperationException) when (change is "different-revision" or "owner-aba") { }
+            var disk = new FileWorkspaceStore(runtime.StateDirectory);
+            bool shouldDelete = change is "before-review" or "during-review";
+            Require(prompts == 1 && deleted == shouldDelete
+                && ReadPersistencePartition(disk, ContactsOwnerA, target).Success == !shouldDelete,
+                "Automatic refresh failed to retain the selected runner, owner, revision or consent: " + change);
+            Require(!await coordinator.DeleteRunnerAsync(gesture, true), "The original request was reusable.");
+            Console.WriteLine("PASS automatic runner deletion refresh " + change);
+        }
+
         using var ui = new IssuedPageUiContext();
         await ui.RunAsync(async () =>
         {
