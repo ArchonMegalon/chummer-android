@@ -9,6 +9,10 @@ namespace Chummer.Android.Native;
 /// <summary>Read-only completion advice followed by one explicit, Core-reviewed atomic Apply.</summary>
 public sealed partial class CreationCompletionPage : NativePageBase
 {
+    // Display-only findings for known local stages; never infer dispatch from an exception.
+    private const string SuggestionsOpenFailed = "completion-ui-open-failed";
+    private const string SuggestionInputsUnverified = "completion-ui-inputs-unverified";
+    private const string SuggestionValidationFailed = "completion-ui-validation-failed";
     private readonly VerticalStackLayout _body = new() { Padding = new Thickness(20, 18), Spacing = 12 };
     private readonly VerticalStackLayout _footer = new() { Padding = new Thickness(20, 10, 20, 16), Spacing = 8 };
     private CharacterOverviewState? _display;
@@ -296,7 +300,7 @@ public sealed partial class CreationCompletionPage : NativePageBase
         catch (Exception error) when (error is not OutOfMemoryException)
         {
             Observe(error: error);
-            if (CurrentLoad()) _blockers = ["completion-ui-load-failed"];
+            if (CurrentLoad()) _blockers = [SuggestionsOpenFailed];
         }
         finally
         {
@@ -464,7 +468,7 @@ public sealed partial class CreationCompletionPage : NativePageBase
                 _body.Add(NativeTheme.Body(Coordinator.IsCreationPrerequisiteStateCurrent(prerequisite)
                     ? Copy("LoadBlocked", "Complete Build method first, then reopen these suggestions. Your existing choices are unchanged.")
                     : Copy("Stale", "Your runner or account changed. Return to creation and open a fresh review."), NativeTheme.Muted));
-            else AddBlockers(_blockers.Count == 0 ? ["completion-ui-load-failed"] : _blockers);
+            else AddBlockers(_blockers.Count == 0 ? [SuggestionsOpenFailed] : _blockers);
             return;
         }
         if (!InputsCurrent())
@@ -856,7 +860,7 @@ public sealed partial class CreationCompletionPage : NativePageBase
             if (!CurrentInput(appearance, version)) return;
             if (loaded.Value is not { } inputs)
             {
-                _blockers = loaded.Blockers;
+                _blockers = loaded.Blockers.Count == 0 ? [SuggestionInputsUnverified] : loaded.Blockers;
                 return;
             }
             _inputs = inputs;
@@ -864,7 +868,7 @@ public sealed partial class CreationCompletionPage : NativePageBase
         catch (OperationCanceledException) { return; }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
-            if (CurrentInput(appearance, version)) _blockers = ["completion-ui-load-failed"];
+            if (CurrentInput(appearance, version)) _blockers = [SuggestionInputsUnverified];
             return;
         }
         finally
@@ -992,6 +996,7 @@ public sealed partial class CreationCompletionPage : NativePageBase
         var clock = System.Diagnostics.Stopwatch.StartNew();
         var observations = new List<PreviewObservation>();
         PreviewObservations = observations;
+        bool validatingProposal = false;
         try
         {
             Observe("proposal-start");
@@ -1011,6 +1016,7 @@ public sealed partial class CreationCompletionPage : NativePageBase
             _cashDigest = null;
             if (_proposal is { } proposal)
             {
+                validatingProposal = true;
                 // Draft review is independent of cash, carryover and Career readiness.
                 Observe("draft-review-start");
                 var draft = await Coordinator.ReviewCreationCompletionDraftAsync(proposal, readToken);
@@ -1047,7 +1053,14 @@ public sealed partial class CreationCompletionPage : NativePageBase
         catch (Exception error) when (error is not OutOfMemoryException)
         {
             Observe("failed", error.GetType().FullName);
-            if (CurrentInput(appearance, version)) _blockers = ["completion-ui-load-failed"];
+            if (!CurrentInput(appearance, version)) return;
+            // A failed preview may have left an original request on this device.
+            // Check local custody even if the request token has expired. Never resend here.
+            bool retained = await Coordinator.HasCreationCompletionAiCustodyAsync();
+            if (!CurrentInput(appearance, version)) return;
+            _aiRecoveryAvailable = retained;
+            _blockers = validatingProposal ? [SuggestionValidationFailed]
+                : retained ? ["completion.android.original-recovery-required"] : [SuggestionInputsUnverified];
         }
         finally
         {
@@ -1484,7 +1497,7 @@ public sealed partial class CreationCompletionPage : NativePageBase
         catch (OperationCanceledException) { }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
-            if (CurrentInput(appearance, version)) _blockers = ["completion-ui-load-failed"];
+            if (CurrentInput(appearance, version)) _blockers = [SuggestionValidationFailed];
         }
         finally
         {
@@ -1619,7 +1632,7 @@ public sealed partial class CreationCompletionPage : NativePageBase
         catch (OperationCanceledException) { }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
-            if (Current()) _blockers = ["completion-ui-load-failed"];
+            if (Current()) _blockers = [SuggestionValidationFailed];
         }
         finally
         {
@@ -2074,7 +2087,7 @@ public sealed partial class CreationCompletionPage : NativePageBase
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
-            if (IsCurrentPage(appearance)) _blockers = ["completion-ui-load-failed"];
+            if (IsCurrentPage(appearance)) _blockers = [SuggestionsOpenFailed];
         }
         finally
         {
@@ -2170,10 +2183,15 @@ public sealed partial class CreationCompletionPage : NativePageBase
         foreach (string message in codes.Where(code => !sourceRecoveryShown
             || code is not ("completion.android.source-sync-required" or "completion.android.selection-unavailable")).Select(code => code switch
         {
+            SuggestionsOpenFailed => Copy("Recovery.OpenFailed", "Starter suggestions could not be displayed. Return to creation and continue editing manually."),
+            SuggestionInputsUnverified or "completion.android.execution-identity-invalid" => Copy("Recovery.InputsUnverified", "The app could not verify the character and rules needed for suggestions. Review your saved creation choices and enabled rules, or continue editing manually."),
+            SuggestionValidationFailed => Copy("Recovery.ValidationFailed", "The app could not finish validating these suggestions. Review your choices manually in creation. If an original AI request is retained, check its status."),
             "physical-initiative-source-unavailable" => Copy("Ai.PhysicalInitiativeUnavailable", "The app could not verify this metatype’s physical initiative for suggestions. You can continue editing manually."),
             "creation-complete-fixed-authority-unavailable" => Copy("Ai.CreationAuthorityUnavailable", "The app could not verify the character creation rules needed for suggestions. You can continue editing manually."),
             "creation-complete-assessment-invalid" => Copy("Ai.AssessmentUnavailable", "The app could not verify the assessment needed for suggestions. You can continue editing manually."),
-            "creation-sourcebooks-authority-unavailable" => Copy("Ai.SourcebooksUnavailable", "The app could not verify the enabled sourcebooks for suggestions. You can continue editing manually."),
+            "creation-effective-policy-coverage-unavailable" => Copy("Recovery.RuleCoverage", "The app could not verify every rule for this build. You can continue editing manually."),
+            "creation-sourcebooks-execution-authority-required" or "creation-sourcebooks-reexport-required" or
+            "creation-sourcebooks-authority-unavailable" or "creation-sourcebooks-authority-invalid" => Copy("Ai.SourcebooksUnavailable", "The app could not verify the enabled sourcebooks for suggestions. You can continue editing manually."),
             "creation-completion-review-authority-unavailable" => Copy("Ai.ReviewAuthorityUnavailable", "The app could not verify the character review needed for suggestions. You can continue editing manually."),
             "creation-complete-campaign-authority-unavailable" => Copy("Ai.CampaignAuthorityUnavailable", "The app could not verify the campaign requirements for suggestions. You can continue editing manually."),
             "completion.ooda.coverage.weapons.no-evaluated-line" => Copy("Coverage.WeaponsMissing", "These suggestions include no verified weapon. Review your weapon choice manually in creation."),

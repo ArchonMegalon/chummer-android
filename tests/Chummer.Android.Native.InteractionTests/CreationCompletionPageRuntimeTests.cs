@@ -25,6 +25,10 @@ internal static partial class AfterRunAuthorityHarness
             ("creation-complete-fixed-authority-unavailable", "Ai.CreationAuthorityUnavailable"),
             ("creation-complete-assessment-invalid", "Ai.AssessmentUnavailable"),
             ("creation-sourcebooks-authority-unavailable", "Ai.SourcebooksUnavailable"),
+            ("creation-sourcebooks-authority-invalid", "Ai.SourcebooksUnavailable"),
+            ("creation-sourcebooks-execution-authority-required", "Ai.SourcebooksUnavailable"),
+            ("creation-sourcebooks-reexport-required", "Ai.SourcebooksUnavailable"),
+            ("creation-effective-policy-coverage-unavailable", "Recovery.RuleCoverage"),
             ("creation-completion-review-authority-unavailable", "Ai.ReviewAuthorityUnavailable"),
             ("creation-complete-campaign-authority-unavailable", "Ai.CampaignAuthorityUnavailable")
         ];
@@ -34,11 +38,23 @@ internal static partial class AfterRunAuthorityHarness
             foreach (var culture in new[]
             {
                 (Name: "en-GB", Manual: "You can continue editing manually.",
-                    Initiative: "The app could not verify this metatype’s physical initiative for suggestions. You can continue editing manually."),
+                    Initiative: "The app could not verify this metatype’s physical initiative for suggestions. You can continue editing manually.",
+                    OpenFailed: "Starter suggestions could not be displayed. Return to creation and continue editing manually.",
+                    InputsUnverified: "The app could not verify the character and rules needed for suggestions. Review your saved creation choices and enabled rules, or continue editing manually.",
+                    ValidationFailed: "The app could not finish validating these suggestions. Review your choices manually in creation. If an original AI request is retained, check its status.",
+                    Sourcebooks: "The app could not verify the enabled sourcebooks for suggestions. You can continue editing manually."),
                 (Name: "de-AT", Manual: "Du kannst manuell weiterarbeiten.",
-                    Initiative: "Die App konnte die körperliche Initiative dieses Metatyps für Vorschläge nicht überprüfen. Du kannst manuell weiterarbeiten."),
+                    Initiative: "Die App konnte die körperliche Initiative dieses Metatyps für Vorschläge nicht überprüfen. Du kannst manuell weiterarbeiten.",
+                    OpenFailed: "Startervorschläge konnten nicht angezeigt werden. Kehre zur Charaktererschaffung zurück und bearbeite die Figur manuell weiter.",
+                    InputsUnverified: "Die App konnte die für Vorschläge nötige Figur und ihre Regeln nicht überprüfen. Prüfe deine gespeicherten Erschaffungsentscheidungen und aktivierten Regeln oder bearbeite manuell weiter.",
+                    ValidationFailed: "Die Prüfung dieser Vorschläge konnte nicht abgeschlossen werden. Prüfe deine Auswahl manuell in der Charaktererschaffung. Ist ein ursprünglicher KI-Auftrag vermerkt, prüfe seinen Status.",
+                    Sourcebooks: "Die App konnte die für Vorschläge aktivierten Quellenbücher nicht überprüfen. Du kannst manuell weiterarbeiten."),
                 (Name: "es-ES", Manual: "Puedes seguir editando manualmente.",
-                    Initiative: "La aplicación no pudo verificar la iniciativa física de este metatipo para las sugerencias. Puedes seguir editando manualmente.")
+                    Initiative: "La aplicación no pudo verificar la iniciativa física de este metatipo para las sugerencias. Puedes seguir editando manualmente.",
+                    OpenFailed: "No se pudieron mostrar las sugerencias iniciales. Vuelve a la creación y sigue editando manualmente.",
+                    InputsUnverified: "La aplicación no pudo verificar el personaje y las reglas necesarios para las sugerencias. Revisa tus elecciones de creación guardadas y las reglas activadas, o sigue editando manualmente.",
+                    ValidationFailed: "No se pudo terminar de validar estas sugerencias. Revisa tus elecciones manualmente en la creación. Si hay una solicitud de IA original conservada, comprueba su estado.",
+                    Sourcebooks: "La aplicación no pudo verificar los libros de reglas activados para las sugerencias. Puedes seguir editando manualmente.")
             })
             {
                 CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(culture.Name);
@@ -53,8 +69,36 @@ internal static partial class AfterRunAuthorityHarness
                     if (mapping.Code == "physical-initiative-source-unavailable")
                         Require(expected == culture.Initiative,
                             "Physical initiative guidance must identify this metatype without assigning blame or requesting a resend.");
+                    if (mapping.Key == "Ai.SourcebooksUnavailable")
+                        Require(expected == culture.Sourcebooks,
+                            "Unavailable and invalid sourcebooks must share localized verification guidance in " + culture.Name);
                     AssertMessages([mapping.Code], expected);
                 }
+
+                var recoveryMappings = new[]
+                {
+                    (Code: "completion-ui-open-failed", Key: "Recovery.OpenFailed", Text: culture.OpenFailed),
+                    (Code: "completion-ui-inputs-unverified", Key: "Recovery.InputsUnverified", Text: culture.InputsUnverified),
+                    (Code: "completion.android.execution-identity-invalid", Key: "Recovery.InputsUnverified", Text: culture.InputsUnverified),
+                    (Code: "completion-ui-validation-failed", Key: "Recovery.ValidationFailed", Text: culture.ValidationFailed)
+                };
+                foreach (var mapping in recoveryMappings)
+                {
+                    Require(Guidance(mapping.Key) == mapping.Text && mapping.Text != fallback,
+                        "Completion recovery must use specific localized guidance in " + culture.Name + ": " + mapping.Key);
+                    AssertMessages([mapping.Code], mapping.Text);
+                    AssertMessages([mapping.Code, mapping.Code], mapping.Text);
+                }
+                AssertMessages(recoveryMappings.Select(mapping => mapping.Code).ToArray(),
+                    culture.OpenFailed, culture.InputsUnverified, culture.ValidationFailed);
+                AssertMessages(["creation-sourcebooks-authority-invalid", "creation-sourcebooks-authority-unavailable"],
+                    culture.Sourcebooks);
+
+                // Only exact public codes may select specific guidance; decorated diagnostics remain private.
+                foreach (string code in mappings.Select(mapping => mapping.Code).Concat(recoveryMappings.Select(mapping => mapping.Code)))
+                    foreach (string unknown in new[] { code + ": private diagnostic", code + ".private-detail",
+                        code.ToUpperInvariant(), " " + code, code + " " })
+                        AssertMessages([unknown], fallback);
 
                 // Empty successful blocker lists stay silent; failed reads without a code use the load sentinel.
                 AssertMessages([]);
@@ -69,6 +113,11 @@ internal static partial class AfterRunAuthorityHarness
                 AssertMessages(["completion.android.pending-original"], Guidance("Ai.Pending"));
                 AssertMessages(["completion.android.missing-original"], Guidance("Ai.Missing"));
                 AssertMessages(["completion.android.original-recovery-required"], Guidance("Ai.RecoveryRequired"));
+                AssertMessages(["completion-ui-open-failed", "completion.android.pending-original",
+                    "completion-ui-validation-failed", "completion.android.missing-original",
+                    "completion.android.original-recovery-required", "completion.android.execution-identity-invalid",
+                    "private: player data"], culture.OpenFailed, Guidance("Ai.Pending"), culture.ValidationFailed,
+                    Guidance("Ai.Missing"), Guidance("Ai.RecoveryRequired"), culture.InputsUnverified, fallback);
                 AssertMessages(["creation-finalization-skills-draft-required"],
                     CreationFlowStrings.FinalizationBlocker("creation-finalization-skills-draft-required"));
             }
@@ -88,11 +137,15 @@ internal static partial class AfterRunAuthorityHarness
             var page = new CreationCompletionPage(coordinator);
             var body = (VerticalStackLayout)typeof(CreationCompletionPage)
                 .GetField("_body", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page)!;
+            var footer = (VerticalStackLayout)typeof(CreationCompletionPage)
+                .GetField("_footer", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page)!;
             body.Clear();
             typeof(CreationCompletionPage).GetMethod("AddBlockers", BindingFlags.Instance | BindingFlags.NonPublic)!
                 .Invoke(page, [codes]);
-            Require(body.Children.OfType<Label>().Select(label => label.Text).SequenceEqual(expected),
-                "Completion blockers must render only the expected localized guidance in " + CultureInfo.CurrentUICulture.Name);
+            Require(body.Children.Count == expected.Length && footer.Children.Count == 0
+                && body.Children.OfType<Label>().Select(label => label.Text).SequenceEqual(expected),
+                "Completion blockers must render only the expected localized guidance, without raw data or new actions, in "
+                    + CultureInfo.CurrentUICulture.Name);
         }
     }
 

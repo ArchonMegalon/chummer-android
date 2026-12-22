@@ -69,6 +69,10 @@
   <data name="Completion.Cancel" xml:space="preserve"><value>Cancelar / ajustar en creación</value></data>
   <data name="Completion.BackFailed" xml:space="preserve"><value>No se pudo volver a creación. Intenta volver atrás de nuevo.</value></data>
   <data name="Completion.Blocked" xml:space="preserve"><value>La aplicación no pudo verificar la información necesaria para las sugerencias. Puedes seguir editando manualmente.</value></data>
+  <data name="Completion.Recovery.OpenFailed" xml:space="preserve"><value>No se pudieron mostrar las sugerencias iniciales. Vuelve a la creación y sigue editando manualmente.</value></data>
+  <data name="Completion.Recovery.RuleCoverage" xml:space="preserve"><value>La aplicación no pudo verificar todas las reglas de este personaje. Puedes seguir editando manualmente.</value></data>
+  <data name="Completion.Recovery.InputsUnverified" xml:space="preserve"><value>La aplicación no pudo verificar el personaje y las reglas necesarios para las sugerencias. Revisa tus elecciones de creación guardadas y las reglas activadas, o sigue editando manualmente.</value></data>
+  <data name="Completion.Recovery.ValidationFailed" xml:space="preserve"><value>No se pudo terminar de validar estas sugerencias. Revisa tus elecciones manualmente en la creación. Si hay una solicitud de IA original conservada, comprueba su estado.</value></data>
   <data name="Completion.Ai.PhysicalInitiativeUnavailable" xml:space="preserve"><value>La aplicación no pudo verificar la iniciativa física de este metatipo para las sugerencias. Puedes seguir editando manualmente.</value></data>
   <data name="Completion.Ai.CreationAuthorityUnavailable" xml:space="preserve"><value>La aplicación no pudo verificar las reglas de creación necesarias para las sugerencias. Puedes seguir editando manualmente.</value></data>
   <data name="Completion.Ai.AssessmentUnavailable" xml:space="preserve"><value>La aplicación no pudo verificar la evaluación necesaria para las sugerencias. Puedes seguir editando manualmente.</value></data>

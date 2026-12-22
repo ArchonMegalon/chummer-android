@@ -69,6 +69,10 @@
   <data name="Completion.Cancel" xml:space="preserve"><value>Cancel / fine-tune in creation</value></data>
   <data name="Completion.BackFailed" xml:space="preserve"><value>Could not return to creation. Please try Back again.</value></data>
   <data name="Completion.Blocked" xml:space="preserve"><value>The app could not verify the information needed for suggestions. You can continue editing manually.</value></data>
+  <data name="Completion.Recovery.OpenFailed" xml:space="preserve"><value>Starter suggestions could not be displayed. Return to creation and continue editing manually.</value></data>
+  <data name="Completion.Recovery.RuleCoverage" xml:space="preserve"><value>The app could not verify every rule for this build. You can continue editing manually.</value></data>
+  <data name="Completion.Recovery.InputsUnverified" xml:space="preserve"><value>The app could not verify the character and rules needed for suggestions. Review your saved creation choices and enabled rules, or continue editing manually.</value></data>
+  <data name="Completion.Recovery.ValidationFailed" xml:space="preserve"><value>The app could not finish validating these suggestions. Review your choices manually in creation. If an original AI request is retained, check its status.</value></data>
   <data name="Completion.Ai.PhysicalInitiativeUnavailable" xml:space="preserve"><value>The app could not verify this metatype’s physical initiative for suggestions. You can continue editing manually.</value></data>
   <data name="Completion.Ai.CreationAuthorityUnavailable" xml:space="preserve"><value>The app could not verify the character creation rules needed for suggestions. You can continue editing manually.</value></data>
   <data name="Completion.Ai.AssessmentUnavailable" xml:space="preserve"><value>The app could not verify the assessment needed for suggestions. You can continue editing manually.</value></data>
