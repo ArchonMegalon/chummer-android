@@ -813,11 +813,10 @@ public sealed class Sr5CareerQualityWizardPage : NativePageBase
         var context = Coordinator.SaveFeedbackContext;
         bool IsCurrent() => CanContinueResolution(original, appearance, cancellationToken)
             && context == Coordinator.SaveFeedbackContext;
-        if (original.Phase == Sr5CareerCheckpointPhase.Applied
-            && await Task.Run(() => _authority.ResolveCorrectionAsync(original, cancellationToken), cancellationToken)
-                is { } corrected)
+        var lookup = await Task.Run(() => _authority.ResolveCheckpointAsync(original, cancellationToken), cancellationToken);
+        if (!IsCurrent()) return;
+        if (lookup.Correction is { } corrected)
         {
-            if (!IsCurrent()) return;
             var removed = await Task.Run(() =>
             {
                 bool success = _store.TryDeleteCorrected(Sr5CareerQualityCheckpointCas.From(original),
@@ -837,10 +836,8 @@ public sealed class Sr5CareerQualityWizardPage : NativePageBase
             await Navigation.PopToRootAsync();
             return;
         }
-        if (!IsCurrent()) return;
-        Sr5CareerQualityRecoveryResolution resolution = await Task.Run(
-            () => _authority.ResolveAsync(original, cancellationToken), cancellationToken);
-        if (!IsCurrent()) return;
+        Sr5CareerQualityRecoveryResolution resolution = lookup.Resolution
+            ?? throw new InvalidOperationException("Quality recovery is unavailable.");
         if (resolution.Status == Sr5CareerQualityRecoveryStatus.OutcomeUnknown)
         {
             _recoveryMessage = Text("Your quality change could not be checked. Try again or reopen Qualities.");

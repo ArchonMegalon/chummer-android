@@ -3603,6 +3603,21 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
            && IsNativePersistenceOwnerCurrent(request.Owner)
            && ReferenceEquals(State.Session.FindWorkspace(request.Workspace.Id), request.Workspace);
 
+    internal TimeProvider RunnerDeletionTimeProvider { get; set; } = TimeProvider.System;
+
+    private bool IsDeletionRetryTargetCurrent(NativeRunnerDeletionRequest request, CharacterOverviewState state)
+    {
+        var prior = request.Workspace;
+        var row = state.Session.FindWorkspace(prior.Id);
+        return state.Session.OwnerContext == request.Owner && IsNativePersistenceOwnerCurrent(request.Owner)
+            && row is not null && row.Name == prior.Name && row.Alias == prior.Alias
+            && row.ConflictState == prior.ConflictState
+            && (prior.ContentRevision > 0 || row.LastOpenedUtc == prior.LastOpenedUtc)
+            && (request.ExpectedRevision <= 0 || row.ContentRevision == request.ExpectedRevision)
+            && (RulesetDefaults.NormalizeOptional(row.RulesetId) is not { } rules
+                || RulesetDefaults.NormalizeOptional(prior.RulesetId) is not { } priorRules || rules == priorRules);
+    }
+
     private async Task<long> ReadDeletionRevisionAsync(NativeRunnerDeletionRequest request,
         CancellationToken cancellationToken)
     {
@@ -3655,8 +3670,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
                 // Refresh outside the failed attempt, under the original account.
                 if (State.Session.OwnerContext != original.Owner || !IsNativePersistenceOwnerCurrent(original.Owner))
                     throw;
-                if (!State.IsDirty && State.ConflictState is null)
-                    await RefreshLocalRunnersAsync(original.Owner, cancellationToken);
+                await RefreshLocalRunnersAsync(original.Owner, cancellationToken, request, current);
                 if (!current()) return false;
                 var row = State.Session.FindWorkspace(original.Workspace.Id);
                 var prior = original.Workspace;

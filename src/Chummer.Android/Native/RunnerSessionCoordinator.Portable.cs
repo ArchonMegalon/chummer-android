@@ -793,16 +793,62 @@ public sealed partial class RunnerSessionCoordinator
     public Task RefreshLocalRunnersAsync(CancellationToken ct = default)
         => RefreshLocalRunnersAsync(null, ct);
 
-    private async Task RefreshLocalRunnersAsync(OwnerContextStamp? expectedOwner, CancellationToken ct)
+    private async Task RefreshLocalRunnersAsync(OwnerContextStamp? expectedOwner, CancellationToken ct,
+        NativeRunnerDeletionRequest? deletionRetry = null, Func<bool>? current = null)
     {
-        await _workspaceActivationGate.WaitAsync(ct);
+        using var idleBudget = deletionRetry is null ? null
+            : new CancellationTokenSource(TimeSpan.FromSeconds(5), RunnerDeletionTimeProvider);
+        using var waitCancellation = idleBudget is null ? null
+            : CancellationTokenSource.CreateLinkedTokenSource(ct, idleBudget.Token);
+        CancellationToken waitToken = waitCancellation?.Token ?? ct;
+        var changed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int invalidated = 0;
+        bool entered = false;
+        bool watching = deletionRetry is not null;
+        void ObserveDeletionTarget(object? sender, EventArgs args)
+        {
+            // Observe every publication, including changes reverted before the UI
+            // continuation runs. Never invoke the page-lifetime callback here.
+            if (!IsDeletionRetryTargetCurrent(deletionRetry!, State))
+                Interlocked.Exchange(ref invalidated, 1);
+            Interlocked.Exchange(ref changed,
+                new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)).TrySetResult();
+        }
+        if (watching) _presenter.StateChanged += ObserveDeletionTarget;
         try
         {
+            await _workspaceActivationGate.WaitAsync(waitToken);
+            entered = true;
+            if (deletionRetry is not null)
+            {
+                while (true)
+                {
+                    // Capture the signal before reading state so an idle event
+                    // between the read and await cannot be lost.
+                    Task signal = Volatile.Read(ref changed).Task;
+                    waitToken.ThrowIfCancellationRequested();
+                    if (!current!()) return;
+                    var observed = State;
+                    if (Volatile.Read(ref invalidated) != 0
+                        || !IsDeletionRetryTargetCurrent(deletionRetry, observed)) throw new StaleDeletion();
+                    if (!observed.IsBusy) break;
+                    await signal.WaitAsync(waitToken);
+                }
+                _presenter.StateChanged -= ObserveDeletionTarget;
+                watching = false;
+                idleBudget!.CancelAfter(Timeout.InfiniteTimeSpan);
+            }
             var original = State;
+            if (deletionRetry is not null
+                && (Volatile.Read(ref invalidated) != 0
+                    || !IsDeletionRetryTargetCurrent(deletionRetry, original))) throw new StaleDeletion();
             if (!IsWorkspaceOwnerInitialized() || original.IsBusy
                 || original.Session.OwnerContext is not { IsValid: true } owner
                 || (expectedOwner is not null && expectedOwner != owner)
                 || !IsContinuationOwnerCurrent(owner)) return;
+            // A deletion review can still verify a dirty row without refreshing
+            // away its draft, just as the original stale-row retry did.
+            if (deletionRetry is not null && (original.IsDirty || original.ConflictState is not null)) return;
             if (original.IsDirty || original.ConflictState is not null)
                 throw new InvalidOperationException("Save or resolve the current runner before refreshing the local runner list.");
             var refresh = _presenter as IOwnerBoundWorkspaceRefreshPresenter;
@@ -838,7 +884,15 @@ public sealed partial class RunnerSessionCoordinator
             if (original.WorkspaceId is null && State.WorkspaceId is null)
                 RetainSavedImportChecksAfterRosterRefresh(original.Session, owner);
         }
-        finally { _workspaceActivationGate.Release(); NotifyChanged(); }
+        catch (OperationCanceledException) when (idleBudget?.IsCancellationRequested == true && !ct.IsCancellationRequested)
+        {
+            throw new StaleDeletion();
+        }
+        finally
+        {
+            if (watching) _presenter.StateChanged -= ObserveDeletionTarget;
+            if (entered) { _workspaceActivationGate.Release(); NotifyChanged(); }
+        }
     }
 
     internal Task<WorkspaceContinuationRestoreResult> CheckSavedPortableImportAsync(
