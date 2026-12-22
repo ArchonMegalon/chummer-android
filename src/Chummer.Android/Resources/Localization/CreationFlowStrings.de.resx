@@ -69,6 +69,10 @@
   <data name="Completion.Cancel" xml:space="preserve"><value>Abbrechen / in Erstellung anpassen</value></data>
   <data name="Completion.BackFailed" xml:space="preserve"><value>Rückkehr zur Erstellung fehlgeschlagen. Versuche erneut Zurück.</value></data>
   <data name="Completion.Blocked" xml:space="preserve"><value>Die App konnte die für Vorschläge nötigen Informationen nicht überprüfen. Du kannst manuell weiterarbeiten.</value></data>
+  <data name="Completion.Recovery.OpenFailed" xml:space="preserve"><value>Startervorschläge konnten nicht angezeigt werden. Kehre zur Charaktererschaffung zurück und bearbeite die Figur manuell weiter.</value></data>
+  <data name="Completion.Recovery.RuleCoverage" xml:space="preserve"><value>Die App konnte nicht alle Regeln für diesen Charakter prüfen. Du kannst manuell weiterarbeiten.</value></data>
+  <data name="Completion.Recovery.InputsUnverified" xml:space="preserve"><value>Die App konnte die für Vorschläge nötige Figur und ihre Regeln nicht überprüfen. Prüfe deine gespeicherten Erschaffungsentscheidungen und aktivierten Regeln oder bearbeite manuell weiter.</value></data>
+  <data name="Completion.Recovery.ValidationFailed" xml:space="preserve"><value>Die Prüfung dieser Vorschläge konnte nicht abgeschlossen werden. Prüfe deine Auswahl manuell in der Charaktererschaffung. Ist ein ursprünglicher KI-Auftrag vermerkt, prüfe seinen Status.</value></data>
   <data name="Completion.Ai.PhysicalInitiativeUnavailable" xml:space="preserve"><value>Die App konnte die körperliche Initiative dieses Metatyps für Vorschläge nicht überprüfen. Du kannst manuell weiterarbeiten.</value></data>
   <data name="Completion.Ai.CreationAuthorityUnavailable" xml:space="preserve"><value>Die App konnte die für Vorschläge nötigen Erschaffungsregeln nicht überprüfen. Du kannst manuell weiterarbeiten.</value></data>
   <data name="Completion.Ai.AssessmentUnavailable" xml:space="preserve"><value>Die App konnte die für Vorschläge nötige Bewertung nicht überprüfen. Du kannst manuell weiterarbeiten.</value></data>
