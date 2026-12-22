@@ -300,6 +300,7 @@ public sealed class Sr5CareerCustomDrugRecipePage : CareerCommerceCatalogPage<Sr
 
         Button undo = NativeTheme.SecondaryButton(Text("Undo this recipe"));
         undo.AutomationId = "career-custom-drug-undo";
+        undo.IsEnabled = snapshot.CanUndo;
         undo.Clicked += async (_, _) => await RunAsync(async () =>
         {
             bool accepted = await DisplayAlertAsync(
@@ -314,6 +315,14 @@ public sealed class Sr5CareerCustomDrugRecipePage : CareerCommerceCatalogPage<Sr
             _operationNotice = result.Notice;
         });
         card.Add(undo);
+        if (!snapshot.CanUndo)
+        {
+            Label notice = NativeTheme.Body(
+                Text("The runner has newer saved changes. Undo is unavailable; finish this verified receipt to start another recipe."),
+                NativeTheme.Muted);
+            notice.AutomationId = "career-custom-drug-undo-unavailable";
+            card.Add(notice);
+        }
 
         Button next = NativeTheme.SecondaryButton(Text("Finish receipt and start another recipe"));
         next.AutomationId = "career-custom-drug-reopen";
@@ -360,6 +369,8 @@ public sealed class Sr5CareerCustomDrugRecipePage : CareerCommerceCatalogPage<Sr
                 Text("Core saved the recipe, its free initial dose, and the receipt atomically."),
             Sr5CareerCustomDrugRecipeNotices.CommitRecovered =>
                 Text("Receipt lookup proved the interrupted recipe was already saved."),
+            Sr5CareerCustomDrugRecipeNotices.HistoricalReceipt =>
+                Text("This verified recipe receipt belongs to an earlier saved revision. Finishing it keeps the current runner changes."),
             Sr5CareerCustomDrugRecipeNotices.CommitNotApplied =>
                 Text("Core proved the recipe was not saved. Review the current quote before confirming again."),
             Sr5CareerCustomDrugRecipeNotices.UndoApplied =>

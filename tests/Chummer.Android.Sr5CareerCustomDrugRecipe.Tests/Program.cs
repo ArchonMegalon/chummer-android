@@ -2,6 +2,7 @@ using Chummer.Android.Native;
 using Chummer.Application.Characters;
 using Chummer.Contracts.Characters;
 using Chummer.Contracts.Workspaces;
+using System.Xml.Linq;
 
 internal static class Program
 {
@@ -24,7 +25,14 @@ internal static class Program
             FixedRecipeDefinitionOptionsAndFoundationAreEnforced();
             SourceDriftRemovesUnavailableIdentity();
             InvalidCheckpointPhasesRecoverWithoutReplayingUncertainOutcomes();
-            Console.WriteLine("SR5 Career custom-drug Android orchestration tests passed (7 hostile scenarios).");
+            AppliedReceiptAfterLaterSaveCanFinishWithoutMutation();
+            InvalidAppliedReceiptsStayLocked();
+            ChangedRecipeProvenanceStaysLocked();
+            PendingReceiptAtLaterRevisionStaysLocked();
+            ConflictingCasCannotBecomeHistoricalReceipt();
+            StaleUndoBetweenReadsNeverReachesCore();
+            WrongWorkspaceAndUncleanRevisionsCannotFinish();
+            Console.WriteLine("SR5 Career custom-drug Android orchestration tests passed (14 scenario groups).");
             return 0;
         }
         catch (Exception exception)
@@ -122,7 +130,7 @@ internal static class Program
         Sr5CareerCustomDrugRecipeSnapshot undone = restarted.Undo(WorkspaceId);
         Assert(undone.Notice == Sr5CareerCustomDrugRecipeNotices.UndoApplied,
             "receipt-bound undo");
-        Assert(workspaces.Revision == 9 && !workspaces.Xml.Contains("<custom-drug", StringComparison.Ordinal),
+        Assert(workspaces.Revision == 9 && !XDocument.Parse(workspaces.Xml).Descendants("drug").Any(),
             "undo removes only the proven recipe in one saved revision");
         ExpectInvalid(() => restarted.Reopen(WorkspaceId), "only an applied receipt may be closed");
     }
@@ -282,9 +290,11 @@ internal static class Program
             Receipt = null
         });
         Sr5CareerCustomDrugRecipeSnapshot recoveredApplied = service.Load(WorkspaceId);
-        Assert(recoveredApplied.Checkpoint is null
-               && checkpoints.ClearCount == 3,
-            "malformed known Applied payload is discarded without mutation");
+        Assert(recoveredApplied.IsRecoveryUnknown
+               && checkpoints.ClearCount == 2,
+            "a missing finalized receipt stays locked instead of discarding evidence");
+        ExpectInvalid(() => service.Reopen(WorkspaceId), "missing finalized receipt cannot be retired");
+        ExpectInvalid(() => service.Confirm(WorkspaceId), "missing finalized receipt cannot replay");
 
         checkpoints.Seed(reviewed with
         {
@@ -327,6 +337,198 @@ internal static class Program
             "malformed uncertain command stays locked without Core lookup, clear, or mutation");
     }
 
+    private static void AppliedReceiptAfterLaterSaveCanFinishWithoutMutation()
+    {
+        foreach (bool buyDoses in new[] { false, true })
+        {
+            var (authority, workspaces, checkpoints, _) = AppliedRecipe();
+            Sr5CareerCustomDrugRecipeCheckpoint receipt = checkpoints.Current!;
+            XDocument later = XDocument.Parse(workspaces.Xml);
+            if (buyDoses) later.Descendants("drug").Single().Element("quantity")!.Value = "4";
+            else later.Root!.Element("nuyen")!.Value = "100500";
+            workspaces.ExternalReplace(later.ToString(SaveOptions.DisableFormatting));
+            string saved = workspaces.Xml;
+            long revision = workspaces.Revision;
+            int writes = workspaces.ReplaceCalls;
+            int lookups = authority.LookupCalls;
+
+            Sr5CareerCustomDrugRecipeService restarted = new(authority, workspaces, checkpoints);
+            Sr5CareerCustomDrugRecipeSnapshot historical = restarted.Load(WorkspaceId);
+            Assert(historical.HasAppliedReceipt && !historical.IsRecoveryUnknown && !historical.CanUndo
+                   && historical.Notice == Sr5CareerCustomDrugRecipeNotices.HistoricalReceipt,
+                "a finalized recipe remains finishable after a later reward or dose save");
+            Assert(historical.Preparation!.ContentRevision == revision
+                   && historical.Checkpoint == receipt && checkpoints.Current == receipt,
+                "the view uses the current revision without rebinding the historical receipt");
+            ExpectInvalid(() => restarted.Undo(WorkspaceId), "historical Undo is rejected before Core");
+            ExpectInvalid(() => restarted.Confirm(WorkspaceId), "historical receipt cannot replay");
+            Sr5CareerCustomDrugRecipeSnapshot reopened = restarted.Reopen(WorkspaceId);
+            Assert(reopened.Checkpoint is { Phase: Sr5CareerCustomDrugRecipePhase.Editing, Command: null, Receipt: null }
+                   && reopened.Checkpoint.BoundContentRevision == revision
+                   && reopened.Selection.Name == string.Empty,
+                "finish retires only the verified receipt and binds a fresh draft to the current revision");
+            Assert(workspaces.Xml == saved && workspaces.Revision == revision
+                   && workspaces.SavedRevision == revision && workspaces.ReplaceCalls == writes
+                   && authority.CommitCalls == 1 && authority.UndoCalls == 0 && authority.LookupCalls == lookups,
+                "historical load, blocked Undo and finish perform no Core mutation or fabricated historical lookup");
+            _ = restarted.UpdateSelection(WorkspaceId, ValidSelection("Next Recipe"));
+            Assert(restarted.Review(WorkspaceId).CanConfirm, "another recipe can now be reviewed");
+        }
+    }
+
+    private static void InvalidAppliedReceiptsStayLocked()
+    {
+        static CharacterCustomDrugCommitReceipt Reseal(CharacterCustomDrugCommitReceipt receipt)
+            => receipt with { ReceiptDigest = CharacterCustomDrugRules.ComputeReceiptDigest(receipt) };
+        Func<Sr5CareerCustomDrugRecipeCheckpoint, Sr5CareerCustomDrugRecipeCheckpoint>[] corruptions =
+        [
+            c => c with { Receipt = null },
+            c => c with { Command = null },
+            c => c with { SchemaId = "foreign-schema" },
+            c => c with { WorkspaceId = new("another-runner-workspace") },
+            c => c with { Selection = null! },
+            c => c with { BoundContentRevision = c.BoundContentRevision + 1 },
+            c => c with { BoundCharacterDigest = new string('0', 64) },
+            c => c with { Receipt = c.Receipt! with { ReceiptDigest = new string('0', 64) } },
+            c => c with { Receipt = Reseal(c.Receipt! with { DrugInstanceId = new(Guid.NewGuid()) }) },
+            c => c with { Receipt = Reseal(c.Receipt! with { ComponentInstanceIds = [Guid.NewGuid()] }) },
+            c => c with { Receipt = Reseal(c.Receipt! with { IdempotencyKeyDigest = new string('0', 64) }) },
+            c => c with { Receipt = Reseal(c.Receipt! with { DrugXmlDigest = new string('0', 64) }) },
+            c => c with { Receipt = Reseal(c.Receipt! with { ContentRevision = c.Receipt!.ContentRevision + 1 }) },
+            c => c with { Command = c.Command! with { ExpectedContentRevision = long.MaxValue } }
+        ];
+        foreach (var corrupt in corruptions)
+        {
+            var (authority, workspaces, checkpoints, service) = AppliedRecipe();
+            workspaces.ExternalReplace(workspaces.Xml.Replace("100000", "100500", StringComparison.Ordinal));
+            checkpoints.ReturnUnscopedCheckpoint = true;
+            Sr5CareerCustomDrugRecipeCheckpoint invalid = corrupt(checkpoints.Current!);
+            checkpoints.Seed(invalid);
+            AssertLockedWithoutMutation(service, authority, workspaces, checkpoints);
+            Assert(checkpoints.Current == invalid && checkpoints.ClearCount == 0,
+                "invalid receipt and scope evidence is retained under the original checkpoint");
+        }
+    }
+
+    private static void ChangedRecipeProvenanceStaysLocked()
+    {
+        Action<XElement>[] corruptions =
+        [
+            root => root.Element("drugs")!.Elements("drug").Single().Remove(),
+            root => root.Element("drugs")!.Add(new XElement(root.Element("drugs")!.Element("drug")!)),
+            root => root.Add(new XElement("drugs")),
+            root => root.Descendants("drug").Single().Element("name")!.Value = "Different Recipe",
+            root => root.Descendants("drugcomponent").First().Element("guid")!.Value = Guid.NewGuid().ToString("D"),
+            root => root.Descendants("drug").Single().Element("quantity")!.Value = "-1",
+            root => root.Descendants("drug").Single().Add(new XElement("quantity", "2")),
+            root => root.Add(new XElement("unrelated", new XElement("guid", root.Descendants("guid").First().Value)))
+        ];
+        foreach (var corrupt in corruptions)
+        {
+            var (authority, workspaces, checkpoints, service) = AppliedRecipe();
+            XDocument later = XDocument.Parse(workspaces.Xml);
+            corrupt(later.Root!);
+            workspaces.ExternalReplace(later.ToString(SaveOptions.DisableFormatting));
+            AssertLockedWithoutMutation(service, authority, workspaces, checkpoints);
+        }
+        var (malformedAuthority, malformedWorkspace, malformedCheckpoints, malformedService) = AppliedRecipe();
+        malformedWorkspace.ExternalReplace("<character>");
+        AssertLockedWithoutMutation(malformedService, malformedAuthority, malformedWorkspace, malformedCheckpoints);
+    }
+
+    private static void PendingReceiptAtLaterRevisionStaysLocked()
+    {
+        foreach (var phase in new[] { Sr5CareerCustomDrugRecipePhase.Applying, Sr5CareerCustomDrugRecipePhase.RecoveryUnknown })
+        {
+            var (authority, workspaces, checkpoints, service) = AppliedRecipe();
+            checkpoints.Seed(checkpoints.Current! with { Phase = phase });
+            workspaces.ExternalReplace(workspaces.Xml.Replace("100000", "100500", StringComparison.Ordinal));
+            AssertLockedWithoutMutation(service, authority, workspaces, checkpoints);
+        }
+    }
+
+    private static void StaleUndoBetweenReadsNeverReachesCore()
+    {
+        var (authority, workspaces, checkpoints, service) = AppliedRecipe();
+        Assert(service.Load(WorkspaceId).CanUndo, "fresh receipt initially allows exact Undo");
+        int reads = 0;
+        workspaces.BeforeRead = () =>
+        {
+            if (++reads == 2)
+                workspaces.ExternalReplace(workspaces.Xml.Replace("100000", "100500", StringComparison.Ordinal));
+        };
+        ExpectInvalid(() => service.Undo(WorkspaceId), "a save between Load and Undo rejects the stale receipt");
+        Assert(authority.UndoCalls == 0 && workspaces.ReplaceCalls == 1 && authority.CommitCalls == 1,
+            "stale Undo never reaches Core or the workspace CAS");
+        workspaces.BeforeRead = null;
+        Assert(service.Load(WorkspaceId).HasAppliedReceipt, "stale Undo does not poison a verified historical receipt");
+    }
+
+    private static void ConflictingCasCannotBecomeHistoricalReceipt()
+    {
+        FakeAuthority authority = new();
+        FakeWorkspaceStore workspaces = new(CharacterXml(), revision: 41) { ConflictOnNextWrite = true };
+        FakeCheckpointStore checkpoints = new();
+        Sr5CareerCustomDrugRecipeService service = new(authority, workspaces, checkpoints);
+        _ = service.UpdateSelection(WorkspaceId, ValidSelection("Conflicted Recipe"));
+        _ = service.Review(WorkspaceId);
+        Assert(service.Confirm(WorkspaceId).IsRecoveryUnknown, "a conflicting CAS never finalizes the recipe");
+        workspaces.ExternalReplace(workspaces.Xml.Replace("100500", "100600", StringComparison.Ordinal));
+        AssertLockedWithoutMutation(service, authority, workspaces, checkpoints);
+    }
+
+    private static void WrongWorkspaceAndUncleanRevisionsCannotFinish()
+    {
+        foreach (int scenario in Enumerable.Range(0, 4))
+        {
+            var (authority, workspaces, checkpoints, service) = AppliedRecipe();
+            if (scenario == 0) workspaces.ReturnedWorkspaceId = new("another-runner-workspace");
+            if (scenario == 1) workspaces.SetRevisions(workspaces.Revision + 1, workspaces.Revision);
+            if (scenario == 2) workspaces.SetRevisions(workspaces.Revision - 1, workspaces.Revision - 1);
+            if (scenario == 3)
+            {
+                workspaces.ExternalReplace(workspaces.Xml.Replace("100000", "100500", StringComparison.Ordinal));
+                workspaces.SetRevisions(workspaces.Revision - 1, workspaces.Revision - 1);
+            }
+            Sr5CareerCustomDrugRecipeSnapshot result = service.Load(WorkspaceId);
+            Assert(!result.HasAppliedReceipt && !result.CanUndo, "wrong workspace, dirty, rolled-back or changed same revision is locked");
+            ExpectInvalid(() => service.Reopen(WorkspaceId), "invalid workspace revision cannot finish");
+            ExpectInvalid(() => service.Undo(WorkspaceId), "invalid workspace revision cannot Undo");
+            Assert(workspaces.ReplaceCalls == 1 && authority.CommitCalls == 1 && authority.UndoCalls == 0,
+                "invalid workspace revisions cannot mutate or replay");
+        }
+    }
+
+    private static (FakeAuthority, FakeWorkspaceStore, FakeCheckpointStore, Sr5CareerCustomDrugRecipeService) AppliedRecipe()
+    {
+        FakeAuthority authority = new();
+        FakeWorkspaceStore workspaces = new(CharacterXml(), revision: 31);
+        FakeCheckpointStore checkpoints = new();
+        Sr5CareerCustomDrugRecipeService service = new(authority, workspaces, checkpoints);
+        _ = service.UpdateSelection(WorkspaceId, ValidSelection("Historical Recipe"));
+        _ = service.Review(WorkspaceId);
+        Assert(service.Confirm(WorkspaceId).CanUndo, "ordinary successful recipe starts with an exact Undo receipt");
+        return (authority, workspaces, checkpoints, service);
+    }
+
+    private static void AssertLockedWithoutMutation(Sr5CareerCustomDrugRecipeService service,
+        FakeAuthority authority, FakeWorkspaceStore workspaces, FakeCheckpointStore checkpoints)
+    {
+        string xml = workspaces.Xml;
+        long revision = workspaces.Revision;
+        int writes = workspaces.ReplaceCalls;
+        int checkpointWrites = checkpoints.History.Count;
+        Assert(service.Load(WorkspaceId).IsRecoveryUnknown, "unverified historical receipt remains locked");
+        ExpectInvalid(() => service.Reopen(WorkspaceId), "unverified historical receipt cannot finish");
+        ExpectInvalid(() => service.Undo(WorkspaceId), "unverified historical receipt cannot Undo");
+        ExpectInvalid(() => service.Confirm(WorkspaceId), "unverified historical receipt cannot replay");
+        ExpectInvalid(() => service.UpdateSelection(WorkspaceId, ValidSelection("Blocked")), "unverified history cannot be edited");
+        Assert(workspaces.Xml == xml && workspaces.Revision == revision && workspaces.ReplaceCalls == writes
+               && authority.CommitCalls == 1 && authority.UndoCalls == 0
+               && checkpoints.History.Count == checkpointWrites,
+            "unverified history preserves the runner and checkpoint evidence");
+    }
+
     private static CharacterCustomDrugSelection ValidSelection(string name)
         => new(
             name,
@@ -364,8 +566,9 @@ internal static class Program
         public List<Sr5CareerCustomDrugRecipeCheckpoint> History { get; } = [];
         public Sr5CareerCustomDrugRecipeCheckpoint? Current => _checkpoint;
         public int ClearCount { get; private set; }
+        public bool ReturnUnscopedCheckpoint { get; set; }
         public Sr5CareerCustomDrugRecipeCheckpoint? Read(CharacterWorkspaceId workspaceId)
-            => _checkpoint?.WorkspaceId == workspaceId ? _checkpoint : null;
+            => ReturnUnscopedCheckpoint || _checkpoint?.WorkspaceId == workspaceId ? _checkpoint : null;
         public void Write(Sr5CareerCustomDrugRecipeCheckpoint checkpoint)
         {
             _checkpoint = checkpoint;
@@ -386,20 +589,24 @@ internal static class Program
         public long SavedRevision { get; private set; } = revision;
         public bool AmbiguousWrite { get; init; }
         public bool CrashAfterNextWrite { get; set; }
+        public bool ConflictOnNextWrite { get; set; }
         public Func<bool>? BeforeReplace { get; init; }
         public bool ObservedPreCasAuthority { get; private set; }
-        private int ReplaceCalls { get; set; }
+        public int ReplaceCalls { get; private set; }
+        public Action? BeforeRead { get; set; }
+        public CharacterWorkspaceId? ReturnedWorkspaceId { get; set; }
         private bool _crashOnNextRead;
 
         public Sr5CareerCustomDrugWorkspaceSnapshot? Read(CharacterWorkspaceId workspaceId)
         {
+            BeforeRead?.Invoke();
             if (_crashOnNextRead)
             {
                 _crashOnNextRead = false;
                 throw new SimulatedProcessDeathException();
             }
             return workspaceId == WorkspaceId
-                ? new(workspaceId, Revision, SavedRevision, new WorkspaceDocument(Xml))
+                ? new(ReturnedWorkspaceId ?? workspaceId, Revision, SavedRevision, new WorkspaceDocument(Xml))
                 : null;
         }
 
@@ -413,6 +620,12 @@ internal static class Program
                 throw new InvalidOperationException("pre-CAS authority checkpoint missing");
             if (AmbiguousWrite)
                 return new(false, false, Revision, SavedRevision, "write-outcome-unknown");
+            if (ConflictOnNextWrite)
+            {
+                ConflictOnNextWrite = false;
+                ExternalReplace(Xml.Replace("100000", "100500", StringComparison.Ordinal));
+                return new(false, true, Revision, SavedRevision, "revision-conflict");
+            }
             if (expected.ContentRevision != Revision)
                 return new(false, true, Revision, SavedRevision, "revision-conflict");
             Xml = characterXml;
@@ -432,6 +645,12 @@ internal static class Program
             Revision++;
             SavedRevision = Revision;
         }
+
+        public void SetRevisions(long content, long saved)
+        {
+            Revision = content;
+            SavedRevision = saved;
+        }
     }
 
     private sealed class FakeAuthority : ICharacterCustomDrugAuthority
@@ -439,6 +658,7 @@ internal static class Program
         private readonly Dictionary<string, CharacterCustomDrugCommitReceipt> _receipts = new(StringComparer.Ordinal);
         public int CommitCalls { get; private set; }
         public int LookupCalls { get; private set; }
+        public int UndoCalls { get; private set; }
         public bool IncludeBlock { get; set; } = true;
 
         public CharacterCustomDrugPreparation Prepare(
@@ -488,8 +708,15 @@ internal static class Program
                 || command.ExpectedQuoteDigest != quote.QuoteDigest)
                 return Blocked(characterXml, currentContentRevision, "stale");
 
-            string node = $"<custom-drug id=\"{command.NewDrugInstanceId.Value:D}\" command=\"{command.IdempotencyKey}\"/>";
-            string output = characterXml.Replace("</character>", node + "</character>", StringComparison.Ordinal);
+            XElement drug = new("drug",
+                new XElement("guid", command.NewDrugInstanceId.Value.ToString("D")),
+                new XElement("name", command.Selection.Name),
+                new XElement("quantity", "1"),
+                new XElement("drugcomponents", command.NewComponentInstanceIds.Select(id =>
+                    new XElement("drugcomponent", new XElement("guid", id.ToString("D"))))));
+            XDocument document = XDocument.Parse(characterXml);
+            document.Root!.Element("drugs")!.Add(drug);
+            string output = document.ToString(SaveOptions.DisableFormatting);
             string outputDigest = CharacterCustomDrugRules.ComputeCharacterDigest(output);
             var unsigned = new CharacterCustomDrugCommitReceipt(
                 currentContentRevision,
@@ -503,7 +730,7 @@ internal static class Program
                 CharacterCustomDrugRules.ComputeIdempotencyKeyDigest(command.IdempotencyKey),
                 command.NewDrugInstanceId,
                 command.NewComponentInstanceIds,
-                new string('e', 64),
+                CharacterCustomDrugRules.ComputeCharacterDigest(drug.ToString(SaveOptions.DisableFormatting)),
                 ReceiptDigest: string.Empty);
             CharacterCustomDrugCommitReceipt receipt = unsigned with
             {
@@ -525,6 +752,8 @@ internal static class Program
                 command.IdempotencyKey,
                 out CharacterCustomDrugCommitReceipt? receipt);
             bool present = hasReceipt
+                           && currentContentRevision == command.ExpectedContentRevision + 1
+                           && receipt!.CharacterDigest == CharacterCustomDrugRules.ComputeCharacterDigest(characterXml)
                            && characterXml.Contains(
                                command.NewDrugInstanceId.Value.ToString("D"),
                                StringComparison.Ordinal);
@@ -544,17 +773,20 @@ internal static class Program
             CharacterCustomDrugContext context,
             CharacterCustomDrugUndoCommand command)
         {
+            UndoCalls++;
             CharacterCustomDrugCommitReceipt? receipt = command.Receipt;
             if (receipt is null
                 || receipt.ContentRevision != currentContentRevision
                 || receipt.CharacterDigest != CharacterCustomDrugRules.ComputeCharacterDigest(characterXml)
                 || receipt.ReceiptDigest != CharacterCustomDrugRules.ComputeReceiptDigest(receipt))
                 return Blocked(characterXml, currentContentRevision, "stale-undo");
-            int start = characterXml.IndexOf("<custom-drug", StringComparison.Ordinal);
-            int end = start < 0 ? -1 : characterXml.IndexOf("/>", start, StringComparison.Ordinal);
-            if (start < 0 || end < 0)
+            XDocument document = XDocument.Parse(characterXml);
+            XElement? drug = document.Root!.Element("drugs")!.Elements("drug").SingleOrDefault(node =>
+                node.Element("guid")!.Value == receipt.DrugInstanceId.Value.ToString("D"));
+            if (drug is null)
                 return Blocked(characterXml, currentContentRevision, "missing-receipt-node");
-            string output = characterXml.Remove(start, end + 2 - start);
+            drug.Remove();
+            string output = document.ToString(SaveOptions.DisableFormatting);
             return new(true, false, string.Empty, currentContentRevision, currentContentRevision + 1,
                 receipt.CharacterDigest,
                 CharacterCustomDrugRules.ComputeCharacterDigest(output),

@@ -1,6 +1,9 @@
 using Chummer.Application.Characters;
 using Chummer.Contracts.Characters;
 using Chummer.Contracts.Workspaces;
+using System.Globalization;
+using System.Xml;
+using System.Xml.Linq;
 
 namespace Chummer.Android.Native;
 
@@ -48,7 +51,8 @@ public sealed class Sr5CareerCustomDrugRecipeService(
         lock (_gate)
         {
             var current = workspaces.Read(captured.WorkspaceId);
-            if (current is null || preparation.ContentRevision != captured.ContentRevision
+            if (current is null || current.WorkspaceId != captured.WorkspaceId
+                || preparation.ContentRevision != captured.ContentRevision
                 || preparation.Context != CharacterCustomDrugContext.Career
                 || preparation.Purpose != CharacterCustomDrugQuotePurpose.RecipeDefinition
                 || current.ContentRevision != captured.ContentRevision
@@ -199,7 +203,8 @@ public sealed class Sr5CareerCustomDrugRecipeService(
             checkpoints.Write(applying);
             _ = workspaces.ReplaceAndCheckpoint(current, committed.CharacterXml);
             Sr5CareerCustomDrugWorkspaceSnapshot? after = workspaces.Read(workspaceId);
-            if (after is not null && ReceiptProvesApplied(after, command, committed.Receipt))
+            if (after is not null && after.WorkspaceId == workspaceId
+                && ReceiptProvesApplied(after, command, committed.Receipt))
             {
                 return AppliedCheckpoint(
                     after,
@@ -229,9 +234,15 @@ public sealed class Sr5CareerCustomDrugRecipeService(
         lock (_gate)
         {
             Sr5CareerCustomDrugRecipeSnapshot live = LoadLocked(workspaceId);
-            if (!live.HasAppliedReceipt || live.Checkpoint?.Receipt is not { } receipt)
+            if (!live.CanUndo || live.Checkpoint?.Receipt is not { } receipt)
                 throw new InvalidOperationException("No exact custom-drug recipe receipt is available to undo.");
             Sr5CareerCustomDrugWorkspaceSnapshot current = RequireCleanWorkspace(workspaceId);
+            // Recheck after the second read: a reward or dose save may have landed
+            // since Load. Never send a historical receipt to Core Undo.
+            if (current.ContentRevision != receipt.ContentRevision
+                || !string.Equals(CharacterCustomDrugRules.ComputeCharacterDigest(current.Document.Content),
+                    receipt.CharacterDigest, StringComparison.Ordinal))
+                throw new InvalidOperationException("The custom-drug recipe undo revision changed.");
             CharacterCustomDrugCommitResult undone = authority.Undo(
                 current.Document.Content,
                 current.ContentRevision,
@@ -248,6 +259,7 @@ public sealed class Sr5CareerCustomDrugRecipeService(
             Sr5CareerCustomDrugWorkspaceSnapshot? verified = workspaces.Read(workspaceId);
             bool exact = write.Applied
                 && verified is not null
+                && verified.WorkspaceId == workspaceId
                 && verified.ContentRevision == undone.NewContentRevision
                 && verified.SavedRevision == verified.ContentRevision
                 && string.Equals(
@@ -302,7 +314,7 @@ public sealed class Sr5CareerCustomDrugRecipeService(
     private Sr5CareerCustomDrugRecipeSnapshot LoadLocked(CharacterWorkspaceId workspaceId)
     {
         Sr5CareerCustomDrugWorkspaceSnapshot? stored = workspaces.Read(workspaceId);
-        if (stored is null)
+        if (stored is null || stored.WorkspaceId != workspaceId)
             return Sr5CareerCustomDrugRecipeSnapshot.Blocked(
                 workspaceId,
                 CharacterCustomDrugBlockers.AuthorityUnavailable);
@@ -324,7 +336,8 @@ public sealed class Sr5CareerCustomDrugRecipeService(
         CharacterWorkspaceId workspaceId = stored.WorkspaceId;
         Sr5CareerCustomDrugRecipeCheckpoint? checkpoint = checkpoints.Read(workspaceId);
         bool discardedInvalidCheckpoint = false;
-        if (checkpoint?.Phase is Sr5CareerCustomDrugRecipePhase.Applying
+        if (checkpoint?.Phase is Sr5CareerCustomDrugRecipePhase.Applied
+                or Sr5CareerCustomDrugRecipePhase.Applying
                 or Sr5CareerCustomDrugRecipePhase.RecoveryUnknown)
         {
             return ResolveLocked(stored, preparation, checkpoint);
@@ -335,8 +348,6 @@ public sealed class Sr5CareerCustomDrugRecipeService(
             checkpoint = null;
             discardedInvalidCheckpoint = true;
         }
-        if (checkpoint?.Phase == Sr5CareerCustomDrugRecipePhase.Applied)
-            return ResolveLocked(stored, preparation, checkpoint);
         if (!preparation.Exact)
         {
             return new Sr5CareerCustomDrugRecipeSnapshot(
@@ -384,25 +395,38 @@ public sealed class Sr5CareerCustomDrugRecipeService(
         CharacterCustomDrugPreparation preparation,
         Sr5CareerCustomDrugRecipeCheckpoint checkpoint)
     {
-        if (checkpoint.Command is { } command
+        bool validScope = checkpoint.BelongsTo(stored.WorkspaceId);
+        if (validScope && checkpoint.Phase == Sr5CareerCustomDrugRecipePhase.Applied
+            && checkpoint.AppliedReceiptIsValid()
+            && stored.ContentRevision > checkpoint.Receipt!.ContentRevision
+            && HistoricalRecipeMatches(stored, checkpoint.Receipt))
+        {
+            // This checkpoint was finalized at the receipt's exact revision. Keep
+            // that binding intact; only the view is prepared at the newer revision.
+            // Core LookupReceipt deliberately cannot prove historical revisions.
+            return Snapshot(stored.WorkspaceId, preparation, checkpoint,
+                Sr5CareerCustomDrugRecipeNotices.HistoricalReceipt);
+        }
+
+        bool validReceipt = validScope && checkpoint.ReceiptMatchesCommand()
+            && (checkpoint.Phase != Sr5CareerCustomDrugRecipePhase.Applied
+                || checkpoint.AppliedReceiptIsValid());
+        if (validReceipt && checkpoint.Command is { } command
             && CommandCanResolve(command)
             && ReceiptProvesApplied(stored, command, checkpoint.Receipt))
         {
-            CharacterCustomDrugCommitResult lookup = authority.LookupReceipt(
-                stored.Document.Content,
-                stored.ContentRevision,
-                CharacterCustomDrugContext.Career,
-                command);
             return AppliedCheckpoint(
                 stored,
                 checkpoint,
-                lookup.Receipt!,
+                checkpoint.Receipt!,
                 checkpoint.Phase == Sr5CareerCustomDrugRecipePhase.Applied
                     ? Sr5CareerCustomDrugRecipeNotices.DraftRestored
                     : Sr5CareerCustomDrugRecipeNotices.CommitRecovered);
         }
 
-        if (checkpoint.Command is { } pending
+        if (validReceipt
+            && checkpoint.Phase is Sr5CareerCustomDrugRecipePhase.Applying or Sr5CareerCustomDrugRecipePhase.RecoveryUnknown
+            && checkpoint.Command is { } pending
             && CommandCanResolve(pending)
             && preparation.Exact
             && stored.ContentRevision == pending.ExpectedContentRevision
@@ -437,13 +461,55 @@ public sealed class Sr5CareerCustomDrugRecipeService(
         {
             Phase = Sr5CareerCustomDrugRecipePhase.RecoveryUnknown
         };
-        checkpoints.Write(unknown);
+        // Retain the original evidence, including invalid scope and a finalized
+        // phase. Rewriting it could allow a later load to reclassify it as pending.
         return Snapshot(
-            checkpoint.WorkspaceId,
+            stored.WorkspaceId,
             preparation,
             unknown,
             Sr5CareerCustomDrugRecipeNotices.RecoveryUnknown,
             preparation.Exact ? null : preparation.Blockers.FirstOrDefault());
+    }
+
+    private static bool HistoricalRecipeMatches(
+        Sr5CareerCustomDrugWorkspaceSnapshot stored, CharacterCustomDrugCommitReceipt receipt)
+    {
+        try
+        {
+            XElement? root = XDocument.Parse(stored.Document.Content, LoadOptions.None).Root;
+            if (root?.Name != "character") return false;
+            XElement[] containers = root.Elements("drugs").Take(2).ToArray();
+            if (containers.Length != 1) return false;
+            bool IsIdentity(XElement node, Guid id)
+                => !node.HasElements && Guid.TryParse(node.Value, out Guid value) && value == id;
+            XElement[] matches = containers[0].Elements("drug").Where(drug =>
+                drug.Elements("guid").Any(node => IsIdentity(node, receipt.DrugInstanceId.Value)))
+                .Take(2).ToArray();
+            if (matches.Length != 1) return false;
+            foreach (Guid id in receipt.ComponentInstanceIds.Append(receipt.DrugInstanceId.Value))
+            {
+                if (root.Descendants().Count(node =>
+                        (node.Name.LocalName is "guid" or "internalid") && IsIdentity(node, id)) != 1)
+                    return false;
+            }
+            // Later dose purchases change quantity. Compare a detached copy with
+            // the original initial-dose quantity; every other saved recipe byte,
+            // including component identities/content, must match Core's digest.
+            XElement original = new(matches[0]);
+            XElement[] quantities = original.Elements("quantity").Take(2).ToArray();
+            if (quantities.Length != 1 || quantities[0].HasElements
+                || !decimal.TryParse(quantities[0].Value, NumberStyles.Number,
+                    CultureInfo.InvariantCulture, out decimal quantity) || quantity < 0m)
+                return false;
+            quantities[0].Value = "1";
+            return string.Equals(receipt.DrugXmlDigest,
+                CharacterCustomDrugRules.ComputeCharacterDigest(original.ToString(SaveOptions.DisableFormatting)),
+                StringComparison.Ordinal);
+        }
+        catch (Exception exception) when (exception is XmlException or InvalidOperationException or ArgumentException)
+        {
+            return false;
+        }
     }
 
     private static bool CommandCanResolve(CharacterCustomDrugCommitCommand command)
@@ -468,7 +534,9 @@ public sealed class Sr5CareerCustomDrugRecipeService(
             CharacterCustomDrugContext.Career,
             command);
         CharacterCustomDrugCommitReceipt? receipt = lookup.Receipt;
-        return lookup.Committed
+        return expectedReceipt is not null
+               && stored.ContentRevision == stored.SavedRevision
+               && lookup.Committed
                && lookup.AlreadyCommitted
                && receipt is not null
                && receipt.ContentRevision == stored.ContentRevision
@@ -480,8 +548,7 @@ public sealed class Sr5CareerCustomDrugRecipeService(
                    receipt.ReceiptDigest,
                    CharacterCustomDrugRules.ComputeReceiptDigest(receipt),
                    StringComparison.Ordinal)
-               && (expectedReceipt is null
-                   || string.Equals(expectedReceipt.ReceiptDigest, receipt.ReceiptDigest, StringComparison.Ordinal));
+               && string.Equals(expectedReceipt.ReceiptDigest, receipt.ReceiptDigest, StringComparison.Ordinal);
     }
 
     private Sr5CareerCustomDrugRecipeSnapshot AppliedCheckpoint(
@@ -529,7 +596,7 @@ public sealed class Sr5CareerCustomDrugRecipeService(
     {
         Sr5CareerCustomDrugWorkspaceSnapshot current = workspaces.Read(workspaceId)
             ?? throw new InvalidOperationException("The custom-drug recipe workspace is unavailable.");
-        if (current.ContentRevision != current.SavedRevision)
+        if (current.WorkspaceId != workspaceId || current.ContentRevision != current.SavedRevision)
             throw new InvalidOperationException("The custom-drug recipe workspace is not durably saved.");
         return current;
     }
@@ -606,7 +673,8 @@ public sealed class Sr5CareerCustomDrugRecipeService(
                 .Where(static group => group.Count() == 1)
                 .ToDictionary(static group => group.Key, static group => group.Single());
         CharacterCustomDrugComponentSelection[] rebound = (selection.Components ?? [])
-            .Where(selected => components.TryGetValue(selected.ComponentId, out CharacterCustomDrugComponentSource? source)
+            .Where(selected => selected is not null
+                               && components.TryGetValue(selected.ComponentId, out CharacterCustomDrugComponentSource? source)
                                && source.Effects.Count(effect => effect.Level == selected.Level) == 1)
             .Take(Math.Max(0, preparation.Policy.MaximumComponents))
             .ToArray();
