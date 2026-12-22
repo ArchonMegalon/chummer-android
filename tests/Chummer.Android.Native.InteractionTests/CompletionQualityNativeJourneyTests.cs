@@ -260,7 +260,11 @@ internal static partial class AfterRunAuthorityHarness
             var respond = fixture.CompletionResponse!;
             fixture.CompletionResponse = (path, body) =>
             {
-                Require(path.EndsWith("/status", StringComparison.Ordinal), "Cold Quality recovery dispatched a new request or mutation.");
+                Require(path == RoundRoute + "/quality-status", "Cold Quality recovery must read only the current quote.");
+                var request = body.Deserialize<CompletionRoundRequest>(RoundTestJson);
+                var expected = retained.LastCommand with { Open = null, Round = null, ExpectedVersion = null, Quality = null };
+                Require(request is not null && JsonSerializer.Serialize(request, RoundTestJson) == JsonSerializer.Serialize(expected, RoundTestJson),
+                    "Cold Quality read changed the original identity or repeated a command.");
                 return respond(path, body);
             };
             await using var cold = CreateRuntime();
@@ -274,18 +278,30 @@ internal static partial class AfterRunAuthorityHarness
                 && CharacterCreationFinalizationDigest.Compute(cold.CompletionCustody.ReadActiveRounds().Single()) == retainedDigest,
                 "Cold coordinator reused a live editor or lost the original custody.");
 
+            void CheckColdRefusal(CharacterCreationFoundationResult<CompletionAssistantProposal> result,
+                string expected, int completed, int continued, int statusReads)
+            {
+                Require(result.Value is null, "A stale synchronized record yielded a proposal.");
+                Require(cold.Coordinator.CreationCompletionQualitySnapshot() is null,
+                    "A stale synchronized record restored the editor.");
+                Require(CharacterCreationFinalizationDigest.Compute(cold.CompletionCustody.ReadActiveRounds().Single()) == retainedDigest,
+                    "Refusing a stale synchronized record changed custody.");
+                Require(result.Blockers.SequenceEqual([expected]),
+                    $"Expected {expected} for the stale synchronized record, got {string.Join(",", result.Blockers)}. "
+                    + $"Status calls {fixture.CompletionRequests - completed}, roster reads {fixture.ContinuationRequests - continued}.");
+                Require(fixture.CompletionRequests == completed + 1 && peer.QualityReads == statusReads,
+                    $"Expected one status read, got {fixture.CompletionRequests - completed} requests and {peer.QualityReads} total reads.");
+                Require(fixture.ContinuationRequests == continued + 1,
+                    $"Expected one synchronized roster read, got {fixture.ContinuationRequests - continued}.");
+            }
+
             var staleIdentity = synchronizedRow.DeepClone().AsObject();
             staleIdentity["serverToken"] = new string('c', 64);
             fixture.ListRows = new JsonArray(staleIdentity);
             int calls = fixture.CompletionRequests;
             int continuationCalls = fixture.ContinuationRequests;
             var refused = await cold.Coordinator.RecoverCreationCompletionAiAsync(cancel: false);
-            Require(refused.Value is null && refused.Blockers.SequenceEqual(["completion.android.selection-unavailable"])
-                && cold.Coordinator.CreationCompletionQualitySnapshot() is null
-                && fixture.CompletionRequests == calls + 1 && peer.QualityReads == 2
-                && fixture.ContinuationRequests == continuationCalls + 1
-                && CharacterCreationFinalizationDigest.Compute(cold.CompletionCustody.ReadActiveRounds().Single()) == retainedDigest,
-                "A changed synchronized roster token restored Quality state, changed custody or retried status.");
+            CheckColdRefusal(refused, "completion.android.selection-unavailable", calls, continuationCalls, 2);
             AssertCompletionFilesUnchanged(cold, unchanged);
             AssertReadOnlyContinuationTraffic();
 
@@ -302,12 +318,7 @@ internal static partial class AfterRunAuthorityHarness
             calls = fixture.CompletionRequests;
             continuationCalls = fixture.ContinuationRequests;
             refused = await cold.Coordinator.RecoverCreationCompletionAiAsync(cancel: false);
-            Require(refused.Value is null && refused.Blockers.SequenceEqual(["completion.android.source-sync-required"])
-                && cold.Coordinator.CreationCompletionQualitySnapshot() is null
-                && fixture.CompletionRequests == calls + 1 && peer.QualityReads == 3
-                && fixture.ContinuationRequests == continuationCalls + 1
-                && CharacterCreationFinalizationDigest.Compute(cold.CompletionCustody.ReadActiveRounds().Single()) == retainedDigest,
-                "Stale synchronized source restored Quality state, changed custody or retried status.");
+            CheckColdRefusal(refused, "completion.android.source-sync-required", calls, continuationCalls, 3);
             AssertCompletionFilesUnchanged(cold, unchanged);
             AssertReadOnlyContinuationTraffic();
 
