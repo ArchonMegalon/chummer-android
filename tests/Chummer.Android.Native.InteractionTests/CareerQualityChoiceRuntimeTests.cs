@@ -1188,19 +1188,56 @@ internal static partial class AfterRunAuthorityHarness
                 {
                     await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(reviewPage, "OnAppearing")));
                     var apply = MinimalVisible(reviewPage).OfType<Button>().Single(x => x.AutomationId == "sr5-career-quality-apply");
+                    var returnToList = IssuedElements(reviewPage).OfType<Button>()
+                        .Single(x => x.AutomationId == "sr5-career-quality-return-to-list");
                     var feedback = (Label)typeof(Sr5CareerQualityReviewPage)
                         .GetField("_blocker", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(reviewPage)!;
                     string retained = backend.Read();
-                    Require(apply.IsEnabled, "SETUP: quality change unavailable before the injected read failure.");
+                    int writesBefore = backend.WriteCount, removesBefore = backend.RemoveCount;
+                    Require(apply.IsEnabled && !returnToList.IsVisible && !returnToList.IsEnabled,
+                        "SETUP: the review must allow Apply and hide/disable Back to Qualities before a failed read.");
                     backend.ReadFailures = returnDuringReview ? 2 : 1;
-                    await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)apply).SendClicked()));
+                    gate = backend.HoldNextRead();
+                    pending = ui.BeginAsyncVoid(() => ((IButtonController)apply).SendClicked());
+                    await gate.Entered.Task.WaitAsync(TimeSpan.FromSeconds(30));
+                    Require(!apply.IsEnabled && !returnToList.IsVisible && !returnToList.IsEnabled
+                        && feedback.Text == Sr5CareerFlowStrings.Text("Saving your quality change…"),
+                        "Back to Qualities must stay hidden and disabled while saving.");
+                    gate.Release.TrySetResult();
+                    await JoinIssuedPageAsync(pending);
+                    pending = null;
                     Require(backend.ReadFailures == 0 && backend.Read() == retained && string.IsNullOrEmpty(ownerBackend.Read())
                         && delayed.ConfirmCalls == 0 && delayed.CorrectionCalls == 0,
                         "A failed checkpoint read changed the quality review, claimed its mutation owner or dispatched.");
                     Require(apply.IsEnabled == !returnDuringReview && feedback.Text == Sr5CareerFlowStrings.Text(
                         returnDuringReview ? "Go back to Qualities to check the saved change." : "Your change hasn’t been sent. Tap Apply to try again."),
                         "The review must stop showing Saving and only allow a fresh tap after rechecking the same review.");
+                    Require(returnToList.IsVisible == returnDuringReview && returnToList.IsEnabled == returnDuringReview,
+                        "Back to Qualities must be visible and enabled only when the failed read leaves the review locked.");
                     Require(confirmationAlerts.Titles.Count == 0, "A failed read should show the next step inline.");
+                    if (returnDuringReview)
+                    {
+                        await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)returnToList).SendClicked()));
+                        await ui.DrainDispatchedAsyncVoidAsync();
+                        Require(ReferenceEquals(navigation.CurrentPage, page)
+                            && navigation.Navigation.NavigationStack.SequenceEqual(stackBeforeCompletion),
+                            "Back to Qualities must return to the exact existing list.");
+                        IssuedPageLifecycle(reviewPage, "OnDisappearing");
+                        await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+
+                        // MAUI suppresses taps on disabled buttons. Model a queued
+                        // callback that was already dispatched before departure.
+                        returnToList.IsEnabled = true;
+                        await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)returnToList).SendClicked()));
+                        await ui.DrainDispatchedAsyncVoidAsync();
+                        Require(ReferenceEquals(navigation.CurrentPage, page)
+                            && navigation.Navigation.NavigationStack.SequenceEqual(stackBeforeCompletion),
+                            "A delayed tap from the departed review must not pop the Qualities list.");
+                    }
+                    Require(backend.Read() == retained && backend.WriteCount == writesBefore && backend.RemoveCount == removesBefore
+                        && string.IsNullOrEmpty(ownerBackend.Read()) && delayed.ReviewCalls == 2
+                        && delayed.ConfirmCalls == 0 && delayed.CorrectionCalls == 0,
+                        "Read-failure recovery must retain the checkpoint without writing, resubmitting or creating another review.");
                 }
                 Require(journal.TryDeleteReviewed(Sr5CareerQualityCheckpointCas.From(reviewed), out blocker), blocker);
                 RequireSameRewardDocument(before, files.Get(runtime.Id).Value!);
