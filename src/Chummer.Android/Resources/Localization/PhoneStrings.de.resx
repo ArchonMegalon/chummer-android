@@ -302,6 +302,8 @@ Noch nicht gespeichert.</value></data>
   <data name="DeleteRunnerNamed" xml:space="preserve"><value>Runner {0} löschen</value></data>
   <data name="DeleteRunnerQuestion" xml:space="preserve"><value>„{0}“ mit allen ungespeicherten Änderungen von diesem Gerät löschen? Das lässt sich nicht rückgängig machen. Online-Kopien, Online-Bücher und exportierte Dateien bleiben erhalten.</value></data>
   <data name="DeleteRunnerConfirm" xml:space="preserve"><value>Vom Gerät löschen</value></data>
+  <data name="DeleteRunnerReview" xml:space="preserve"><value>Die Runner-Liste hat sich geändert. Prüfe den Runner vor dem Löschen.</value></data>
+  <data name="DeleteRunnerUnverified" xml:space="preserve"><value>Das Löschen auf diesem Gerät konnte nicht bestätigt werden. Prüfe zuerst die Runner-Liste.</value></data>
   <data name="DeleteRunnerChanged" xml:space="preserve"><value>Runner oder Konto haben sich geändert. Öffne die Runner-Liste und versuche es erneut.</value></data>
   <data name="DeleteRunnerDone" xml:space="preserve"><value>Runner von diesem Gerät gelöscht. Online-Kopien bleiben erhalten.</value></data>
   <data name="DeleteRunnerRefresh" xml:space="preserve"><value>Runner von diesem Gerät gelöscht. Öffne die Runner-Liste erneut, um sie zu aktualisieren.</value></data>

@@ -33,6 +33,8 @@
   <data name="DeleteRunnerNamed" xml:space="preserve"><value>Delete runner {0}</value></data>
   <data name="DeleteRunnerQuestion" xml:space="preserve"><value>Delete “{0}” from this device, including unsaved changes? This cannot be undone. Online copies, online books and exported files are kept.</value></data>
   <data name="DeleteRunnerConfirm" xml:space="preserve"><value>Delete from device</value></data>
+  <data name="DeleteRunnerReview" xml:space="preserve"><value>The runner list changed. Check the runner before deleting it.</value></data>
+  <data name="DeleteRunnerUnverified" xml:space="preserve"><value>Couldn’t verify deletion on this device. Check the runner list before trying again.</value></data>
   <data name="DeleteRunnerChanged" xml:space="preserve"><value>The runner or account changed. Open the runner list and try again.</value></data>
   <data name="DeleteRunnerDone" xml:space="preserve"><value>Runner deleted from this device. Online copies are kept.</value></data>
   <data name="DeleteRunnerRefresh" xml:space="preserve"><value>Runner deleted from this device. Reopen the runner list to refresh it.</value></data>

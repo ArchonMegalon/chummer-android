@@ -1806,15 +1806,22 @@ public class HomePage : NativePageBase, IPlayReviewSafeSurface
             await RunAsync(async () =>
             {
                 if (request is null || !Current()) return;
-                NativeRunnerDeletionRequest prepared = await Coordinator.PrepareRunnerDeletionAsync(request);
-                if (!Current()) return;
-                bool confirmed = await DisplayAlertAsync(
-                    PhoneStrings.Get("DeleteRunner", "Delete runner"),
-                    PhoneStrings.Format("DeleteRunnerQuestion",
-                        "Delete “{0}” from this device, including unsaved changes? This cannot be undone. Online copies, online books and exported files are kept.", name),
-                    PhoneStrings.Get("DeleteRunnerConfirm", "Delete from device"),
-                    PhoneStrings.Get("Cancel", "Cancel"));
-                await Coordinator.DeleteRunnerAsync(prepared, confirmed && Current());
+                try
+                {
+                    await Coordinator.DeleteRunnerFromListAsync(request, () => DisplayAlertAsync(
+                        PhoneStrings.Get("DeleteRunner", "Delete runner"),
+                        PhoneStrings.Format("DeleteRunnerQuestion",
+                            "Delete “{0}” from this device, including unsaved changes? This cannot be undone. Online copies, online books and exported files are kept.", name),
+                        PhoneStrings.Get("DeleteRunnerConfirm", "Delete from device"),
+                        PhoneStrings.Get("Cancel", "Cancel")), Current);
+                }
+                catch
+                {
+                    // RunAsync normally rebuilds the page on success only. Never
+                    // leave the consumed one-shot request attached after an error.
+                    if (Current()) Refresh();
+                    throw;
+                }
             });
         };
         return button;
