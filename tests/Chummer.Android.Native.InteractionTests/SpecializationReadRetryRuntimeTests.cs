@@ -35,6 +35,7 @@ internal static partial class AfterRunAuthorityHarness
             var files = new FileWorkspaceStore(runtime.StateDirectory);
             var saved = files.Get(runtime.Id).Value ?? throw new InvalidOperationException("Missing saved runner.");
             await VerifySpecializationSelectionAsync(ui, runtime, host);
+            await VerifySpecializationSelectionAsync(ui, runtime, host, sameNameSkills: true);
             RequireSameRewardDocument(saved, files.Get(runtime.Id).Value!);
             foreach (var scenario in new[] { "retry", "depart", "journal-before", "journal-during", "receipt", "pending", "owner" })
             {
@@ -247,13 +248,14 @@ internal static partial class AfterRunAuthorityHarness
     }
 
     private static async Task VerifySpecializationSelectionAsync(IssuedPageUiContext ui,
-        NativeRewardRuntime runtime, SpecializationReadHost host)
+        NativeRewardRuntime runtime, SpecializationReadHost host, bool sameNameSkills = false)
     {
         var owner = host.DisplayOwner ?? throw new InvalidOperationException("Missing displayed owner.");
         var store = new MemoryBackend();
         var journal = new Sr5CareerSpecializationJournal(store, new MemoryBackend(), new MemoryBackend(),
             new Sr5CareerMutationOwnerStore(new MemoryBackend()));
-        var service = new DelayedSpecializationRead(runtime.Coordinator.State.ContentRevision) { SelectionChoices = true };
+        var service = new DelayedSpecializationRead(runtime.Coordinator.State.ContentRevision)
+            { SelectionChoices = true, SameNameChoices = sameNameSkills };
         service.Release.TrySetResult();
         var authority = new Sr5CareerSpecializationDurableCoordinator(service, host, journal, owner, runtime.Id);
         var page = new Sr5CareerSpecializationWizardPage(runtime.Coordinator, authority);
@@ -271,6 +273,18 @@ internal static partial class AfterRunAuthorityHarness
         var review = Control<Label>("review-status");
         var status = Control<Label>("recovery");
         string? catalogStatus = null;
+        var expectedSkillLabels = new Dictionary<CharacterCareerSkillIdentity, string>();
+        void RequireSameNameChoices()
+        {
+            Require(skills.Items.Count == expectedSkillLabels.Count, "The same-name skill choices changed count.");
+            for (int i = 0; i < service.Catalog!.Skills.Count; i++)
+            {
+                var skill = service.Catalog.Skills[i];
+                Require(expectedSkillLabels.TryGetValue(skill.Identity, out var label)
+                    && skills.Items[i] == $"{label} · {skill.TotalBaseRating}",
+                    "Same-name skills lost their category or saved-ID number in the picker.");
+            }
+        }
         void RequireNoReview(string reason) => Require(!apply.IsVisible && !apply.IsEnabled
             && string.IsNullOrEmpty(review.Text) && status.Text == catalogStatus, reason);
         async Task ReviewAsync()
@@ -286,8 +300,13 @@ internal static partial class AfterRunAuthorityHarness
             Require(!string.IsNullOrEmpty(status.Text) && status.Text != catalogStatus,
                 "A current cost review must explain how to save it.");
             Require(apply.IsVisible && apply.IsEnabled && command.Request.SkillIdentity == skill.Identity
-                && command.Request.Selection == selection && review.Text.Contains(selection.Name, StringComparison.Ordinal),
+                && command.Quote.Identity == skill.Identity && command.Request.Selection == selection
+                && review.Text.Contains(selection.Name, StringComparison.Ordinal),
                 "Review lost the selected skill or structured/custom specialization identity.");
+            if (sameNameSkills)
+                Require(review.Text.StartsWith(Sr5CareerFlowStrings.Format("{0}: {1}",
+                    expectedSkillLabels[skill.Identity], selection.Name) + "\n", StringComparison.Ordinal),
+                    "The review lost the selected same-name skill's category or saved-ID number.");
         }
         async Task RefreshAsync()
         {
@@ -302,6 +321,14 @@ internal static partial class AfterRunAuthorityHarness
             await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
             Require(skills.Items.Count == 3 && options.Items.Count == 3 && skills.SelectedIndex == 0,
                 "The selection fixture needs structured options and two custom-only skills.");
+            if (sameNameSkills)
+            {
+                var choices = service.Catalog!.Skills;
+                expectedSkillLabels.Add(choices[0].Identity, "Sneaking · Physical Active (#2)");
+                expectedSkillLabels.Add(choices[1].Identity, "Sneaking · Physical Active (#1)");
+                expectedSkillLabels.Add(choices[2].Identity, "Sneaking · Technical Active");
+                RequireSameNameChoices();
+            }
             catalogStatus = status.Text;
             options.SelectedIndex = 1;
             await ReviewAsync();
@@ -334,7 +361,9 @@ internal static partial class AfterRunAuthorityHarness
             Require(skills.SelectedIndex == 2 && options.SelectedIndex == 0 && custom.Text == "Rooftops" && apply.IsEnabled,
                 "An ordinary refresh discarded a custom-only skill selection.");
 
-            foreach (string edit in new[] { "skill", "option", "custom" })
+            foreach (string edit in sameNameSkills
+                ? new[] { "skill", "same-category-skill", "option", "custom" }
+                : new[] { "skill", "option", "custom" })
             foreach (bool restore in new[] { false, true })
             {
                 skills.SelectedIndex = edit == "option" ? 0 : 1;
@@ -343,16 +372,20 @@ internal static partial class AfterRunAuthorityHarness
                 service.PreviewEntered = new(TaskCreationOptions.RunContinuationsAsynchronously);
                 service.PreviewRelease = new(TaskCreationOptions.RunContinuationsAsynchronously);
                 int previews = service.Previews;
+                var requestedIdentity = service.Catalog!.Skills[skills.SelectedIndex].Identity;
                 pending = ui.BeginAsyncVoid(() => ((IButtonController)quote).SendClicked());
                 await service.PreviewEntered.Task.WaitAsync(TimeSpan.FromSeconds(20));
+                Require(service.LastPreview is { } preview && preview.Request.SkillIdentity == requestedIdentity
+                    && preview.Quote.Identity == requestedIdentity, "The delayed preview received a different saved skill identity.");
                 Require(!quote.IsEnabled && !apply.IsEnabled && Control<ActivityIndicator>("loading").IsRunning,
                     "An in-flight preview must disable confirmation and show progress.");
                 ((IButtonController)quote).SendClicked();
                 // Deliver an edit that was queued before the controls became disabled.
-                if (edit == "skill")
+                if (edit is "skill" or "same-category-skill")
                 {
-                    skills.SelectedIndex = 2;
+                    skills.SelectedIndex = edit == "skill" ? 2 : 0;
                     if (restore) skills.SelectedIndex = 1;
+                    options.SelectedIndex = service.Catalog!.Skills[skills.SelectedIndex].AvailableOptions.Count;
                     custom.Text = "Alleys";
                 }
                 else if (edit == "option")
@@ -378,6 +411,31 @@ internal static partial class AfterRunAuthorityHarness
                 service.PreviewEntered = service.PreviewRelease = null;
                 await ReviewAsync();
             }
+            if (sameNameSkills)
+            {
+                var identities = service.Catalog!.Skills.Select(skill => skill.Identity).ToArray();
+                int previews = service.Previews;
+                // Ordinary notifications do not reread the catalog; reopening does.
+                IssuedPageLifecycle(page, "OnDisappearing");
+                service.ReverseChoices = true;
+                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+                Require(service.Reads == 2 && service.Previews == previews
+                    && service.Catalog!.Skills.Select(skill => skill.Identity).SequenceEqual(identities.Reverse()),
+                    "Reopening must reread the reordered catalog without previewing a purchase.");
+                RequireSameNameChoices();
+                RequireNoReview("Reopening retained an earlier same-name skill review.");
+                Require(skills.SelectedIndex == 0 && string.IsNullOrEmpty(custom.Text) && !quote.IsEnabled,
+                    "Reopening carried the earlier custom selection into the reordered catalog.");
+                for (int i = 0; i < skills.Items.Count; i++)
+                {
+                    skills.SelectedIndex = i;
+                    options.SelectedIndex = service.Catalog!.Skills[i].AvailableOptions.Count;
+                    custom.Text = "Alleys";
+                    await ReviewAsync();
+                }
+                Require(service.Reads == 2 && service.OtherCalls == 0 && string.IsNullOrEmpty(store.Read()),
+                    "Reviewing reordered same-name skills dispatched or persisted a purchase.");
+            }
         }
         finally
         {
@@ -386,7 +444,9 @@ internal static partial class AfterRunAuthorityHarness
             if (IssuedPageField<int>(page, "_subscribed") != 0) IssuedPageLifecycle(page, "OnDisappearing");
             await ui.DrainDispatchedAsyncVoidAsync();
         }
-        Console.WriteLine("PASS specialization skill changes clear custom names; refresh preserves choices; completed and delayed previews retire on edits.");
+        Console.WriteLine(sameNameSkills
+            ? "PASS same-name specialization skills retain category/saved-ID labels and exact preview identity after reorder; edited delayed previews cannot save."
+            : "PASS specialization skill changes clear custom names; refresh preserves choices; completed and delayed previews retire on edits.");
     }
 
     private static async Task VerifySpecializationLegacyAbandonAsync(NativeRewardRuntime runtime,
@@ -516,6 +576,7 @@ internal static partial class AfterRunAuthorityHarness
         internal int OtherCalls;
         internal CharacterCareerSpecializationCatalog? Catalog;
         internal bool SelectionChoices;
+        internal bool SameNameChoices, ReverseChoices;
         internal int Previews;
         internal CharacterCareerSpecializationCommand? LastPreview;
         internal TaskCompletionSource? PreviewEntered, PreviewRelease;
@@ -549,6 +610,21 @@ internal static partial class AfterRunAuthorityHarness
                  skill with { Identity = new(Guid.NewGuid(), Guid.NewGuid(), CharacterCareerSkillKind.Active),
                      SkillName = "Survival", DictionaryKey = "Survival", AvailableOptions = [] }], 0)
                 : new(binding, [skill], 0);
+            if (SameNameChoices)
+            {
+                // Deliberately put the higher saved ID first; numbering must not follow catalog order.
+                Guid[] savedIds = [Guid.Parse("10000000-0000-0000-0000-000000000002"),
+                    Guid.Parse("10000000-0000-0000-0000-000000000001"),
+                    Guid.Parse("10000000-0000-0000-0000-000000000003")];
+                var sourceId = Guid.Parse("20000000-0000-0000-0000-000000000001");
+                var choices = Catalog.Skills.Select((input, i) => input with
+                {
+                    Identity = new(savedIds[i], sourceId, CharacterCareerSkillKind.Active),
+                    SkillName = "Sneaking", DictionaryKey = "Sneaking",
+                    SkillCategory = i == 2 ? "Technical Active" : "Physical Active"
+                }).ToArray();
+                Catalog = new(binding, ReverseChoices ? choices.Reverse().ToArray() : choices, 0);
+            }
             return new(CharacterCareerSpecializationOutcome.Available, Catalog);
         }
 
