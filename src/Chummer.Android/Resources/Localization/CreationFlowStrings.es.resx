@@ -68,7 +68,13 @@
   <data name="Completion.ReceiptAccount" xml:space="preserve"><value>Vuelve a la cuenta original para ver esta confirmación.</value></data>
   <data name="Completion.Cancel" xml:space="preserve"><value>Cancelar / ajustar en creación</value></data>
   <data name="Completion.BackFailed" xml:space="preserve"><value>No se pudo volver a creación. Intenta volver atrás de nuevo.</value></data>
-  <data name="Completion.Blocked" xml:space="preserve"><value>No se pudieron verificar algunas elecciones. Vuelve a creación, revisa los pasos obligatorios y genera una nueva propuesta.</value></data>
+  <data name="Completion.Blocked" xml:space="preserve"><value>La aplicación no pudo verificar la información necesaria para las sugerencias. Puedes seguir editando manualmente.</value></data>
+  <data name="Completion.Ai.PhysicalInitiativeUnavailable" xml:space="preserve"><value>La aplicación no pudo verificar la iniciativa física de este metatipo para las sugerencias. Puedes seguir editando manualmente.</value></data>
+  <data name="Completion.Ai.CreationAuthorityUnavailable" xml:space="preserve"><value>La aplicación no pudo verificar las reglas de creación necesarias para las sugerencias. Puedes seguir editando manualmente.</value></data>
+  <data name="Completion.Ai.AssessmentUnavailable" xml:space="preserve"><value>La aplicación no pudo verificar la evaluación necesaria para las sugerencias. Puedes seguir editando manualmente.</value></data>
+  <data name="Completion.Ai.SourcebooksUnavailable" xml:space="preserve"><value>La aplicación no pudo verificar los libros de reglas activados para las sugerencias. Puedes seguir editando manualmente.</value></data>
+  <data name="Completion.Ai.ReviewAuthorityUnavailable" xml:space="preserve"><value>La aplicación no pudo verificar la revisión del personaje necesaria para las sugerencias. Puedes seguir editando manualmente.</value></data>
+  <data name="Completion.Ai.CampaignAuthorityUnavailable" xml:space="preserve"><value>La aplicación no pudo verificar los requisitos de la campaña para las sugerencias. Puedes seguir editando manualmente.</value></data>
   <data name="Completion.UnknownSkill" xml:space="preserve"><value>Habilidad no disponible</value></data>
   <data name="Completion.SkillGroup" xml:space="preserve"><value>Grupo de habilidades</value></data>
   <data name="Completion.Loadout" xml:space="preserve"><value>El equipo básico, un arma y una armadura no forman un equipo completo.</value></data>
@@ -118,6 +124,7 @@
   <data name="Priority.Choice.Unsupported" xml:space="preserve"><value>Este asistente aún no admite todas las reglas de esta elección. Elige una opción disponible para continuar.</value></data>
   <data name="Priority.Choice.Changed" xml:space="preserve"><value>Tu personaje o las reglas han cambiado. Vuelve al método de creación y abre las opciones de nuevo.</value></data>
   <data name="Priority.Choice.Unavailable" xml:space="preserve"><value>Esta opción no está disponible con tus prioridades actuales.</value></data>
+  <data name="Priority.Heritage.AiUnavailableNote" xml:space="preserve"><value>Data Trails incluye A.I. en Herencia A, B y C. Este asistente aún no permite crear personajes A.I.</value></data>
   <data name="Purchases.SavedReopen" xml:space="preserve"><value>Guardado. Vuelve a abrir el personaje para actualizar esta vista.</value></data>
   <data name="Purchases.OutcomeUnknown" xml:space="preserve"><value>No se pudo verificar el resultado. Vuelve a abrir el personaje antes de realizar otra compra.</value></data>
   <data name="Qualities.Loading" xml:space="preserve"><value>Cargando ventajas y desventajas…</value></data>

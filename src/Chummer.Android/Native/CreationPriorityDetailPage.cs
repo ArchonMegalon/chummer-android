@@ -138,6 +138,20 @@ public sealed class CreationPriorityDetailPage : NativePageBase
 
         if (_heritageMetatypeName is null)
         {
+            if (options.Any(option => string.Equals(option.MetatypeName, "A.I.", StringComparison.Ordinal)
+                    && option.Kind == CharacterCreationPriorityChildKinds.Metatype
+                    && option.MetavariantSourceId is null && option.MetavariantName is null)
+                && !options.Any(option => string.Equals(option.MetatypeName, "A.I.", StringComparison.Ordinal)
+                    && option.IsEnabled && option.Blockers.Count == 0))
+            {
+                Label note = NativeTheme.Body(CreationFlowStrings.Get(
+                    "Priority.Heritage.AiUnavailableNote",
+                    "Data Trails lists A.I. at Heritage A, B and C. This wizard cannot create A.I. characters yet."),
+                    NativeTheme.Muted);
+                note.AutomationId = "creation-prerequisite-heritage-ai-unavailable-note";
+                _body.Add(note);
+            }
+
             // Drill into the family on this page. Only an exact Core leaf selects;
             // keeping one detail page lets selection return straight to the overview.
             foreach (var group in options.GroupBy(option => option.MetatypeName, StringComparer.Ordinal))

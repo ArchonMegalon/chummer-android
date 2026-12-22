@@ -68,7 +68,13 @@
   <data name="Completion.ReceiptAccount" xml:space="preserve"><value>Kehre zum ursprünglichen Konto zurück, um diese Bestätigung zu sehen.</value></data>
   <data name="Completion.Cancel" xml:space="preserve"><value>Abbrechen / in Erstellung anpassen</value></data>
   <data name="Completion.BackFailed" xml:space="preserve"><value>Rückkehr zur Erstellung fehlgeschlagen. Versuche erneut Zurück.</value></data>
-  <data name="Completion.Blocked" xml:space="preserve"><value>Einige Entscheidungen konnten nicht geprüft werden. Kehre zur Erstellung zurück, prüfe die Pflichtschritte und erstelle einen neuen Vorschlag.</value></data>
+  <data name="Completion.Blocked" xml:space="preserve"><value>Die App konnte die für Vorschläge nötigen Informationen nicht überprüfen. Du kannst manuell weiterarbeiten.</value></data>
+  <data name="Completion.Ai.PhysicalInitiativeUnavailable" xml:space="preserve"><value>Die App konnte die körperliche Initiative dieses Metatyps für Vorschläge nicht überprüfen. Du kannst manuell weiterarbeiten.</value></data>
+  <data name="Completion.Ai.CreationAuthorityUnavailable" xml:space="preserve"><value>Die App konnte die für Vorschläge nötigen Erschaffungsregeln nicht überprüfen. Du kannst manuell weiterarbeiten.</value></data>
+  <data name="Completion.Ai.AssessmentUnavailable" xml:space="preserve"><value>Die App konnte die für Vorschläge nötige Bewertung nicht überprüfen. Du kannst manuell weiterarbeiten.</value></data>
+  <data name="Completion.Ai.SourcebooksUnavailable" xml:space="preserve"><value>Die App konnte die für Vorschläge aktivierten Quellenbücher nicht überprüfen. Du kannst manuell weiterarbeiten.</value></data>
+  <data name="Completion.Ai.ReviewAuthorityUnavailable" xml:space="preserve"><value>Die App konnte die für Vorschläge nötige Charakterprüfung nicht überprüfen. Du kannst manuell weiterarbeiten.</value></data>
+  <data name="Completion.Ai.CampaignAuthorityUnavailable" xml:space="preserve"><value>Die App konnte die Kampagnenvorgaben für Vorschläge nicht überprüfen. Du kannst manuell weiterarbeiten.</value></data>
   <data name="Completion.UnknownSkill" xml:space="preserve"><value>Nicht verfügbare Fertigkeit</value></data>
   <data name="Completion.SkillGroup" xml:space="preserve"><value>Fertigkeitsgruppe</value></data>
   <data name="Completion.Loadout" xml:space="preserve"><value>Grundausstattung, eine Waffe und Rüstung ergeben noch keine vollständige Ausrüstung.</value></data>
@@ -189,6 +195,7 @@
   <data name="Priority.Choice.Unsupported" xml:space="preserve"><value>Dieser Assistent unterstützt noch nicht alle Regeln für diese Auswahl. Wähle eine verfügbare Option, um fortzufahren.</value></data>
   <data name="Priority.Choice.Changed" xml:space="preserve"><value>Dein Runner oder die Regeln haben sich geändert. Gehe zur Bauart zurück und öffne die Auswahl erneut.</value></data>
   <data name="Priority.Choice.Unavailable" xml:space="preserve"><value>Diese Auswahl ist mit deinen aktuellen Prioritäten nicht möglich.</value></data>
+  <data name="Priority.Heritage.AiUnavailableNote" xml:space="preserve"><value>Data Trails führt A.I. unter Herkunft A, B und C auf. Dieser Assistent kann noch keine A.I.-Charaktere erstellen.</value></data>
   <data name="Finalization.BeforeFinish" xml:space="preserve"><value>Vor dem Abschluss</value></data>
   <data name="Creation.RouteUnavailable" xml:space="preserve"><value>Dieser Erschaffungsschritt ist noch nicht verfügbar.</value></data>
   <data name="Purchases.SavedReopen" xml:space="preserve"><value>Gespeichert. Öffne den Charakter erneut, um die Ansicht zu aktualisieren.</value></data>
