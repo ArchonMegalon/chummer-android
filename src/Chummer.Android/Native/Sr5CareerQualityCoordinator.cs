@@ -47,6 +47,13 @@ internal sealed class RunnerSessionSr5CareerQualityPresenter(
         && _owner is { } owner
             ? Sr5CareerQualityDraft.CheckpointOwnerId(owner.Owner.NormalizedValue) : Guid.Empty;
 
+    // Display only. A recovery read can already hold the exclusive owner lease.
+    internal Guid DisplayOwnerId => _workspace is { } workspace
+        && coordinator.State.WorkspaceId == workspace
+        && _owner is { IsValid: true } owner
+        && coordinator.IsCareerNavigationOwnerCurrent(owner)
+            ? Sr5CareerQualityDraft.CheckpointOwnerId(owner.Owner.NormalizedValue) : Guid.Empty;
+
     public Sr5CareerRunnerBinding Binding => new(
         coordinator.State.Profile?.Created == true,
         coordinator.State.Rules?.GameEdition,

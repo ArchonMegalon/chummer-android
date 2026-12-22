@@ -5697,7 +5697,7 @@ Cost {3} Karma · Expected balance {4} Karma</value></data>
   <data name="This quality review is out of date. Reopen Qualities to check it." xml:space="preserve"><value>This quality review is out of date. Reopen Qualities to check it.</value></data>
   <data name="Your quality change could not be checked. Reopen Qualities to try again." xml:space="preserve"><value>Your quality change could not be checked. Reopen Qualities to try again.</value></data>
   <data name="Your quality change could not be checked. Try again or reopen Qualities." xml:space="preserve"><value>Your quality change could not be checked. Try again or reopen Qualities.</value></data>
-  <data name="Your quality change is saved. View the result or undo it." xml:space="preserve"><value>Your quality change is saved. View the result or undo it.</value></data>
+  <data name="Your quality change is saved. View the saved result." xml:space="preserve"><value>Your quality change is saved. View the saved result.</value></data>
   <data name="Your quality review could not be saved. Reopen Qualities to check it." xml:space="preserve"><value>Your quality review could not be saved. Reopen Qualities to check it.</value></data>
   <data name="Your undo is saved. Reopen Qualities to check the result." xml:space="preserve"><value>Your undo is saved. Reopen Qualities to check the result.</value></data>
   <data name="Enter a valid refund percentage." xml:space="preserve"><value>Enter a valid refund percentage.</value></data>

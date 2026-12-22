@@ -70,7 +70,9 @@ internal static partial class AfterRunAuthorityHarness
                 var owner = new QualityDisplayOwner(presenter);
                 var delayed = new HeldCareerQualityRecoveryPresenter(presenter, isApplied);
                 var checking = new Sr5CareerQualityCoordinator(delayed, owner);
-                var current = new Sr5CareerQualityLiveCheckpointAuthority(owner, editor, () => presenter.Binding);
+                bool holdLease = ending == "complete";
+                var current = new Sr5CareerQualityLiveCheckpointAuthority(
+                    holdLease ? presenter : owner, editor, () => presenter.Binding);
                 var backend = new QualityDisplayBackend();
                 backend.Write(isApplied ? saved : applying);
                 var ownerBackend = new MemoryBackend();
@@ -99,7 +101,23 @@ internal static partial class AfterRunAuthorityHarness
                     if (ending != "quick")
                     {
                         clock.Advance(136);
-                        timer.Fire();
+                        if (holdLease)
+                        {
+                            // Core holds the credential gate during a slow read. The
+                            // test accessor rejects a nested lease on the same thread.
+                            // The timer may check the displayed owner but must not
+                            // mistake that exclusion for a change of account.
+                            Require(owners.TryAcquire(owners.Capture(), out var lease), "SETUP: hold the Core read lease.");
+                            using (lease)
+                            {
+                                Require(presenter.CurrentOwnerId == Guid.Empty,
+                                    "SETUP: competing owner admission should be unavailable.");
+                                timer.Fire();
+                                Require(!delayed.ReadToken.IsCancellationRequested && timer.IsRunning && elapsed.IsVisible,
+                                    "Progress cancelled its own saved-result lookup while Core held the owner lease.");
+                            }
+                        }
+                        else timer.Fire();
                         string guidance = ending == "depart" ? "Vor- und Nachteile erneut öffnen"
                             : ending == "owner" ? "abrir Cualidades de nuevo" : "reopen Qualities";
                         Require(elapsed.IsVisible && elapsed.Text.Contains("145") && elapsed.Text.Contains(guidance),

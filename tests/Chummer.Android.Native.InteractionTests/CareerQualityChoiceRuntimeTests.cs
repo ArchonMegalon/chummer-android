@@ -527,6 +527,35 @@ internal static partial class AfterRunAuthorityHarness
                 {
                     if (lostAcknowledgement)
                         Require(currentJournal.TryRecordAuthoritativeResolution(cas, resolution, out retained, out blocker), blocker);
+                    foreach (var (language, recoveryCopy, viewCopy) in new[]
+                    {
+                        ("en-GB", "Your quality change is saved. View the saved result.", "View saved result"),
+                        ("de-AT", "Die Änderung ist gespeichert. Gespeichertes Ergebnis ansehen.", "Gespeichertes Ergebnis ansehen"),
+                        ("es-ES", "Se ha guardado el cambio de cualidad. Consulta el resultado guardado.", "Ver resultado guardado")
+                    })
+                    {
+                        using var culture = new QualityTestCulture(language);
+                        var choose = new Sr5CareerQualityWizardPage(runtime.Coordinator, currentEditor,
+                            currentAuthority, currentJournal, currentLive);
+                        var chooseNavigation = new NavigationPage(new ContentPage());
+                        await chooseNavigation.PushAsync(choose, false);
+                        var chooseWindow = new Window(chooseNavigation);
+                        using var chooseDialogs = new QualityPageDialogs(choose, chooseWindow);
+                        await AppearQualityPageAsync(ui, choose);
+                        Require(chooseNavigation.CurrentPage is Sr5CareerQualityReceiptPage,
+                            "SETUP: historical quality recovery did not open its saved result.");
+                        IssuedPageLifecycle(choose, "OnDisappearing");
+                        await chooseNavigation.PopAsync(false);
+                        await AppearQualityPageAsync(ui, choose);
+                        var recovery = MinimalVisible(choose).OfType<Label>()
+                            .Single(label => label.AutomationId == "sr5-career-quality-recovery");
+                        var view = MinimalVisible(choose).OfType<Button>()
+                            .Single(button => button.AutomationId == "sr5-career-quality-view-receipt");
+                        Require(ReferenceEquals(chooseNavigation.CurrentPage, choose)
+                            && recovery.Text == recoveryCopy && view.IsEnabled && view.Text == viewCopy,
+                            $"Applied quality guidance must direct to the saved result without promising an expired undo ({language}).");
+                        IssuedPageLifecycle(choose, "OnDisappearing");
+                    }
                     var home = new ContentPage();
                     var nav = new NavigationPage(home);
                     var window = new Window(nav);
