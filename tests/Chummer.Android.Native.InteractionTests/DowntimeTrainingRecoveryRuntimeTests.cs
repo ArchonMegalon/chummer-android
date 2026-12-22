@@ -577,6 +577,7 @@ internal static partial class AfterRunAuthorityHarness
             var navigation = new NavigationPage(page);
             _ = new Window(navigation);
             Sr5DowntimeTrainingCompletionPage? completion = null;
+            Button? calendarCompletion = null;
 
             T Find<T>(Element root, string id) where T : Element =>
                 IssuedElements(root).OfType<T>().Single(e => e.AutomationId == id);
@@ -590,6 +591,24 @@ internal static partial class AfterRunAuthorityHarness
                     "Calendar return action must be reachable and enabled: " + button.AutomationId);
                 await ui.BeginAsyncVoid(() => ((IButtonController)button).SendClicked());
                 await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(TimeSpan.FromSeconds(45));
+            }
+            async Task RequireLateCalendarCompletionIgnored()
+            {
+                Require(calendarCompletion is not null, "Retain the issued Calendar completion control before departure.");
+                var stack = navigation.Navigation.NavigationStack.ToArray();
+                var current = navigation.CurrentPage;
+                bool refreshPending = CalendarField<bool>(page, "_trainingRefreshPending");
+                bool returning = CalendarField<bool>(page, "_returningFromDowntimeAction");
+                int reads = probe.Reads, localReads = backend.Reads, writes = backend.Writes;
+                await ui.BeginAsyncVoid(() => ((IButtonController)calendarCompletion!).SendClicked());
+                await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(TimeSpan.FromSeconds(45));
+                Require(navigation.CurrentPage == current && stack.SequenceEqual(navigation.Navigation.NavigationStack),
+                    "A late Calendar completion tap pushed another Training page.");
+                Require(CalendarField<bool>(page, "_trainingRefreshPending") == refreshPending
+                    && CalendarField<bool>(page, "_returningFromDowntimeAction") == returning,
+                    "A late Calendar completion tap changed the return refresh state.");
+                Require(probe.Reads == reads && backend.Reads == localReads && backend.Writes == writes,
+                    "A late Calendar completion tap replayed Calendar or training work.");
             }
             void KeepInputs()
             {
@@ -614,10 +633,12 @@ internal static partial class AfterRunAuthorityHarness
             }
             async Task OpenCompletion(Guid id)
             {
-                await Click(page, Training<Button>("complete-" + id.ToString("D")));
+                calendarCompletion = Training<Button>("complete-" + id.ToString("D"));
+                await Click(page, calendarCompletion);
                 IssuedPageLifecycle(page, "OnDisappearing");
                 completion = navigation.CurrentPage as Sr5DowntimeTrainingCompletionPage;
                 Require(completion is not null, "The saved plan did not open its supported completion page.");
+                await RequireLateCalendarCompletionIgnored();
                 await ui.BeginAsyncVoid(() => IssuedPageLifecycle(completion!, "OnAppearing"));
                 await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(TimeSpan.FromSeconds(45));
             }
@@ -693,6 +714,10 @@ internal static partial class AfterRunAuthorityHarness
                 Require(runtime.Coordinator.State.DisplayOwnerContext == owner
                     && runtime.Coordinator.State.WorkspaceId == runtime.Id,
                     "Returning from training replaced the runner or owner.");
+                Require(!CalendarField<bool>(page, "_trainingRefreshPending")
+                    && !CalendarField<bool>(page, "_returningFromDowntimeAction"),
+                    "Returning to Calendar did not consume the training refresh state.");
+                await RequireLateCalendarCompletionIgnored();
                 RequireInputs();
                 RequireSameRewardDocument(original, workspaceStore.Get(runtime.Id).Value!);
                 if (reviewed is not null)
