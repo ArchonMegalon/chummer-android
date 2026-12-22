@@ -677,6 +677,8 @@ public sealed class Sr5CareerQualityWizardPage : NativePageBase
             && _checkpoint is null
             && ReferenceEquals(_selected, selected);
 
+    internal bool OwnsReviewStore(Sr5CareerQualityCheckpointStore store) => ReferenceEquals(_store, store);
+
     private async Task ResumeReviewAsync()
     {
         if (!_checkpointLoaded || _checkpointBlocked || _resolving || _reviewPending) return;
@@ -981,6 +983,7 @@ public sealed class Sr5CareerQualityReviewPage : NativePageBase
     private readonly Sr5CareerQualityCheckpointStore _store;
     private readonly ISr5CareerQualityCheckpointAuthority _checkpointAuthority;
     private readonly Button _apply;
+    private readonly Button _returnToList;
     private readonly Label _blocker;
     private readonly VerticalStackLayout _details = new() { Spacing = 8 };
     private readonly Border _detailsCard;
@@ -1050,6 +1053,16 @@ public sealed class Sr5CareerQualityReviewPage : NativePageBase
             }
         });
         body.Add(_apply);
+        _returnToList = NativeTheme.PrimaryButton(Text("Back to Qualities"));
+        _returnToList.AutomationId = "sr5-career-quality-return-to-list";
+        _returnToList.Clicked += async (_, _) => await RunAsync(async () =>
+        {
+            if (!IsCurrentAppearanceGeneration(CaptureAppearanceGeneration()) || !CanReturnToList()) return;
+            // The original list reloads the durable checkpoint on appearance.
+            // Returning must never dispatch Apply or replace the pending review.
+            await Navigation.PopAsync();
+        });
+        body.Add(_returnToList);
         Content = new ScrollView { Content = body };
         Refresh();
     }
@@ -1059,6 +1072,14 @@ public sealed class Sr5CareerQualityReviewPage : NativePageBase
         Refresh();
         base.OnAppearing();
     }
+
+    private bool CanReturnToList()
+        => _locked && !_saving && Navigation.ModalStack.Count == 0
+            && Navigation.NavigationStack is [.., Sr5CareerQualityWizardPage list, var top]
+            && ReferenceEquals(top, this) && list.OwnsReviewStore(_store)
+            && _checkpoint.MatchesActionDraft(_draft) && _checkpointAuthority.OwnsCurrentRunner(_checkpoint)
+            && Coordinator.State.WorkspaceId == _draft.WorkspaceId
+            && !Coordinator.State.IsDirty && string.IsNullOrWhiteSpace(Coordinator.State.Error);
 
     private bool IsReviewCurrent()
         => _draft.Matches(
@@ -1089,6 +1110,8 @@ public sealed class Sr5CareerQualityReviewPage : NativePageBase
             _details.Add(NativeTheme.Metric(Text("Runner Karma"), $"{quote.AvailableKarma} → {quote.AvailableKarma + quote.CharacterKarmaDelta}"));
         }
         _apply.IsEnabled = current && !_locked;
+        _returnToList.IsVisible = _returnToList.IsEnabled = CanReturnToList();
+        _apply.IsVisible = !_returnToList.IsVisible;
         // Applying deliberately retires Reviewed custody and its private details.
         // Current runner custody permits status only, never another dispatch.
         bool submittedOwned = _locked
