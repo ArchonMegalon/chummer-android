@@ -63,6 +63,23 @@ internal static partial class AfterRunAuthorityHarness
                 .Select(character => char.IsLetterOrDigit(character) ? character : '-').ToArray());
             string GroupId(string name) => "creation-prerequisite-heritage-option-metatype-" + Token(name);
             string LeafId(string id) => "creation-prerequisite-heritage-option-" + Token(id);
+            const string aiNoteId = "creation-prerequisite-heritage-ai-unavailable-note";
+            const string aiNoteKey = "Priority.Heritage.AiUnavailableNote";
+            void AssertAiNote(Page page, string? expected, string checkpoint)
+            {
+                var notes = MinimalVisible(page).Where(view => view.AutomationId == aiNoteId).ToArray();
+                Label? label = notes.Length == 1 ? notes[0] as Label : null;
+                Require(expected is null ? notes.Length == 0
+                        : label is not null && label.Text == expected,
+                    "A.I. guidance must be one localized secondary label only on the relevant family chooser. "
+                    + $"checkpoint={checkpoint}; locale={System.Globalization.CultureInfo.CurrentUICulture.Name}; "
+                    + $"rank={draft.SelectedOption(state, runtime.Coordinator.State, CharacterCreationPriorityCategoryIds.Heritage)?.Rank ?? "none"}; "
+                    + $"noteExpected={expected is not null}; noteCount={notes.Length}; labelCount={notes.OfType<Label>().Count()}; "
+                    + $"textMatches={label is not null && label.Text == expected}; "
+                    + $"creationResourceMatches={expected is not null && CreationFlowStrings.Get(aiNoteKey, string.Empty) == expected}; "
+                    + $"wizardResourcePresent={WizardStrings.Get(aiNoteKey, string.Empty).Length > 0}; "
+                    + $"neutralTextMatches={label is not null && label.Text == CreationFlowStrings.Get(aiNoteKey, string.Empty, System.Globalization.CultureInfo.InvariantCulture)}.");
+            }
             Button FindButton(Page page, string id) => MinimalVisible(page).OfType<Button>()
                 .Single(button => button.AutomationId == id);
             Task Click(Button button) => JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)button).SendClicked()));
@@ -104,6 +121,7 @@ internal static partial class AfterRunAuthorityHarness
                         "Metatype list still exposes flat heritage leaves.");
                     if (!legal) continue;
                     var leaf = await OpenGroup(page, group.Key);
+                    AssertAiNote(leaf, null, "group-leaf");
                     MinimalRequireNoMachineValues(leaf);
                     foreach (var option in projected)
                     {
@@ -125,11 +143,70 @@ internal static partial class AfterRunAuthorityHarness
                         "An obsolete family callback reopened choices after returning to the family list.");
                 }
             }
+            async Task CheckAiGuidance(string locale, string rank, string? expected)
+            {
+                Require(draft.TrySelect(state, runtime.Coordinator.State, CharacterCreationPriorityCategoryIds.Heritage, rank),
+                    "SETUP: Heritage rank unavailable for A.I. guidance: " + rank);
+                var projected = draft.HeritageOptions(state, runtime.Coordinator.State);
+                var ai = projected.Where(option => option.MetatypeName == "A.I.").ToArray();
+                Require(expected is null ? ai.Length == 0
+                        : ai.Any(option => option.Kind == CharacterCreationPriorityChildKinds.Metatype
+                            && option.MetavariantSourceId is null && option.MetavariantName is null)
+                          && ai.All(option => !option.IsEnabled || option.Blockers.Count != 0),
+                    "SETUP: Core must list unsupported base A.I. at A/B/C only: " + rank);
+                var assignments = draft.Assignments(state, runtime.Coordinator.State);
+                string? selection = Selection();
+                var page = new CreationPriorityDetailPage(runtime.Coordinator, draft, state,
+                    CharacterCreationPriorityCategoryIds.Heritage);
+                await navigation.PushAsync(page, animated: false);
+                await Appear(page);
+                bool currentPage = ReferenceEquals(navigation.Navigation.NavigationStack.LastOrDefault(), page);
+                bool currentWorkspace = runtime.Coordinator.IsCreationPrerequisiteStateCurrent(state);
+                bool matchingDraft = draft.Matches(state, runtime.Coordinator.State);
+                bool matchingRank = draft.SelectedOption(state, runtime.Coordinator.State,
+                    CharacterCreationPriorityCategoryIds.Heritage)?.Rank == rank;
+                bool matchingCulture = System.Globalization.CultureInfo.CurrentUICulture.Name == locale;
+                Require(currentPage && currentWorkspace && matchingDraft && matchingRank && matchingCulture,
+                    $"SETUP: A.I. guidance render context; locale={locale}; rank={rank}; "
+                    + $"currentPage={currentPage}; currentWorkspace={currentWorkspace}; matchingDraft={matchingDraft}; "
+                    + $"matchingRank={matchingRank}; matchingCulture={matchingCulture}.");
+                AssertAiNote(page, expected, "family-appearance");
+                Require(!MinimalVisible(page).Any(view => view.AutomationId == GroupId("A.I.")
+                        || view.AutomationId == "creation-prerequisite-detail-blockers"
+                        || ai.Any(option => view.AutomationId == LeafId(option.SelectionId))),
+                    "A.I. guidance exposed an unavailable choice or added a blocker.");
+                foreach (var option in ai)
+                    Require(!draft.TrySelectHeritage(state, runtime.Coordinator.State, option.SelectionId),
+                        "A.I. guidance bypassed exact Core admission.");
+                MinimalRender(page);
+                AssertAiNote(page, expected, "family-refresh");
+                await OpenGroup(page, projected.First(option => option.IsEnabled && option.Blockers.Count == 0).MetatypeName);
+                AssertAiNote(page, null, "guidance-leaf");
+                Back(page, page);
+                AssertAiNote(page, expected, "family-return");
+                var currentAssignments = draft.Assignments(state, runtime.Coordinator.State);
+                Require(Selection() == selection && currentAssignments.Count == assignments.Count
+                    && assignments.All(pair => currentAssignments.TryGetValue(pair.Key, out string? value) && value == pair.Value),
+                    "Showing A.I. guidance changed the Heritage selection or assigned ranks.");
+                Depart(page);
+                await navigation.PopAsync(animated: false);
+            }
             try
             {
-                foreach (string locale in new[] { "en-GB", "de-AT", "es-MX" })
+                foreach (var (locale, aiNote) in new[]
+                {
+                    ("en-GB", "Data Trails lists A.I. at Heritage A, B and C. This wizard cannot create A.I. characters yet."),
+                    ("de-AT", "Data Trails führt A.I. unter Herkunft A, B und C auf. Dieser Assistent kann noch keine A.I.-Charaktere erstellen."),
+                    ("es-MX", "Data Trails incluye A.I. en Herencia A, B y C. Este asistente aún no permite crear personajes A.I.")
+                })
                 {
                     System.Globalization.CultureInfo.CurrentUICulture = System.Globalization.CultureInfo.GetCultureInfo(locale);
+                    Require(CreationFlowStrings.Get(aiNoteKey, "missing") == aiNote,
+                        "Missing explicit localized A.I. guidance: " + locale);
+                    foreach (string rank in new[] { "A", "B", "C", "D", "E" })
+                        await CheckAiGuidance(locale, rank, rank is "A" or "B" or "C" ? aiNote : null);
+                    Require(draft.TrySelect(state, runtime.Coordinator.State, CharacterCreationPriorityCategoryIds.Heritage, "A"),
+                        "SETUP: restore Heritage A after guidance checks.");
                     var page = new CreationPriorityDetailPage(runtime.Coordinator, draft, state,
                         CharacterCreationPriorityCategoryIds.Heritage);
                     await navigation.PushAsync(page, animated: false);
@@ -300,6 +377,7 @@ internal static partial class AfterRunAuthorityHarness
                 Require(!runtime.Coordinator.IsCreationPrerequisiteStateCurrent(state),
                     "The coordinator accepted an earlier owner's prerequisite state.");
                 MinimalRender(rankCPage);
+                AssertAiNote(rankCPage, null, "stale-owner");
                 Require(!MinimalVisible(rankCPage).Any(view => view.AutomationId == LeafId(legalC.SelectionId)),
                     "Refreshing the previous owner's screen exposed their choices.");
                 var changedRevision = state.Binding with { ContentRevision = state.Binding.ContentRevision + 1 };
@@ -314,7 +392,7 @@ internal static partial class AfterRunAuthorityHarness
             Require(PrerequisiteColdRows(runtime).All(pair => pair.Value.Digest == before[pair.Key].Digest),
                 "Hierarchy navigation or local draft selection changed saved runner data.");
             ui.AssertHealthy();
-            Console.WriteLine("PASS actual Core/native Heritage choices: EN/DE/ES, compact family/leaf taps, Dwarf/Troll A/B, overview return, current selection, rank C, stale render/rank/owner/navigation callbacks, rejected admission, exact diagnostics, unchanged storage");
+            Console.WriteLine("PASS actual Core/native Heritage choices: EN/DE/ES A.I. guidance at A/B/C only, compact family/leaf taps, Dwarf/Troll A/B, overview return, current selection, rank C, stale render/rank/owner/navigation callbacks, rejected admission, exact diagnostics, unchanged storage");
         });
     }
 

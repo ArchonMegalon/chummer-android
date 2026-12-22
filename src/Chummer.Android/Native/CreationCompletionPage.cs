@@ -2170,6 +2170,12 @@ public sealed partial class CreationCompletionPage : NativePageBase
         foreach (string message in codes.Where(code => !sourceRecoveryShown
             || code is not ("completion.android.source-sync-required" or "completion.android.selection-unavailable")).Select(code => code switch
         {
+            "physical-initiative-source-unavailable" => Copy("Ai.PhysicalInitiativeUnavailable", "The app could not verify this metatype’s physical initiative for suggestions. You can continue editing manually."),
+            "creation-complete-fixed-authority-unavailable" => Copy("Ai.CreationAuthorityUnavailable", "The app could not verify the character creation rules needed for suggestions. You can continue editing manually."),
+            "creation-complete-assessment-invalid" => Copy("Ai.AssessmentUnavailable", "The app could not verify the assessment needed for suggestions. You can continue editing manually."),
+            "creation-sourcebooks-authority-unavailable" => Copy("Ai.SourcebooksUnavailable", "The app could not verify the enabled sourcebooks for suggestions. You can continue editing manually."),
+            "creation-completion-review-authority-unavailable" => Copy("Ai.ReviewAuthorityUnavailable", "The app could not verify the character review needed for suggestions. You can continue editing manually."),
+            "creation-complete-campaign-authority-unavailable" => Copy("Ai.CampaignAuthorityUnavailable", "The app could not verify the campaign requirements for suggestions. You can continue editing manually."),
             "completion.round.time-budget-unsupported" => Copy("Ai.TimeBudgetUnsupported", "This server cannot accept the requested Finish Character time budget. No new AI round was started. Update the server before starting a new Finish request."),
             "completion.round.complete-capability-unavailable" => Copy("Ai.CompleteUnavailable", "Core cannot yet verify all source, settings, active-effect and campaign requirements for Finish Character. Continue editing manually; no AI completion was accepted."),
             "completion.ai-disabled" => Copy("Ai.Disabled", "Account AI is off or consent was not given. Review your account AI setting before requesting suggestions."),
@@ -2191,7 +2197,7 @@ public sealed partial class CreationCompletionPage : NativePageBase
             "completion.ooda.stale" => Copy("Stale", "Your runner or account changed. Return to creation and open a fresh review."),
             CharacterCreationFinalizationBlockers.StartingCashChoiceInvalid => CreationAllocationStrings.Get("Finalization.InvalidDiceTotal", "That total does not match these dice. Check your roll and try again."),
             _ => CreationFlowStrings.FinalizationBlocker(code) is var known && known != code ? known
-                : Copy("Blocked", "Some choices could not be verified. Return to creation, review the required steps, then try a fresh proposal.")
+                : Copy("Blocked", "The app could not verify the information needed for suggestions. You can continue editing manually.")
         }).Distinct(StringComparer.Ordinal)) _body.Add(NativeTheme.Body(message, NativeTheme.Danger));
         if (codes.Contains("completion.android.link-required", StringComparer.Ordinal))
             AddAccountLink(CaptureAppearanceGeneration(), _render);

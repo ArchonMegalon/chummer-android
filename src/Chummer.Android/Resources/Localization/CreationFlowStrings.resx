@@ -68,7 +68,13 @@
   <data name="Completion.ReceiptAccount" xml:space="preserve"><value>Return to the original account to view this confirmation.</value></data>
   <data name="Completion.Cancel" xml:space="preserve"><value>Cancel / fine-tune in creation</value></data>
   <data name="Completion.BackFailed" xml:space="preserve"><value>Could not return to creation. Please try Back again.</value></data>
-  <data name="Completion.Blocked" xml:space="preserve"><value>Some choices could not be verified. Return to creation, review the required steps, then try a fresh proposal.</value></data>
+  <data name="Completion.Blocked" xml:space="preserve"><value>The app could not verify the information needed for suggestions. You can continue editing manually.</value></data>
+  <data name="Completion.Ai.PhysicalInitiativeUnavailable" xml:space="preserve"><value>The app could not verify this metatype’s physical initiative for suggestions. You can continue editing manually.</value></data>
+  <data name="Completion.Ai.CreationAuthorityUnavailable" xml:space="preserve"><value>The app could not verify the character creation rules needed for suggestions. You can continue editing manually.</value></data>
+  <data name="Completion.Ai.AssessmentUnavailable" xml:space="preserve"><value>The app could not verify the assessment needed for suggestions. You can continue editing manually.</value></data>
+  <data name="Completion.Ai.SourcebooksUnavailable" xml:space="preserve"><value>The app could not verify the enabled sourcebooks for suggestions. You can continue editing manually.</value></data>
+  <data name="Completion.Ai.ReviewAuthorityUnavailable" xml:space="preserve"><value>The app could not verify the character review needed for suggestions. You can continue editing manually.</value></data>
+  <data name="Completion.Ai.CampaignAuthorityUnavailable" xml:space="preserve"><value>The app could not verify the campaign requirements for suggestions. You can continue editing manually.</value></data>
   <data name="Completion.UnknownSkill" xml:space="preserve"><value>Unavailable skill</value></data>
   <data name="Completion.SkillGroup" xml:space="preserve"><value>Skill group</value></data>
   <data name="Completion.Loadout" xml:space="preserve"><value>Basic supplies, a weapon and armor do not make a complete loadout.</value></data>
@@ -118,6 +124,7 @@
   <data name="Priority.Choice.Unsupported" xml:space="preserve"><value>This wizard does not yet support all rules for this choice. Choose an available option to continue.</value></data>
   <data name="Priority.Choice.Changed" xml:space="preserve"><value>Your runner or rules changed. Return to Build method and reopen the choices.</value></data>
   <data name="Priority.Choice.Unavailable" xml:space="preserve"><value>This choice is unavailable with your current priorities.</value></data>
+  <data name="Priority.Heritage.AiUnavailableNote" xml:space="preserve"><value>Data Trails lists A.I. at Heritage A, B and C. This wizard cannot create A.I. characters yet.</value></data>
   <data name="Finalization.BeforeFinish" xml:space="preserve"><value>Before you can finish</value></data>
   <data name="Creation.RouteUnavailable" xml:space="preserve"><value>This creation step is not available yet.</value></data>
   <data name="Purchases.SavedReopen" xml:space="preserve"><value>Saved. Reopen the character to refresh this view.</value></data>

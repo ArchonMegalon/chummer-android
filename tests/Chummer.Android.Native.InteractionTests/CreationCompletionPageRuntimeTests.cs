@@ -17,6 +17,85 @@ using Microsoft.Maui.Controls;
 
 internal static partial class AfterRunAuthorityHarness
 {
+    private static void AssertCompletionPreflightBlockerGuidance(RunnerSessionCoordinator coordinator)
+    {
+        (string Code, string Key)[] mappings =
+        [
+            ("physical-initiative-source-unavailable", "Ai.PhysicalInitiativeUnavailable"),
+            ("creation-complete-fixed-authority-unavailable", "Ai.CreationAuthorityUnavailable"),
+            ("creation-complete-assessment-invalid", "Ai.AssessmentUnavailable"),
+            ("creation-sourcebooks-authority-unavailable", "Ai.SourcebooksUnavailable"),
+            ("creation-completion-review-authority-unavailable", "Ai.ReviewAuthorityUnavailable"),
+            ("creation-complete-campaign-authority-unavailable", "Ai.CampaignAuthorityUnavailable")
+        ];
+        var previousCulture = CultureInfo.CurrentUICulture;
+        try
+        {
+            foreach (var culture in new[]
+            {
+                (Name: "en-GB", Manual: "You can continue editing manually.",
+                    Initiative: "The app could not verify this metatype’s physical initiative for suggestions. You can continue editing manually."),
+                (Name: "de-AT", Manual: "Du kannst manuell weiterarbeiten.",
+                    Initiative: "Die App konnte die körperliche Initiative dieses Metatyps für Vorschläge nicht überprüfen. Du kannst manuell weiterarbeiten."),
+                (Name: "es-ES", Manual: "Puedes seguir editando manualmente.",
+                    Initiative: "La aplicación no pudo verificar la iniciativa física de este metatipo para las sugerencias. Puedes seguir editando manualmente.")
+            })
+            {
+                CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(culture.Name);
+                string fallback = Guidance("Blocked");
+                Require(fallback.EndsWith(culture.Manual, StringComparison.Ordinal),
+                    "Unknown completion failures must allow manual editing in " + culture.Name);
+                foreach (var mapping in mappings)
+                {
+                    string expected = Guidance(mapping.Key);
+                    Require(expected != fallback && expected.EndsWith(culture.Manual, StringComparison.Ordinal),
+                        "Preflight guidance must explain unavailable verification and manual editing in " + culture.Name);
+                    if (mapping.Code == "physical-initiative-source-unavailable")
+                        Require(expected == culture.Initiative,
+                            "Physical initiative guidance must identify this metatype without assigning blame or requesting a resend.");
+                    AssertMessages([mapping.Code], expected);
+                }
+
+                // Empty successful blocker lists stay silent; failed reads without a code use the load sentinel.
+                AssertMessages([]);
+                AssertMessages(["completion-ui-load-failed"], fallback);
+                AssertMessages([null!], fallback);
+                AssertMessages([""], fallback);
+                AssertMessages([" \t "], fallback);
+                AssertMessages(["unmapped-preflight: internal-diagnostic-must-stay-hidden"], fallback);
+                AssertMessages([mappings[0].Code, mappings[0].Code], culture.Initiative);
+                AssertMessages([mappings[0].Code, "unmapped-preflight"], culture.Initiative, fallback);
+
+                AssertMessages(["completion.android.pending-original"], Guidance("Ai.Pending"));
+                AssertMessages(["completion.android.missing-original"], Guidance("Ai.Missing"));
+                AssertMessages(["completion.android.original-recovery-required"], Guidance("Ai.RecoveryRequired"));
+                AssertMessages(["creation-finalization-skills-draft-required"],
+                    CreationFlowStrings.FinalizationBlocker("creation-finalization-skills-draft-required"));
+            }
+        }
+        finally { CultureInfo.CurrentUICulture = previousCulture; }
+
+        static string Guidance(string key)
+        {
+            const string missing = "__missing-preflight-guidance__";
+            string value = CreationCompletionPage.Copy(key, missing);
+            Require(value != missing, "Completion guidance must have a localized resource: " + key);
+            return value;
+        }
+
+        void AssertMessages(string[] codes, params string[] expected)
+        {
+            var page = new CreationCompletionPage(coordinator);
+            var body = (VerticalStackLayout)typeof(CreationCompletionPage)
+                .GetField("_body", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page)!;
+            body.Clear();
+            typeof(CreationCompletionPage).GetMethod("AddBlockers", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .Invoke(page, [codes]);
+            Require(body.Children.OfType<Label>().Select(label => label.Text).SequenceEqual(expected),
+                "Completion blockers must render only the expected localized guidance in " + CultureInfo.CurrentUICulture.Name);
+        }
+    }
+
     private static void AssertCompletionFinalReviewDisplay(CharacterCreationCompletionReviewInputs inputs,
         CharacterCreationCompletionPlan plan, CharacterCreationCompletionFinalizationProjection projection)
     {
@@ -358,6 +437,15 @@ internal static partial class AfterRunAuthorityHarness
                     }
                     await runtime.Coordinator.InitializeAsync();
                     await AccountStartupTask(runtime.Coordinator).WaitAsync(TimeSpan.FromSeconds(10));
+                    if (scenario == "preflight-guidance")
+                    {
+                        AssertCompletionPreflightBlockerGuidance(runtime.Coordinator);
+                        Require(service!.ReviewCalls == 0 && service.ApplyCalls == 0 && owners.ActiveLeases == 0,
+                            "Localized preflight guidance dispatched a mutation or retained authority.");
+                        ui.AssertHealthy();
+                        Console.WriteLine("PASS completion preflight guidance: English, German and Spanish");
+                        continue;
+                    }
                     var before = scenario == "prerequisite"
                         ? PreparePrerequisiteOwnerFixture(runtime, CharacterCreationBuildMethods.Priority)
                         : scenario == ExactPartialManualScenario
@@ -372,6 +460,11 @@ internal static partial class AfterRunAuthorityHarness
                                 attributeTalent: distinctTalent == CharacterCreationMagicResonanceKinds.MysticAdept
                                     ? "Mystic Adept" : distinctTalent, attributeTalentRank: "C")
                         : PrepareActualFinalizationReadyContext(runtime, stopBeforeAttributes: scenario != "cancel");
+                    if (scenario == "progress-guards")
+                    {
+                        CloneFinalizationRecordFixture(runtime, ContactsOwnerA, before);
+                        owners.Set(ContactsOwnerA);
+                    }
                     await HydrateFinalizationOwnerAsync(runtime, owners, before, contentFreeFailure: scenario == ExactPartialManualScenario);
                     if (scenario == "prerequisite")
                     {
@@ -551,7 +644,8 @@ internal static partial class AfterRunAuthorityHarness
                     string inputsDigest = CharacterCreationCompletionReviewRules.ComputeInputsDigest(inputs);
                     if (scenario == "progress-guards")
                     {
-                        await AssertCompletionProgressGuardsAsync(ui, runtime, page);
+                        AssertCompletionPreflightBlockerGuidance(coordinator);
+                        await AssertCompletionProgressGuardsAsync(ui, runtime, page, owners);
                         AssertCompletionFilesUnchanged(runtime, files);
                         Require(service!.ReviewCalls == 0 && service.ApplyCalls == 0 && owners.ActiveLeases == 0,
                             "Progress interaction dispatched a mutation or retained authority.");
@@ -1527,7 +1621,7 @@ internal static partial class AfterRunAuthorityHarness
             string genericFailure = CreationFlowStrings.FinalizationBlocker("completion-ui-load-failed");
             if (genericFailure == "completion-ui-load-failed")
                 genericFailure = CreationCompletionPage.Copy("Blocked",
-                    "Some choices could not be verified. Return to creation, review the required steps, then try a fresh proposal.");
+                    "The app could not verify the information needed for suggestions. You can continue editing manually.");
             Require(inputs is not null && coordinator.IsCreationCompletionInputsCurrent(inputs)
                 && display is not null && !ReferenceEquals(display.Profile, original.Profile)
                 && coordinator.IsCreationFinalizationDisplayCurrent(display)
@@ -2305,7 +2399,7 @@ internal static partial class AfterRunAuthorityHarness
     }
 
     private static async Task AssertCompletionProgressGuardsAsync(IssuedPageUiContext ui,
-        NativeRewardRuntime runtime, CreationCompletionPage page)
+        NativeRewardRuntime runtime, CreationCompletionPage page, ControlledLinkedOwner owners)
     {
         CultureInfo originalCulture = CultureInfo.CurrentUICulture;
         try
@@ -2348,7 +2442,9 @@ internal static partial class AfterRunAuthorityHarness
                     // The preceding page sequence ends with this page disappeared but still on the stack.
                     if (resourceLocale == "de")
                         await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
-                    await AssertCompletionProgressPageGuardsAsync(ui, runtime, page, roundCopy);
+                    // Retire the owner only on the final page pass; later locale checks are projections.
+                    await AssertCompletionProgressPageGuardsAsync(ui, runtime, page, roundCopy,
+                        resourceLocale == "de" ? owners : null);
                 }
                 finally { await SetProgressUiCultureAsync(dispatcherCulture); }
             }
@@ -2371,7 +2467,8 @@ internal static partial class AfterRunAuthorityHarness
     }
 
     private static async Task AssertCompletionProgressPageGuardsAsync(IssuedPageUiContext ui,
-        NativeRewardRuntime runtime, CreationCompletionPage page, IReadOnlyDictionary<string, string> roundCopy)
+        NativeRewardRuntime runtime, CreationCompletionPage page, IReadOnlyDictionary<string, string> roundCopy,
+        ControlledLinkedOwner? ownerToRetire)
     {
         // This fixture puts BuildPage in ShellContent; Shell's stack starts with
         // a null sentinel, not that page. Retain the owning section's navigation
@@ -2397,30 +2494,37 @@ internal static partial class AfterRunAuthorityHarness
         Task? pending = null;
         try
         {
-            var preview = CompletionPageControl<Button>(page, "creation-completion-preview");
+            var preview = CompletionPageControl<Button>(page, "creation-completion-ai-request");
+            Require(preview.IsEnabled, "SETUP: hosted Preview suggestions must be available.");
             pending = ui.BeginAsyncVoid(() => ((IButtonController)preview).SendClicked());
             var report = retiredReport = CaptureCompletionProgress(page);
             var bar = CompletionPageControl<ProgressBar>(page, "creation-completion-stage-progress");
             var status = CompletionPageControl<Label>(page, "creation-completion-read-status");
             var cancel = CompletionPageControl<Button>(page, "creation-completion-cancel");
             var picker = CompletionPageControl<Picker>(page, "creation-completion-archetype");
-            // Inject protocol events into the genuine queued operation. Separate
-            // coordinator tests prove the builder emits these only after work.
-            await DispatchCompletionProgressAsync(ui, report, new(CompletionAnalysisStage.Skills, 1, 8));
-            Require(bar.Progress == 1d / 8 && status.Text == CreationCompletionPage.AnalysisStageText(CompletionAnalysisStage.Skills),
-                "A completed analysis phase did not update the visible bar and stage.");
-            await DispatchCompletionProgressAsync(ui, report, new(CompletionAnalysisStage.Attributes, 3, 8));
-            await DispatchCompletionProgressAsync(ui, report, new(CompletionAnalysisStage.Equipment, 3, 8));
-            Require(bar.Progress == 3d / 8 && status.Text == CreationCompletionPage.AnalysisStageText(CompletionAnalysisStage.Equipment)
+            Require(!pending.IsCompleted && bar.IsVisible && bar.Progress == 0
+                && status.Text == CreationCompletionPage.AnalysisStageText(CompletionAnalysisStage.LoadingChoices)
+                && CompletionPageControl<Label>(page, "creation-completion-stage-count").Text
+                    == string.Format(CultureInfo.CurrentUICulture,
+                        CreationAllocationStrings.Get("Completion.Progress.Count", "missing-stage-count"), 0, 1),
+                "SETUP: hosted Preview must wait at its one-stage policy read before any service request.");
+            // Inject protocol events into the genuine gated policy read. Its one-stage
+            // total replaces the retired local preview's eight-stage analysis.
+            await DispatchCompletionProgressAsync(ui, report, new(CompletionAnalysisStage.Skills, 0, 1));
+            Require(bar.Progress == 0 && status.Text == CreationCompletionPage.AnalysisStageText(CompletionAnalysisStage.Skills),
+                "An unfinished analysis phase did not update its stage or invented completed work.");
+            await DispatchCompletionProgressAsync(ui, report, new(CompletionAnalysisStage.Attributes, 1, 1));
+            await DispatchCompletionProgressAsync(ui, report, new(CompletionAnalysisStage.Equipment, 1, 1));
+            Require(bar.Progress == 1 && status.Text == CreationCompletionPage.AnalysisStageText(CompletionAnalysisStage.Equipment)
                 && ReferenceEquals(picker, CompletionPageControl<Picker>(page, "creation-completion-archetype"))
                 && ReferenceEquals(cancel, CompletionPageControl<Button>(page, "creation-completion-cancel")) && cancel.IsEnabled,
                 "Resource detail updates invented precision, rebuilt active controls or disabled Cancel.");
             string lastText = status.Text;
-            await DispatchCompletionProgressAsync(ui, report, new(CompletionAnalysisStage.Skills, 1, 8));
-            await DispatchCompletionProgressAsync(ui, report, new(CompletionAnalysisStage.Attributes, 3, 8));
-            await DispatchCompletionProgressAsync(ui, report, new(CompletionAnalysisStage.FinalBudgets, 9, 8));
-            await DispatchCompletionProgressAsync(ui, report, new(CompletionAnalysisStage.FinalBudgets, 4, 7));
-            Require(bar.Progress == 3d / 8 && status.Text == lastText,
+            await DispatchCompletionProgressAsync(ui, report, new(CompletionAnalysisStage.Skills, 0, 1));
+            await DispatchCompletionProgressAsync(ui, report, new(CompletionAnalysisStage.Attributes, 1, 1));
+            await DispatchCompletionProgressAsync(ui, report, new(CompletionAnalysisStage.FinalBudgets, 2, 1));
+            await DispatchCompletionProgressAsync(ui, report, new(CompletionAnalysisStage.FinalBudgets, 1, 2));
+            Require(bar.Progress == 1 && status.Text == lastText,
                 "A regressive or invalid deterministic callback changed the display.");
             roundReport = CaptureCompletionRoundProgress(page);
             var spinner = CompletionPageControl<ActivityIndicator>(page, "creation-completion-read-progress");
@@ -2480,6 +2584,10 @@ internal static partial class AfterRunAuthorityHarness
         }
         finally
         {
+            // Even a failed assertion must retire the policy read before it can
+            // continue into hosted preference/consent or suggestion dispatch.
+            if (pending is not null && !retiredToken.IsCancellationRequested)
+                IssuedPageLifecycle(page, "OnDisappearing");
             gate.Release();
             if (pending is not null) await JoinIssuedPageAsync(pending);
         }
@@ -2503,6 +2611,7 @@ internal static partial class AfterRunAuthorityHarness
         pending = null;
         try
         {
+            var previousRead = page.LoadObservations;
             Task reentry = null!;
             pending = ui.BeginAsyncVoid(async () =>
             {
@@ -2510,6 +2619,12 @@ internal static partial class AfterRunAuthorityHarness
                 await reentry;
             });
             await reentry;
+            // OnAppearing awaits the off-thread custody lookup before it can
+            // start the display read blocked by our workspace gate.
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            while (!pending.IsCompleted && (ReferenceEquals(page.LoadObservations, previousRead)
+                || page.LoadObservations.Count == 0))
+                await Task.Delay(10, timeout.Token);
             var currentToken = ((CancellationTokenSource)typeof(CreationCompletionPage)
                 .GetField("_reads", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(page)!).Token;
             Require(IssuedPageField<long>(page, "_appearanceGeneration") == departedAppearance + 1
@@ -2545,6 +2660,26 @@ internal static partial class AfterRunAuthorityHarness
             Require(status.Text == roundCopy["Observe"] && count.Text == currentCount
                 && !bar.IsVisible && bar.Progress == 0 && spinner.IsRunning && cancel.IsEnabled,
                 "Retired callbacks overwrote accepted progress in the new appearance.");
+            if (ownerToRetire is not null)
+            {
+                var originalOwner = ownerToRetire.Capture();
+                var inputVersion = typeof(CreationCompletionPage).GetField("_inputVersion",
+                    BindingFlags.NonPublic | BindingFlags.Instance)!;
+                long version = (long)inputVersion.GetValue(page)!;
+                Require(originalOwner.Owner != ContactsOwnerB, "SETUP: owner ABA needs a distinct owner.");
+                ownerToRetire.Set(ContactsOwnerB);
+                ownerToRetire.Set(originalOwner.Owner);
+                Require(ownerToRetire.Capture() != originalOwner
+                    && !currentToken.IsCancellationRequested
+                    && IssuedPageField<long>(page, "_appearanceGeneration") == departedAppearance + 1
+                    && (long)inputVersion.GetValue(page)! == version,
+                    "SETUP: owner ABA must retire authority without canceling the page or changing its inputs.");
+                await DispatchCompletionRoundProgressAsync(ui, currentReport, new(CompletionRoundPhase.Propose, 1, 1));
+                Require(status.Text == roundCopy["Observe"] && count.Text == currentCount
+                    && progress.IsVisible && !bar.IsVisible && bar.Progress == 0
+                    && spinner.IsRunning && cancel.IsEnabled,
+                    "A progress callback from a retired owner epoch changed the live page.");
+            }
             MinimalRequireNoMachineValues(page);
             IssuedPageLifecycle(page, "OnDisappearing");
             await DispatchCompletionRoundProgressAsync(ui, currentReport, new(CompletionRoundPhase.Compare, 1, 1));
@@ -2555,6 +2690,8 @@ internal static partial class AfterRunAuthorityHarness
         }
         finally
         {
+            if (pending is not null && IssuedPageField<int>(page, "_subscribed") != 0)
+                IssuedPageLifecycle(page, "OnDisappearing");
             gate.Release();
             if (pending is not null) await JoinIssuedPageAsync(pending);
         }
