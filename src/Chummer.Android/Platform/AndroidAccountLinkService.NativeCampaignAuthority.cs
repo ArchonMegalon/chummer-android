@@ -21,7 +21,7 @@ public sealed partial class AndroidAccountLinkService
         CancellationToken ct = default, AndroidNativeCampaignHttpTransport? transport = null,
         CharacterCreationCampaignPhase admittedPhase = CharacterCreationCampaignPhase.Preparation,
         bool purchaseExecution = false, bool sourcebookSelection = false, string? nativeResultSchema = null,
-        TimeProvider? clock = null)
+        TimeProvider? clock = null, bool singleObservation = false)
     {
         if (admittedPhase is not (CharacterCreationCampaignPhase.Preparation or CharacterCreationCampaignPhase.Review
                 or CharacterCreationCampaignPhase.Apply) || OwnerAuthority.IsLeaseHeldOnCurrentThread
@@ -49,8 +49,11 @@ public sealed partial class AndroidAccountLinkService
                 Current();
                 var grant = await ReadContinuationGrantAsync(expected, deadline.Token).ConfigureAwait(false);
                 Current();
+                // Detached quality planning disposes each admission after one read.
+                // Other callers retain their existing per-phase packet budget.
+                int observationCount = singleObservation ? 1 : NativeCampaignOperation.ObservationsPerPhase;
                 foreach (var phase in new[] { admittedPhase })
-                for (int i = 0; i < NativeCampaignOperation.ObservationsPerPhase; i++)
+                for (int i = 0; i < observationCount; i++)
                 {
                     Current();
                     var comparison = new CompletionNativeCampaignRequest(nativeResultSchema == CompletionNativeCampaignProtocol.ResultSchema
@@ -197,7 +200,7 @@ public sealed partial class AndroidAccountLinkService
                 };
                 if (index < 0
                     || packets[0].Comparison.Phase != phase
-                    || next[index] >= ObservationsPerPhase)
+                    || next[index] >= ObservationsPerPhase || next[index] >= packets.Length)
                     throw new InvalidOperationException();
                 // Consumed before I/O. Never resend a packet after unknown transport outcome.
                 var packet = packets[next[index]++];
