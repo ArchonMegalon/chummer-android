@@ -250,7 +250,6 @@ internal static partial class AfterRunAuthorityHarness
                 probe.Publish(original with
                 {
                     IsBusy = true,
-                    ContentRevision = replacement?.ContentRevision ?? original.ContentRevision,
                     OpenWorkspaces = rows,
                     Session = original.Session with { OpenWorkspaces = rows }
                 });
