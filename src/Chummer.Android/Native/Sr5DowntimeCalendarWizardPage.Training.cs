@@ -86,30 +86,53 @@ public partial class Sr5DowntimeCalendarWizardPage
         return entry;
     }
 
-    private Button TrainingButton(string id, string label, Func<Task> action)
+    private bool TrainingActionIsCurrent(Button button, long appearance)
+    {
+        // Standalone pages can exercise non-navigation actions before their first appearance.
+        // Once issued by a navigation host, a tap must still belong to its active appearance.
+        if ((appearance != 0 || Navigation.NavigationStack.Count != 0)
+                && !IsCurrentAppearanceGeneration(appearance)
+            || Navigation.ModalStack.Count != 0
+            || (Navigation.NavigationStack.LastOrDefault() is { } current && !ReferenceEquals(current, this)))
+            return false;
+        for (Element? element = button; element is not null; element = element.Parent)
+        {
+            if (element is VisualElement view && (!view.IsVisible || !view.IsEnabled)) return false;
+            if (ReferenceEquals(element, this)) return true;
+        }
+        return false;
+    }
+
+    private Button TrainingButton(string id, string label, Func<Task> action, long? issuedAppearance = null)
     {
         var button = NativeTheme.PrimaryButton(label);
         button.AutomationId = "sr5-training-" + id;
-        button.Clicked += async (_, _) => await RunAsync(async () =>
+        button.Clicked += async (_, _) =>
         {
-            try { await action(); }
-            catch (Exception error) when (error is not OutOfMemoryException)
+            long appearance = issuedAppearance ?? CaptureAppearanceGeneration();
+            if (!TrainingActionIsCurrent(button, appearance)) return;
+            await RunAsync(async () =>
             {
-                // A failed durable write may already have landed. Only a subsequent read may
-                // resolve it; never create a replacement operation or silently discard history.
-                _trainingError = Text("Reload your training plans to check what was saved.");
-                _trainingLoaded = false;
-            }
-            finally
-            {
-                if (ReferenceEquals(button, _pendingTrainingButton))
+                if (!TrainingActionIsCurrent(button, appearance)) return;
+                try { await action(); }
+                catch (Exception error) when (error is not OutOfMemoryException)
                 {
-                    _pendingTrainingButton = null;
-                    button.Text = label;
+                    // A failed durable write may already have landed. Only a subsequent read may
+                    // resolve it; never create a replacement operation or silently discard history.
+                    _trainingError = Text("Reload your training plans to check what was saved.");
+                    _trainingLoaded = false;
                 }
-                RefreshTrainingState();
-            }
-        });
+                finally
+                {
+                    if (ReferenceEquals(button, _pendingTrainingButton))
+                    {
+                        _pendingTrainingButton = null;
+                        button.Text = label;
+                    }
+                    RefreshTrainingState();
+                }
+            });
+        };
         return button;
     }
 
@@ -446,6 +469,7 @@ public partial class Sr5DowntimeCalendarWizardPage
             ? string.Join("\n\n", _trainingPlans.Where(p => p.Phase == Sr5TrainingPlanPhase.Planned)
                 .OrderBy(p => p.StartsOn).Select(TrainingText)) : Text("No saved training plans for this runner on this device.");
         _trainingCompletions.Clear();
+        long appearance = CaptureAppearanceGeneration();
         foreach (var plan in _trainingPlans.Where(p => current && _trainingLoaded && p.Phase == Sr5TrainingPlanPhase.Planned))
         {
             if (plan.Subject == Sr5TrainingSubject.Other)
@@ -457,11 +481,14 @@ public partial class Sr5DowntimeCalendarWizardPage
                 TrainingAction(plan),
                 async () =>
                 {
+                    if (!IsCurrentAppearanceGeneration(appearance) || Navigation.ModalStack.Count != 0
+                        || !ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this)
+                        || !CurrentBindingMatches()) return;
                     RequireCurrentEntry(CancellationToken.None);
                     _trainingRefreshPending = true;
                     _returningFromDowntimeAction = true;
                     await Navigation.PushAsync(new Sr5DowntimeTrainingCompletionPage(Coordinator, _trainingStore!, plan));
-                });
+                }, issuedAppearance: appearance);
             button.IsEnabled = canAct;
             _trainingCompletions.Add(button);
         }
