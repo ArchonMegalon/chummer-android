@@ -193,6 +193,10 @@ internal static partial class AfterRunAuthorityHarness
             var source = CreationSkillsPhoneAuthority.AvailableActiveSkills(authority).Skip(20)
                 .First(x => x.Specializations.Count > 6);
             string token = new(source.SourceSkillId.ToLowerInvariant().Select(c => char.IsLetterOrDigit(c) ? c : '-').ToArray());
+            int browsingReads = skillsProbe.LoadCalls + skillsProbe.PreviewCalls;
+            await VerifySkillsSearchPagerLifetimeAsync(ui, skillsPage, source.Name);
+            Require(skillsProbe.LoadCalls + skillsProbe.PreviewCalls == browsingReads && skillsProbe.ConfirmCalls == 0,
+                "Search and pager lifetime checks reread or saved the runner.");
             var search = MinimalVisible(skillsPage).OfType<SearchBar>().Single();
             var initialSlider = MinimalVisible(skillsPage).OfType<Slider>().First();
             // Real keyboard input delivers successive prefixes, not one full
@@ -223,6 +227,14 @@ internal static partial class AfterRunAuthorityHarness
             await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => picker.SelectedIndex = source.Specializations.Count));
             Require(!MinimalVisible(skillsPage).OfType<Button>().Any(x =>
                 x.AutomationId == "creation-skill-specialization-preview-" + token), "A dead Preview action remains.");
+            var pendingDraft = typeof(CreationSkillsPage).GetField("_draft", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .GetValue(skillsPage);
+            Task settledSearch = skillsPage.SearchRefresh;
+            search.Text = source.Name + " ";
+            Require(ReferenceEquals(settledSearch, skillsPage.SearchRefresh)
+                && ReferenceEquals(pendingDraft, typeof(CreationSkillsPage)
+                    .GetField("_draft", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(skillsPage)),
+                "An equivalent query replaced pending Skills work.");
             Require(await skillsPage.FlushAutosaveAsync(), "Skill/specialization autosave failed.");
             Require(skillsProbe!.ConfirmCalls == 1, "Skill gesture and specialization were not coalesced.");
             await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => picker.SelectedIndex = 1));
@@ -279,7 +291,115 @@ internal static partial class AfterRunAuthorityHarness
                     "Clearing local feedback altered the last save status.");
             }
             Console.WriteLine("PASS fixed allocation footer: refusal, saving precedence, saved draft, failure and uncertain write");
+
+            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(skillsPage, "OnAppearing")));
+            search.Text = "";
+            await skillsPage.SearchRefresh.WaitAsync(TimeSpan.FromSeconds(5));
+            var ownerPager = MinimalVisible(skillsPage).OfType<Button>().Single(x =>
+                x.AutomationId == "creation-skills-active-catalog-next");
+            var skillsOwner = skillOwners.Current;
+            skillOwners.Set(ContactsOwnerB);
+            skillOwners.Set(skillsOwner);
+            var renderField = typeof(CreationSkillsPage).GetField("_renderGeneration", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            object? ownerRender = renderField.GetValue(skillsPage);
+            int ownerReads = skillsProbe.LoadCalls + skillsProbe.PreviewCalls;
+            Task ownerSearch = skillsPage.SearchRefresh;
+            ((IButtonController)ownerPager).SendClicked();
+            search.Text = "stale-owner-query";
+            Require(Equals(ownerRender, renderField.GetValue(skillsPage))
+                && ReferenceEquals(ownerSearch, skillsPage.SearchRefresh)
+                && skillsProbe.LoadCalls + skillsProbe.PreviewCalls == ownerReads && skillsProbe.ConfirmCalls == 1,
+                "An owner ABA admitted a retained Skills search or pager callback.");
+            await ui.DrainDispatchedAsyncVoidAsync();
+            IssuedPageLifecycle(skillsPage, "OnDisappearing");
+            Console.WriteLine("PASS Skills retained search and pager reject an obsolete owner");
         });
+    }
+
+    private static async Task VerifySkillsSearchPagerLifetimeAsync(
+        IssuedPageUiContext ui, CreationSkillsPage page, string query)
+    {
+        T Control<T>(string id) where T : Element
+            => MinimalVisible(page).OfType<T>().Single(x => x.AutomationId == id);
+        Slider[] Sliders() => MinimalVisible(page).OfType<Slider>().ToArray();
+        Label Range() => Control<Label>("creation-skills-active-catalog-range");
+        Task ClickAsync(Button button) => JoinIssuedPageAsync(ui.BeginAsyncVoid(() =>
+            ((IButtonController)button).SendClicked()));
+        var search = Control<SearchBar>("creation-skills-search");
+        string firstRange = Range().Text;
+        var oldNext = Control<Button>("creation-skills-active-catalog-next");
+        Require(oldNext.IsEnabled, "SETUP: Skills catalog has no second page.");
+        await ClickAsync(oldNext);
+        var secondRange = Range();
+        var oldPrevious = Control<Button>("creation-skills-active-catalog-previous");
+        Require(secondRange.Text != firstRange && oldPrevious.IsEnabled, "The current Skills pager did not advance.");
+        await ClickAsync(oldNext);
+        Require(ReferenceEquals(secondRange, Range()), "A detached Next callback rebuilt the current catalog.");
+        await ClickAsync(oldPrevious);
+        var returnedRange = Range();
+        Require(returnedRange.Text == firstRange, "The current Skills pager did not return to page one.");
+        await ClickAsync(oldPrevious);
+        Require(ReferenceEquals(returnedRange, Range()), "A detached Previous callback rebuilt the current catalog.");
+
+        var releaseGate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task gateOwner = (Task)typeof(NativePageBase).GetMethod("RunWithConditionalRefreshAsync",
+            BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(page,
+                [new Func<Task<bool>>(() => releaseGate.Task)])!;
+        try
+        {
+            await ClickAsync(Control<Button>("creation-skills-active-catalog-next"));
+            Require(ReferenceEquals(returnedRange, Range()), "A Skills pager bypassed the page action gate.");
+        }
+        finally { releaseGate.TrySetResult(false); }
+        await gateOwner.WaitAsync(TimeSpan.FromSeconds(5));
+        await ui.DrainDispatchedAsyncVoidAsync();
+
+        var unfiltered = Sliders();
+        var pendingPager = Control<Button>("creation-skills-active-catalog-next");
+        search.Text = query;
+        Task pending = page.SearchRefresh;
+        search.Text = " " + query + " ";
+        ((ISearchBarController)search).OnSearchButtonPressed();
+        Require(ReferenceEquals(pending, page.SearchRefresh) && Sliders().SequenceEqual(unfiltered),
+            "Equivalent trimmed text or IME submission restarted pending search or rebuilt its controls.");
+        await ClickAsync(pendingPager);
+        Require(Sliders().SequenceEqual(unfiltered), "A pager from the old query bypassed the debounce.");
+        await pending.WaitAsync(TimeSpan.FromSeconds(5));
+        var filtered = Sliders();
+        Require(filtered.Length > 0 && filtered.Length < unfiltered.Length,
+            "The settled Skills query did not filter the complete catalog.");
+        search.Text = query + "  ";
+        Require(ReferenceEquals(pending, page.SearchRefresh), "A settled equivalent query started another debounce.");
+        await page.SearchRefresh.WaitAsync(TimeSpan.FromSeconds(5));
+        Require(Sliders().SequenceEqual(filtered)
+            && ReferenceEquals(search, Control<SearchBar>("creation-skills-search")) && search.Text == query + "  ",
+            "An equivalent query replaced controls or rewrote the retained keyboard text.");
+
+        const string departedQuery = "no-such-skills-before-departure-13009";
+        search.Text = departedQuery;
+        Task departedSearch = page.SearchRefresh;
+        Require(Sliders().SequenceEqual(filtered), "SETUP: Skills query rendered before departure within its debounce.");
+        IssuedPageLifecycle(page, "OnDisappearing");
+        await departedSearch.WaitAsync(TimeSpan.FromSeconds(5));
+        Require(Sliders().SequenceEqual(filtered), "A canceled search rebuilt the departed appearance.");
+        await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+        Require(Sliders().Length == 0 && search.Text == departedQuery
+            && ReferenceEquals(search, Control<SearchBar>("creation-skills-search")),
+            "Re-entry retained the typed text with the filter from the old appearance.");
+
+        search.Text = "";
+        await page.SearchRefresh.WaitAsync(TimeSpan.FromSeconds(5));
+        var departedPager = Control<Button>("creation-skills-active-catalog-next");
+        var departedRange = Range();
+        IssuedPageLifecycle(page, "OnDisappearing");
+        await ClickAsync(departedPager);
+        Require(ReferenceEquals(departedRange, Range()), "A pager rebuilt its departed appearance.");
+        await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+        var freshRange = Range();
+        await ClickAsync(departedPager);
+        Require(ReferenceEquals(freshRange, Range()) && freshRange.Text == firstRange,
+            "A pager from an earlier appearance changed the retained page.");
+        Console.WriteLine("PASS Skills pending/settled trimmed query deduplication, retained text/filter, IME control identity, stale/gated pagers");
     }
 
     internal static async Task VerifyMundaneEdgeAutosave496Async(string contentRoot)

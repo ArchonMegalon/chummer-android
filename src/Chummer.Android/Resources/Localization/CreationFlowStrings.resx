@@ -75,6 +75,8 @@
   <data name="Completion.Ai.SourcebooksUnavailable" xml:space="preserve"><value>The app could not verify the enabled sourcebooks for suggestions. You can continue editing manually.</value></data>
   <data name="Completion.Ai.ReviewAuthorityUnavailable" xml:space="preserve"><value>The app could not verify the character review needed for suggestions. You can continue editing manually.</value></data>
   <data name="Completion.Ai.CampaignAuthorityUnavailable" xml:space="preserve"><value>The app could not verify the campaign requirements for suggestions. You can continue editing manually.</value></data>
+  <data name="Completion.Coverage.WeaponsMissing" xml:space="preserve"><value>These suggestions include no verified weapon. Review your weapon choice manually in creation.</value></data>
+  <data name="Completion.Coverage.AmmunitionUnavailable" xml:space="preserve"><value>Ammunition could not be verified for these suggestions. Review ammunition manually in creation.</value></data>
   <data name="Completion.UnknownSkill" xml:space="preserve"><value>Unavailable skill</value></data>
   <data name="Completion.SkillGroup" xml:space="preserve"><value>Skill group</value></data>
   <data name="Completion.Loadout" xml:space="preserve"><value>Basic supplies, a weapon and armor do not make a complete loadout.</value></data>
