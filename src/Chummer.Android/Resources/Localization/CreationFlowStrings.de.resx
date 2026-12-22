@@ -75,6 +75,8 @@
   <data name="Completion.Ai.SourcebooksUnavailable" xml:space="preserve"><value>Die App konnte die für Vorschläge aktivierten Quellenbücher nicht überprüfen. Du kannst manuell weiterarbeiten.</value></data>
   <data name="Completion.Ai.ReviewAuthorityUnavailable" xml:space="preserve"><value>Die App konnte die für Vorschläge nötige Charakterprüfung nicht überprüfen. Du kannst manuell weiterarbeiten.</value></data>
   <data name="Completion.Ai.CampaignAuthorityUnavailable" xml:space="preserve"><value>Die App konnte die Kampagnenvorgaben für Vorschläge nicht überprüfen. Du kannst manuell weiterarbeiten.</value></data>
+  <data name="Completion.Coverage.WeaponsMissing" xml:space="preserve"><value>Diese Vorschläge enthalten keine überprüfte Waffe. Prüfe deine Waffenwahl manuell in der Charaktererschaffung.</value></data>
+  <data name="Completion.Coverage.AmmunitionUnavailable" xml:space="preserve"><value>Die Munition dieser Vorschläge konnte nicht überprüft werden. Prüfe sie manuell in der Charaktererschaffung.</value></data>
   <data name="Completion.UnknownSkill" xml:space="preserve"><value>Nicht verfügbare Fertigkeit</value></data>
   <data name="Completion.SkillGroup" xml:space="preserve"><value>Fertigkeitsgruppe</value></data>
   <data name="Completion.Loadout" xml:space="preserve"><value>Grundausstattung, eine Waffe und Rüstung ergeben noch keine vollständige Ausrüstung.</value></data>

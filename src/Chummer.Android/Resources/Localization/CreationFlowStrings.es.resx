@@ -75,6 +75,8 @@
   <data name="Completion.Ai.SourcebooksUnavailable" xml:space="preserve"><value>La aplicación no pudo verificar los libros de reglas activados para las sugerencias. Puedes seguir editando manualmente.</value></data>
   <data name="Completion.Ai.ReviewAuthorityUnavailable" xml:space="preserve"><value>La aplicación no pudo verificar la revisión del personaje necesaria para las sugerencias. Puedes seguir editando manualmente.</value></data>
   <data name="Completion.Ai.CampaignAuthorityUnavailable" xml:space="preserve"><value>La aplicación no pudo verificar los requisitos de la campaña para las sugerencias. Puedes seguir editando manualmente.</value></data>
+  <data name="Completion.Coverage.WeaponsMissing" xml:space="preserve"><value>Estas sugerencias no incluyen un arma verificada. Revisa tu elección de arma manualmente en la creación.</value></data>
+  <data name="Completion.Coverage.AmmunitionUnavailable" xml:space="preserve"><value>No se pudo verificar la munición de estas sugerencias. Revísala manualmente en la creación.</value></data>
   <data name="Completion.UnknownSkill" xml:space="preserve"><value>Habilidad no disponible</value></data>
   <data name="Completion.SkillGroup" xml:space="preserve"><value>Grupo de habilidades</value></data>
   <data name="Completion.Loadout" xml:space="preserve"><value>El equipo básico, un arma y una armadura no forman un equipo completo.</value></data>
