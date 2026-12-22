@@ -26,7 +26,8 @@ public sealed partial class RunnerSessionCoordinator
         if (!IsBeforeRunSustainedSpellCurrent(frame)) throw new InvalidOperationException("Reopen Before the run for the saved runner.");
         var next = await Task.Run(() =>
         {
-            if (!_sustainedSpellJournal!.TryInspect(entry.Owner, entry.Runner.WorkspaceId, out var pending, out string error))
+            if (!_sustainedSpellJournal!.TryInspect(entry.Owner, entry.Runner.WorkspaceId, out var pending, out string error,
+                refreshRevision: entry.Runner.ContentRevision))
                 return frame with { Blocker = error };
             if (pending is not null) return frame with { Retained = pending };
             var result = _sustainedSpellService!.Read(entry.Owner, entry.Runner.WorkspaceId);
