@@ -73,14 +73,23 @@ public sealed partial class RunnerSessionCoordinator
     internal Task AutomaticSavedRunnerSync { get; private set; } = Task.CompletedTask;
     private int _automaticSavedRunnerSyncBusy;
 
-    private void StartReopenedSavedRunnerSync(CancellationToken ct)
+    private async Task StartReopenedSavedRunnerSyncAsync(CancellationToken ct)
     {
         var opened = State;
         if (ct.IsCancellationRequested || opened.IsDirty || opened.Error is not null
-            || opened.DisplayOwnerContext is not { IsValid: true } owner || opened.WorkspaceId is not { } id
+            || opened.DisplayOwnerContext is not { IsValid: true } owner || owner.Owner.IsLocalSingleUser
+            || opened.WorkspaceId is not { } id || opened.SavedRevision < 1
             || opened.ContentRevision != opened.SavedRevision || !IsNativePersistenceOwnerCurrent(owner)
-            || _continuationRoaming?.HasReopenedSyncWork(owner, id, opened.SavedRevision) != true) return;
-        if (_continuationRoaming.ReadPendingSync(owner, id) != false)
+            || _continuationRoaming is not { } roaming) return;
+
+        // Read the original operation and base under one owner lease, away from
+        // the UI. Reopening waits only for local admission, never for transport.
+        var selection = new SavedRunnerSyncConfirmation(opened, CaptureAfterRunRewardBinding(Guid.Empty).ActivationGeneration);
+        var prior = _syncDisplay;
+        var work = await Task.Run(() => roaming.ReadReopenWork(owner, id, opened.SavedRevision));
+        if (work == AndroidWorkspaceContinuationRoamingSync.ReopenWork.None || ct.IsCancellationRequested
+            || !ReferenceEquals(prior, _syncDisplay) || !IsSavedRunnerSyncConfirmationCurrent(selection)) return;
+        if (work == AndroidWorkspaceContinuationRoamingSync.ReopenWork.CheckOriginal)
         {
             _ = QueueUploadLookup(automatic: false, ct);
             return;
@@ -250,10 +259,14 @@ public sealed partial class RunnerSessionCoordinator
             admitted = true;
             if (!current() || display.Authority is not { IsValid: true } owner
                 || original.WorkspaceId is not { } id || _continuationRoaming is null) return;
-            var result = await _continuationRoaming.SynchronizeSavedRunnerAsync(owner, id,
-                original.SavedRevision, current, lifetime.Token);
+            // The transfer can reach synchronous journal reads before its first
+            // network await, including the offline or interrupted-upload path.
+            var result = await Task.Run(() => _continuationRoaming.SynchronizeSavedRunnerAsync(owner, id,
+                original.SavedRevision, current, lifetime.Token), lifetime.Token);
             await ConfirmSavedRunnerSyncAsync(confirmation, result, current);
-            if (current()) SetSyncDisplayNotice(display, result.SourceRecoveryMessage ?? SaveSyncMessage(owner, result));
+            if (!current()) return;
+            string message = result.SourceRecoveryMessage ?? await Task.Run(() => SaveSyncMessage(owner, result));
+            if (current()) SetSyncDisplayNotice(display, message);
         }
         catch (Exception error) when (error is not OutOfMemoryException)
         {

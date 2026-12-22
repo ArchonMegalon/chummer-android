@@ -159,17 +159,24 @@ public sealed class AndroidWorkspaceContinuationRoamingSync(
     // checkpoint. It is not an upload receipt, nor permission to publish an
     // imported/unlinked runner. Full lineage, current grant and CAS are checked
     // again by the ordinary outbound path before any original write is created.
-    internal bool HasReopenedSyncWork(OwnerContextStamp owner, CharacterWorkspaceId id, long savedRevision)
+    internal enum ReopenWork { None, CheckOriginal, SyncNewerCheckpoint }
+
+    internal ReopenWork ReadReopenWork(OwnerContextStamp owner, CharacterWorkspaceId id, long savedRevision)
     {
-        if (savedRevision < 1 || owner.Owner.IsLocalSingleUser || !IsCurrent(owner)) return false;
+        if (savedRevision < 1 || owner.Owner.IsLocalSingleUser || !IsCurrent(owner)) return ReopenWork.None;
         try
         {
-            bool needed = false;
-            Persist(owner, () => needed = _journal.ReadRoamingWrite(owner, id) is not null
-                || HasNewerCheckpoint(_journal.ReadRoamingBase(owner, id), savedRevision));
-            return IsCurrent(owner) && needed;
+            var work = ReopenWork.None;
+            Persist(owner, () =>
+            {
+                if (_journal.ReadRoamingWrite(owner, id) is not null)
+                    work = ReopenWork.CheckOriginal;
+                else if (HasNewerCheckpoint(_journal.ReadRoamingBase(owner, id), savedRevision))
+                    work = ReopenWork.SyncNewerCheckpoint;
+            });
+            return IsCurrent(owner) ? work : ReopenWork.None;
         }
-        catch (Exception error) when (error is not OutOfMemoryException) { return false; }
+        catch (Exception error) when (error is not OutOfMemoryException) { return ReopenWork.None; }
     }
 
     private static bool HasNewerCheckpoint(RoamingBase? known, long savedRevision)
