@@ -50,7 +50,15 @@ public sealed class CreationSkillsPage : CreationAutosavePage
         }, global::Microsoft.Maui.Controls.SearchBar.TextColorProperty, global::Microsoft.Maui.Controls.SearchBar.PlaceholderColorProperty, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty);
         search.TextChanged += (_, args) =>
         {
-            if (!CanEditAllocation) return;
+            long appearance = CaptureAppearanceGeneration();
+            if (!CanEditAllocation || !IsCurrentAppearanceGeneration(appearance)
+                || _authority is not { } state || !Coordinator.IsCreationSkillsDraftDisplayCurrent(state)) return;
+            string query = args.NewTextValue?.Trim() ?? string.Empty;
+            // Retain the latest normalized query even if departure cancels its
+            // render. Equivalent text must leave an existing debounce alone.
+            if (string.Equals(query, _searchText, StringComparison.Ordinal)) return;
+            _searchText = query;
+            _activeCatalogOffset = _knowledgeCatalogOffset = 0;
             _searchCancellation?.Cancel();
             // Typing must not rebuild native cards or enqueue a complete set
             // of speculative Core scale checks for every key. Retire obsolete
@@ -58,8 +66,7 @@ public sealed class CreationSkillsPage : CreationAutosavePage
             foreach (var slider in _sliders) slider.RetireScale();
             var cancellation = new CancellationTokenSource();
             _searchCancellation = cancellation;
-            SearchRefresh = RefreshSearchAsync(args.NewTextValue?.Trim() ?? string.Empty,
-                CaptureAppearanceGeneration(), cancellation);
+            SearchRefresh = RefreshSearchAsync(state, appearance, cancellation);
         };
         var editor = new Grid { RowDefinitions = new() { new(GridLength.Auto), new(GridLength.Star) } };
         editor.Add(search);
@@ -67,16 +74,16 @@ public sealed class CreationSkillsPage : CreationAutosavePage
         SetAutosaveContent(editor, "creation-skills");
     }
 
-    private async Task RefreshSearchAsync(string query, long appearance, CancellationTokenSource cancellation)
+    private async Task RefreshSearchAsync(CharacterCreationSkillsState state, long appearance,
+        CancellationTokenSource cancellation)
     {
         try
         {
             await Task.Delay(300, cancellation.Token);
-            if (cancellation.IsCancellationRequested || !IsCurrentAppearanceGeneration(appearance)
-                || !CanEditAllocation) return;
-            _searchText = query;
+            if (cancellation.IsCancellationRequested || !ReferenceEquals(_searchCancellation, cancellation)
+                || !IsCurrentAppearanceGeneration(appearance) || !CanEditAllocation
+                || !Coordinator.IsCreationSkillsDraftDisplayCurrent(state)) return;
             ShowAllocationFeedback(null);
-            _activeCatalogOffset = _knowledgeCatalogOffset = 0;
             // A settled query is a read, not a mutation to reject while
             // another action owns the gate. Drain its render on release.
             await RefreshAfterBackgroundReadAsync(appearance);
@@ -410,32 +417,39 @@ public sealed class CreationSkillsPage : CreationAutosavePage
             _body.Add(border);
         }
 
+        long render = _renderGeneration;
+        long appearance = CaptureAppearanceGeneration();
+        string query = _searchText;
+        // Augmentation locks allocation edits while leaving catalog browsing available.
+        bool Current() => render == _renderGeneration && IsCurrentAppearanceGeneration(appearance)
+            && base.CanEditAllocation && string.Equals(query, _searchText, StringComparison.Ordinal)
+            && Coordinator.IsCreationSkillsDraftDisplayCurrent(state) && _draft.HasPreparedState(state);
+        Task MovePageAsync(int targetOffset)
+        {
+            if (!Current() || targetOffset == offset) return Task.CompletedTask;
+            return RunWithConditionalRefreshAsync(() =>
+            {
+                if (!Current()) return Task.FromResult(false);
+                SetCatalogOffset(catalogToken, targetOffset);
+                return Task.FromResult(true);
+            });
+        }
         HorizontalStackLayout pager = new() { Spacing = 10 };
         Button previous = NativeTheme.SecondaryButton(CreationAllocationStrings.Get(
             "Common.Previous",
             "Previous"));
         previous.AutomationId = $"creation-skills-{catalogToken}-catalog-previous";
         previous.IsEnabled = offset > 0;
-        previous.Clicked += (_, _) =>
-        {
-            SetCatalogOffset(
-                catalogToken,
-                CreationSkillsCatalogPaging.PreviousOffset(offset, CatalogPageSize));
-            Refresh();
-        };
+        previous.Clicked += async (_, _) => await MovePageAsync(
+            CreationSkillsCatalogPaging.PreviousOffset(offset, CatalogPageSize));
         pager.Add(previous);
         Button next = NativeTheme.SecondaryButton(CreationAllocationStrings.Get(
             "Common.Next",
             "Next"));
         next.AutomationId = $"creation-skills-{catalogToken}-catalog-next";
         next.IsEnabled = end < catalog.Count;
-        next.Clicked += (_, _) =>
-        {
-            SetCatalogOffset(
-                catalogToken,
-                CreationSkillsCatalogPaging.NextOffset(offset, catalog.Count, CatalogPageSize));
-            Refresh();
-        };
+        next.Clicked += async (_, _) => await MovePageAsync(
+            CreationSkillsCatalogPaging.NextOffset(offset, catalog.Count, CatalogPageSize));
         pager.Add(next);
         _body.Add(pager);
     }

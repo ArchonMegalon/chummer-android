@@ -44,20 +44,13 @@ public sealed partial class CreationCompletionPage
         // route or offer edits to an already dispatched/pending request.
         if (!CanStartHostedRequest() || _inputs is not { } inputs || _display is not { } display) return;
         var options = RolePrimarySkillOptions(inputs, _archetypeId);
-        if (_primarySkillSourceId is not null && !options.Any(skill => skill.SourceSkillId == _primarySkillSourceId))
-            ResetPrimarySkillPreference();
-        if (options.Length == 0) return;
-        string title = PrimarySkillCopy("Title", "Primary skill");
-        var picker = NativeTheme.WithColors(new Picker
+        if (options.Length == 0)
         {
-            Title = title, AutomationId = "creation-completion-primary-skill",
-            ItemsSource = new[] { PrimarySkillCopy("None", "No preference") }
-                .Concat(options.Select(skill => SkillCatalogStrings.SkillName(skill.Kind, skill.SourceSkillId, skill.Name))).ToArray(),
-            SelectedIndex = _primarySkillSourceId is null ? 0
-                : Array.FindIndex(options, skill => skill.SourceSkillId == _primarySkillSourceId) + 1,
-            TextColor = NativeTheme.Text, TitleColor = NativeTheme.Muted, BackgroundColor = NativeTheme.Surface
-        }, global::Microsoft.Maui.Controls.Picker.TextColorProperty,
-            global::Microsoft.Maui.Controls.Picker.TitleColorProperty, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty);
+            ResetPrimarySkillPreference();
+            return;
+        }
+        string title = PrimarySkillCopy("Title", "Primary skill");
+        var picker = CreatePrimarySkillPicker(options, title);
         SemanticProperties.SetDescription(picker, title);
         picker.SelectedIndexChanged += (_, _) =>
         {
@@ -72,6 +65,25 @@ public sealed partial class CreationCompletionPage
         _body.Add(picker);
         _body.Add(NativeTheme.Body(PrimarySkillCopy("Help",
             "Optional focus for AI suggestions. Your existing choices and the rules take priority."), NativeTheme.Muted));
+    }
+
+    private Picker CreatePrimarySkillPicker(CharacterCreationSkillCatalogEntry[] options, string title)
+    {
+        // A redraw can restore a preference only for its original display and
+        // an available source ID, independently of labels or catalog ordering.
+        if (_primarySkillSourceId is not null && (!ReferenceEquals(_primarySkillDisplay, _display)
+            || !options.Any(skill => skill.SourceSkillId == _primarySkillSourceId)))
+            ResetPrimarySkillPreference();
+        return NativeTheme.WithColors(new Picker
+        {
+            Title = title, AutomationId = "creation-completion-primary-skill",
+            ItemsSource = new[] { PrimarySkillCopy("None", "No preference") }
+                .Concat(options.Select(skill => SkillCatalogStrings.SkillName(skill.Kind, skill.SourceSkillId, skill.Name))).ToArray(),
+            SelectedIndex = _primarySkillSourceId is null ? 0
+                : Array.FindIndex(options, skill => skill.SourceSkillId == _primarySkillSourceId) + 1,
+            TextColor = NativeTheme.Text, TitleColor = NativeTheme.Muted, BackgroundColor = NativeTheme.Surface
+        }, global::Microsoft.Maui.Controls.Picker.TextColorProperty,
+            global::Microsoft.Maui.Controls.Picker.TitleColorProperty, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty);
     }
 
     private static string PrimarySkillPreferenceLabel(CharacterCreationCompletionReviewInputs inputs, CompletionRolePriority? priority)

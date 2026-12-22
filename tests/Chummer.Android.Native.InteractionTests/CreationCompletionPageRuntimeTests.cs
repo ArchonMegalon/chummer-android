@@ -96,6 +96,72 @@ internal static partial class AfterRunAuthorityHarness
         }
     }
 
+    private static void AssertCompletionCoverageBlockerGuidance(RunnerSessionCoordinator coordinator)
+    {
+        const string weapon = "completion.ooda.coverage.weapons.no-evaluated-line";
+        const string ammunition = "completion.ooda.coverage.ammunition.core-coverage-unavailable";
+        var previousCulture = CultureInfo.CurrentUICulture;
+        try
+        {
+            foreach (var culture in new[]
+            {
+                (Name: "en-GB",
+                    Weapon: "These suggestions include no verified weapon. Review your weapon choice manually in creation.",
+                    Ammunition: "Ammunition could not be verified for these suggestions. Review ammunition manually in creation."),
+                (Name: "de-AT",
+                    Weapon: "Diese Vorschläge enthalten keine überprüfte Waffe. Prüfe deine Waffenwahl manuell in der Charaktererschaffung.",
+                    Ammunition: "Die Munition dieser Vorschläge konnte nicht überprüft werden. Prüfe sie manuell in der Charaktererschaffung."),
+                (Name: "es-ES",
+                    Weapon: "Estas sugerencias no incluyen un arma verificada. Revisa tu elección de arma manualmente en la creación.",
+                    Ammunition: "No se pudo verificar la munición de estas sugerencias. Revísala manualmente en la creación.")
+            })
+            {
+                CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(culture.Name);
+                Require(CreationCompletionPage.Copy("Coverage.WeaponsMissing", "missing-weapon-guidance") == culture.Weapon
+                    && CreationCompletionPage.Copy("Coverage.AmmunitionUnavailable", "missing-ammunition-guidance") == culture.Ammunition,
+                    "Missing evaluated equipment must have specific manual-review guidance in " + culture.Name);
+                string fallback = CreationCompletionPage.Copy("Blocked", "missing-fallback");
+                AssertMessages([weapon], culture.Weapon);
+                AssertMessages([ammunition], culture.Ammunition);
+                AssertMessages([weapon, weapon, ammunition, ammunition], culture.Weapon, culture.Ammunition);
+                AssertMessages([]);
+
+                // Only exact public findings receive equipment-specific guidance.
+                foreach (string? unknown in new[]
+                {
+                    null, "", " \t ", "completion.ooda.coverage.weapons.private-detail",
+                    "completion.ooda.coverage.ammunition.private-detail", weapon + ": private diagnostic",
+                    ammunition + ".private-detail", weapon.ToUpperInvariant(), "private: player data"
+                })
+                    AssertMessages([unknown!], fallback);
+                AssertMessages([weapon, "private: player data", ammunition], culture.Weapon, fallback, culture.Ammunition);
+
+                // Coverage feedback must leave original-request recovery guidance intact.
+                AssertMessages([weapon, "completion.android.pending-original", ammunition,
+                    "completion.android.original-recovery-required"], culture.Weapon,
+                    CreationCompletionPage.Copy("Ai.Pending", "missing-pending"), culture.Ammunition,
+                    CreationCompletionPage.Copy("Ai.RecoveryRequired", "missing-recovery"));
+            }
+        }
+        finally { CultureInfo.CurrentUICulture = previousCulture; }
+
+        void AssertMessages(string[] codes, params string[] expected)
+        {
+            var page = new CreationCompletionPage(coordinator);
+            var body = (VerticalStackLayout)typeof(CreationCompletionPage)
+                .GetField("_body", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page)!;
+            var footer = (VerticalStackLayout)typeof(CreationCompletionPage)
+                .GetField("_footer", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page)!;
+            body.Clear();
+            typeof(CreationCompletionPage).GetMethod("AddBlockers", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .Invoke(page, [codes]);
+            Require(body.Children.Count == expected.Length && footer.Children.Count == 0
+                && body.Children.OfType<Label>().Select(label => label.Text).SequenceEqual(expected),
+                "Coverage findings must show only localized review text, without private codes or new actions, in "
+                    + CultureInfo.CurrentUICulture.Name);
+        }
+    }
+
     private static void AssertCompletionFinalReviewDisplay(CharacterCreationCompletionReviewInputs inputs,
         CharacterCreationCompletionPlan plan, CharacterCreationCompletionFinalizationProjection projection)
     {
@@ -388,7 +454,7 @@ internal static partial class AfterRunAuthorityHarness
             try
             {
                 foreach (string scenario in scenarioFilter is null
-                    ? new[] { "progress-guards", "prerequisite", "cash-read-throws", "busy-cancel", "cancel", "unlink-before-open", "magic-choice-cancel", "talent-style-mystic-adept", "talent-style-adept", "talent-style-technomancer", "loss-decline", "loss-owner-aba", "loss-departure", "discard-owner-aba", "apply-double-tap", "apply", "lost-reply", "unknown", "career-fallback", "career-fallback-retry", "career-fallback-owner", "career-fallback-owner-during", "optional-karma", "manual-weapon", "manual-armor", "manual-both", "manual-lost-reply", "manual-refresh-fault", "manual-cancel", ExactPartialManualScenario }
+                    ? new[] { "coverage-guidance", "progress-guards", "prerequisite", "cash-read-throws", "busy-cancel", "cancel", "unlink-before-open", "magic-choice-cancel", "talent-style-mystic-adept", "talent-style-adept", "talent-style-technomancer", "loss-decline", "loss-owner-aba", "loss-departure", "discard-owner-aba", "apply-double-tap", "apply", "lost-reply", "unknown", "career-fallback", "career-fallback-retry", "career-fallback-owner", "career-fallback-owner-during", "optional-karma", "manual-weapon", "manual-armor", "manual-both", "manual-lost-reply", "manual-refresh-fault", "manual-cancel", ExactPartialManualScenario }
                     : new[] { scenarioFilter })
                 {
                     CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(scenario switch
@@ -437,13 +503,14 @@ internal static partial class AfterRunAuthorityHarness
                     }
                     await runtime.Coordinator.InitializeAsync();
                     await AccountStartupTask(runtime.Coordinator).WaitAsync(TimeSpan.FromSeconds(10));
-                    if (scenario == "preflight-guidance")
+                    if (scenario is "preflight-guidance" or "coverage-guidance")
                     {
-                        AssertCompletionPreflightBlockerGuidance(runtime.Coordinator);
+                        if (scenario == "coverage-guidance") AssertCompletionCoverageBlockerGuidance(runtime.Coordinator);
+                        else AssertCompletionPreflightBlockerGuidance(runtime.Coordinator);
                         Require(service!.ReviewCalls == 0 && service.ApplyCalls == 0 && owners.ActiveLeases == 0,
-                            "Localized preflight guidance dispatched a mutation or retained authority.");
+                            "Localized completion guidance dispatched a mutation or retained authority.");
                         ui.AssertHealthy();
-                        Console.WriteLine("PASS completion preflight guidance: English, German and Spanish");
+                        Console.WriteLine("PASS completion " + scenario + ": English, German and Spanish");
                         continue;
                     }
                     var before = scenario == "prerequisite"
