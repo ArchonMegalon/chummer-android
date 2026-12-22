@@ -11,6 +11,7 @@ internal interface ISr5CareerQualityCheckpointAuthority :
     bool OwnsDiscardableReviewed(Sr5CareerQualityCheckpoint checkpoint)
         => OwnsReviewed(checkpoint);
     bool OwnsCurrentRunner(Sr5CareerQualityCheckpoint checkpoint);
+    bool CanDisplayResolutionProgress(Sr5CareerQualityCheckpoint checkpoint) => OwnsCurrentRunner(checkpoint);
     bool OwnsResolution(
         Sr5CareerQualityCheckpoint checkpoint,
         Sr5CareerQualityRecoveryStatus status);
@@ -92,12 +93,21 @@ internal sealed class Sr5CareerQualityLiveCheckpointAuthority(
     }
 
     public bool OwnsCurrentRunner(Sr5CareerQualityCheckpoint checkpoint)
+        => MatchesCurrentRunner(checkpoint, displayOnly: false);
+
+    public bool CanDisplayResolutionProgress(Sr5CareerQualityCheckpoint checkpoint)
+        => MatchesCurrentRunner(checkpoint, displayOnly: true);
+
+    private bool MatchesCurrentRunner(Sr5CareerQualityCheckpoint checkpoint, bool displayOnly)
     {
+        Guid OwnerId() => displayOnly && _ownerAuthority is RunnerSessionSr5CareerQualityPresenter session
+            ? session.DisplayOwnerId : CurrentOwnerId;
+
         ArgumentNullException.ThrowIfNull(checkpoint);
         Sr5CareerRunnerBinding binding = _currentBinding();
         if (!checkpoint.IsStructurallyValid()
-            || CurrentOwnerId == Guid.Empty
-            || checkpoint.Draft.OwnerId != CurrentOwnerId
+            || OwnerId() == Guid.Empty
+            || checkpoint.Draft.OwnerId != OwnerId()
             || !Sr5CareerWizardCatalog.IsSr5CareerRunner(binding.Created, binding.GameEdition)
             || binding.WorkspaceId != checkpoint.Draft.WorkspaceId
             || binding.IsDirty

@@ -492,7 +492,7 @@ public sealed class Sr5CareerQualityWizardPage : NativePageBase
         bool discardOwned = _checkpoint is not null && CanAbandonReviewed(_checkpoint);
         bool recoveryOwned = _checkpointLoaded && !_checkpointBlocked && _checkpoint is not null
             && _checkpointAuthority.OwnsCurrentRunner(_checkpoint);
-        if (_resolving && _checkpoint is not null && !_checkpointAuthority.OwnsCurrentRunner(_checkpoint))
+        if (_resolving && _checkpoint is not null && !_checkpointAuthority.CanDisplayResolutionProgress(_checkpoint))
         {
             StopResolutionFeedback();
             _resolutionCancellation?.Cancel();
@@ -575,7 +575,7 @@ public sealed class Sr5CareerQualityWizardPage : NativePageBase
                     : discardOwned ? Text("The runner changed after review. This action cannot be saved.")
                     : Text("This quality review is out of date. Reopen Qualities to check it."),
                 Sr5CareerCheckpointPhase.Applying => Text("Check whether this quality change was saved. Checking will not apply it again."),
-                Sr5CareerCheckpointPhase.Applied => Text("Your quality change is saved. View the result or undo it."),
+                Sr5CareerCheckpointPhase.Applied => Text("Your quality change is saved. View the saved result."),
                 _ => string.Empty
             };
         NativeTheme.BindColor(_recovery, global::Microsoft.Maui.Controls.Label.TextColorProperty,
@@ -764,8 +764,9 @@ public sealed class Sr5CareerQualityWizardPage : NativePageBase
                 {
                     if (!ReferenceEquals(_resolutionTimer, timer)
                         || !ReferenceEquals(_resolutionCancellation, cancellation)) return;
-                    if (!CanContinueResolution(original, appearance, cancellation.Token)
-                        || context != Coordinator.SaveFeedbackContext)
+                    if (cancellation.IsCancellationRequested || !IsCurrentAppearanceGeneration(appearance)
+                        || context != Coordinator.SaveFeedbackContext
+                        || !_checkpointAuthority.CanDisplayResolutionProgress(original))
                     {
                         StopResolutionFeedback();
                         cancellation.Cancel();
