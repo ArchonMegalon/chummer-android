@@ -152,7 +152,7 @@ public sealed partial class RunnerSessionCoordinator
             {
                 if (!Current() || _presenter is not IOwnerBoundWorkspaceRefreshPresenter refresh)
                     return new(true, "Registration saved. Reopen the original runner to refresh; do not reapply.");
-                await refresh.LoadAsync(frame.Owner, frame.Selection.WorkspaceId, token);
+                await refresh.LoadBeforeShellSyncAsync(frame.Owner, frame.Selection.WorkspaceId, token);
                 if (!Reloaded()) return new(true, "Registration saved. Reopen the original runner to refresh its saved revision.");
                 await SyncShellAsync(token);
                 if (!Reloaded()) return new(true, "Registration saved. Reopen the original runner to refresh.");

@@ -142,7 +142,7 @@ public sealed partial class RunnerSessionCoordinator
                 || receipt.NeverApplied != (result.Outcome == CharacterCareerMartialAcquisitionOutcome.NeverApplied)
                 || _presenter is not IOwnerBoundWorkspaceRefreshPresenter refresh
                 || !CaptureAfterRunRewardBinding(entry.Runner.OwnerId).CanReloadSavedSr5()) return unresolved;
-            await refresh.LoadAsync(entry.Owner, entry.Runner.WorkspaceId, token);
+            await refresh.LoadBeforeShellSyncAsync(entry.Owner, entry.Runner.WorkspaceId, token);
             if (!currentPage() || !IsCareerMartialAcquisitionIdentityCurrent(entry) || CaptureCareerSocialEntry() is not { } fresh
                 || fresh.Runner.SavedRevision < receipt.CommittedWorkspaceRevision) return unresolved;
             await SyncShellAsync(token);

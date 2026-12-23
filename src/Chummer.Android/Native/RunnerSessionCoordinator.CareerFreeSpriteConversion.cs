@@ -123,7 +123,7 @@ public sealed partial class RunnerSessionCoordinator
                 || !CharacterCareerFreeSpriteConversionTransaction.IsCoherent(receipt)
                 || _presenter is not IOwnerBoundWorkspaceRefreshPresenter refresh
                 || !CaptureAfterRunRewardBinding(entry.Runner.OwnerId).CanReloadSavedSr5()) return unresolved;
-            await refresh.LoadAsync(entry.Owner, entry.Runner.WorkspaceId, token);
+            await refresh.LoadBeforeShellSyncAsync(entry.Owner, entry.Runner.WorkspaceId, token);
             if (!currentPage() || !IsCareerFreeSpriteConversionIdentityCurrent(entry) || CaptureCareerSocialEntry() is not { } fresh
                 || fresh.Owner != entry.Owner || !fresh.Runner.SameSelection(entry.Runner)
                 || fresh.Runner.SavedRevision < receipt.CommittedWorkspaceRevision) return unresolved;

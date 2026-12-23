@@ -164,7 +164,7 @@ public sealed partial class RunnerSessionCoordinator
             {
                 if (!IsBeforeRunGearCurrent(frame) || _presenter is not IOwnerBoundWorkspaceRefreshPresenter refresh)
                     return new(true, true, "Gear was saved. Reopen the original runner to refresh.");
-                await refresh.LoadAsync(frame.Owner, frame.Selection.WorkspaceId, token);
+                await refresh.LoadBeforeShellSyncAsync(frame.Owner, frame.Selection.WorkspaceId, token);
                 if (!IsBeforeRunGearCurrent(frame, requireRevision: false))
                     return new(true, true, "Gear was saved. The active view changed during refresh.");
                 await SyncShellAsync(token);

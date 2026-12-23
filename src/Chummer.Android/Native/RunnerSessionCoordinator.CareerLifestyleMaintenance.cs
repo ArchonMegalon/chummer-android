@@ -187,7 +187,7 @@ public sealed partial class RunnerSessionCoordinator
             if ((!saved && !notApplied) || _presenter is not IOwnerBoundWorkspaceRefreshPresenter refresh
                 || !CaptureAfterRunRewardBinding(entry.Runner.OwnerId).CanReloadSavedSr5()) return unresolved;
             // Core already atomically saved payload and maintenance receipt. This only reloads that result.
-            await refresh.LoadAsync(entry.Owner, entry.Runner.WorkspaceId, token);
+            await refresh.LoadBeforeShellSyncAsync(entry.Owner, entry.Runner.WorkspaceId, token);
             if (!currentPage() || !IsCareerLifestyleMaintenanceIdentityCurrent(entry)
                 || CaptureCareerSocialEntry() is not { } fresh
                 || saved && fresh.Runner.SavedRevision < receipt!.CommittedWorkspaceRevision) return unresolved;

@@ -22,7 +22,9 @@ internal static partial class AfterRunAuthorityHarness
         await ui.RunAsync(async () =>
         {
             using var gear = new LoadoutGear10819();
-            await using var runtime = new NativeRewardRuntime(contentRoot, beforeRunGearService: gear, retainedRuleSources: true);
+            int shellLists = 0;
+            await using var runtime = new NativeRewardRuntime(contentRoot, beforeRunGearService: gear, retainedRuleSources: true,
+                beforeShellWorkspaceList: () => Interlocked.Increment(ref shellLists));
             gear.Inner = runtime.Services.GetRequiredService<ICharacterCareerGearEquipmentService>();
             await runtime.Coordinator.InitializeAsync();
             await runtime.LoadRunnerAsync(LoadoutRunnerXml10819.Replace("<gears/>", ownedGear, StringComparison.Ordinal));
@@ -94,7 +96,9 @@ internal static partial class AfterRunAuthorityHarness
                 await ClickLoadout10819(ui, Button("review-no"));
                 await ClickLoadout10819(ui, staleConfirm);
                 Require(gear.Commits == 0 && Visible("confirm"), "Detached confirmation affected a fresh review.");
+                int beforeConfirm = shellLists;
                 await ClickLoadout10819(ui, Button("confirm"));
+                Require(shellLists == beforeConfirm + 1, "A successful gear save must synchronize the roster exactly once.");
                 Require(gear.Commits == 1 && Button("review-yes").IsEnabled && !Visible("confirm"),
                     "A new explicit gear confirmation did not save the selected item exactly once.");
 
@@ -178,7 +182,9 @@ internal static partial class AfterRunAuthorityHarness
                     "Checking retained work or invoking an earlier confirmation must never replay it.");
                 RequireSameRewardDocument(savedUnknown, new FileWorkspaceStore(runtime.StateDirectory).Get(runtime.Id).Value!);
                 gear.HideLookup = false;
+                int beforeRecovery = shellLists;
                 await ClickLoadout10819(ui, Button("check-original"));
+                Require(shellLists == beforeRecovery + 1, "Recovering a saved gear change must synchronize the roster exactly once.");
                 Require(gear.Commits == 2 && gear.LastCommand!.Request.OperationId == originalCommand.Request.OperationId
                     && !Visible("check-original") && Button("review-no").IsEnabled
                     && CharacterGearEquipmentRules.IdentityEquals(selectedIdentity, SelectedGear().Identity),

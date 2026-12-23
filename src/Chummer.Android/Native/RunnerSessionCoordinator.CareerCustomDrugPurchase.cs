@@ -215,7 +215,7 @@ public sealed partial class RunnerSessionCoordinator
             bool notApplied = result.Outcome == CharacterCareerCustomDrugPurchaseOutcome.NotFound && receipt is null;
             if ((!saved && !notApplied) || _presenter is not IOwnerBoundWorkspaceRefreshPresenter refresh
                 || !CaptureAfterRunRewardBinding(entry.Runner.OwnerId).CanReloadSavedSr5()) return unresolved;
-            await refresh.LoadAsync(entry.Owner, entry.Runner.WorkspaceId, token);
+            await refresh.LoadBeforeShellSyncAsync(entry.Owner, entry.Runner.WorkspaceId, token);
             if (!currentPage() || !IsCareerCustomDrugPurchaseIdentityCurrent(entry)
                 || CaptureCareerSocialEntry() is not { } fresh
                 || saved && fresh.Runner.SavedRevision < receipt!.CommittedWorkspaceRevision) return unresolved;
