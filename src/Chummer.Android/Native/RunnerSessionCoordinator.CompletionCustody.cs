@@ -226,9 +226,17 @@ public sealed partial class RunnerSessionCoordinator
                         throw new IOException("Completion owner changed.");
                     using (lease)
                     {
-                        if (lease is null || lease.Stamp != observed.ReadOwner || !ColdCompletionRevisionCurrent(observed))
+                        if (ct.IsCancellationRequested || lease is null || lease.Stamp != observed.ReadOwner
+                            || !ColdCompletionRevisionCurrent(observed))
                             throw new IOException("Completion view changed.");
-                        _completionCustody!.Retire(observed.Custody);
+                        if (observed.Custody.Draft)
+                            _completionCustody!.Retire(observed.Custody);
+                        else
+                        {
+                            if (observed.CareerReceipt is not { } receipt || !ColdCareerMatches(observed.Custody, receipt))
+                                throw new IOException("Completion Career receipt differs.");
+                            _completionCustody!.RetireCareerAfterNavigation(observed.Custody);
+                        }
                     }
                     _coldCompletionReadbacks.Remove(observed.Custody.Id);
                 }

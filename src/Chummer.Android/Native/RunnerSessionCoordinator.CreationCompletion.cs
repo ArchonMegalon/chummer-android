@@ -326,6 +326,14 @@ public sealed partial class RunnerSessionCoordinator
     public Task<CharacterCreationFoundationResult<CharacterCreationFinalizationReceipt>> ApplyCreationCompletionAsync(
         CharacterCreationCompletionApplyReview review, string idempotencyKey, bool explicitlyConfirmed,
         CancellationToken cancellationToken = default, Func<bool>? isCurrentPage = null)
+        => ApplyCreationCompletionAsync(review, idempotencyKey, explicitlyConfirmed, cancellationToken, isCurrentPage,
+            onSaveConfirmed: null);
+
+    // Keep the public signature usable by existing method-group callers. The
+    // notification is awaited so a UI handoff finishes before presenter work.
+    internal Task<CharacterCreationFoundationResult<CharacterCreationFinalizationReceipt>> ApplyCreationCompletionAsync(
+        CharacterCreationCompletionApplyReview review, string idempotencyKey, bool explicitlyConfirmed,
+        CancellationToken cancellationToken, Func<bool>? isCurrentPage, Func<Task>? onSaveConfirmed)
     {
         ArgumentNullException.ThrowIfNull(review);
         if (!explicitlyConfirmed)
@@ -334,12 +342,13 @@ public sealed partial class RunnerSessionCoordinator
         if (!_completionReviews.TryGetValue(review, out var issued))
             return Task.FromResult(CompletionUnavailable<CharacterCreationFinalizationReceipt>());
         return WithWorkspaceActivationGateAsync(
-            () => ApplyIssuedCreationCompletionAsync(review, issued, idempotencyKey, cancellationToken, isCurrentPage), cancellationToken);
+            () => ApplyIssuedCreationCompletionAsync(review, issued, idempotencyKey, cancellationToken, isCurrentPage,
+                onSaveConfirmed), cancellationToken);
     }
 
     private async Task<CharacterCreationFoundationResult<CharacterCreationFinalizationReceipt>> ApplyIssuedCreationCompletionAsync(
         CharacterCreationCompletionApplyReview review, CompletionReviewDisplay issued,
-        string idempotencyKey, CancellationToken cancellationToken, Func<bool>? isCurrentPage)
+        string idempotencyKey, CancellationToken cancellationToken, Func<bool>? isCurrentPage, Func<Task>? onSaveConfirmed)
     {
         if (issued.Display.DisplayOwnerContext is not { } owner || _creationCompletionService is not { } service)
             return CompletionUnavailable<CharacterCreationFinalizationReceipt>();
@@ -349,7 +358,7 @@ public sealed partial class RunnerSessionCoordinator
                 return CompletionUnavailable<CharacterCreationFinalizationReceipt>(CharacterCreationFinalizationBlockers.IdempotencyConflict);
             // A dispatched review is consumed. Recovery observes the exact key;
             // it never calls Apply again, even if the first outcome was unknown.
-            return await RecoverCreationCompletionAsync(issued, cancellationToken);
+            return await RecoverCreationCompletionAsync(issued, cancellationToken, onSaveConfirmed);
         }
         if (isCurrentPage?.Invoke() == false || issued.Proposal.Mode != CompletionOperationMode.None || !CompletionDisplayCurrent(issued.Display)
             || await Task.Run(() => CharacterCreationFinalizationDigest.Compute(review), cancellationToken) != issued.Digest
@@ -372,12 +381,22 @@ public sealed partial class RunnerSessionCoordinator
         if ((command.Proposal.CampaignAuthority is null) != (issued.Proposal.NativeExecution is null)
             || issued.Proposal.NativeExecution is not null && campaignOperation is null)
             return CompletionUnavailable<CharacterCreationFinalizationReceipt>();
+        CompletionCustody custody;
+        try
+        {
+            custody = CaptureCompletionCustody(owner, command, issued.Frozen)
+                .WithCareerRound(issued.Proposal.Settlement);
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            return CompletionUnavailable<CharacterCreationFinalizationReceipt>();
+        }
         cancellationToken.ThrowIfCancellationRequested();
         lock (issued.Proposal)
         {
             if (isCurrentPage?.Invoke() == false || issued.Proposal.Mode != CompletionOperationMode.None
                 || !RetainDurableCompletionOperation(issued.Display, CompletionOperationMode.Career, review, idempotencyKey,
-                    CaptureCompletionCustody(owner, command, issued.Frozen)))
+                    custody))
                 return CompletionUnavailable<CharacterCreationFinalizationReceipt>();
             issued.Command = command;
             issued.ApplyStarted = true;
@@ -396,6 +415,12 @@ public sealed partial class RunnerSessionCoordinator
                     campaignOperation, CharacterCreationCampaignPhase.Apply, cancellationToken);
                 if (campaignOperation is not null && live?.Binding != command.Proposal.CampaignAuthority)
                     return CompletionUnavailable<CharacterCreationFinalizationReceipt>();
+                if (custody.CareerRound is not null)
+                {
+                    try { _completionCustody!.ValidateCareerDispatch(custody); }
+                    catch (Exception error) when (error is not OutOfMemoryException)
+                    { return CompletionUnavailable<CharacterCreationFinalizationReceipt>(); }
+                }
                 issued.Session?.Invalidate();
                 Interlocked.Exchange(ref entered, 1);
                 // Core acquires/releases its thread-affine owner lease inside
@@ -433,21 +458,22 @@ public sealed partial class RunnerSessionCoordinator
         }
         if (issued.Result is { Outcome: CharacterCreationFoundationOutcomes.Success, Value: { } receipt }
             && CompletionReceiptMatches(issued, receipt))
-            return await ReopenCreationCompletionAsync(issued, receipt, cancellationToken);
+            return await ReopenCreationCompletionAsync(issued, receipt, cancellationToken, onSaveConfirmed);
         if (issued.Result?.Outcome != "outcome-unknown" && issued.Result?.Value is null)
             return issued.Result ?? CompletionUnavailable<CharacterCreationFinalizationReceipt>();
         issued.Result = new("outcome-unknown", null, [CompletionOutcomeUnknown]);
-        return await RecoverCreationCompletionAsync(issued, cancellationToken);
+        return await RecoverCreationCompletionAsync(issued, cancellationToken, onSaveConfirmed);
     }
 
     private async Task<CharacterCreationFoundationResult<CharacterCreationFinalizationReceipt>> RecoverCreationCompletionAsync(
-        CompletionReviewDisplay issued, CancellationToken cancellationToken)
+        CompletionReviewDisplay issued, CancellationToken cancellationToken,
+        Func<Task>? onSaveConfirmed = null)
     {
         if (issued.Proposal.Mode != CompletionOperationMode.Career)
             return CompletionUnavailable<CharacterCreationFinalizationReceipt>(CharacterCreationFinalizationBlockers.IdempotencyConflict);
         if (issued.Result is { Outcome: CharacterCreationFoundationOutcomes.Success, Value: { } known }
             && CompletionReceiptMatches(issued, known))
-            return await ReopenCreationCompletionAsync(issued, known, cancellationToken);
+            return await ReopenCreationCompletionAsync(issued, known, cancellationToken, onSaveConfirmed);
         if (issued.Result?.Outcome != "outcome-unknown")
             return issued.Result ?? CompletionUnavailable<CharacterCreationFinalizationReceipt>();
         if (issued.Command is not { } command || issued.Display.DisplayOwnerContext is not { } owner
@@ -463,7 +489,7 @@ public sealed partial class RunnerSessionCoordinator
                 && CompletionReceiptMatches(issued, receipt))
             {
                 issued.Result = new(CharacterCreationFoundationOutcomes.Success, receipt, []);
-                return await ReopenCreationCompletionAsync(issued, receipt, cancellationToken);
+                return await ReopenCreationCompletionAsync(issued, receipt, cancellationToken, onSaveConfirmed);
             }
         }
         catch (Exception error) when (error is not OutOfMemoryException) { }
@@ -471,7 +497,8 @@ public sealed partial class RunnerSessionCoordinator
     }
 
     private async Task<CharacterCreationFoundationResult<CharacterCreationFinalizationReceipt>> ReopenCreationCompletionAsync(
-        CompletionReviewDisplay issued, CharacterCreationFinalizationReceipt receipt, CancellationToken cancellationToken)
+        CompletionReviewDisplay issued, CharacterCreationFinalizationReceipt receipt, CancellationToken cancellationToken,
+        Func<Task>? onSaveConfirmed = null)
     {
         var success = new CharacterCreationFoundationResult<CharacterCreationFinalizationReceipt>(
             CharacterCreationFoundationOutcomes.Success, receipt, []);
@@ -481,8 +508,22 @@ public sealed partial class RunnerSessionCoordinator
         {
             if (issued.Display.DisplayOwnerContext is not { } owner || !IsNativePersistenceOwnerCurrent(owner)
                 || State.WorkspaceId != receipt.WorkspaceId || State.DisplayOwnerContext != owner
-                || State.Session.OwnerContext != owner || _presenter is not IOwnerBoundWorkspaceRefreshPresenter bound)
+                || State.Session.OwnerContext != owner || State.Session.ActiveWorkspaceId != receipt.WorkspaceId
+                || _presenter is not IOwnerBoundWorkspaceRefreshPresenter bound)
                 return NeedsReopen();
+            if (onSaveConfirmed is not null && CompletionReceiptMatches(issued, receipt))
+            {
+                // This is display-only confirmation of Core's exact receipt.
+                // A failed notification cannot erase it or enter Apply recovery.
+                try { await onSaveConfirmed(); }
+                catch (Exception error) when (error is not OutOfMemoryException) { }
+                // The UI handoff yields. Recheck before any slow presenter I/O.
+                if (!IsNativePersistenceOwnerCurrent(owner) || State.WorkspaceId != receipt.WorkspaceId
+                    || State.DisplayOwnerContext != owner || State.Session.OwnerContext != owner
+                    || State.Session.ActiveWorkspaceId != receipt.WorkspaceId
+                    || !ReferenceEquals(_presenter, bound))
+                    return NeedsReopen();
+            }
             await bound.LoadAsync(owner, receipt.WorkspaceId, cancellationToken);
             if (!IsCreationFinalizationReceiptCurrent(receipt)) return NeedsReopen();
             await SyncShellAsync(cancellationToken);

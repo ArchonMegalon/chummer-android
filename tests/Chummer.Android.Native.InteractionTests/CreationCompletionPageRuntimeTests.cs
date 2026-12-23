@@ -765,6 +765,7 @@ internal static partial class AfterRunAuthorityHarness
                     if (scenario == "progress-guards")
                     {
                         AssertCompletionPreflightBlockerGuidance(coordinator);
+                        await AssertCompletionCareerSaveConfirmationAsync(ui, coordinator);
                         await AssertCompletionProgressGuardsAsync(ui, runtime, page, owners);
                         AssertCompletionFilesUnchanged(runtime, files);
                         Require(service!.ReviewCalls == 0 && service.ApplyCalls == 0 && owners.ActiveLeases == 0,
@@ -2516,6 +2517,90 @@ internal static partial class AfterRunAuthorityHarness
             && !MinimalVisible(page).Any(element => element.AutomationId == "creation-completion-read-busy"),
             "A returned or failed preview left spinning UI or accepted a delayed done callback.");
         return report;
+    }
+
+    private static async Task AssertCompletionCareerSaveConfirmationAsync(IssuedPageUiContext ui,
+        RunnerSessionCoordinator coordinator)
+    {
+        Require(ReferenceEquals(SynchronizationContext.Current, ui) && !ui.IsDispatchRequired,
+            "SETUP: save-confirmation ordering requires the managed UI pump.");
+        const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+        var report = typeof(CreationCompletionPage).GetMethod("ReportCareerSaveConfirmedAsync", flags)!;
+        var confirmed = typeof(CreationCompletionPage).GetField("_careerSaveConfirmedCurrent", flags)!;
+        foreach (string scenario in new[] { "current", "stale", "canceled-before-post", "canceled-after-post" })
+        {
+            var page = new CreationCompletionPage(coordinator);
+            using var lifetime = new CancellationTokenSource();
+            using var nextLifetime = new CancellationTokenSource();
+            // OnDisappearing disposes _reads; retain its token before departure.
+            CancellationToken appearanceToken = lifetime.Token;
+            typeof(CreationCompletionPage).GetField("_reads", flags)!.SetValue(page, lifetime);
+            typeof(CreationCompletionPage).GetField("_applyStarted", flags)!.SetValue(page, true);
+            typeof(CreationCompletionPage).GetField("_busy", flags)!.SetValue(page, true);
+            bool current = true;
+            Func<bool> isCurrent = () => current;
+            try
+            {
+                IssuedPageLifecycle(page, "Refresh");
+                AssertNoConfirmation("before confirmation");
+                if (scenario == "canceled-before-post") IssuedPageLifecycle(page, "OnDisappearing");
+                var pending = (Task)report.Invoke(page, [isCurrent, appearanceToken])!;
+                // Dispatch queues the real callback. Nothing on this managed UI
+                // pump can deliver it until the test yields below.
+                AssertNoConfirmation("before posted delivery");
+                if (scenario == "stale") current = false;
+                if (scenario == "canceled-after-post") IssuedPageLifecycle(page, "OnDisappearing");
+                if (scenario.StartsWith("canceled-", StringComparison.Ordinal))
+                {
+                    Require(appearanceToken.IsCancellationRequested && current,
+                        "SETUP: departure must cancel the captured token independently of the current predicate.");
+                    // Give a later busy save a fresh lifetime before old delivery.
+                    typeof(CreationCompletionPage).GetField("_reads", flags)!.SetValue(page, nextLifetime);
+                    IssuedPageLifecycle(page, "Refresh");
+                    AssertNoConfirmation("after departure");
+                }
+                else Require(!appearanceToken.IsCancellationRequested,
+                    "SETUP: current/stale predicate checks require a live appearance token.");
+
+                var delivered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                ui.Dispatch(() => delivered.SetResult()); // FIFO joins even an already-canceled report.
+                await delivered.Task;
+                await pending;
+                if (scenario == "current")
+                {
+                    var saved = CompletionPageControl<Label>(page, "creation-completion-career-save-confirmed");
+                    var opening = CompletionPageControl<Label>(page, "creation-completion-career-opening-status");
+                    string openingText = WizardStrings.Get("Creation.Completion.Opening", "missing-career-opening");
+                    Require(ReferenceEquals(confirmed.GetValue(page), isCurrent)
+                        && saved.Text == PhoneStrings.Get("RunnerNoticeSaved", "missing-career-saved")
+                        && opening.Text == openingText && SemanticProperties.GetDescription(opening) == openingText
+                        && MinimalVisible(page).Count(element => element.AutomationId == "creation-completion-career-opening") == 1
+                        && IssuedPageField<bool>(page, "_busy") && IssuedPageField<bool>(page, "_applyStarted"),
+                        "The real posted save confirmation must show localized Saved and opening IDs while saving.");
+                    current = false;
+                    IssuedPageLifecycle(page, "Refresh");
+                    AssertNoConfirmation("after the confirmed operation becomes stale");
+                }
+                else
+                {
+                    Require(confirmed.GetValue(page) is null,
+                        "A stale or canceled posted callback retained confirmation authority: " + scenario);
+                    AssertNoConfirmation("after rejected delivery");
+                    current = true;
+                    IssuedPageLifecycle(page, "Refresh");
+                    AssertNoConfirmation("during the next current save");
+                }
+            }
+            finally { IssuedPageLifecycle(page, "OnDisappearing"); }
+
+            void AssertNoConfirmation(string stage)
+            {
+                Require(!MinimalVisible(page).Any(element => element.AutomationId is
+                    "creation-completion-career-save-confirmed" or "creation-completion-career-opening"
+                    or "creation-completion-career-opening-status"),
+                    "Early Career confirmation crossed operations (" + scenario + ", " + stage + ").");
+            }
+        }
     }
 
     private static async Task AssertCompletionProgressGuardsAsync(IssuedPageUiContext ui,

@@ -44,6 +44,7 @@ public sealed partial class CreationCompletionPage : NativePageBase
     private CharacterCreationMagicResonanceOptionIdentity? _preferredTradition, _preferredStream;
     private IReadOnlyList<string> _blockers = [];
     private bool _checkingSaveStatus;
+    private Func<bool>? _careerSaveConfirmedCurrent;
     private bool _busy, _visible, _applyStarted, _outcomeLookupAllowed, _leaving, _confirming;
     private long _render, _inputVersion;
     private ReadAnalysis? _analysis;
@@ -99,6 +100,7 @@ public sealed partial class CreationCompletionPage : NativePageBase
         RetireAiRead(requestRemoteCancel: false);
         if (!_applyStarted && _proposal is { } proposal) Coordinator.DiscardCreationCompletion(proposal);
         _visible = false;
+        _careerSaveConfirmedCurrent = null;
         _draftOpenLifetime?.Cancel();
         StopDraftOpeningFeedback();
         EndReadAnalysis(_analysis);
@@ -371,6 +373,19 @@ public sealed partial class CreationCompletionPage : NativePageBase
         }
         if (_applyStarted)
         {
+            if (_careerSaveConfirmedCurrent?.Invoke() == true)
+            {
+                var saved = NativeTheme.Body(PhoneStrings.Get("RunnerNoticeSaved", "Saved."));
+                saved.AutomationId = "creation-completion-career-save-confirmed";
+                _body.Add(saved);
+                string opening = WizardStrings.Get("Creation.Completion.Opening", "Opening your saved runner…");
+                _body.Add(NativeTheme.LoadingIndicator("creation-completion-career-opening", opening));
+                var status = NativeTheme.Body(opening, NativeTheme.Muted);
+                status.AutomationId = "creation-completion-career-opening-status";
+                SemanticProperties.SetDescription(status, opening);
+                _body.Add(status);
+                return;
+            }
             var operationOutcome = _draftMode ? _draftCompletion?.Outcome : _completion?.Outcome;
             var operationBlockers = _draftMode ? _draftCompletion?.Blockers : _completion?.Blockers;
             if (!_busy && operationOutcome is not null && operationOutcome != "outcome-unknown")
@@ -1846,6 +1861,14 @@ public sealed partial class CreationCompletionPage : NativePageBase
             || !recoveryOnly && !Coordinator.IsCreationCompletionReviewCurrent(review)) return;
         long appearance = CaptureAppearanceGeneration();
         Page[] stack = Navigation.NavigationStack.ToArray();
+        var display = _display;
+        var appearanceToken = ReadToken;
+        bool CurrentSaveOperation() => !appearanceToken.IsCancellationRequested && _busy && _applyStarted && !_draftMode && !_leaving
+            && IsCurrentPage(appearance) && Navigation.NavigationStack.SequenceEqual(stack)
+            && ReferenceEquals(_review, review) && _idempotencyKey == key
+            && display is not null && ReferenceEquals(_display, display)
+            && Coordinator.CanReturnFromCreationCompletion(display)
+            && Coordinator.State.Session.ActiveWorkspaceId == display.WorkspaceId;
         if (!recoveryOnly)
         {
             var losses = LossItems(review.Projection);
@@ -1872,14 +1895,15 @@ public sealed partial class CreationCompletionPage : NativePageBase
         _applyStarted = true;
         _busy = true;
         _checkingSaveStatus = recoveryOnly;
+        _careerSaveConfirmedCurrent = null;
         Refresh();
         try
         {
             // Once dispatched, observe the result even if the page disappears.
             // The coordinator consumes this exact review and owns receipt-only recovery.
             _completion = await Coordinator.ApplyCreationCompletionAsync(review, key, explicitlyConfirmed: true,
-                isCurrentPage: () => IsCurrentPage(appearance) && !_leaving && !_draftMode
-                    && Navigation.NavigationStack.SequenceEqual(stack));
+                cancellationToken: default, isCurrentPage: CurrentSaveOperation,
+                onSaveConfirmed: () => ReportCareerSaveConfirmedAsync(CurrentSaveOperation, appearanceToken));
             _outcomeLookupAllowed = _completion.Outcome == "outcome-unknown";
             if (!IsCurrentPage(appearance) || !Navigation.NavigationStack.SequenceEqual(stack)) return;
             if (_completion is { Outcome: CharacterCreationFoundationOutcomes.Success, Value: not null })
@@ -1898,10 +1922,35 @@ public sealed partial class CreationCompletionPage : NativePageBase
         }
         finally
         {
+            _careerSaveConfirmedCurrent = null;
             _checkingSaveStatus = false;
             _busy = false;
             if (IsCurrentPage(CaptureAppearanceGeneration())) Refresh();
         }
+    }
+
+    private async Task ReportCareerSaveConfirmedAsync(Func<bool> current, CancellationToken appearanceToken)
+    {
+        if (appearanceToken.IsCancellationRequested) return;
+        var posted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (!Dispatcher.Dispatch(() =>
+            {
+                try
+                {
+                    if (posted.Task.IsCompleted || appearanceToken.IsCancellationRequested || !current()) return;
+                    _careerSaveConfirmedCurrent = current;
+                    Refresh();
+                }
+                catch (Exception error) when (error is not OutOfMemoryException) { posted.TrySetException(error); }
+                finally { posted.TrySetResult(true); }
+            })) return;
+
+        // A disappearing page or a dropped post must never hold the workspace
+        // gate. Only the optional message expires. The receipt is already saved.
+        try { await posted.Task.WaitAsync(TimeSpan.FromSeconds(2), appearanceToken).ConfigureAwait(false); }
+        catch (OperationCanceledException) when (appearanceToken.IsCancellationRequested) { }
+        catch (TimeoutException) { }
+        finally { posted.TrySetResult(false); }
     }
 
     internal static IReadOnlyList<(string Id, string Label, decimal Amount)> LossItems(
