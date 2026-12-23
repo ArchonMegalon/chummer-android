@@ -215,6 +215,31 @@ public sealed partial class RunnerSessionCoordinator
         }
     }
 
+    // Never hold the owner lease across a new admission. The first call may
+    // outlive its grant, but it can return only an opaque computation. The
+    // second verifies the same confirmed proposal and current account again.
+    private async Task<CharacterCreationFoundationResult<T>> ReviewWithFreshAdmissionAsync<TCalculation, T>(
+        CompletionProposalDisplay issued, CharacterCreationCompletionReviewRequest request,
+        Func<CharacterCreationCampaignExecutionContext, CharacterCreationFoundationResult<TCalculation>> calculate,
+        Func<TCalculation, CharacterCreationCampaignExecutionContext, CharacterCreationFoundationResult<T>> publish,
+        Func<bool> current, CancellationToken ct)
+        where TCalculation : class where T : class
+    {
+        if (issued.NativeExecution is null || !current()) return CompletionUnavailable<T>();
+        var prepared = await ReviewNativeProposalAsync(issued, request,
+            () => CompletionUnavailable<TCalculation>(), calculate, ct).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
+        if (!current()) return CompletionUnavailable<T>();
+        if (prepared.Outcome != CharacterCreationFoundationOutcomes.Success)
+            return new(prepared.Outcome, null, prepared.Blockers);
+        if (prepared.Value is not { } computation || prepared.Blockers.Count != 0)
+            return CompletionUnavailable<T>();
+        return await ReviewNativeProposalAsync(issued, request,
+            () => CompletionUnavailable<T>(),
+            fresh => current() ? publish(computation, fresh) : CompletionUnavailable<T>(),
+            ct).ConfigureAwait(false);
+    }
+
     public Task<CharacterCreationFoundationResult<CharacterCreationStartingNuyenSource>> LoadCreationCompletionStartingCashAsync(
         CompletionAssistantProposal proposal, CancellationToken cancellationToken = default)
     {
@@ -228,11 +253,17 @@ public sealed partial class RunnerSessionCoordinator
                 || issued.Display.DisplayOwnerContext is not { } owner || issued.Display.WorkspaceId is not { } workspaceId
                 || _creationCompletionService is not { } service)
                 return CompletionUnavailable<CharacterCreationStartingNuyenSource>();
-            var result = await ReviewNativeProposalAsync(issued, request,
-                () => ReadCreationAuthority(issued.Display,
-                    () => service.LoadStartingCash(owner, workspaceId, request, cancellationToken), cancellationToken),
-                live => service.LoadStartingCashWithCampaign(owner, workspaceId, request, live, cancellationToken),
-                cancellationToken).ConfigureAwait(false);
+            var result = issued.NativeExecution is not null && service is ICharacterCreationCampaignCashCalculation split
+                ? await ReviewWithFreshAdmissionAsync<CharacterCreationStartingCashComputation, CharacterCreationStartingNuyenSource>(
+                    issued, request,
+                    live => split.PrepareStartingCashWithCampaign(owner, workspaceId, request, live, cancellationToken),
+                    (computation, fresh) => split.CompleteStartingCashWithCampaign(owner, workspaceId, computation, fresh, cancellationToken),
+                    () => CompletionProposalCurrent(proposal, issued), cancellationToken).ConfigureAwait(false)
+                : await ReviewNativeProposalAsync(issued, request,
+                    () => ReadCreationAuthority(issued.Display,
+                        () => service.LoadStartingCash(owner, workspaceId, request, cancellationToken), cancellationToken),
+                    live => service.LoadStartingCashWithCampaign(owner, workspaceId, request, live, cancellationToken),
+                    cancellationToken).ConfigureAwait(false);
             if (!CompletionProposalCurrent(proposal, issued))
                 return CompletionUnavailable<CharacterCreationStartingNuyenSource>();
             if (result.Value is { } source && (result.Outcome != CharacterCreationFoundationOutcomes.Success
@@ -259,11 +290,17 @@ public sealed partial class RunnerSessionCoordinator
                 || issued.Display.DisplayOwnerContext is not { } owner || issued.Display.WorkspaceId is not { } workspaceId
                 || _creationCompletionService is not { } service)
                 return CompletionUnavailable<CharacterCreationCompletionApplyReview>();
-            var result = await ReviewNativeProposalAsync(issued, request,
-                () => ReadCreationAuthority(issued.Display,
-                    () => service.Review(owner, workspaceId, request, cash, cancellationToken), cancellationToken),
-                live => service.ReviewWithCampaign(owner, workspaceId, request, cash, live, cancellationToken),
-                cancellationToken).ConfigureAwait(false);
+            var result = issued.NativeExecution is not null && service is ICharacterCreationCampaignReviewCalculation split
+                ? await ReviewWithFreshAdmissionAsync<CharacterCreationCompletionReviewComputation, CharacterCreationCompletionApplyReview>(
+                    issued, request,
+                    live => split.PrepareCompletionReviewWithCampaign(owner, workspaceId, request, cash, live, cancellationToken),
+                    (computation, fresh) => split.CompleteCompletionReviewWithCampaign(owner, workspaceId, request, cash, computation, fresh, cancellationToken),
+                    () => CompletionProposalCurrent(proposal, issued), cancellationToken).ConfigureAwait(false)
+                : await ReviewNativeProposalAsync(issued, request,
+                    () => ReadCreationAuthority(issued.Display,
+                        () => service.Review(owner, workspaceId, request, cash, cancellationToken), cancellationToken),
+                    live => service.ReviewWithCampaign(owner, workspaceId, request, cash, live, cancellationToken),
+                    cancellationToken).ConfigureAwait(false);
             if (!CompletionProposalCurrent(proposal, issued)) return CompletionUnavailable<CharacterCreationCompletionApplyReview>();
             if (result.Value is { } review)
             {
@@ -370,7 +407,12 @@ public sealed partial class RunnerSessionCoordinator
                 try
                 {
                     return live is null ? service.Apply(owner, command, cancellationToken)
-                        : service.ApplyWithCampaign(owner, command, live, cancellationToken);
+                        : service is ICharacterCreationCampaignReviewedApply reviewed
+                            && service is ICharacterCreationCampaignReviewCalculation
+                            && command.Proposal.PolicyRequirement == CharacterCreationPolicyRequirement.Complete
+                            && command.Proposal.RuleSourceExecutionSchema == CharacterCreationCompletionReviewSchemas.RuleSourceExecutionV4
+                                ? reviewed.ApplyReviewedWithCampaign(owner, review, command, live, cancellationToken)
+                                : service.ApplyWithCampaign(owner, command, live, cancellationToken);
                 }
                 finally
                 {

@@ -23,7 +23,7 @@ internal static partial class AfterRunAuthorityHarness
 {
     private sealed record HostedDraftPageObservation(
         int PreferenceReads, int OpenCalls, int RoundCalls, int QualityReviewCalls, int QualityConfirmCalls,
-        int DraftReviewCalls, int DraftApplyCalls, int CareerApplyCalls,
+        int DraftReviewCalls, int DraftApplyCalls, int CareerApplyCalls, int CashCalls,
         IReadOnlyList<string> ConfirmedQualityOptionIds);
 
     internal static async Task RunCreationCompletionHostedDraftReopenAsync(string contentRoot)
@@ -32,9 +32,17 @@ internal static partial class AfterRunAuthorityHarness
         // the player's choice to exclude that suggestion from the saved draft.
         await RunCreationCompletionHostedDraftSelectionAsync(contentRoot, deselectOptionalQuality: false);
         await RunCreationCompletionHostedDraftSelectionAsync(contentRoot, deselectOptionalQuality: true);
+        await RunHostedCampaignRefusalAsync(contentRoot);
     }
 
-    private static async Task RunCreationCompletionHostedDraftSelectionAsync(string contentRoot, bool deselectOptionalQuality)
+    internal static Task RunHostedCampaignRefusalAsync(string contentRoot)
+    {
+        return RunCreationCompletionHostedDraftSelectionAsync(contentRoot, deselectOptionalQuality: false,
+            reviewCashAfterCampaignRefusal: true);
+    }
+
+    private static async Task RunCreationCompletionHostedDraftSelectionAsync(string contentRoot, bool deselectOptionalQuality,
+        bool reviewCashAfterCampaignRefusal = false)
     {
         using var ui = new IssuedPageUiContext();
 
@@ -93,10 +101,23 @@ internal static partial class AfterRunAuthorityHarness
                 // Only the HTTP peer and its suggestions are synthetic. Export the
                 // linked runner with its actual retained rule environment.
                 ContinuationAccountFixture? accountFixture = null;
+                bool denyCampaign = false;
+                int deniedCampaignReads = 0;
                 using var fixture = new ContinuationAccountFixture(() =>
                     new AndroidNativeCampaignHttpTransport(new Native1154SignedHandler(accountFixture!, (request, _) =>
                     {
                         Require(CompletionNativeCampaignProtocol.ValidResultRequest(request), "Unexpected campaign protocol.");
+                        if (denyCampaign)
+                        {
+                            deniedCampaignReads++;
+                            return Native564Json(Native551Response(request) with
+                            {
+                                Schema = CompletionNativeCampaignProtocol.ResultSchema,
+                                State = CompletionNativeCampaignState.Denied,
+                                Failure = CompletionNativeCampaignFailure.Denied,
+                                AuthorityTransitionDigest = null
+                            });
+                        }
                         return Native564Json(Native551Response(request) with { Schema = CompletionNativeCampaignProtocol.ResultSchema });
                     })), productionDeadlines: true) { EnableStarterAi = true };
                 accountFixture = fixture;
@@ -106,7 +127,8 @@ internal static partial class AfterRunAuthorityHarness
                 await using var runtime = new NativeRewardRuntime(contentRoot, linkedOwners: fixture.Owner,
                     accountService: fixture.Account, retainedRuleSources: true, creationCompletion: true, creationFinalization: true,
                     productionCreationOverview: true, creationPrerequisite: true, creationAttributes: true, creationSkills: true,
-                    completionServiceDecorator: inner => service = new CompletionServiceProbe(inner, ui),
+                    completionServiceDecorator: inner => service = reviewCashAfterCampaignRefusal
+                        ? new HostedCampaignServiceProbe(inner, ui) : new CompletionServiceProbe(inner, ui),
                     ruleEnvironmentsFactory: services => ruleEnvironments = new WorkspaceRuleEnvironmentClient(
                         services.GetRequiredService<IWorkspaceStore>(), services.GetRequiredService<IOwnerContextAccessor>(),
                         services.GetRequiredService<ICharacterSourceDataResolver>(), services.GetRequiredService<ICharacterFileQueries>()));
@@ -142,7 +164,8 @@ internal static partial class AfterRunAuthorityHarness
                 HostedDraftPageObservation Observe()
                 {
                     return new(fixture.StarterAiPreferenceReads, peer.OpenCalls, peer.RoundCalls, peer.Reviews, peer.QualityConfirmCalls,
-                        service!.DraftReviewCalls, service.DraftApplyCalls, service.ApplyCalls, peer.ConfirmedQualityOptionIds.ToArray());
+                        service!.DraftReviewCalls, service.DraftApplyCalls, service.ApplyCalls, service.CashCalls,
+                        peer.ConfirmedQualityOptionIds.ToArray());
                 }
                 Require(fixture.GrantStatusReads > 0 && fixture.Account.Snapshot.IsLinked && coordinator.Account.IsLinked
                     && owner.IsValid && !owner.Owner.IsLocalSingleUser
@@ -159,7 +182,7 @@ internal static partial class AfterRunAuthorityHarness
                 var initial = Observe();
                 Require(initial.OpenCalls == 0 && initial.RoundCalls == 0 && initial.QualityReviewCalls == 0 && initial.QualityConfirmCalls == 0
                     && initial.DraftReviewCalls == 0 && initial.DraftApplyCalls == 0
-                    && initial.CareerApplyCalls == 0 && initial.ConfirmedQualityOptionIds.Count == 0
+                    && initial.CareerApplyCalls == 0 && initial.CashCalls == 0 && initial.ConfirmedQualityOptionIds.Count == 0
                     && !coordinator.TryGetPendingCreationCompletion(out _, out _, out _),
                     "SETUP: the synthetic peer/runtime already contains a completion operation.");
                 var files = CompletionFiles(runtime);
@@ -275,7 +298,111 @@ internal static partial class AfterRunAuthorityHarness
                 }
                 MinimalRequireNoMachineValues(page);
                 AssertCompletionFilesUnchanged(runtime, files);
+                int deniedReadsAtDraftReturn = -1, qualityReadsAtDraftReturn = -1;
+                if (reviewCashAfterCampaignRefusal)
+                {
+                    // Deny the real Core draft phase, after the hosted proposal
+                    // has been admitted. Keep every other authority check real.
+                    service!.BeforeCampaignDraftReview = () => denyCampaign = true;
+                    service.AfterCampaignDraftReview = () =>
+                    {
+                        deniedReadsAtDraftReturn = deniedCampaignReads;
+                        qualityReadsAtDraftReturn = peer.ConfirmedQualityReads;
+                    };
+                }
                 await ClickHostedAsync(CompletionPageControl<Button>(page, "completion-quality-confirm"));
+                if (reviewCashAfterCampaignRefusal)
+                {
+                    try
+                    {
+                        void AssertRefusedDraft(int preparations)
+                        {
+                            Require(service!.CampaignDraftPreparations == preparations && service.DraftReviewCalls == 0
+                                && deniedReadsAtDraftReturn > 0 && deniedCampaignReads == deniedReadsAtDraftReturn
+                                && peer.ConfirmedQualityReads == qualityReadsAtDraftReturn && service.CashCalls == 0
+                                && DraftPageField<IReadOnlyList<string>>(page, "_blockers")
+                                    .Contains(CharacterCreationCampaignExecutionContext.Blocker, StringComparer.Ordinal)
+                                && DraftPageFieldOrNull<CompletionAssistantProposal>(page, "_proposal") is { } retainedProposal
+                                && coordinator.IsCreationCompletionProposalCurrent(retainedProposal)
+                                && DraftPageFieldOrNull<CharacterCreationCompletionDraftReview>(page, "_draftReview") is null
+                                && DraftPageField<CharacterCreationStartingNuyenSource[]>(page, "_cashSources").Length == 0
+                                && DraftPageFieldOrNull<string>(page, "_cashDigest") is null,
+                                "Campaign refusal must stop before any follow-on cash read or admission and retire cash terms.");
+                            Require(!MinimalVisible(page).Any(control => control.AutomationId is
+                                "creation-completion-cash-roll" or "creation-completion-review" or "creation-completion-apply-draft"),
+                                "Campaign-refused suggestions exposed cash review or Apply controls.");
+                            AssertCompletionFilesUnchanged(runtime, files);
+                        }
+
+                        AssertRefusedDraft(1);
+                        // Admit the next operation first. The same preparation hook
+                        // then denies its Core phase, so the draft handler also
+                        // has to stop without falling back to another cash read.
+                        int firstDeniedReads = deniedCampaignReads;
+                        denyCampaign = false;
+                        await ClickHostedAsync(CompletionPageControl<Button>(page, "creation-completion-review-draft"));
+                        AssertRefusedDraft(2);
+                        Require(deniedCampaignReads > firstDeniedReads, "The second draft must observe a new refusal.");
+
+                        // Recover through the current real action. This obtains
+                        // a fresh issued draft without replaying the hosted work.
+                        denyCampaign = false;
+                        service.BeforeCampaignDraftReview = null;
+                        service.AfterCampaignDraftReview = null;
+                        var beforeRefresh = Observe();
+                        await ClickHostedAsync(CompletionPageControl<Button>(page, "creation-completion-review-draft"));
+                        var freshDraft = DraftPageField<CharacterCreationCompletionDraftReview>(page, "_draftReview");
+                        var source = coordinator.GetCreationCompletionDraftStartingCash(freshDraft)
+                            ?? throw new InvalidOperationException("Fresh current draft did not issue starting-cash terms.");
+                        Require(coordinator.IsCreationCompletionDraftReviewCurrent(freshDraft)
+                            && service.CampaignDraftPreparations == 3 && service.DraftReviewCalls == 1
+                            && service.CashCalls == 0 && deniedCampaignReads == deniedReadsAtDraftReturn,
+                            "Fresh current draft must supply cash without another direct starting-cash read.");
+                        var displayed = DraftPageField<CharacterCreationStartingNuyenSource[]>(page, "_cashSources");
+                        Require(displayed.Length == 1 && DraftPageFieldOrNull<string>(page, "_cashDigest") == source.AuthorityDigest
+                            && CharacterCreationFinalizationDigest.Compute(displayed[0]) == CharacterCreationFinalizationDigest.Compute(source)
+                            && MinimalVisible(page).OfType<Label>().Any(label => label.Text ==
+                                CreationKarmaCopy.StartingCash(source.Name, source.Dice, source.Multiplier)),
+                            "Fresh draft cash controls must display and select the exact independently issued source.");
+                        var roll = CompletionPageControl<Entry>(page, "creation-completion-cash-roll");
+                        Require(string.IsNullOrEmpty(roll.Text)
+                            && !CompletionPageControl<Button>(page, "creation-completion-review").IsEnabled,
+                            "Fresh draft cash must require the player's explicit roll.");
+                        int dice = source.Dice * 3;
+                        roll.Text = dice.ToString(CultureInfo.InvariantCulture);
+                        await ClickHostedAsync(CompletionPageControl<Button>(page, "creation-completion-review"));
+                        var reviewed = DraftPageField<CharacterCreationCompletionApplyReview>(page, "_review");
+                        var afterReview = Observe();
+                        Require(coordinator.IsCreationCompletionReviewCurrent(reviewed)
+                            && service is HostedCampaignServiceProbe { CampaignReviewPreparations: 1, ReviewCalls: 1 }
+                            && service.LastStartingCashChoice == new CharacterCreationStartingCashChoice(source.AuthorityDigest, dice)
+                            && CharacterCreationFinalizationDigest.Compute(service.LastReviewProposal)
+                                == CharacterCreationFinalizationDigest.Compute(freshDraft.Review.Request)
+                            && service.CashCalls == 0 && afterReview.OpenCalls == beforeRefresh.OpenCalls
+                            && afterReview.RoundCalls == beforeRefresh.RoundCalls
+                            && afterReview.QualityReviewCalls == beforeRefresh.QualityReviewCalls
+                            && afterReview.QualityConfirmCalls == beforeRefresh.QualityConfirmCalls
+                            && service.ApplyCalls == 0 && service.DraftApplyCalls == 0
+                            && !coordinator.TryGetPendingCreationCompletion(out _, out _, out _),
+                            "Current Review controls must submit the exact issued cash source without replay or saving.");
+                        AssertCompletionFilesUnchanged(runtime, files);
+                        ui.AssertHealthy();
+                        Console.WriteLine("PASS hosted campaign refusal stops cash; fresh draft cash reaches current Core Review without a direct cash read");
+                    }
+                    finally
+                    {
+                        Depart(page);
+                        Depart(root);
+                        if (pending is not null) await JoinIssuedPageAsync(pending);
+                        await JoinIssuedPageAsync(ui.DrainDispatchedAsyncVoidAsync());
+                        var gate = (SemaphoreSlim)typeof(RunnerSessionCoordinator)
+                            .GetField("_workspaceActivationGate", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(coordinator)!;
+                        Require(await gate.WaitAsync(TimeSpan.FromSeconds(CompletionRoundLimits.MaximumCompleteSeconds)),
+                            "Creation dashboard did not finish its last cash-regression read after leaving.");
+                        gate.Release();
+                    }
+                    return;
+                }
                 var proposal = DraftPageField<CompletionAssistantProposal>(page, "_proposal");
                 Require(service!.CampaignDraftPreparations == 1 && service.DraftReviewCalls == 1,
                     $"Hosted review stopped after {service.CampaignDraftPreparations} prepares and {service.DraftReviewCalls} completions. "
@@ -288,7 +415,7 @@ internal static partial class AfterRunAuthorityHarness
                 Require(confirmed.OpenCalls == sent.OpenCalls && confirmed.RoundCalls == sent.RoundCalls
                     && confirmed.QualityReviewCalls == (deselectOptionalQuality ? 1 : 0)
                     && confirmed.QualityConfirmCalls == 1 && confirmed.DraftReviewCalls == 1
-                    && confirmed.DraftApplyCalls == 0 && confirmed.CareerApplyCalls == 0
+                    && confirmed.DraftApplyCalls == 0 && confirmed.CareerApplyCalls == 0 && confirmed.CashCalls == 0
                     && confirmed.ConfirmedQualityOptionIds.Order(StringComparer.Ordinal).SequenceEqual(expected)
                     && proposal.Request.QualityOptionIds.Order(StringComparer.Ordinal).SequenceEqual(expected)
                     && proposal.Evaluation.Value?.Selections.QualityOptionIds.Order(StringComparer.Ordinal).SequenceEqual(expected) == true
@@ -1122,8 +1249,11 @@ internal static partial class AfterRunAuthorityHarness
     }
 
     private static T DraftPageField<T>(CreationCompletionPage page, string name) where T : class
-        => (T?)typeof(CreationCompletionPage).GetField(name, BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(page)
+        => DraftPageFieldOrNull<T>(page, name)
             ?? throw new InvalidOperationException("Missing actual page state: " + name);
+
+    private static T? DraftPageFieldOrNull<T>(CreationCompletionPage page, string name) where T : class
+        => (T?)typeof(CreationCompletionPage).GetField(name, BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(page);
 
     private sealed class DraftReopenReaderProbe(IOwnerBoundCharacterCreationCompletionReader actual)
         : IOwnerBoundCharacterCreationCompletionReader

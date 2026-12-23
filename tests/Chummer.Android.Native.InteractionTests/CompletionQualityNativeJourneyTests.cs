@@ -17,17 +17,31 @@ using Microsoft.Extensions.DependencyInjection;
 
 internal static partial class AfterRunAuthorityHarness
 {
+    // The existing Program selector must route this flag to equippedOnly.
+    internal const string CompletionQualityEquippedOnlyFlag = "--equipped-only";
+
     internal static async Task RunCompletionQualityNative8539Async(string contentRoot, bool verifyDiagnostics = true,
-        bool profileSources = false)
+        bool profileSources = false, bool equippedOnly = false)
     {
+        Require(!equippedOnly || !profileSources, "Equipped-only must execute confirmation, review, save and cold reopen.");
+        if (equippedOnly)
+        {
+            await RunCompletionQualitySynchronized8539Async(contentRoot, verifyDiagnostics, profileSources: false,
+                equipped: true);
+            return;
+        }
         if (!profileSources) await RunCompletionQualitySynchronizedColdAsync(contentRoot);
-        await RunCompletionQualitySynchronized8539Async(contentRoot, verifyDiagnostics, profileSources);
+        await RunCompletionQualitySynchronized8539Async(contentRoot, verifyDiagnostics, profileSources, equipped: false);
+        if (!profileSources)
+            await RunCompletionQualitySynchronized8539Async(contentRoot, verifyDiagnostics: false, profileSources: false,
+                equipped: true);
     }
 
     private static async Task RunCompletionQualitySynchronized8539Async(string contentRoot, bool verifyDiagnostics,
-        bool profileSources)
+        bool profileSources, bool equipped)
     {
-        Console.WriteLine("START actual native Complete V5 Quality journey (synthetic peer/advice)");
+        Console.WriteLine("START actual native Complete V5 Quality " + (equipped ? "equipped" : "unarmed")
+            + " journey (synthetic peer/advice)");
         // Actual coordinator, account signing, Complete V5 Core, durable custody
         // and native save/reopen services. The HTTP peer and advice are synthetic;
         // this ready fixture does not qualify provider quality or a physical UI.
@@ -35,6 +49,17 @@ internal static partial class AfterRunAuthorityHarness
         var phases = new List<CharacterCreationCampaignPhase>();
         var campaignReads = new List<(CharacterCreationCampaignPhase Phase, long Milliseconds)>();
         var journeyClock = System.Diagnostics.Stopwatch.StartNew();
+        string Phase(string phase, string state, string? outcome = null, IReadOnlyList<string>? blockers = null)
+        {
+            // Only fixed phase labels, timestamps and allowlisted result codes;
+            // never include character data, source XML, request bodies or digests.
+            string diagnostic = "native8539 phase=" + phase + " state=" + state
+                + " utc=" + DateTimeOffset.UtcNow.ToString("O", System.Globalization.CultureInfo.InvariantCulture)
+                + " elapsed_ms=" + journeyClock.ElapsedMilliseconds
+                + (outcome is null ? string.Empty : " " + CompletionQualityResult8539(outcome, blockers ?? []));
+            Console.WriteLine("INFO " + diagnostic);
+            return diagnostic;
+        }
         using var fixture = new ContinuationAccountFixture(() =>
             new AndroidNativeCampaignHttpTransport(new Native1154SignedHandler(accountFixture!, (request, _) =>
             {
@@ -80,10 +105,20 @@ internal static partial class AfterRunAuthorityHarness
             "SETUP real result inputs unavailable: " + string.Join(",", loaded.Blockers));
         var inputs = loaded.Value!;
         Console.WriteLine("INFO native8539 real Core inputs loaded");
+        // Authorize equipment before preparation, within the already confirmed resources.
+        // The unarmed fixture deliberately retains its original zero-spend request.
+        decimal purchaseLimit = equipped ? 5000m : 0m;
+        if (equipped)
+            Require(inputs.Lifestyles.Gear.Resources.PendingDraft is { KarmaInvestment: 0 } resourceDraft
+                && resourceDraft.Budget.IsExact
+                && resourceDraft.Budget.Blockers.Count == 0
+                && resourceDraft.Budget.RemainingNuyen >= purchaseLimit,
+                "SETUP equipped journey requires sufficient confirmed resources without more Karma investment.");
         var intent = new CompletionAssistantIntent(owner, inputs.SnapshotDigest, CompletionAssistantRules.GeneralSurvivor, new([], []), new())
-        { MaximumAdditionalPurchaseSpend = 0m, MaximumAdditionalPowerPointKarmaSpend = 0 };
+        { MaximumAdditionalPurchaseSpend = purchaseLimit, MaximumAdditionalPowerPointKarmaSpend = 0 };
         var files = CompletionFiles(runtime);
         using var costs = new NativeReviewCost8541();
+        string? confirmedCustodyDigest = null;
         var peer = InstallNativeQualityPeer(fixture, runtime, inputs, suggestNewQuality: false,
             onPrepared: local =>
             {
@@ -96,11 +131,16 @@ internal static partial class AfterRunAuthorityHarness
                 if (route is "quality-status" or "status")
                 {
                     if (profileSources && selected?.QualityBundle?.Quote is null) costs.Reset();
-                    if (selected?.QualityBundle?.State == "confirmed") costs.Reset();
+                    if (selected?.QualityBundle?.State == "confirmed")
+                    {
+                        confirmedCustodyDigest = CharacterCreationFinalizationDigest.Compute(
+                            runtime.CompletionCustody.ReadActiveRounds().Single());
+                        costs.Reset();
+                    }
                 }
             },
             onQualityMutation: confirm => Console.WriteLine("INFO native8539 validated Quality reply confirmed=" + confirm
-                + " elapsed_ms=" + journeyClock.ElapsedMilliseconds));
+                + " elapsed_ms=" + journeyClock.ElapsedMilliseconds), equipCandidate: equipped);
 
         CharacterCreationFoundationResult<CompletionAssistantProposal> built;
         using var trace = new NativePreparationReturn1621();
@@ -137,34 +177,194 @@ internal static partial class AfterRunAuthorityHarness
             return;
         }
         costs.Reset();
+        var retained = runtime.CompletionCustody.ReadActiveRounds().Single();
+        int completionRequests = fixture.CompletionRequests;
+        int continuationRequests = fixture.ContinuationRequests;
+        Phase("quality-confirm", "start");
         var confirmed = await runtime.Coordinator.SubmitCreationCompletionQualityAsync(snapshot.Identity,
             snapshot.Status.Selection!, confirm: true, () => true);
-        if (confirmed.Value is not { CanReview: true })
+        string confirmationDiagnostic = Phase("quality-confirm", "returned", confirmed.Outcome, confirmed.Blockers);
+        bool expectedUnarmedRefusal = !equipped && confirmed.Outcome == CharacterCreationFoundationOutcomes.Blocked
+            && confirmed.Value is null && confirmed.Blockers.SequenceEqual(new[]
+            {
+                "completion.ooda.coverage.weapons.no-evaluated-line",
+                "completion.ooda.coverage.armor.no-evaluated-line",
+                "completion.ooda.coverage.ammunition.core-coverage-unavailable"
+            });
+        if (equipped ? confirmed.Value is not { CanReview: true } : !expectedUnarmedRefusal)
         {
             trace.Write(confirmed);
             costs.Write();
         }
-        Require(confirmed.Value is { CanReview: true }, "Confirmed native final review failed: " + string.Join(",", confirmed.Blockers));
+        Require(peer.OpenCalls == 1 && peer.RoundCalls == 2 && peer.Reviews == 0
+            && peer.QualityConfirmCalls == 1 && peer.QualityReads == 2 && peer.ConfirmedQualityReads == 1
+            && fixture.CompletionRequests == completionRequests + 2
+            && fixture.ContinuationRequests == continuationRequests,
+            "Confirmation must send only its command and one status read, without new requests or paid replay.");
+        AssertCompletionFilesUnchanged(runtime, files);
+        if (!equipped)
+        {
+            Require(expectedUnarmedRefusal, "Unarmed final review must refuse exactly the missing equipment coverage: "
+                + confirmationDiagnostic);
+            var active = runtime.CompletionCustody.ReadActiveRounds().Single();
+            Require(active.Quality is { Confirmed: true, PendingCommand: null }
+                && CreationCompletionCustodyJournal.ConfirmedQualityCommand(active) is not null
+                && CharacterCreationFinalizationDigest.Compute(active) == confirmedCustodyDigest
+                && CharacterCreationFinalizationDigest.Compute(active)
+                    == CharacterCreationFinalizationDigest.Compute(retained with { Quality = active.Quality })
+                && CharacterCreationFinalizationDigest.Compute(active.Quality.Selection)
+                    == CharacterCreationFinalizationDigest.Compute(snapshot.Status.Selection)
+                && runtime.Coordinator.CreationCompletionQualitySnapshot() is { PendingCommand: false, Status.State: "confirmed" },
+                "Unarmed refusal changed the confirmed selection, command custody or original round identity.");
+            Require(!runtime.Coordinator.TryGetPendingCreationCompletion(out _, out _, out _)
+                && runtime.Coordinator.State.Profile?.Created == false
+                && !phases.Contains(CharacterCreationCampaignPhase.Apply),
+                "Unarmed refusal exposed a proposal or applied an incomplete character.");
+            Console.WriteLine("PASS unarmed confirmed Quality refuses exactly weapon/armor/ammunition coverage without new requests, Apply, custody loss or saved-file changes");
+            return;
+        }
+        Require(confirmed is { Outcome: CharacterCreationFoundationOutcomes.Success, Value.CanReview: true, Blockers.Count: 0 },
+            "Confirmed native final review failed: " + confirmationDiagnostic);
         Require(peer.RoundCalls == 2 && peer.QualityConfirmCalls == 1 && runtime.Coordinator.CreationCompletionQualitySnapshot() is null,
             "Confirmation repeated paid work or left obsolete editor state.");
         AssertCompletionFilesUnchanged(runtime, files);
         var proposal = confirmed.Value!;
-        var cash = await runtime.Coordinator.LoadCreationCompletionStartingCashAsync(proposal);
-        Require(cash.Value is not null, "Starting-cash Core source unavailable.");
+        var plan = proposal.Evaluation.Value!;
+        Require(plan.Review.Loadout?.Lines.Any(line => line.Kind == CharacterCreationLoadoutKinds.Weapon) == true
+            && plan.Review.Loadout?.Lines.Any(line => line.Kind == CharacterCreationLoadoutKinds.Armor) == true
+            && plan.Review.Ammunition is { IsReady: true }
+            && plan.Review.Request.Selections.QualityOptionIds.OrderBy(id => id, StringComparer.Ordinal).SequenceEqual(
+                RunnerSessionCoordinator.RetainedCompletionQualityIds(inputs).OrderBy(id => id, StringComparer.Ordinal)),
+            "Equipped final review requires actual weapon/armor/ammunition evaluation without adding a quality.");
+        // CreationCompletionPage.AdoptQualityProposalAsync first reviews the
+        // draft and uses its computed cash. Require that first path; a failure
+        // here must not fall through to a second, direct starting-cash review.
+        Phase("draft-review", "start");
+        var draft = await runtime.Coordinator.ReviewCreationCompletionDraftAsync(proposal);
+        string draftDiagnostic = Phase("draft-review", "returned", draft.Outcome, draft.Blockers);
+        Require(draft is { Outcome: CharacterCreationFoundationOutcomes.Success, Value: not null, Blockers.Count: 0 }
+            && runtime.Coordinator.IsCreationCompletionDraftReviewCurrent(draft.Value!),
+            "Confirmed Quality draft review must succeed and remain current: " + draftDiagnostic);
+        AssertCompletionFilesUnchanged(runtime, files);
+        Phase("draft-cash", "start");
+        var cash = runtime.Coordinator.GetCreationCompletionDraftStartingCash(draft.Value!);
+        // This getter has no result envelope. Include the issuing draft's actual
+        // outcome/blockers and report source availability separately.
+        string cashDiagnostic = Phase("draft-cash", "returned", draft.Outcome, draft.Blockers)
+            + " cash_available=" + (cash is not null);
+        Require(cash is not null && CharacterCreationKarmaFinalizationBudgetRules.IsValidStartingCashSource(cash)
+            && runtime.Coordinator.IsCreationCompletionDraftReviewCurrent(draft.Value!),
+            "Starting cash from the current draft is unavailable or invalid; no fallback: " + cashDiagnostic);
+
+        // Match CreationCompletionPage.ReviewAsync's proposal/review guards and
+        // explicit dice input, then its projection-bound confirmed ApplyAsync.
+        Require(runtime.Coordinator.IsCreationCompletionInputsCurrent(inputs)
+            && runtime.Coordinator.IsCreationCompletionProposalCurrent(proposal),
+            "Production completion review lost its current inputs/proposal: " + cashDiagnostic);
+        Phase("career-review", "start");
         var career = await runtime.Coordinator.ReviewCreationCompletionAsync(proposal,
-            new(cash.Value!.AuthorityDigest, cash.Value.Dice * 3));
-        Require(career.Value is not null, "Complete Career review unavailable: " + string.Join(",", career.Blockers));
-        var applied = await runtime.Coordinator.ApplyCreationCompletionAsync(career.Value!, "quality-native8539", true);
-        Require(applied.Value is { CharacterCreated: true } && runtime.Coordinator.State.Profile?.Created == true,
-            "Confirmed Complete proposal did not atomically save and reopen Career: " + string.Join(",", applied.Blockers));
-        Require(peer.RoundCalls == 2 && peer.QualityConfirmCalls == 1 && phases.Contains(CharacterCreationCampaignPhase.Review)
+            new(cash!.AuthorityDigest, cash.Dice * 3));
+        string reviewDiagnostic = Phase("career-review", "returned", career.Outcome, career.Blockers);
+        Require(career is { Outcome: CharacterCreationFoundationOutcomes.Success, Value: not null, Blockers.Count: 0 }
+            && runtime.Coordinator.IsCreationCompletionReviewCurrent(career.Value!),
+            "Complete Career review must succeed and remain current: " + reviewDiagnostic);
+        var projection = career.Value!.Projection;
+        Require(projection.NativeLoadout1432 is { Created: true,
+                StockLoadout3478: { WeaponOwners: 1, ArmorOwners: 1, CapacityComplete: true } },
+            "Career review lost the source-backed weapon/armor capacity: " + reviewDiagnostic);
+        AssertCompletionFilesUnchanged(runtime, files);
+        Require(runtime.Coordinator.State.Profile?.Created == false
+            && !runtime.Coordinator.TryGetPendingCreationCompletion(out _, out _, out _)
+            && !phases.Contains(CharacterCreationCampaignPhase.Apply),
+            "Review exposed an incomplete save or applied before confirmation: " + reviewDiagnostic);
+        string key = $"creation-completion:{projection.Binding.WorkspaceId.Value}:{projection.Binding.ContentRevision}:{projection.ProjectionDigest}";
+        Phase("career-apply", "start");
+        var applied = await runtime.Coordinator.ApplyCreationCompletionAsync(career.Value!, key, explicitlyConfirmed: true);
+        string applyDiagnostic = Phase("career-apply", "returned", applied.Outcome, applied.Blockers);
+        Require(applied is { Outcome: CharacterCreationFoundationOutcomes.Success,
+                Value.CharacterCreated: true, Blockers.Count: 0 } && runtime.Coordinator.State.Profile?.Created == true
+            && runtime.Coordinator.CanDisplayCreationFinalizationReceipt(applied.Value!)
+            && runtime.Coordinator.IsCreationFinalizationReceiptCurrent(applied.Value!),
+            "Confirmed Complete proposal did not atomically save and reopen Career: " + applyDiagnostic);
+        var receipt = applied.Value!;
+        Require(receipt.PreviousContentRevision == projection.Binding.ContentRevision
+            && receipt.ContentRevision == projection.Binding.ContentRevision + 1
+            && receipt.SavedRevision == receipt.ContentRevision
+            && receipt.RawCharacterXmlDigest == projection.ExpectedResultRawCharacterXmlDigest,
+            "Career Apply did not save the exact reviewed equipment in one revision: " + applyDiagnostic);
+        Require(peer.OpenCalls == 1 && peer.RoundCalls == 2 && peer.Reviews == 0 && peer.QualityConfirmCalls == 1
+            && phases.Contains(CharacterCreationCampaignPhase.Review)
             && phases.Contains(CharacterCreationCampaignPhase.Apply) && runtime.CompletionCustody.ReadActiveRounds().Length == 0,
-            "Career Apply bypassed fresh phases, replayed requests, or retained settled custody.");
+            "Career Apply bypassed fresh phases, replayed requests, or retained settled custody: " + applyDiagnostic);
+        var savedFiles = CompletionFiles(runtime);
+        var resolver = runtime.Services.GetRequiredService<ICharacterSourceDataResolver>();
+        var saved = runtime.Services.GetRequiredService<IWorkspaceStore>().Get(owner.Owner, runtime.Id);
+        Require(saved.Success && saved.Value is not null, "Saved equipped Career character could not be read back.");
+        VerifySavedEquipment8552(saved.Value!, resolver, receipt.RawCharacterXmlDigest);
+        Phase("cold-reopen", "start");
         var cold = FileWorkspaceStore.CreateWithRetainedRuleSources(runtime.StateDirectory,
             runtime.Services.GetRequiredService<ICharacterFileQueries>()).Get(owner.Owner, runtime.Id);
-        Require(cold.Success && runtime.Services.GetRequiredService<ICharacterFileQueries>()
+        Require(cold.Success && cold.Value is not null && runtime.Services.GetRequiredService<ICharacterFileQueries>()
             .ParseSummary(new(cold.Value!.Document.Content)).Created, "Cold stored character lost Career state.");
-        Console.WriteLine("PASS exact quality confirmation, fresh Complete native review, atomic Career save/reopen and cold stored Career state");
+        VerifySavedEquipment8552(cold.Value!, resolver, receipt.RawCharacterXmlDigest);
+        Require(cold.Value!.ContentRevision == receipt.ContentRevision && cold.Value.SavedRevision == receipt.SavedRevision,
+            "Cold equipment reopen lost the exact committed revision.");
+        AssertCompletionFilesUnchanged(runtime, savedFiles);
+        Phase("cold-reopen", "verified");
+        Console.WriteLine("PASS equipped Quality confirmation, current draft cash without fallback, fresh Career review, confirmed atomic save and exact live/cold weapon, armor and ammunition custody");
+    }
+
+    private static string CompletionQualityResult8539(string outcome, IReadOnlyList<string> blockers)
+    {
+        // Exact codes only. Unknown codes (including exception/provider text)
+        // are counted, never printed. Do not broaden this to prefix matching.
+        static string Blocker(string code) => code switch
+        {
+            CharacterCreationCampaignExecutionContext.Blocker => "campaign-authority-unavailable",
+            CharacterCreationCompleteAssessment.FixedAuthorityUnavailable => "fixed-authority-unavailable",
+            CharacterCreationCompleteAssessment.Invalid => "assessment-invalid",
+            CharacterCreationCompletionReviewSchemas.AuthorityUnavailable => "review-authority-unavailable",
+            CharacterCreationCompletionReviewSchemas.SnapshotConflict => "snapshot-conflict",
+            CharacterCreationCompletionReviewSchemas.RequestInvalid => "review-request-invalid",
+            CharacterCreationSourcebookSelectionAuthority.Unavailable => "sourcebook-unavailable",
+            CharacterCreationSourcebookSelectionAuthority.Invalid => "sourcebook-invalid",
+            CharacterCreationAttributesBlockers.PersistenceAuthorityRequired => "persistence-authority-required",
+            CharacterCreationFinalizationBlockers.WorkspaceUnavailable => "workspace-unavailable",
+            CharacterCreationFinalizationBlockers.CharacterAlreadyCreated => "character-already-created",
+            CharacterCreationFinalizationBlockers.DraftAuthorityInvalid => "draft-authority-invalid",
+            CharacterCreationFinalizationBlockers.GlobalKarmaExceeded => "global-karma-exceeded",
+            CharacterCreationFinalizationBlockers.StartingCashChoiceInvalid => "starting-cash-choice-invalid",
+            CharacterCreationFinalizationBlockers.StaleWorkspaceRevision => "stale-workspace-revision",
+            CharacterCreationFinalizationBlockers.ExplicitConfirmationRequired => "explicit-confirmation-required",
+            CharacterCreationFinalizationBlockers.IdempotencyKeyInvalid => "idempotency-key-invalid",
+            CharacterCreationFinalizationBlockers.IdempotencyConflict => "idempotency-conflict",
+            CharacterCreationFinalizationBlockers.PostCommitReopenRequired => "post-commit-reopen-required",
+            "completion.android.original-recovery-required" => "recovery-required",
+            "completion.android.canceled-local" => "canceled-local",
+            "completion.android.selection-unavailable" => "selection-unavailable",
+            "completion.android.storage-unavailable" => "storage-unavailable",
+            "completion.android.intent-binding-unavailable" => "intent-binding-unavailable",
+            "completion.ooda.stale" => "stale",
+            "completion.ooda.rule-source-execution-unavailable" => "rule-source-execution-unavailable",
+            "completion.ooda.coverage.weapons.no-evaluated-line" => "weapon-coverage-unavailable",
+            "completion.ooda.coverage.armor.no-evaluated-line" => "armor-coverage-unavailable",
+            "completion.ooda.coverage.ammunition.core-coverage-unavailable" => "ammunition-coverage-unavailable",
+            "creation-completion-apply-outcome-unknown" => "apply-outcome-unknown",
+            _ => "other"
+        };
+        return JsonSerializer.Serialize(new
+        {
+            outcome = outcome switch
+            {
+                CharacterCreationFoundationOutcomes.Success => "success",
+                CharacterCreationFoundationOutcomes.Blocked => "blocked",
+                CharacterCreationFoundationOutcomes.Invalid => "invalid",
+                "outcome-unknown" => "outcome-unknown",
+                _ => "other"
+            },
+            blockers = blockers.Select(Blocker).Distinct().ToArray(),
+            unknown_blockers = blockers.Count(code => Blocker(code) == "other")
+        });
     }
 
     private static async Task RunCompletionQualitySynchronizedColdAsync(string contentRoot)
@@ -395,15 +595,16 @@ internal static partial class AfterRunAuthorityHarness
         return (completed, reviewed);
     }
 
-    // Both journeys use this synthetic HTTP peer with real V5 preparation,
+    // These journeys use this synthetic HTTP peer with real V5 preparation,
     // fresh Core quotes and the native durable command journal. The caller owns
     // linked/saved/source-synchronized setup and the enabled account preference.
     private static NativeQualityPeerCounters InstallNativeQualityPeer(ContinuationAccountFixture fixture,
         NativeRewardRuntime runtime, CharacterCreationCompletionReviewInputs inputs, bool suggestNewQuality,
         Action<CompletionOodaPreparedContext>? onPrepared = null,
         Action<string, CompletionRoundResponse?>? onRoute = null, Action<bool>? onQualityMutation = null,
-        bool keepAnotherQuality = false)
+        bool keepAnotherQuality = false, bool equipCandidate = false)
     {
+        bool useHostedAdvice = suggestNewQuality || equipCandidate;
         var owner = fixture.Owner.Capture();
         var exporter = new WorkspaceContinuationExportService(runtime.Services.GetRequiredService<IWorkspaceStore>(), fixture.Owner);
         CompletionOodaPreparedContext? prepared = null;
@@ -418,7 +619,7 @@ internal static partial class AfterRunAuthorityHarness
         runtime.Coordinator.ObserveNativeIntentRoundtrip1480 = (_, _, local, remote) =>
         {
             Require(remote.Value is not null, "Transported preparation failed.");
-            if (suggestNewQuality)
+            if (useHostedAdvice)
                 Require(fixture.Owner.Capture() == owner && local.Intent.OwnerContext == owner
                     && local.Inputs.SnapshotDigest == inputs.SnapshotDigest
                     && local.Inputs.RuleSourceExecutionSchema == CharacterCreationCompletionReviewSchemas.RuleSourceExecutionV4
@@ -438,7 +639,7 @@ internal static partial class AfterRunAuthorityHarness
                 { Inputs = inputs, AuthorizedBaseline = prepared.AuthorizedBaseline };
             Require(CompletionOodaDecisionReader.TryReadCandidateAdvice(Encoding.UTF8.GetBytes(advice), observation,
                 "candidate-a", out var parsed, out var error), "SETUP explicit fixture advice invalid: " + error);
-            if (suggestNewQuality)
+            if (useHostedAdvice)
             {
                 Require(CompletionOodaScopeIdentity.Compute(prepared.Inputs, intent, prepared.AuthorizedBaseline,
                     scope, prepared.RequestSemantics) == scopeDigest, "SETUP hosted advice lost the actual request scope.");
@@ -481,7 +682,7 @@ internal static partial class AfterRunAuthorityHarness
                                 new NativeQualityPeerCampaign8539(binding, phase, () => fixture.Owner.Capture() == owner), phase, token)),
                             FreshEvaluation = evaluation };
                         var quote = CompletionQualityBundleReview.Prepare(live, plan, choice,
-                            suggestNewQuality ? scope : [], lifetime.Token);
+                            useHostedAdvice ? scope : [], lifetime.Token);
                         Require(quote.Quote is not null, "SETUP real Complete quote unavailable: " + string.Join(",", quote.Blockers));
                         lifetime.Token.ThrowIfCancellationRequested();
                         Require(fixture.Owner.Capture() == owner, "SETUP quote owner changed.");
@@ -532,7 +733,7 @@ internal static partial class AfterRunAuthorityHarness
             if (route == "open")
             {
                 counters.OpenCalls++;
-                if (suggestNewQuality)
+                if (useHostedAdvice)
                     Require(counters.OpenCalls == 1 && prepared is not null
                         && JsonSerializer.Serialize(runtime.CompletionCustody.ReadActiveRounds().Single().LastCommand, RoundTestJson)
                             == JsonSerializer.Serialize(command, RoundTestJson),
@@ -553,7 +754,7 @@ internal static partial class AfterRunAuthorityHarness
                     { Feedback = [feedback], DeadlineUtc = deadline, Limits = open!.Open!.Limits });
                 Require(command.Round == 2 && counters.RoundCalls == 2, "Extra paid dispatch or replay.");
                 var row = runtime.CompletionCustody.ReadActiveRounds().Single();
-                decision = suggestNewQuality
+                decision = useHostedAdvice
                     ? HostedDraftQualityDecision(prepared!, row.ScopeDigest, [])
                     : Native577Decision(row.ScopeDigest, inputs);
                 candidate = ReadCandidate(decision, row.ScopeDigest);
