@@ -279,7 +279,28 @@ internal static partial class AfterRunAuthorityHarness
             "Review exposed an incomplete save or applied before confirmation: " + reviewDiagnostic);
         string key = $"creation-completion:{projection.Binding.WorkspaceId.Value}:{projection.Binding.ContentRevision}:{projection.ProjectionDigest}";
         Phase("career-apply", "start");
-        var applied = await runtime.Coordinator.ApplyCreationCompletionAsync(career.Value!, key, explicitlyConfirmed: true);
+        CompletionCareerRoundLink? savedRound = null;
+        int saveNotices = 0;
+        bool stillInCreation = false;
+        Dictionary<string, string>? confirmedFiles = null;
+        var applied = await runtime.Coordinator.ApplyCreationCompletionAsync(career.Value!, key,
+            explicitlyConfirmed: true, cancellationToken: default, isCurrentPage: () => true,
+            onSaveConfirmed: async () =>
+            {
+                saveNotices++;
+                stillInCreation = runtime.Coordinator.State.Profile?.Created == false;
+                confirmedFiles = CompletionFiles(runtime);
+                var pending = runtime.CompletionCustody.Read().Single();
+                var active = runtime.CompletionCustody.ReadActiveRounds().Single();
+                if (pending.Key == key && !pending.Draft && pending.Workspace == runtime.Id.Value
+                    && pending.CareerRound is { } link && link.OpenId == active.Original.OpenId
+                    && link.CustodyDigest == CharacterCreationFinalizationDigest.Compute(active))
+                    savedRound = link;
+                Phase("career-apply", "saved-before-reopen");
+                await Task.Yield();
+                // A failed display callback must not lose the save or trigger another Apply.
+                throw new InvalidOperationException("Synthetic notification failure.");
+            });
         string applyDiagnostic = Phase("career-apply", "returned", applied.Outcome, applied.Blockers);
         Require(applied is { Outcome: CharacterCreationFoundationOutcomes.Success,
                 Value.CharacterCreated: true, Blockers.Count: 0 } && runtime.Coordinator.State.Profile?.Created == true
@@ -296,6 +317,25 @@ internal static partial class AfterRunAuthorityHarness
             && phases.Contains(CharacterCreationCampaignPhase.Review)
             && phases.Contains(CharacterCreationCampaignPhase.Apply) && runtime.CompletionCustody.ReadActiveRounds().Length == 0,
             "Career Apply bypassed fresh phases, replayed requests, or retained settled custody: " + applyDiagnostic);
+        // The confirmation should already describe the final bytes, even though
+        // the page was still showing the pre-reload runner. Assert outside the
+        // callback because the coordinator isolates presentation failures.
+        string record = files.Keys.Single(path =>
+        {
+            string[] parts = path.Split(Path.DirectorySeparatorChar);
+            return parts.Length == 4 && parts[0] == "owners" && parts[2] == "workspaces"
+                && parts[3] == runtime.Id.Value + ".json";
+        });
+        Require(saveNotices == 1 && stillInCreation && confirmedFiles is not null
+            && confirmedFiles.TryGetValue(record, out var savedHash)
+            && files.TryGetValue(record, out var previousHash) && savedHash != previousHash,
+            "Expected one confirmed workspace replacement before Career reopened.");
+        Require(savedRound is not null && runtime.CompletionCustody.ReadRounds().Single(round =>
+                round.Original.OpenId == savedRound.OpenId).Retirement == new CompletionRoundRetirement(
+                    CompletionRoundDisposition.AppliedCareer, savedRound.Version, savedRound.NextRound,
+                    savedRound.ResponseDigest, savedRound.ObservedOwnerDigest),
+            "The confirmed Career save and reopened runner did not settle the same paid round.");
+        AssertCompletionFilesUnchanged(runtime, confirmedFiles!);
         var savedFiles = CompletionFiles(runtime);
         var resolver = runtime.Services.GetRequiredService<ICharacterSourceDataResolver>();
         var saved = runtime.Services.GetRequiredService<IWorkspaceStore>().Get(owner.Owner, runtime.Id);

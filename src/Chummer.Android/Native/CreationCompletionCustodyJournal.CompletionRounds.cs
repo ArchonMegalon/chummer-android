@@ -6,6 +6,10 @@ using Chummer.Presentation.Creation;
 
 namespace Chummer.Android.Native;
 
+// Exact settlement comparison only: no proposal, provider payload or authority.
+internal sealed record CompletionCareerRoundLink(string OpenId, string CustodyDigest,
+    string ObservedOwnerDigest, long Version, int NextRound, string ResponseDigest);
+
 // Recovery selectors only. Never deserialize a Core graph, session, owner capability
 // or candidate history from disk. LastCommand is flushed BEFORE every paid dispatch.
 internal sealed record CompletionRoundCustody(
@@ -35,6 +39,103 @@ internal sealed record CompletionRoundCustody(
 
 public sealed partial class CreationCompletionCustodyJournal
 {
+    internal static CompletionCareerRoundLink CaptureCareerRoundLink(
+        CompletionCustody row, CompletionRoundSettlement settled)
+    {
+        Validate(row);
+        if (row.CareerRound is not null || settled.Canceled || !settled.Custody.CanRead(settled.Owner)
+            || !row.SameOwner(settled.Owner)
+            || row.OwnerStampDigest != CharacterCreationFinalizationDigest.Compute(settled.Owner))
+            throw new IOException("Completion Career settlement differs.");
+        var link = new CompletionCareerRoundLink(settled.Custody.Original.OpenId,
+            CharacterCreationFinalizationDigest.Compute(settled.Custody),
+            CharacterCreationFinalizationDigest.Compute(settled.Owner),
+            settled.Version, settled.NextRound, settled.ResponseDigest);
+        var linked = row with { CareerRound = link };
+        Validate(linked);
+        ValidateCareerRound(linked, settled.Custody, requireActive: true);
+        return link;
+    }
+
+    private static void ValidateCareerRoundLink(CompletionCustody row)
+    {
+        if (row.CareerRound is not { } link) return;
+        if (row.Draft || row.LocalOwner || !Guid.TryParseExact(link.OpenId, "N", out var id)
+            || id == Guid.Empty || link.OpenId != id.ToString("N") || !Hash(link.CustodyDigest)
+            || !Hash(link.ObservedOwnerDigest) || link.ObservedOwnerDigest != row.OwnerStampDigest
+            || link.Version <= 0 || link.NextRound <= 0 || !Hash(link.ResponseDigest))
+            throw new IOException("Invalid completion Career round link.");
+    }
+
+    private static CompletionRoundRetirement CareerRetirement(CompletionCareerRoundLink link)
+        => new(CompletionRoundDisposition.AppliedCareer, link.Version, link.NextRound,
+            link.ResponseDigest, link.ObservedOwnerDigest);
+
+    private static void ValidateCareerRound(CompletionCustody row, CompletionRoundCustody round, bool requireActive)
+    {
+        var link = row.CareerRound ?? throw new IOException("Completion Career round link is missing.");
+        ValidateRound(round);
+        var retirement = CareerRetirement(link);
+        if (round.Original.OpenId != link.OpenId || round.Owner != row.Owner || round.Workspace != row.Workspace
+            || round.ContentRevision != row.ContentRevision || round.SavedRevision != row.SavedRevision
+            || round.Authority == row.Authority && round.Transition != row.Transition
+            || round.Retirement is { } existing && (requireActive || existing != retirement)
+            || CharacterCreationFinalizationDigest.Compute(round with { Retirement = null }) != link.CustodyDigest)
+            throw new IOException("Completion Career round custody differs.");
+        // Reuse the settled-version/next-round and confirmed-quality invariants.
+        ValidateRound(round with { Retirement = retirement });
+    }
+
+    private static int RequireCareerRoundIndex(Envelope envelope, CompletionCustody row, bool requireActive)
+    {
+        if (row.CareerRound is not { } link) return -1;
+        int index = Array.FindIndex(envelope.Rounds ?? [], round => round.Original.OpenId == link.OpenId);
+        if (index < 0) throw new IOException("Completion Career round custody is missing.");
+        if (envelope.Rounds!.Any(round => round.Original.OpenId != link.OpenId && round.Retirement is null
+                && round.Owner == row.Owner && round.Workspace == row.Workspace))
+            throw new IOException("Completion Career round custody was superseded.");
+        ValidateCareerRound(row, envelope.Rounds![index], requireActive);
+        return index;
+    }
+
+    // Recheck the retained Apply and exact active dispatch immediately before Core.
+    // This observes existing custody; it cannot grant or reconstruct Apply authority.
+    internal void ValidateCareerDispatch(CompletionCustody row)
+    {
+        lock (Gate)
+        {
+            try
+            {
+                var envelope = ReadEnvelopeLocked();
+                if (!envelope.Rows.Contains(row)) throw new IOException("Completion custody differs.");
+                _ = RequireCareerRoundIndex(envelope, row, requireActive: true);
+            }
+            catch { _faulted = true; throw; }
+        }
+    }
+
+    // Caller has verified receipt, reopen and navigation and holds the current
+    // owner lease. Keep the originally observed owner digest across cold restart.
+    internal void RetireCareerAfterNavigation(CompletionCustody row)
+    {
+        lock (Gate)
+        {
+            try
+            {
+                var envelope = ReadEnvelopeLocked();
+                if (row.Draft || !envelope.Rows.Contains(row)) throw new IOException("Completion custody differs.");
+                int index = RequireCareerRoundIndex(envelope, row, requireActive: false);
+                var rounds = envelope.Rounds;
+                if (index >= 0 && rounds is not null)
+                    rounds[index] = rounds[index] with { Retirement = CareerRetirement(row.CareerRound!) };
+                // Legacy unlinked rows remove only Apply; never adopt by workspace.
+                // Both changes share the existing single durable replacement.
+                WriteLocked(envelope.Rows.Where(current => current != row).ToArray(), rounds);
+            }
+            catch { _faulted = true; throw; }
+        }
+    }
+
     internal CompletionRoundCustody[] ReadRounds()
     {
         lock (Gate)

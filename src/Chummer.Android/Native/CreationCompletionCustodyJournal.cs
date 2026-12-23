@@ -16,6 +16,15 @@ internal sealed record CompletionCustody(
     bool Draft, string Key, string CommandDigest, string ReviewDigest, string PlanDigest,
     string ExpectedReceiptDigest)
 {
+    // Comparison-only witness for new paid Career saves. Omission preserves all
+    // historical Apply bytes and digests, including drafts and manual saves.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public CompletionCareerRoundLink? CareerRound { get; init; }
+
+    internal CompletionCustody WithCareerRound(CompletionRoundSettlement? settled)
+        => settled is null ? this
+            : this with { CareerRound = CreationCompletionCustodyJournal.CaptureCareerRoundLink(this, settled) };
+
     internal bool SameOwner(OwnerContextStamp owner) => owner.IsValid
         && Owner == owner.Owner.Value && LocalOwner == owner.Owner.IsLocalSingleUser;
 
@@ -181,6 +190,7 @@ public sealed partial class CreationCompletionCustodyJournal
                 var envelope = ReadEnvelopeLocked();
                 var rows = envelope.Rows;
                 Validate(row);
+                _ = RequireCareerRoundIndex(envelope, row, requireActive: true);
                 if (rows.Length + (envelope.Rounds?.Length ?? 0) + otherUnresolved >= RunnerSessionCoordinator.PendingCreationCompletionCapacity
                     || rows.Any(x => x.Owner == row.Owner && x.LocalOwner == row.LocalOwner && x.Workspace == row.Workspace))
                     return false;
@@ -191,7 +201,8 @@ public sealed partial class CreationCompletionCustodyJournal
         }
     }
 
-    // Only the coordinator's confirmed receipt/navigation or cancel-safe path calls this.
+    // Also used for known failures/cancel-safe navigation. Never release an active
+    // paid fence here; cold confirmed Career navigation uses its atomic path.
     internal void Retire(CompletionCustody row)
     {
         lock (Gate)
@@ -201,6 +212,7 @@ public sealed partial class CreationCompletionCustodyJournal
                 var envelope = ReadEnvelopeLocked();
                 var rows = envelope.Rows;
                 if (!rows.Contains(row)) throw new IOException("Completion custody differs.");
+                _ = RequireCareerRoundIndex(envelope, row, requireActive: false);
                 WriteLocked(rows.Where(x => x != row).ToArray(), envelope.Rounds);
             }
             catch { _faulted = true; throw; }
@@ -344,6 +356,7 @@ public sealed partial class CreationCompletionCustodyJournal
         if (owner.Value != row.Owner || owner.UsesLocalSingleUserValue != row.LocalOwner
             || row.OwnerStampDigest != CharacterCreationFinalizationDigest.Compute(new OwnerContextStamp(owner, row.Authority, row.Transition)))
             throw new IOException("Invalid original completion owner binding.");
+        ValidateCareerRoundLink(row);
     }
     private static bool Text(string? value) => !string.IsNullOrWhiteSpace(value) && value.Length <= 256
         && value.Trim() == value && !value.Any(char.IsControl);
