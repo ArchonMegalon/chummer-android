@@ -830,11 +830,12 @@ internal static partial class AfterRunAuthorityHarness
         }
     }
 
-    private sealed class CompletionServiceProbe(IOwnerBoundCharacterCreationCompletionService actual,
+    private class CompletionServiceProbe(IOwnerBoundCharacterCreationCompletionService actual,
         SynchronizationContext ui) : IOwnerBoundCharacterCreationCompletionService
     {
         public int DraftReviewCalls, DraftApplyCalls, DraftLookupCalls;
         public int CampaignDraftPreparations, CampaignApplyPreparations;
+        public Action? BeforeCampaignDraftReview, AfterCampaignDraftReview;
         public bool ThrowBeforeDraftApply, ThrowAfterDraftApply, DraftLookupUnavailable, TamperDraftReceipt, TamperDraftLookup;
         public Action? AfterDraftApply, BeforeDraftLookup;
         public CharacterCreationCompletionDraftApplyRequest? LastDraftCommand;
@@ -857,7 +858,10 @@ internal static partial class AfterRunAuthorityHarness
         {
             Require(!ReferenceEquals(SynchronizationContext.Current, ui), "Campaign draft work ran on the UI context.");
             CampaignDraftPreparations++;
-            return actual.PrepareDraftReviewWithCampaign(owner, workspaceId, proposal, campaign, cancellationToken);
+            BeforeCampaignDraftReview?.Invoke();
+            var result = actual.PrepareDraftReviewWithCampaign(owner, workspaceId, proposal, campaign, cancellationToken);
+            AfterCampaignDraftReview?.Invoke();
+            return result;
         }
 
         public CharacterCreationFoundationResult<CharacterCreationCompletionDraftReview> CompleteDraftReviewWithCampaign(
@@ -927,12 +931,13 @@ internal static partial class AfterRunAuthorityHarness
             return result;
         }
 
-        public int CashCalls { get; private set; }
-        public CharacterCreationCompletionReviewRequest? LastCashProposal { get; private set; }
+        public int CashCalls { get; protected set; }
+        public CharacterCreationCompletionReviewRequest? LastCashProposal { get; protected set; }
         public CharacterCreationCompletionApplyRequest? LastApplyRequest { get; private set; }
         public Action? AfterReview { get; set; }
-        public int ReviewCalls { get; private set; }
-        public CharacterCreationCompletionReviewRequest? LastReviewProposal { get; private set; }
+        public int ReviewCalls { get; protected set; }
+        public CharacterCreationCompletionReviewRequest? LastReviewProposal { get; protected set; }
+        public CharacterCreationStartingCashChoice? LastStartingCashChoice { get; protected set; }
         public int ApplyCalls { get; private set; }
         public bool ThrowBeforeApply { get; init; }
         public bool ThrowAfterApply { get; init; }
@@ -949,6 +954,17 @@ internal static partial class AfterRunAuthorityHarness
             return actual.LoadStartingCash(owner, workspaceId, proposal, cancellationToken);
         }
 
+        public CharacterCreationFoundationResult<CharacterCreationStartingNuyenSource> LoadStartingCashWithCampaign(
+            OwnerContextStamp owner, CharacterWorkspaceId workspaceId, CharacterCreationCompletionReviewRequest proposal,
+            CharacterCreationCampaignExecutionContext campaign, CancellationToken cancellationToken = default)
+        {
+            Require(!ReferenceEquals(SynchronizationContext.Current, ui),
+                "Campaign starting-cash source read ran on the caller's UI context.");
+            CashCalls++;
+            LastCashProposal = proposal;
+            return actual.LoadStartingCashWithCampaign(owner, workspaceId, proposal, campaign, cancellationToken);
+        }
+
         public CharacterCreationFoundationResult<CharacterCreationCompletionApplyReview> Review(
             OwnerContextStamp owner, CharacterWorkspaceId workspaceId, CharacterCreationCompletionReviewRequest proposal,
             CharacterCreationStartingCashChoice startingCash, CancellationToken cancellationToken = default)
@@ -957,7 +973,22 @@ internal static partial class AfterRunAuthorityHarness
                 "Completion Core review ran on the caller's UI context.");
             ReviewCalls++;
             LastReviewProposal = proposal;
+            LastStartingCashChoice = startingCash;
             var result = actual.Review(owner, workspaceId, proposal, startingCash, cancellationToken);
+            AfterReview?.Invoke();
+            return result;
+        }
+
+        public CharacterCreationFoundationResult<CharacterCreationCompletionApplyReview> ReviewWithCampaign(
+            OwnerContextStamp owner, CharacterWorkspaceId workspaceId, CharacterCreationCompletionReviewRequest proposal,
+            CharacterCreationStartingCashChoice startingCash, CharacterCreationCampaignExecutionContext campaign,
+            CancellationToken cancellationToken = default)
+        {
+            Require(!ReferenceEquals(SynchronizationContext.Current, ui), "Campaign Core review ran on the UI context.");
+            ReviewCalls++;
+            LastReviewProposal = proposal;
+            LastStartingCashChoice = startingCash;
+            var result = actual.ReviewWithCampaign(owner, workspaceId, proposal, startingCash, campaign, cancellationToken);
             AfterReview?.Invoke();
             return result;
         }
@@ -982,6 +1013,73 @@ internal static partial class AfterRunAuthorityHarness
                 throw new IOException("Injected response loss after durable completion.");
             }
             return result;
+        }
+    }
+
+    private sealed class HostedCampaignServiceProbe : CompletionServiceProbe,
+        ICharacterCreationCampaignReviewCalculation, ICharacterCreationCampaignCashCalculation
+    {
+        private readonly ICharacterCreationCampaignReviewCalculation reviewCalculation;
+        private readonly ICharacterCreationCampaignCashCalculation cashCalculation;
+        private readonly SynchronizationContext ui;
+
+        public HostedCampaignServiceProbe(IOwnerBoundCharacterCreationCompletionService actual,
+            SynchronizationContext ui) : base(actual, ui)
+        {
+            reviewCalculation = (ICharacterCreationCampaignReviewCalculation)actual;
+            cashCalculation = (ICharacterCreationCampaignCashCalculation)actual;
+            this.ui = ui;
+        }
+
+        public int CampaignReviewPreparations { get; private set; }
+
+        public CharacterCreationFoundationResult<CharacterCreationCompletionReviewComputation> PrepareCompletionReviewWithCampaign(
+            OwnerContextStamp owner, CharacterWorkspaceId workspaceId,
+            CharacterCreationCompletionReviewRequest proposal, CharacterCreationStartingCashChoice startingCash,
+            CharacterCreationCampaignExecutionContext campaign, CancellationToken cancellationToken = default)
+        {
+            Require(!ReferenceEquals(SynchronizationContext.Current, ui), "Campaign Core review preparation ran on the UI context.");
+            CampaignReviewPreparations++;
+            return reviewCalculation.PrepareCompletionReviewWithCampaign(owner, workspaceId, proposal, startingCash,
+                campaign, cancellationToken);
+        }
+
+        public CharacterCreationFoundationResult<CharacterCreationCompletionApplyReview> CompleteCompletionReviewWithCampaign(
+            OwnerContextStamp owner, CharacterWorkspaceId workspaceId,
+            CharacterCreationCompletionReviewRequest proposal, CharacterCreationStartingCashChoice startingCash,
+            CharacterCreationCompletionReviewComputation computation,
+            CharacterCreationCampaignExecutionContext campaign, CancellationToken cancellationToken = default)
+        {
+            Require(!ReferenceEquals(SynchronizationContext.Current, ui), "Campaign Core review ran on the UI context.");
+            ReviewCalls++;
+            LastReviewProposal = proposal;
+            LastStartingCashChoice = startingCash;
+            var result = reviewCalculation.CompleteCompletionReviewWithCampaign(owner, workspaceId, proposal,
+                startingCash, computation, campaign, cancellationToken);
+            AfterReview?.Invoke();
+            return result;
+        }
+
+        public CharacterCreationFoundationResult<CharacterCreationStartingCashComputation> PrepareStartingCashWithCampaign(
+            OwnerContextStamp owner, CharacterWorkspaceId workspaceId,
+            CharacterCreationCompletionReviewRequest proposal, CharacterCreationCampaignExecutionContext campaign,
+            CancellationToken cancellationToken = default)
+        {
+            Require(!ReferenceEquals(SynchronizationContext.Current, ui),
+                "Campaign starting-cash preparation ran on the caller's UI context.");
+            CashCalls++;
+            LastCashProposal = proposal;
+            return cashCalculation.PrepareStartingCashWithCampaign(owner, workspaceId, proposal, campaign, cancellationToken);
+        }
+
+        public CharacterCreationFoundationResult<CharacterCreationStartingNuyenSource> CompleteStartingCashWithCampaign(
+            OwnerContextStamp owner, CharacterWorkspaceId workspaceId,
+            CharacterCreationStartingCashComputation computation, CharacterCreationCampaignExecutionContext campaign,
+            CancellationToken cancellationToken = default)
+        {
+            Require(!ReferenceEquals(SynchronizationContext.Current, ui),
+                "Campaign starting-cash completion ran on the caller's UI context.");
+            return cashCalculation.CompleteStartingCashWithCampaign(owner, workspaceId, computation, campaign, cancellationToken);
         }
     }
 }

@@ -432,11 +432,12 @@ if (args.Length == 3 && args[0] == "--before-run-contacts-cloned-local")
             AfterRunAuthorityHarness.RunIdentityPreservation8546();
             return;
         }
-        if ((args.Length == 2 || args.Length == 3 && args[2] is "--reuse-diagnostic-proof" or "--profile-source-accounting")
+        if ((args.Length == 2 || args.Length == 3 && args[2] is "--reuse-diagnostic-proof" or "--profile-source-accounting" or AfterRunAuthorityHarness.CompletionQualityEquippedOnlyFlag)
             && args[0] == "--completion-quality-native-content-root")
         {
             await AfterRunAuthorityHarness.RunCompletionQualityNative8539Async(args[1], verifyDiagnostics: args.Length == 2,
-                profileSources: args.Length == 3 && args[2] == "--profile-source-accounting");
+                profileSources: args.Length == 3 && args[2] == "--profile-source-accounting",
+                equippedOnly: args.Length == 3 && args[2] == AfterRunAuthorityHarness.CompletionQualityEquippedOnlyFlag);
             return;
         }
         if (args.Length == 2 && args[0] == "--completion-quality-final-content-root")
@@ -507,6 +508,12 @@ if (args.Length == 3 && args[0] == "--before-run-contacts-cloned-local")
             Console.WriteLine("START native577:result-transport");
             await AfterRunAuthorityHarness.Native1349ResultTransportAsync();
             Console.WriteLine("PASS native577:result-transport");
+            return;
+        }
+        if (args.Length == 3 && args[0] == "--creation-completion-hosted-draft-content-root"
+            && args[2] == "--campaign-refusal-only")
+        {
+            await AfterRunAuthorityHarness.RunHostedCampaignRefusalAsync(args[1]);
             return;
         }
         if (args.Length == 2 && args[0] == "--creation-completion-hosted-draft-content-root")

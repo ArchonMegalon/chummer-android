@@ -1,4 +1,5 @@
 using System.Globalization;
+using Chummer.Application.Characters;
 using Chummer.Android.Platform;
 using Chummer.Contracts.Characters;
 using Chummer.Presentation.Creation;
@@ -1014,6 +1015,7 @@ public sealed partial class CreationCompletionPage : NativePageBase
             var candidateCashSources = _cashSources;
             _cashSources = [];
             _cashDigest = null;
+            _draftReview = null;
             if (_proposal is { } proposal)
             {
                 validatingProposal = true;
@@ -1021,31 +1023,38 @@ public sealed partial class CreationCompletionPage : NativePageBase
                 Observe("draft-review-start");
                 var draft = await Coordinator.ReviewCreationCompletionDraftAsync(proposal, readToken);
                 Observe("draft-review-returned", draft.Outcome);
+                readToken.ThrowIfCancellationRequested();
                 if (!CurrentInput(appearance, version) || !ReferenceEquals(_proposal, proposal)) return;
                 _draftReview = draft is { Outcome: CharacterCreationFoundationOutcomes.Success, Value: { } reviewedDraft, Blockers.Count: 0 }
                     && Coordinator.IsCreationCompletionDraftReviewCurrent(reviewedDraft) ? reviewedDraft : null;
-                if (_draftReview is null) _blockers = [.. _blockers, .. draft.Blockers];
+                if (_draftReview is null)
+                {
+                    _blockers = [.. _blockers, .. draft.Blockers];
+                    // The original-account authority refusal also ends cash review.
+                    if (draft.Blockers.Contains(CharacterCreationCampaignExecutionContext.Blocker, StringComparer.Ordinal)) return;
+                }
                 // A suggested home is not saved yet. Read its genuine source
                 // terms through the admitted proposal, never use the original
                 // Street fallback or construct an authority from display values.
                 Observe("cash-start");
                 analysis.Report(new(CompletionAnalysisStage.StartingCash,
                     CompletionAnalysisProgress.MissingOnlyStageCount, CompletionAnalysisProgress.MissingOnlyStageCount + 1));
-                var cash = await Coordinator.LoadCreationCompletionStartingCashAsync(proposal, readToken);
-                Observe("cash-returned", cash.Outcome);
+                readToken.ThrowIfCancellationRequested();
                 if (!CurrentInput(appearance, version) || !ReferenceEquals(_proposal, proposal)) return;
-                if (cash is { Outcome: CharacterCreationFoundationOutcomes.Success, Value: { } source, Blockers.Count: 0 })
+                if (TryReuseDraftStartingCash(candidateCashSources))
                 {
-                    _cashSources = candidateCashSources.Any(row => row.AuthorityDigest == source.AuthorityDigest)
-                        ? candidateCashSources.Select(row => row.AuthorityDigest == source.AuthorityDigest ? source : row).ToArray()
-                        : [source];
-                    _cashDigest = source.AuthorityDigest;
+                    Observe("cash-reused", CharacterCreationFoundationOutcomes.Success);
+                    Observe("cash-returned", CharacterCreationFoundationOutcomes.Success);
                 }
                 else
                 {
-                    _cashSources = [];
-                    _cashDigest = null;
-                    _blockers = [.. _blockers, .. cash.Blockers];
+                    var cash = await Coordinator.LoadCreationCompletionStartingCashAsync(proposal, readToken);
+                    Observe("cash-returned", cash.Outcome);
+                    readToken.ThrowIfCancellationRequested();
+                    if (!CurrentInput(appearance, version) || !ReferenceEquals(_proposal, proposal)) return;
+                    if (cash is { Outcome: CharacterCreationFoundationOutcomes.Success, Value: { } source, Blockers.Count: 0 })
+                        AdoptStartingCashSource(source, candidateCashSources);
+                    else _blockers = [.. _blockers, .. cash.Blockers];
                 }
             }
         }
@@ -1077,6 +1086,24 @@ public sealed partial class CreationCompletionPage : NativePageBase
         }
         void Observe(string stage, string? outcome = null)
             => observations.Add(new(stage, clock.ElapsedMilliseconds, outcome));
+    }
+
+    private bool TryReuseDraftStartingCash(CharacterCreationStartingNuyenSource[] candidateCashSources)
+    {
+        if (_excludedGroups != StarterGroup.None || _draftReview is not { } draft
+            || !Coordinator.IsCreationCompletionDraftReviewCurrent(draft)
+            || Coordinator.GetCreationCompletionDraftStartingCash(draft) is not { } source) return false;
+        AdoptStartingCashSource(source, candidateCashSources);
+        return true;
+    }
+
+    private void AdoptStartingCashSource(CharacterCreationStartingNuyenSource source,
+        CharacterCreationStartingNuyenSource[] candidateCashSources)
+    {
+        _cashSources = candidateCashSources.Any(row => row.AuthorityDigest == source.AuthorityDigest)
+            ? candidateCashSources.Select(row => row.AuthorityDigest == source.AuthorityDigest ? source : row).ToArray()
+            : [source];
+        _cashDigest = source.AuthorityDigest;
     }
 
     private void RenderProposal()
@@ -1614,20 +1641,37 @@ public sealed partial class CreationCompletionPage : NativePageBase
     private async Task RefreshDraftReviewAsync(CompletionAssistantProposal proposal, long appearance)
     {
         long version = _inputVersion;
-        bool Current() => CurrentInput(appearance, version) && ReferenceEquals(_proposal, proposal);
+        StarterGroup excludedGroups = _excludedGroups;
+        bool Current() => CurrentInput(appearance, version) && ReferenceEquals(_proposal, proposal)
+            && _excludedGroups == excludedGroups;
         if (_busy || _applyStarted || !Current()) return;
         _busy = true;
         var token = ReadToken;
         var analysis = BeginReadAnalysis(new(CompletionAnalysisStage.FinalReview, 0, 1), Current, token);
+        var candidateCashSources = _cashSources;
+        _cashSources = [];
+        _cashDigest = null;
+        _draftReview = null;
         Refresh();
         try
         {
-            var result = await Coordinator.ReviewSelectedDraftAsync(proposal, _excludedGroups, token);
+            var result = await Coordinator.ReviewSelectedDraftAsync(proposal, excludedGroups, token);
+            token.ThrowIfCancellationRequested();
             if (!Current()) return;
             _draftReview = result is { Outcome: CharacterCreationFoundationOutcomes.Success, Value: { } draft, Blockers.Count: 0 }
                 && Coordinator.IsCreationCompletionDraftReviewCurrent(draft) ? draft : null;
             _blockers = _draftReview is null ? result.Blockers
-                : _excludedGroups == StarterGroup.None ? RequiredProposalBlockers(proposal, proposal.Evaluation.Blockers) : [];
+                : excludedGroups == StarterGroup.None ? RequiredProposalBlockers(proposal, proposal.Evaluation.Blockers) : [];
+            if (excludedGroups == StarterGroup.None && !TryReuseDraftStartingCash(candidateCashSources)
+                && !result.Blockers.Contains(CharacterCreationCampaignExecutionContext.Blocker, StringComparer.Ordinal))
+            {
+                var cash = await Coordinator.LoadCreationCompletionStartingCashAsync(proposal, token);
+                token.ThrowIfCancellationRequested();
+                if (!Current()) return;
+                if (cash is { Outcome: CharacterCreationFoundationOutcomes.Success, Value: { } source, Blockers.Count: 0 })
+                    AdoptStartingCashSource(source, candidateCashSources);
+                else _blockers = [.. _blockers, .. cash.Blockers];
+            }
         }
         catch (OperationCanceledException) { }
         catch (Exception error) when (error is not OutOfMemoryException)
