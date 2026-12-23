@@ -369,8 +369,21 @@ internal static partial class AfterRunAuthorityHarness
                             && !CompletionPageControl<Button>(page, "creation-completion-review").IsEnabled,
                             "Fresh draft cash must require the player's explicit roll.");
                         int dice = source.Dice * 3;
+                        var cashProposal = DraftPageField<CompletionAssistantProposal>(page, "_proposal");
+                        var reviewCash = CompletionPageControl<Button>(page, "creation-completion-review");
+                        Require(coordinator.IsCreationCompletionProposalCurrent(cashProposal),
+                            "The fresh cash terms must belong to a current proposal.");
+                        roll.Text = source.Dice.ToString(CultureInfo.InvariantCulture);
+                        Require(reviewCash.IsEnabled, "An initial roll must enable Review.");
+                        roll.Text = string.Empty;
+                        Require(!reviewCash.IsEnabled && coordinator.IsCreationCompletionDraftReviewCurrent(freshDraft),
+                            "Clearing a roll must disable Review and preserve the issued draft.");
                         roll.Text = dice.ToString(CultureInfo.InvariantCulture);
-                        await ClickHostedAsync(CompletionPageControl<Button>(page, "creation-completion-review"));
+                        Require(reviewCash.IsEnabled && coordinator.IsCreationCompletionProposalCurrent(cashProposal)
+                            && coordinator.IsCreationCompletionDraftReviewCurrent(freshDraft)
+                            && service is HostedCampaignServiceProbe { CampaignReviewPreparations: 0, ReviewCalls: 0 },
+                            "Correcting the roll must retain the hosted proposal until explicit Review.");
+                        await ClickHostedAsync(reviewCash);
                         var reviewed = DraftPageField<CharacterCreationCompletionApplyReview>(page, "_review");
                         var afterReview = Observe();
                         Require(coordinator.IsCreationCompletionReviewCurrent(reviewed)

@@ -46,7 +46,7 @@ public sealed partial class CreationCompletionPage : NativePageBase
     private bool _checkingSaveStatus;
     private Func<bool>? _careerSaveConfirmedCurrent;
     private bool _busy, _visible, _applyStarted, _outcomeLookupAllowed, _leaving, _confirming;
-    private long _render, _inputVersion;
+    private long _render, _inputVersion, _rollVersion;
     private ReadAnalysis? _analysis;
     private Grid? _analysisView;
     private ActivityIndicator? _analysisSpinner;
@@ -1504,7 +1504,9 @@ public sealed partial class CreationCompletionPage : NativePageBase
         {
             if (!Current(appearance, render) || _busy) return;
             _roll = dice.Text ?? string.Empty;
-            _inputVersion++;
+            // The hosted proposal keeps its original input version for owner and
+            // selection checks. A roll edit invalidates only the final cash review.
+            _rollVersion++;
             _review = null;
             review.IsEnabled = CanReview();
         };
@@ -1519,17 +1521,18 @@ public sealed partial class CreationCompletionPage : NativePageBase
             || !Coordinator.IsCreationCompletionProposalCurrent(proposal)
             || _cashSources.FirstOrDefault(row => row.AuthorityDigest == _cashDigest) is not { } source
             || !int.TryParse(_roll, NumberStyles.None, CultureInfo.InvariantCulture, out int dice)) return;
-        long appearance = CaptureAppearanceGeneration(), version = _inputVersion;
+        long appearance = CaptureAppearanceGeneration(), version = _inputVersion, rollVersion = _rollVersion;
+        bool CurrentRoll() => CurrentInput(appearance, version) && rollVersion == _rollVersion;
         _busy = true;
         CancellationToken readToken = ReadToken;
         var analysis = BeginReadAnalysis(new(CompletionAnalysisStage.FinalReview, 0, 1),
-            () => CurrentInput(appearance, version) && ReferenceEquals(_proposal, proposal)
+            () => CurrentRoll() && ReferenceEquals(_proposal, proposal)
                 && Coordinator.IsCreationCompletionProposalCurrent(proposal), readToken);
         Refresh();
         try
         {
             var result = await Coordinator.ReviewCreationCompletionAsync(proposal, new(source.AuthorityDigest, dice), readToken);
-            if (!CurrentInput(appearance, version)) return;
+            if (!CurrentRoll()) return;
             _blockers = result.Blockers;
             _review = result is { Outcome: CharacterCreationFoundationOutcomes.Success, Value: { } review, Blockers.Count: 0 }
                 && Coordinator.IsCreationCompletionReviewCurrent(review) ? review : null;
@@ -1539,7 +1542,7 @@ public sealed partial class CreationCompletionPage : NativePageBase
         catch (OperationCanceledException) { }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
-            if (CurrentInput(appearance, version)) _blockers = [SuggestionValidationFailed];
+            if (CurrentRoll()) _blockers = [SuggestionValidationFailed];
         }
         finally
         {
@@ -1547,7 +1550,7 @@ public sealed partial class CreationCompletionPage : NativePageBase
             if (IsCurrentAppearanceGeneration(appearance))
             {
                 _busy = false;
-                if (CurrentInput(appearance, version)) Refresh();
+                if (CurrentRoll()) Refresh();
             }
         }
     }
