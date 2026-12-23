@@ -30,7 +30,7 @@ public sealed partial class RunnerSessionCoordinator
         {
             if (!IsDrugDoseCurrent(original, false) || _presenter is not IOwnerBoundWorkspaceRefreshPresenter refresh)
                 throw new InvalidOperationException("Reopen the original saved runner and account.");
-            await refresh.LoadAsync(original.Owner, original.Runner.WorkspaceId, token);
+            await refresh.LoadBeforeShellSyncAsync(original.Owner, original.Runner.WorkspaceId, token);
             if (!IsDrugDoseCurrent(original, false)) throw new InvalidOperationException("The selected runner changed.");
             await SyncShellAsync(token);
             NotifyChanged();
@@ -179,7 +179,7 @@ public sealed partial class RunnerSessionCoordinator
         bool refreshed = false;
         if (applied && IsDrugDoseCurrent(entry, false) && _presenter is IOwnerBoundWorkspaceRefreshPresenter refresh)
         {
-            await refresh.LoadAsync(entry.Owner, entry.Runner.WorkspaceId, token);
+            await refresh.LoadBeforeShellSyncAsync(entry.Owner, entry.Runner.WorkspaceId, token);
             if (IsDrugDoseCurrent(entry, false) && State.ContentRevision >= result.Receipt!.CommittedRevision)
             { await SyncShellAsync(token); NotifyChanged(); refreshed = true; }
         }

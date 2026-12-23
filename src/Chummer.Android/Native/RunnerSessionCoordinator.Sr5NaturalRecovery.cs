@@ -661,7 +661,7 @@ public sealed partial class RunnerSessionCoordinator
                 || SessionPlayEncoding.Digest(original.Canonical.Intent.Review) != SessionPlayEncoding.Digest(pending.Review)
                 || _presenter is not IOwnerBoundWorkspaceRefreshPresenter refresh
                 || !CaptureAfterRunRewardBinding(entry.Runner.OwnerId).CanReloadSavedSr5()) return unknown;
-            await refresh.LoadAsync(entry.Owner, entry.Runner.WorkspaceId, token);
+            await refresh.LoadBeforeShellSyncAsync(entry.Owner, entry.Runner.WorkspaceId, token);
             if (!current() || !RecoveryIdentityCurrent(entry) || token.IsCancellationRequested || CaptureNaturalRecoveryEntry() is not { } fresh) return unknown;
             await SyncShellAsync(token);
             if (!current() || !RecoveryIdentityCurrent(entry) || !IsNaturalRecoveryEntryCurrent(fresh) || token.IsCancellationRequested) return unknown;

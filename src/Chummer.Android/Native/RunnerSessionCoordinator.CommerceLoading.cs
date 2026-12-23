@@ -100,7 +100,7 @@ public sealed partial class RunnerSessionCoordinator
         {
             if (!CommerceOwnerAndWorkspaceCurrent(original)
                 || _presenter is not IOwnerBoundWorkspaceRefreshPresenter refresh) return;
-            await refresh.LoadAsync(original.DisplayOwnerContext!.Value, original.WorkspaceId!.Value, ct);
+            await refresh.LoadBeforeShellSyncAsync(original.DisplayOwnerContext!.Value, original.WorkspaceId!.Value, ct);
             if (!CommerceOwnerAndWorkspaceCurrent(original)) return;
             await SyncShellAsync(ct);
             if (CommerceOwnerAndWorkspaceCurrent(original)) NotifyChanged();

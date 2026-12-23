@@ -128,7 +128,9 @@ internal static partial class AfterRunAuthorityHarness
             foreach (bool navigateAway in new[] { false, true })
             {
                 var core = new TerminalSustainedRead9590();
-                await using var runtime = new NativeRewardRuntime(contentRoot, sustainedSpellService: core);
+                int shellLists = 0;
+                await using var runtime = new NativeRewardRuntime(contentRoot, sustainedSpellService: core,
+                    beforeShellWorkspaceList: () => Interlocked.Increment(ref shellLists));
                 await runtime.Coordinator.InitializeAsync();
                 await runtime.LoadRunnerAsync();
                 await runtime.Coordinator.SwitchWorkspaceAsync(runtime.Coordinator.State.OpenWorkspaces.Single(x => x.Id == runtime.Id));
@@ -268,7 +270,10 @@ internal static partial class AfterRunAuthorityHarness
                     Require(check.IsEnabled && runtime.Coordinator.IsBeforeRunSustainedSpellCurrent(recovery)
                         && ReferenceEquals(reopened.Navigation.NavigationStack.LastOrDefault(), reopened),
                         "Reopened terminal check is not active.");
+                    int beforeRecovery = shellLists;
                     await ui.BeginAsyncVoid(() => ((IButtonController)check).SendClicked()).WaitAsync(TimeSpan.FromSeconds(10));
+                    Require(shellLists == beforeRecovery + 1,
+                        "Recovering a saved sustained spell registration must synchronize the roster exactly once.");
                     Require(runtime.Coordinator.State.ContentRevision == committed.ContentRevision
                         && runtime.Coordinator.State.SavedRevision == committed.SavedRevision
                         && Frame(reopened) is { Retained: null, Blocker: null, Catalog: not null }

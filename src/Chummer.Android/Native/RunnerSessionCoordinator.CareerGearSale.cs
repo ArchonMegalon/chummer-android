@@ -241,7 +241,7 @@ public sealed partial class RunnerSessionCoordinator
                     && !CharacterCareerGearSaleTransaction.Same(CharacterCareerGearSaleTransaction.Original(receipt!), result.Original)
                 || _presenter is not IOwnerBoundWorkspaceRefreshPresenter refresh
                 || !CaptureAfterRunRewardBinding(entry.Runner.OwnerId).CanReloadSavedSr5()) return unresolved;
-            await refresh.LoadAsync(entry.Owner, entry.Runner.WorkspaceId, token);
+            await refresh.LoadBeforeShellSyncAsync(entry.Owner, entry.Runner.WorkspaceId, token);
             if (!currentPage() || !IsCareerGearSaleIdentityCurrent(entry)
                 || CaptureCareerSocialEntry() is not { } fresh
                 || fresh.Owner != entry.Owner || !fresh.Runner.SameSelection(entry.Runner)

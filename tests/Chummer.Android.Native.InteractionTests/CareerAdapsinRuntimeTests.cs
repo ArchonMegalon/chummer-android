@@ -58,8 +58,10 @@ internal static partial class AfterRunAuthorityHarness
                 await QualifyInterruptedAugmentationPurchasesAsync(ui, sources, empty);
                 await QualifyPurchasedBiowareReopenAsync(sources);
                 await QualifyPurchasedBiowareGradeUpgradeAsync(sources);
+                int shellLists = 0;
                 await using (var runtime = new NativeRewardRuntime(sources, linkedOwners: owners,
-                    retainedStateDirectory: state, retainedRuleSources: true, careerAugmentationPurchases: true))
+                    retainedStateDirectory: state, retainedRuleSources: true, careerAugmentationPurchases: true,
+                    beforeShellWorkspaceList: () => Interlocked.Increment(ref shellLists)))
                 {
                     var authority = runtime.Services.GetRequiredService<ICharacterAugmentationPurchaseAuthority>();
                     string Install(string xml, CharacterAugmentationKind kind, string name, string grade)
@@ -123,11 +125,14 @@ internal static partial class AfterRunAuthorityHarness
                         || !Directory.EnumerateFiles(Path.Combine(state, "career-bioware-purchases"), "*.json").Any(), "Cancelled review left a purchase intent.");
                     await AdapsinClickAsync(ui, page, "review");
                     var confirm = AdapsinControl<Button>(page, "confirm");
+                    int shellListsBeforeConfirmation = Volatile.Read(ref shellLists);
                     await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)confirm).SendClicked()));
                     await WaitAdapsinPageAsync(ui, page);
                     var saved = new FileWorkspaceStore(state).Get(workspace).Value!;
                     Require(saved.ContentRevision == before.ContentRevision + 1 && saved.SavedRevision == saved.ContentRevision,
                         "Normal confirmation did not produce exactly one saved revision.");
+                    Require(Volatile.Read(ref shellLists) == shellListsBeforeConfirmation + 1,
+                        "Saved Career implant purchase must synchronize the workspace roster exactly once.");
                     var root = XElement.Parse(saved.Document.Content);
                     var wares = root.Element("cyberwares")!.Elements("cyberware").ToArray();
                     var newWare = wares.Single(w => w.Element("guid")!.Value != oldId && w.Element("name")!.Value == "Simrig");

@@ -104,7 +104,7 @@ public sealed partial class RunnerSessionCoordinator
             if (!currentPage() || token.IsCancellationRequested || !MagicOwnerCurrent(screen.Display)
                 || !MagicRevisionCurrent(display, allowError: true)) return false;
             if (_presenter is not IOwnerBoundWorkspaceRefreshPresenter refresh) return false;
-            await refresh.LoadAsync(screen.Display.DisplayOwnerContext!.Value, screen.Display.WorkspaceId!.Value, token);
+            await refresh.LoadBeforeShellSyncAsync(screen.Display.DisplayOwnerContext!.Value, screen.Display.WorkspaceId!.Value, token);
             var refreshed = State;
             if (!currentPage() || token.IsCancellationRequested || !MagicOwnerCurrent(screen.Display) || !MagicRevisionCurrent(refreshed)
                 || verified.Status == CareerMagicStatus.Saved && State.ContentRevision < resolution.Pending.TargetRevision) return false;
