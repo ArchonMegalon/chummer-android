@@ -524,7 +524,9 @@ public sealed partial class RunnerSessionCoordinator
                     || !ReferenceEquals(_presenter, bound))
                     return NeedsReopen();
             }
-            await bound.LoadAsync(owner, receipt.WorkspaceId, cancellationToken);
+            // Refresh the saved projection first. SyncShellAsync below lists the
+            // roster once, after the owner and saved revision have been checked.
+            await bound.LoadBeforeShellSyncAsync(owner, receipt.WorkspaceId, cancellationToken);
             if (!IsCreationFinalizationReceiptCurrent(receipt)) return NeedsReopen();
             await SyncShellAsync(cancellationToken);
             if (!IsCreationFinalizationReceiptCurrent(receipt)) return NeedsReopen();

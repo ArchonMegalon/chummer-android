@@ -71,7 +71,9 @@ internal static partial class AfterRunAuthorityHarness
         accountFixture = fixture;
         await fixture.LinkAsync("subject", "quality-native8539");
         WorkspaceRuleEnvironmentClient? ruleEnvironments = null;
+        int rosterReads = 0;
         await using var runtime = new NativeRewardRuntime(contentRoot, linkedOwners: fixture.Owner,
+            beforeShellWorkspaceList: () => Interlocked.Increment(ref rosterReads),
             accountService: fixture.Account, retainedRuleSources: true, creationCompletion: true, creationFinalization: true,
             productionCreationOverview: true,
             ruleEnvironmentsFactory: services => ruleEnvironments = new WorkspaceRuleEnvironmentClient(
@@ -281,6 +283,7 @@ internal static partial class AfterRunAuthorityHarness
         Phase("career-apply", "start");
         CompletionCareerRoundLink? savedRound = null;
         int saveNotices = 0;
+        int readsAtSave = -1;
         bool stillInCreation = false;
         Dictionary<string, string>? confirmedFiles = null;
         var applied = await runtime.Coordinator.ApplyCreationCompletionAsync(career.Value!, key,
@@ -296,6 +299,7 @@ internal static partial class AfterRunAuthorityHarness
                     && pending.CareerRound is { } link && link.OpenId == active.Original.OpenId
                     && link.CustodyDigest == CharacterCreationFinalizationDigest.Compute(active))
                     savedRound = link;
+                readsAtSave = Volatile.Read(ref rosterReads);
                 Phase("career-apply", "saved-before-reopen");
                 await Task.Yield();
                 // A failed display callback must not lose the save or trigger another Apply.
@@ -307,6 +311,8 @@ internal static partial class AfterRunAuthorityHarness
             && runtime.Coordinator.CanDisplayCreationFinalizationReceipt(applied.Value!)
             && runtime.Coordinator.IsCreationFinalizationReceiptCurrent(applied.Value!),
             "Confirmed Complete proposal did not atomically save and reopen Career: " + applyDiagnostic);
+        Require(readsAtSave >= 0 && Volatile.Read(ref rosterReads) == readsAtSave + 1,
+            "The confirmed Career save must refresh the roster exactly once during reopen.");
         var receipt = applied.Value!;
         Require(receipt.PreviousContentRevision == projection.Binding.ContentRevision
             && receipt.ContentRevision == projection.Binding.ContentRevision + 1
