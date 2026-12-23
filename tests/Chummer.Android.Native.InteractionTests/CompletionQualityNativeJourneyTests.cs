@@ -342,8 +342,14 @@ internal static partial class AfterRunAuthorityHarness
         Require(saved.Success && saved.Value is not null, "Saved equipped Career character could not be read back.");
         VerifySavedEquipment8552(saved.Value!, resolver, receipt.RawCharacterXmlDigest);
         Phase("cold-reopen", "start");
-        var cold = FileWorkspaceStore.CreateWithRetainedRuleSources(runtime.StateDirectory,
-            runtime.Services.GetRequiredService<ICharacterFileQueries>()).Get(owner.Owner, runtime.Id);
+        // A new store must reopen the installation's existing no-backup custody.
+        // Using the default root here would provision a second identity during this read.
+        var coldStore = FileWorkspaceStore.CreateWithRetainedRuleSources(runtime.StateDirectory,
+            runtime.Services.GetRequiredService<ICharacterFileQueries>(),
+            new FileWorkspaceStore.OriginTrustDomain(Path.Combine(
+                runtime.StateDirectory, "app-no-backup", "workspace-origin-custody")));
+        AssertCompletionFilesUnchanged(runtime, savedFiles);
+        var cold = coldStore.Get(owner.Owner, runtime.Id);
         Require(cold.Success && cold.Value is not null && runtime.Services.GetRequiredService<ICharacterFileQueries>()
             .ParseSummary(new(cold.Value!.Document.Content)).Created, "Cold stored character lost Career state.");
         VerifySavedEquipment8552(cold.Value!, resolver, receipt.RawCharacterXmlDigest);
