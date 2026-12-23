@@ -2535,8 +2535,10 @@ internal static partial class AfterRunAuthorityHarness
             // OnDisappearing disposes _reads; retain its token before departure.
             CancellationToken appearanceToken = lifetime.Token;
             typeof(CreationCompletionPage).GetField("_reads", flags)!.SetValue(page, lifetime);
-            typeof(CreationCompletionPage).GetField("_applyStarted", flags)!.SetValue(page, true);
-            typeof(CreationCompletionPage).GetField("_busy", flags)!.SetValue(page, true);
+            var applyStarted = typeof(CreationCompletionPage).GetField("_applyStarted", flags)!;
+            applyStarted.SetValue(page, true);
+            var busy = typeof(CreationCompletionPage).GetField("_busy", flags)!;
+            busy.SetValue(page, true);
             bool current = true;
             Func<bool> isCurrent = () => current;
             try
@@ -2575,7 +2577,7 @@ internal static partial class AfterRunAuthorityHarness
                         && saved.Text == PhoneStrings.Get("RunnerNoticeSaved", "missing-career-saved")
                         && opening.Text == openingText && SemanticProperties.GetDescription(opening) == openingText
                         && MinimalVisible(page).Count(element => element.AutomationId == "creation-completion-career-opening") == 1
-                        && IssuedPageField<bool>(page, "_busy") && IssuedPageField<bool>(page, "_applyStarted"),
+                        && busy.GetValue(page) is true && applyStarted.GetValue(page) is true,
                         "The real posted save confirmation must show localized Saved and opening IDs while saving.");
                     current = false;
                     IssuedPageLifecycle(page, "Refresh");
