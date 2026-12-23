@@ -57,6 +57,7 @@
     <Compile Include="CareerMagicImportedGradeRuntimeTests.cs" />
     <Compile Include="CareerMagicNativeRuntimeTests.cs" />
     <Compile Include="CareerMagicOwnedEffectsRuntimeTests.cs" />
+    <Compile Include="CareerMagicStructuredCastingRuntimeTests.cs" />
     <EmbeddedResource Include="Fixtures/Sr5InitiationOwnedEffects.json" LogicalName="Sr5InitiationOwnedEffects.json" />
     <Compile Include="CareerMagic721VisibilityRuntimeTests.cs" />
     <Compile Include="CareerJournal729CodecTests.cs" />

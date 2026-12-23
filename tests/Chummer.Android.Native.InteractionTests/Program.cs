@@ -76,6 +76,13 @@ internal static class Program
             return;
         }
 
+        if (args is ["--career-magic-structured-casting", var structuredCastingContentRoot, var structuredCastingCaseDirectory])
+        {
+            await AfterRunAuthorityHarness.RunCareerMagicStructuredCastingAsync(structuredCastingContentRoot,
+                structuredCastingCaseDirectory);
+            return;
+        }
+
         if (args is ["--career-magic-imported-grade" or "--career-magic-imported-grade-reopen"
             or "--career-magic-imported-grade-recover",
             var importedGradeContentRoot, var privateGradeCaseDirectory])
