@@ -43,6 +43,26 @@ public sealed partial class RunnerSessionCoordinator
         return new(result.Outcome, result.Value?.Inputs, result.Blockers);
     }
 
+    // Only the fresh launcher with immutable, empty choice collections can share
+    // preparation with its exact wire projection. Record equality also includes
+    // every opt-in, reserve, selected identity and the owner stamp. Do not equate
+    // null with zero, compare display strings or enumerate caller-owned lists.
+    internal static bool CanShareFreshPreparation(CompletionAssistantIntent authored,
+        CompletionAssistantIntent transported, CompletionOodaRequestSemantics? retained)
+    {
+        static bool EmptyChoices(CompletionAssistantIntent value) =>
+            value.Permissions is
+            {
+                AttributeIds: string[] { Length: 0 },
+                SkillTargets: CharacterCreationSkillCompletionTarget[] { Length: 0 }
+            }
+            && value.Provenance is CompletionChoiceProvenance[] { Length: 0 }
+            && value.ExcludedChoices is CompletionChoiceIdentity[] { Length: 0 };
+
+        return retained is null && EmptyChoices(authored) && EmptyChoices(transported)
+            && authored == transported;
+    }
+
     private async Task<CharacterCreationFoundationResult<CompletionOodaPreparedContext>> PrepareNativeCompletionCampaignAsync(
         AndroidAccountLinkService account, OwnerContextStamp owner, CompletionRoundSelection selection,
         WorkspaceContinuationExport exported, CharacterCreationCompletionReviewInputs inputs,
@@ -83,17 +103,25 @@ public sealed partial class RunnerSessionCoordinator
             .ConfigureAwait(false);
         if (captured.Inputs is null || captured.Sources is null || !current()) return Unavailable();
         var phases = new NativeCompletionPreparationCampaign(account, owner, selection, identity, current);
-        var result = retainedRequestSemantics is null
-            ? await CompletionOodaPreparation.PrepareMissingOnlyWithResultExecutionAsync(
-                captured.Inputs, intent, captured.Sources, phases.RunAsync, ct).ConfigureAwait(false)
-            : await CompletionOodaPreparation.PrepareMissingOnlyWithRetainedExecutionAsync(
-                captured.Inputs, intent, retainedRequestSemantics, captured.Sources, phases.RunAsync, ct).ConfigureAwait(false);
-        if (!current()) return Unavailable();
+        var result = await phases.PrepareAsync(runPhase => retainedRequestSemantics is null
+            ? CompletionOodaPreparation.PrepareMissingOnlyWithResultExecutionAsync(
+                captured.Inputs, intent, captured.Sources, runPhase, ct)
+            : CompletionOodaPreparation.PrepareMissingOnlyWithRetainedExecutionAsync(
+                captured.Inputs, intent, retainedRequestSemantics, captured.Sources, runPhase, ct), ct).ConfigureAwait(false);
+        if (result.Value is null) return result;
+        if (!current()) return Unavailable("completion.ooda.stale");
         if (transportIntent is not null && result.Value is { } local)
         {
-            var transportPrepared = await CompletionOodaPreparation.PrepareMissingOnlyWithResultExecutionAsync(
-                captured.Inputs, transportIntent, captured.Sources, phases.RunAsync, ct).ConfigureAwait(false);
+            // The first pass captured current sources and revalidated campaign
+            // authority during both Preparation and Review. Identical values require
+            // no second pair. Never reuse that work across requests or on recovery.
+            var transportPrepared = CanShareFreshPreparation(intent, transportIntent, retainedRequestSemantics)
+                ? result
+                : await phases.PrepareAsync(runPhase =>
+                    CompletionOodaPreparation.PrepareMissingOnlyWithResultExecutionAsync(
+                        captured.Inputs, transportIntent, captured.Sources, runPhase, ct), ct).ConfigureAwait(false);
             ObserveNativeIntentRoundtrip1480?.Invoke(intent, transportIntent, local, transportPrepared);
+            if (transportPrepared.Value is null) return transportPrepared;
             var scope = Enum.GetValues<CompletionOodaAspect>()
                 .Select(aspect => new CompletionOodaScope(aspect, CompletionOodaRequirement.Evaluate)).ToArray();
             if (transportPrepared.Value is not { } remote || local.RequestSemantics != remote.RequestSemantics
@@ -102,15 +130,16 @@ public sealed partial class RunnerSessionCoordinator
                 return new(CharacterCreationFoundationOutcomes.Blocked, null, ["completion.android.intent-binding-unavailable"]);
         }
         ct.ThrowIfCancellationRequested();
-        if (!current()) return Unavailable();
+        if (!current()) return Unavailable("completion.ooda.stale");
         // Every phase operation has already been disposed. Nothing portable grants
         // later review or Apply authority, even when preparation has readiness blockers.
         return result.Value is { } value
             ? result with { Value = value with { Campaign = null, RuleSources = null, FreshEvaluation = null } }
             : result;
 
-        static CharacterCreationFoundationResult<CompletionOodaPreparedContext> Unavailable()
-            => new(CharacterCreationFoundationOutcomes.Blocked, null, [CharacterCreationCampaignExecutionContext.Blocker]);
+        static CharacterCreationFoundationResult<CompletionOodaPreparedContext> Unavailable(
+            string blocker = CharacterCreationCampaignExecutionContext.Blocker)
+            => new(CharacterCreationFoundationOutcomes.Blocked, null, [blocker]);
     }
 
     // One invocation admits at most the authored and transported Preparation/Review
@@ -123,32 +152,67 @@ public sealed partial class RunnerSessionCoordinator
         private CharacterCreationCampaignBinding? binding;
         private int completed, busy, failed;
 
+        // The shared preparation catch collapses phase exceptions into intent-invalid.
+        // Only a refusal escaping THIS call's phase delegate proves that attribution.
+        // The poisoned-invocation flag alone also covers Core errors and cancellation.
+        internal async Task<CharacterCreationFoundationResult<CompletionOodaPreparedContext>> PrepareAsync(
+            Func<Func<CharacterCreationCampaignPhase, Action<CompletionOodaCampaignExecution>, CancellationToken, Task>,
+                ValueTask<CharacterCreationFoundationResult<CompletionOodaPreparedContext>>> prepare,
+            CancellationToken ct)
+        {
+            string? blocker = null;
+            var result = await prepare(RunPhaseAsync).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+            return blocker is not null && result.Value is null
+                && result.Outcome == CharacterCreationFoundationOutcomes.Invalid
+                && result.Blockers.Count == 1 && result.Blockers[0] == "completion-assistant-intent-invalid"
+                ? new(CharacterCreationFoundationOutcomes.Blocked, null, [blocker]) : result;
+
+            async Task RunPhaseAsync(CharacterCreationCampaignPhase phase,
+                Action<CompletionOodaCampaignExecution> evaluate, CancellationToken token)
+            {
+                try { await RunAsync(phase, evaluate, token).ConfigureAwait(false); }
+                catch (PhaseRefusal refusal) { blocker = refusal.Blocker; throw; }
+            }
+        }
+
+        private sealed class PhaseRefusal(string blocker) : InvalidOperationException
+        {
+            internal string Blocker { get; } = blocker;
+        }
+
         internal async Task RunAsync(CharacterCreationCampaignPhase phase,
             Action<CompletionOodaCampaignExecution> evaluate, CancellationToken ct)
         {
             if (Interlocked.CompareExchange(ref busy, 1, 0) != 0)
             {
                 Interlocked.Exchange(ref failed, 1);
-                throw new InvalidOperationException(CharacterCreationCampaignExecutionContext.Blocker);
+                ct.ThrowIfCancellationRequested();
+                throw Refuse();
             }
             try
             {
                 ct.ThrowIfCancellationRequested();
-                if (Volatile.Read(ref failed) != 0 || completed >= 4 || !current()
-                    || phase != (completed % 2 == 0 ? CharacterCreationCampaignPhase.Preparation : CharacterCreationCampaignPhase.Review)
+                if (Volatile.Read(ref failed) != 0 || completed >= 4)
+                    throw Refuse();
+                if (!current()) throw Refuse(stale: true);
+                if (phase != (completed % 2 == 0 ? CharacterCreationCampaignPhase.Preparation : CharacterCreationCampaignPhase.Review)
                     || account.OwnerAuthority.IsLeaseHeldOnCurrentThread)
-                    throw new InvalidOperationException(CharacterCreationCampaignExecutionContext.Blocker);
+                    throw Refuse();
                 // Credential I/O and asynchronous signing happen with no owner lease.
-                using var operation = await account.AdmitNativeCampaignOperationAsync(owner, selection, identity, current, ct,
+                var admission = await account.AdmitNativeCampaignOperationWithFailureAsync(owner, selection, identity, current, ct,
                     admittedPhase: phase, purchaseExecution: true, sourcebookSelection: true,
                     nativeResultSchema: CompletionNativeCampaignProtocol.ResultSchema, clock: clock).ConfigureAwait(false);
-                if (operation is null || !current())
-                    throw new InvalidOperationException(CharacterCreationCampaignExecutionContext.Blocker);
+                using var operation = admission.Operation;
+                ct.ThrowIfCancellationRequested();
+                if (operation is null) throw Refuse(stale: !current(),
+                    expired: admission.Failure == AndroidAccountLinkService.NativeCampaignCurrentFailure.Expired);
+                if (!current()) throw Refuse(stale: true);
                 await Task.Run(() =>
                 {
                     ct.ThrowIfCancellationRequested();
                     if (!current() || !owners.TryAcquire(owner, out var lease))
-                        throw new InvalidOperationException(CharacterCreationCampaignExecutionContext.Blocker);
+                        throw Refuse(stale: true);
                     using (lease)
                     using (CharacterCreationCompletionDraftTransaction.EnterValidationOperation())
                     {
@@ -159,18 +223,26 @@ public sealed partial class RunnerSessionCoordinator
                             || admitted.State is not (CharacterCreationCampaignState.AuthenticatedAbsence
                                 or CharacterCreationCampaignState.AdmittedUnchangedPolicy)
                             || binding is not null && binding != observed)
-                            throw new InvalidOperationException(CharacterCreationCampaignExecutionContext.Blocker);
+                            throw Refuse(operation);
                         binding ??= observed;
                         var campaign = new CompletionOodaCampaignExecution(binding, (requested, token) =>
                         {
                             if (requested != phase)
-                                throw new InvalidOperationException(CharacterCreationCampaignExecutionContext.Blocker);
+                                throw Refuse(operation);
                             return CharacterCreationCampaignExecutionContext.Capture(operation, requested, token);
                         });
-                        evaluate(campaign); // synchronous Core only, including all revalidations
+                        try { evaluate(campaign); } // synchronous Core only, including all revalidations
+                        catch (InvalidOperationException error) when (operation.HasFailed
+                            && error.TargetSite is { DeclaringType: var declaring, Name: nameof(CompletionOodaCampaignExecution.Capture) }
+                            && declaring == typeof(CompletionOodaCampaignExecution))
+                        {
+                            // Capture's own rejection follows its live revalidation. A Core
+                            // validation exception, even with the same message, is not proof.
+                            throw Refuse(operation);
+                        }
                         ct.ThrowIfCancellationRequested();
                         if (operation.HasFailed || Volatile.Read(ref failed) != 0 || !current() || lease.Stamp != owner)
-                            throw new InvalidOperationException(CharacterCreationCampaignExecutionContext.Blocker);
+                            throw Refuse(operation, lease.Stamp != owner);
                     }
                 }, ct).ConfigureAwait(false);
                 completed++;
@@ -183,6 +255,15 @@ public sealed partial class RunnerSessionCoordinator
             finally
             {
                 Volatile.Write(ref busy, 0);
+            }
+
+            PhaseRefusal Refuse(AndroidAccountLinkService.NativeCampaignOperation? operation = null,
+                bool stale = false, bool expired = false)
+            {
+                ct.ThrowIfCancellationRequested();
+                return new(expired || operation?.HasExpired == true ? "completion.android.campaign-expired"
+                    : stale || operation is not null && !current() ? "completion.ooda.stale"
+                    : CharacterCreationCampaignExecutionContext.Blocker);
             }
         }
     }

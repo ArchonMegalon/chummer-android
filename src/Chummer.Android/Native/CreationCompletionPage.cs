@@ -2291,10 +2291,33 @@ public sealed partial class CreationCompletionPage : NativePageBase
             "creation-completion-review-authority-unavailable" => Copy("Ai.ReviewAuthorityUnavailable", "The app could not verify the character review needed for suggestions. You can continue editing manually."),
             "creation-complete-campaign-authority-unavailable" => Copy("Ai.CampaignAuthorityUnavailable", "The app could not verify the campaign requirements for suggestions. You can continue editing manually."),
             "completion.ooda.coverage.weapons.no-evaluated-line" => Copy("Coverage.WeaponsMissing", "These suggestions include no verified weapon. Review your weapon choice manually in creation."),
+            "completion.ooda.coverage.ammunition.blocked" => Copy("Coverage.AmmunitionBlocked", "These suggestions did not pass the ammunition check. In creation, check your firearms, compatible ammunition and initial load."),
             "completion.ooda.coverage.ammunition.core-coverage-unavailable" => Copy("Coverage.AmmunitionUnavailable", "Ammunition could not be verified for these suggestions. Review ammunition manually in creation."),
             "completion.round.time-budget-unsupported" => Copy("Ai.TimeBudgetUnsupported", "This server cannot accept the requested Finish Character time budget. No new AI round was started. Update the server before starting a new Finish request."),
             "completion.round.complete-capability-unavailable" => Copy("Ai.CompleteUnavailable", "Core cannot yet verify all source, settings, active-effect and campaign requirements for Finish Character. Continue editing manually; no AI completion was accepted."),
             "completion.ai-disabled" => Copy("Ai.Disabled", "Account AI is off or consent was not given. Review your account AI setting before requesting suggestions."),
+            "completion.android.preference-unavailable" => Copy("Ai.PreferenceUnavailable", "The app couldn’t check your account’s AI setting. Check your connection or continue editing manually. No suggestion request was sent."),
+            "completion.android.preference-access" => Copy("Ai.PreferenceAccess", "The app couldn’t access your account’s AI setting. Check your account link or continue editing manually. No suggestion request was sent."),
+            "completion.android.campaign-expired"
+                => Copy("Ai.CampaignExpired", "The campaign check timed out before it finished. Your saved choices are unchanged."),
+            "completion-assistant-intent-invalid" or "completion.ooda.input-invalid"
+                => Copy("Ai.Setup", "Preview could not validate the current choices. Check the suggested role, skill preferences and native language against your saved choices."),
+            "completion-assistant-archetype-baseline-unavailable"
+                => Copy("Ai.SkillBaseline", "The skill list for this role could not be verified. Check your saved skills and enabled rules."),
+            "completion.ooda.advice.operation-conflict"
+                => Copy("Ai.RequestMismatch", "The app could not verify the original request. No suggestions were applied."),
+            "completion-assistant-snapshot-conflict"
+                => Copy("Ai.SavedReview", "This preview no longer matches the saved runner. Return to creation and reopen the saved runner."),
+            "completion.ooda.rule-source-execution-unavailable" or "completion.ooda.scope-invalid" or "completion.ooda.authority-invalid" or "completion.ooda.advice.capture-invalid"
+                => Copy("Ai.RulesReview", "Preview could not verify the rules for this selection. Check your enabled sourcebooks and creation settings."),
+            "completion.ooda.no-candidate-proposed" or "completion.ooda.no-reviewable-proposal"
+                => Copy("Ai.NoProposal", "The service returned no suggestions that could be reviewed. Your saved choices are unchanged."),
+            "completion.ooda.response-invalid" or "completion.ooda.unvalidated-selection" or "completion.round.invalid"
+                => Copy("Ai.ResponseInvalid", "The service could not validate the suggested choices. Nothing was applied."),
+            "completion.ooda.observation-not-admissible"
+                => Copy("Ai.ObservationInvalid", "The service could not verify the character details needed for this round. Nothing was applied."),
+            "completion.round.unavailable"
+                => Copy("Ai.RoundUnavailable", "The service could not finish this round. No suggestions were applied."),
             "completion.android.link-required" => Copy("Ai.LinkRequired", "Link your account before asking AI to finish this runner."),
             "completion.android.selection-unavailable" => Copy("Ai.SelectionUnavailable", "The current online runner could not be verified. Check your connection and refresh online runners. If its online copy is missing or older, save and synchronize this runner. Nothing has been changed."),
             "completion.android.source-sync-required" => Copy("Ai.SourceSyncRequired", "Finish could not verify the same saved runner and rules on this device and chummer.run. Synchronize this runner together with its enabled rules, settings and amends, then return for a fresh review. Your character has not been changed."),

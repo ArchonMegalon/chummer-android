@@ -80,6 +80,7 @@
   <data name="Completion.Ai.ReviewAuthorityUnavailable" xml:space="preserve"><value>Die App konnte die für Vorschläge nötige Charakterprüfung nicht überprüfen. Du kannst manuell weiterarbeiten.</value></data>
   <data name="Completion.Ai.CampaignAuthorityUnavailable" xml:space="preserve"><value>Die App konnte die Kampagnenvorgaben für Vorschläge nicht überprüfen. Du kannst manuell weiterarbeiten.</value></data>
   <data name="Completion.Coverage.WeaponsMissing" xml:space="preserve"><value>Diese Vorschläge enthalten keine überprüfte Waffe. Prüfe deine Waffenwahl manuell in der Charaktererschaffung.</value></data>
+  <data name="Completion.Coverage.AmmunitionBlocked" xml:space="preserve"><value>Diese Vorschläge haben die Munitionsprüfung nicht bestanden. Prüfe in der Charaktererschaffung deine Schusswaffen, passende Munition und die anfängliche Ladung.</value></data>
   <data name="Completion.Coverage.AmmunitionUnavailable" xml:space="preserve"><value>Die Munition dieser Vorschläge konnte nicht überprüft werden. Prüfe sie manuell in der Charaktererschaffung.</value></data>
   <data name="Completion.UnknownSkill" xml:space="preserve"><value>Nicht verfügbare Fertigkeit</value></data>
   <data name="Completion.SkillGroup" xml:space="preserve"><value>Fertigkeitsgruppe</value></data>
@@ -2549,6 +2550,8 @@
   <data name="Completion.Ai.Disabled" xml:space="preserve"><value>Die Konto-KI ist ausgeschaltet oder die Zustimmung fehlt. Prüfe deine KI-Kontoeinstellung, bevor du Vorschläge anforderst.</value></data>
   <data name="Completion.Ai.HistoryUnavailable" xml:space="preserve"><value>Der Dienst hat geantwortet, aber dieses Gerät kann den bisherigen Auftragsverlauf nicht prüfen. Bearbeite manuell weiter; der Auftrag bleibt vermerkt.</value></data>
   <data name="Completion.Ai.IntentUnavailable" xml:space="preserve"><value>Diese KI-Verbindung kann ungespeicherte Wünsche oder Freigaben nicht senden. Behalte sie, vervollständige die Auswahl in der Erstellung und prüfe erneut.</value></data>
+  <data name="Completion.Ai.PreferenceUnavailable" xml:space="preserve"><value>Die KI-Einstellung deines Kontos konnte nicht geprüft werden. Prüfe deine Verbindung oder arbeite manuell weiter. Es wurde keine Anfrage für Vorschläge gesendet.</value></data>
+  <data name="Completion.Ai.PreferenceAccess" xml:space="preserve"><value>Kein Zugriff auf die KI-Einstellung deines Kontos. Prüfe deine Kontoverknüpfung oder arbeite manuell weiter. Es wurde keine Anfrage für Vorschläge gesendet.</value></data>
   <data name="Completion.Ai.LinkRequired" xml:space="preserve"><value>Verknüpfe dein Konto, bevor du die KI diesen Runner fertigstellen lässt.</value></data>
   <data name="Completion.Ai.Missing" xml:space="preserve"><value>Der Dienst konnte den ursprünglichen Auftrag nicht finden. Sein Eintrag bleibt erhalten; kein Ersatzauftrag wird gesendet.</value></data>
   <data name="Completion.Ai.NoOperation" xml:space="preserve"><value>Für diesen Runner wurde kein gespeicherter KI-Auftrag gefunden.</value></data>
@@ -2724,4 +2727,14 @@ Gemeinsames Budget nach dem Kauf: {1}</value></data>
   <data name="Completion.Karma.QualityCostUnavailable" xml:space="preserve"><value>Karmakosten nicht verfügbar</value></data>
   <data name="Completion.Karma.QualityTotalUnavailable" xml:space="preserve"><value>Prüfe deine Auswahl, um die gesamten Karmakosten zu sehen.</value></data>
   <data name="Completion.UnknownQuality" xml:space="preserve"><value>Vor- oder Nachteil nicht verfügbar</value></data>
+  <data name="Completion.Ai.CampaignExpired" xml:space="preserve"><value>Die Prüfung der Kampagne hat zu lange gedauert. Deine gespeicherten Angaben bleiben unverändert.</value></data>
+  <data name="Completion.Ai.Setup" xml:space="preserve"><value>Die Vorschau konnte deine Auswahl nicht prüfen. Vergleiche Rolle, Fertigkeiten und Muttersprache mit deinen gespeicherten Angaben.</value></data>
+  <data name="Completion.Ai.SkillBaseline" xml:space="preserve"><value>Die Fertigkeiten für diese Rolle konnten nicht geprüft werden. Prüfe deine gespeicherten Fertigkeiten und aktiven Regeln.</value></data>
+  <data name="Completion.Ai.SavedReview" xml:space="preserve"><value>Die Vorschau passt nicht mehr zum gespeicherten Runner. Kehre zur Erstellung zurück und öffne den gespeicherten Runner erneut.</value></data>
+  <data name="Completion.Ai.RulesReview" xml:space="preserve"><value>Die Vorschau konnte die Regeln für diese Auswahl nicht prüfen. Prüfe die aktiven Quellenbücher und die Einstellungen zur Erstellung.</value></data>
+  <data name="Completion.Ai.NoProposal" xml:space="preserve"><value>Der Dienst hat keine prüfbaren Vorschläge geliefert. Deine gespeicherten Angaben bleiben unverändert.</value></data>
+  <data name="Completion.Ai.ResponseInvalid" xml:space="preserve"><value>Der Dienst konnte die vorgeschlagene Auswahl nicht bestätigen. Es wurde nichts übernommen.</value></data>
+  <data name="Completion.Ai.ObservationInvalid" xml:space="preserve"><value>Der Dienst konnte die für diese Runde benötigten Charakterdaten nicht prüfen. Es wurde nichts übernommen.</value></data>
+  <data name="Completion.Ai.RoundUnavailable" xml:space="preserve"><value>Der Dienst konnte diese Runde nicht abschließen. Es wurden keine Vorschläge übernommen.</value></data>
+  <data name="Completion.Ai.RequestMismatch" xml:space="preserve"><value>Die App konnte die ursprüngliche Anfrage nicht prüfen. Es wurden keine Vorschläge übernommen.</value></data>
 </root>

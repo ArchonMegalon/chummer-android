@@ -15,7 +15,23 @@ public sealed partial class AndroidAccountLinkService
     // Only signed READ requests are prepared. No response, grant of campaign permission,
     // paid command, private key or bearer escapes the account service. A finite budget
     // fails closed; it never replenishes credentials under Core's non-reentrant lease.
-    internal Task<NativeCampaignOperation?> AdmitNativeCampaignOperationAsync(
+    internal async Task<NativeCampaignOperation?> AdmitNativeCampaignOperationAsync(
+        OwnerContextStamp owner, CompletionRoundSelection selection,
+        WorkspaceContinuationCompletionIdentity identity, Func<bool> isCurrent,
+        CancellationToken ct = default, AndroidNativeCampaignHttpTransport? transport = null,
+        CharacterCreationCampaignPhase admittedPhase = CharacterCreationCampaignPhase.Preparation,
+        bool purchaseExecution = false, bool sourcebookSelection = false, string? nativeResultSchema = null,
+        TimeProvider? clock = null, bool singleObservation = false)
+        => (await AdmitNativeCampaignOperationWithFailureAsync(owner, selection, identity, isCurrent, ct, transport,
+            admittedPhase, purchaseExecution, sourcebookSelection, nativeResultSchema, clock, singleObservation)
+            .ConfigureAwait(false)).Operation;
+
+    // Keep the nullable admission contract for existing callers. Preparation alone
+    // consumes this static reason; no exception or credential data crosses the seam.
+    internal readonly record struct NativeCampaignAdmissionResult(
+        NativeCampaignOperation? Operation, NativeCampaignCurrentFailure? Failure);
+
+    internal Task<NativeCampaignAdmissionResult> AdmitNativeCampaignOperationWithFailureAsync(
         OwnerContextStamp owner, CompletionRoundSelection selection,
         WorkspaceContinuationCompletionIdentity identity, Func<bool> isCurrent,
         CancellationToken ct = default, AndroidNativeCampaignHttpTransport? transport = null,
@@ -28,24 +44,34 @@ public sealed partial class AndroidAccountLinkService
             || sourcebookSelection && !purchaseExecution
             || nativeResultSchema is not null && (nativeResultSchema != CompletionNativeCampaignProtocol.ResultSchema
                 || !purchaseExecution || !sourcebookSelection))
-            return Task.FromResult<NativeCampaignOperation?>(null);
+            return Task.FromResult(new NativeCampaignAdmissionResult(null, NativeCampaignCurrentFailure.Failed));
         AndroidAccountOwnerState expected;
         try { expected = RequireContinuationOwner(owner); }
-        catch (UnauthorizedAccessException) { return Task.FromResult<NativeCampaignOperation?>(null); }
+        catch (UnauthorizedAccessException)
+        {
+            return Task.FromResult(new NativeCampaignAdmissionResult(null, NativeCampaignCurrentFailure.Failed));
+        }
         return Task.Run(async () =>
         {
             var prepared = new List<NativeCampaignPacket>();
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            deadline.CancelAfter(TimeSpan.FromSeconds(CompletionNativeCampaignProtocol.MaximumSeconds));
+            var admissionClock = clock ?? TimeProvider.System;
+            long signingStartedAt = 0;
+            var signingBudget = TimeSpan.FromSeconds(CompletionNativeCampaignProtocol.MaximumSeconds);
+            // Keep the real cancellation timer and the separate post-signing lifetime.
+            deadline.CancelAfter(signingBudget);
             void Current()
             {
                 deadline.Token.ThrowIfCancellationRequested();
+                if (admissionClock.GetElapsedTime(signingStartedAt) >= signingBudget)
+                    throw new NativeCampaignCurrentException(NativeCampaignCurrentFailure.Expired);
                 RequireContinuationOwnerCurrent(expected);
                 if (!ReferenceEquals(RequireContinuationOwner(owner), expected) || !isCurrent())
                     throw new UnauthorizedAccessException();
             }
             try
             {
+                signingStartedAt = admissionClock.GetTimestamp();
                 Current();
                 var grant = await ReadContinuationGrantAsync(expected, deadline.Token).ConfigureAwait(false);
                 Current();
@@ -80,12 +106,17 @@ public sealed partial class AndroidAccountLinkService
                 var result = new NativeCampaignOperation(this, expected, owner, isCurrent, prepared.ToArray(),
                     transport ?? _nativeCampaignTransportFactory(), ct, clock);
                 prepared.Clear(); // ownership transferred only after the complete capture
-                return result;
+                return new NativeCampaignAdmissionResult(result, null);
             }
             catch (Exception error) when (error is not OutOfMemoryException and not StackOverflowException)
             {
                 // No raw signing, transport, identity or credential error leaves this seam.
-                return null;
+                // Caller cancellation stays distinct from the admission deadline.
+                var failure = !ct.IsCancellationRequested
+                    && (error is NativeCampaignCurrentException { Failure: NativeCampaignCurrentFailure.Expired }
+                        || error is OperationCanceledException && deadline.IsCancellationRequested)
+                    ? NativeCampaignCurrentFailure.Expired : NativeCampaignCurrentFailure.Failed;
+                return new NativeCampaignAdmissionResult(null, failure);
             }
             finally { foreach (var packet in prepared) packet.Dispose(); }
         }, ct);

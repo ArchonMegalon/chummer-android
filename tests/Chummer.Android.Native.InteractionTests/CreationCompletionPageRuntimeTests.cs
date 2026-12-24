@@ -103,6 +103,34 @@ internal static partial class AfterRunAuthorityHarness
                 // Empty successful blocker lists stay silent; failed reads without a code use the load sentinel.
                 AssertMessages([]);
                 AssertMessages(["completion-ui-load-failed"], fallback);
+                foreach (var (code, key) in new[]
+                {
+                    ("completion.android.preference-unavailable", "Ai.PreferenceUnavailable"),
+                    ("completion.android.preference-access", "Ai.PreferenceAccess"),
+                    ("completion.android.campaign-expired", "Ai.CampaignExpired"),
+                    ("completion-assistant-intent-invalid", "Ai.Setup"),
+                    ("completion.ooda.input-invalid", "Ai.Setup"),
+                    ("completion-assistant-archetype-baseline-unavailable", "Ai.SkillBaseline"),
+                    ("completion-assistant-snapshot-conflict", "Ai.SavedReview"),
+                    ("completion.ooda.advice.operation-conflict", "Ai.RequestMismatch"),
+                    ("completion.ooda.rule-source-execution-unavailable", "Ai.RulesReview"),
+                    ("completion.ooda.scope-invalid", "Ai.RulesReview"),
+                    ("completion.ooda.authority-invalid", "Ai.RulesReview"),
+                    ("completion.ooda.advice.capture-invalid", "Ai.RulesReview"),
+                    ("completion.ooda.no-candidate-proposed", "Ai.NoProposal"),
+                    ("completion.ooda.no-reviewable-proposal", "Ai.NoProposal"),
+                    ("completion.ooda.response-invalid", "Ai.ResponseInvalid"),
+                    ("completion.ooda.unvalidated-selection", "Ai.ResponseInvalid"),
+                    ("completion.round.invalid", "Ai.ResponseInvalid"),
+                    ("completion.ooda.observation-not-admissible", "Ai.ObservationInvalid"),
+                    ("completion.round.unavailable", "Ai.RoundUnavailable")
+                })
+                {
+                    string message = Guidance(key);
+                    Require(message != fallback, "Preview failures must select a specific localized message.");
+                    AssertMessages([code], message);
+                    AssertMessages([code + ".private-detail"], fallback);
+                }
                 AssertMessages([null!], fallback);
                 AssertMessages([""], fallback);
                 AssertMessages([" \t "], fallback);
@@ -153,6 +181,7 @@ internal static partial class AfterRunAuthorityHarness
     {
         const string weapon = "completion.ooda.coverage.weapons.no-evaluated-line";
         const string ammunition = "completion.ooda.coverage.ammunition.core-coverage-unavailable";
+        const string ammunitionBlocked = "completion.ooda.coverage.ammunition.blocked";
         var previousCulture = CultureInfo.CurrentUICulture;
         try
         {
@@ -160,23 +189,29 @@ internal static partial class AfterRunAuthorityHarness
             {
                 (Name: "en-GB",
                     Weapon: "These suggestions include no verified weapon. Review your weapon choice manually in creation.",
+                    AmmunitionBlocked: "These suggestions did not pass the ammunition check. In creation, check your firearms, compatible ammunition and initial load.",
                     Ammunition: "Ammunition could not be verified for these suggestions. Review ammunition manually in creation."),
                 (Name: "de-AT",
                     Weapon: "Diese Vorschläge enthalten keine überprüfte Waffe. Prüfe deine Waffenwahl manuell in der Charaktererschaffung.",
+                    AmmunitionBlocked: "Diese Vorschläge haben die Munitionsprüfung nicht bestanden. Prüfe in der Charaktererschaffung deine Schusswaffen, passende Munition und die anfängliche Ladung.",
                     Ammunition: "Die Munition dieser Vorschläge konnte nicht überprüft werden. Prüfe sie manuell in der Charaktererschaffung."),
                 (Name: "es-ES",
                     Weapon: "Estas sugerencias no incluyen un arma verificada. Revisa tu elección de arma manualmente en la creación.",
+                    AmmunitionBlocked: "Estas sugerencias no superaron la comprobación de munición. En la creación, revisa tus armas de fuego, la munición compatible y la carga inicial.",
                     Ammunition: "No se pudo verificar la munición de estas sugerencias. Revísala manualmente en la creación.")
             })
             {
                 CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(culture.Name);
                 Require(CreationCompletionPage.Copy("Coverage.WeaponsMissing", "missing-weapon-guidance") == culture.Weapon
+                    && CreationCompletionPage.Copy("Coverage.AmmunitionBlocked", "missing-ammunition-blocked-guidance") == culture.AmmunitionBlocked
                     && CreationCompletionPage.Copy("Coverage.AmmunitionUnavailable", "missing-ammunition-guidance") == culture.Ammunition,
                     "Missing evaluated equipment must have specific manual-review guidance in " + culture.Name);
                 string fallback = CreationCompletionPage.Copy("Blocked", "missing-fallback");
                 AssertMessages([weapon], culture.Weapon);
                 AssertMessages([ammunition], culture.Ammunition);
+                AssertMessages([ammunitionBlocked], culture.AmmunitionBlocked);
                 AssertMessages([weapon, weapon, ammunition, ammunition], culture.Weapon, culture.Ammunition);
+                AssertMessages([ammunitionBlocked, ammunitionBlocked, ammunition], culture.AmmunitionBlocked, culture.Ammunition);
                 AssertMessages([]);
 
                 // Only exact public findings receive equipment-specific guidance.
@@ -184,15 +219,22 @@ internal static partial class AfterRunAuthorityHarness
                 {
                     null, "", " \t ", "completion.ooda.coverage.weapons.private-detail",
                     "completion.ooda.coverage.ammunition.private-detail", weapon + ": private diagnostic",
-                    ammunition + ".private-detail", weapon.ToUpperInvariant(), "private: player data"
+                    ammunition + ".private-detail", weapon.ToUpperInvariant(), "private: player data",
+                    ammunitionBlocked + ".private-detail", ammunitionBlocked + ": private diagnostic",
+                    ammunitionBlocked.ToUpperInvariant()
                 })
                     AssertMessages([unknown!], fallback);
                 AssertMessages([weapon, "private: player data", ammunition], culture.Weapon, fallback, culture.Ammunition);
+                AssertMessages([ammunitionBlocked, "private: player data"], culture.AmmunitionBlocked, fallback);
 
                 // Coverage feedback must leave original-request recovery guidance intact.
                 AssertMessages([weapon, "completion.android.pending-original", ammunition,
                     "completion.android.original-recovery-required"], culture.Weapon,
                     CreationCompletionPage.Copy("Ai.Pending", "missing-pending"), culture.Ammunition,
+                    CreationCompletionPage.Copy("Ai.RecoveryRequired", "missing-recovery"));
+                AssertMessages([ammunitionBlocked, "completion.android.pending-original",
+                    "completion.android.original-recovery-required"], culture.AmmunitionBlocked,
+                    CreationCompletionPage.Copy("Ai.Pending", "missing-pending"),
                     CreationCompletionPage.Copy("Ai.RecoveryRequired", "missing-recovery"));
             }
         }

@@ -32,6 +32,7 @@ public sealed partial class CreationCompletionPage
             && ReferenceEquals(_inputs, inputs)
             && Navigation.NavigationStack.SequenceEqual(stack) && Navigation.ModalStack.Count == 0;
         if (!Current()) return null;
+        bool checkingPreference = true;
         _busy = _confirming = true;
         Refresh();
         try
@@ -45,10 +46,12 @@ public sealed partial class CreationCompletionPage
                 return null;
             }
             var read = await preference.ReadAsync();
+            checkingPreference = false;
             if (!Current()) return null;
             if (read.Status != "ready")
             {
-                _blockers = ["completion-ui-load-failed"];
+                _blockers = [read.Status == "unauthorized"
+                    ? "completion.android.preference-access" : "completion.android.preference-unavailable"];
                 return null;
             }
             if (preference.Preference is not { Enabled: true })
@@ -93,7 +96,8 @@ public sealed partial class CreationCompletionPage
         catch (OperationCanceledException) { return null; }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
-            if (Current()) _blockers = ["completion-ui-load-failed"];
+            if (Current()) _blockers = [checkingPreference
+                ? "completion.android.preference-unavailable" : "completion-ui-load-failed"];
             return null;
         }
         finally

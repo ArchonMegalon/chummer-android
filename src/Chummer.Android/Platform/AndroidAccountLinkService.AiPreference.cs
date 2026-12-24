@@ -29,30 +29,46 @@ public sealed partial class AndroidAccountLinkService : IAndroidAccountAiPrefere
             if (!Current()) return new("stale");
             if (update is not null && !ValidAiRevision(update.ExpectedRevision, update.ExpectedRevisionId))
                 return new("unavailable");
-            var grant = await ReadContinuationGrantAsync(expected, ct);
-            if (!Current()) return new("stale");
-            object payload = update is null
-                ? new ReadAndroidLinkedAccountAiPreferenceRequest(grant.InstallationId)
-                : new UpdateAndroidLinkedAccountAiPreferenceRequest(grant.InstallationId, update);
-            var authority = CreateContinuationAuthority(expected, grant, () =>
+            try
             {
-                if (!Current()) throw new UnauthorizedAccessException();
-                released = true;
-            });
-            using var response = await _httpTransport.PostJsonAsync(
-                "/api/v2/android/linked/account/ai-preference/" + (update is null ? "read" : "update"), payload, authority, ct);
-            if (!Current()) return new("stale");
-            RequireContinuationOwnerCurrent(expected);
-            if (response.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.Unauthorized) return new("unauthorized");
-            if (response.StatusCode == HttpStatusCode.Conflict) return new("conflict");
-            if (response.StatusCode != HttpStatusCode.OK) return new(update is null ? "unavailable" : "outcome-unknown");
-            var body = await _httpTransport.ReadJsonAsync<JsonElement>(response, ct, 4096);
-            RejectContinuationWireDuplicates(body);
-            var preference = body.Deserialize<AccountAiPreferenceDto>(AndroidLifeModuleSuggestions.Json);
-            if (preference is null || !ValidAiRevision(preference.Revision, preference.RevisionId)) throw new JsonException();
-            if (!Current()) return new("stale");
-            RequireContinuationOwnerCurrent(expected);
-            return new("ready", preference);
+                return await SendAsync(expected);
+            }
+            catch (AndroidAccountLinkHttpTransport.InterruptedException) when (update is null && released)
+            {
+                // A deadline on the read can interrupt Preview before consent.
+                // Recheck the same owner and sign one new read. No update or
+                // suggestion request may be repeated here.
+                if (!Current()) return new("stale");
+                return await SendAsync(expected);
+            }
+
+            async Task<AndroidAccountAiPreferenceResult> SendAsync(AndroidAccountOwnerState original)
+            {
+                var grant = await ReadContinuationGrantAsync(original, ct);
+                if (!Current()) return new("stale");
+                object payload = update is null
+                    ? new ReadAndroidLinkedAccountAiPreferenceRequest(grant.InstallationId)
+                    : new UpdateAndroidLinkedAccountAiPreferenceRequest(grant.InstallationId, update);
+                var authority = CreateContinuationAuthority(original, grant, () =>
+                {
+                    if (!Current()) throw new UnauthorizedAccessException();
+                    released = true;
+                });
+                using var response = await _httpTransport.PostJsonAsync(
+                    "/api/v2/android/linked/account/ai-preference/" + (update is null ? "read" : "update"), payload, authority, ct);
+                if (!Current()) return new("stale");
+                RequireContinuationOwnerCurrent(original);
+                if (response.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.Unauthorized) return new("unauthorized");
+                if (response.StatusCode == HttpStatusCode.Conflict) return new("conflict");
+                if (response.StatusCode != HttpStatusCode.OK) return new(update is null ? "unavailable" : "outcome-unknown");
+                var body = await _httpTransport.ReadJsonAsync<JsonElement>(response, ct, 4096);
+                RejectContinuationWireDuplicates(body);
+                var preference = body.Deserialize<AccountAiPreferenceDto>(AndroidLifeModuleSuggestions.Json);
+                if (preference is null || !ValidAiRevision(preference.Revision, preference.RevisionId)) throw new JsonException();
+                if (!Current()) return new("stale");
+                RequireContinuationOwnerCurrent(original);
+                return new("ready", preference);
+            }
         }
         catch (UnauthorizedAccessException) { return new("unauthorized"); }
         catch (Exception error) when (error is IOException or InvalidDataException or JsonException or ArgumentException or InvalidOperationException
