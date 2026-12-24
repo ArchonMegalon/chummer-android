@@ -378,7 +378,7 @@ internal static partial class AfterRunAuthorityHarness
         var owner = authored.OwnerContext;
         foreach (var (field, changed) in new (string, CompletionAssistantIntent)[]
         {
-            ("owner", authored with { OwnerContext = new(new OwnerScope("native1480-other-owner"), owner.AuthorityInstanceId, owner.TransitionRevision) }),
+            ("owner", authored with { OwnerContext = new(new Chummer.Contracts.Owners.OwnerScope("native1480-other-owner"), owner.AuthorityInstanceId, owner.TransitionRevision) }),
             ("owner-authority", authored with { OwnerContext = new(owner.Owner, owner.AuthorityInstanceId + "-changed", owner.TransitionRevision) }),
             ("owner-revision", authored with { OwnerContext = new(owner.Owner, owner.AuthorityInstanceId, owner.TransitionRevision + 1) }),
             ("snapshot", authored with { InputsSnapshotDigest = authored.InputsSnapshotDigest + "-changed" }),
