@@ -106,6 +106,7 @@ internal static partial class AfterRunAuthorityHarness
                 await CalendarTypedLostReplyAsync(contentRoot, ui, window);
                 await CalendarLegacySavedReplyAsync(contentRoot, ui, window, depart: false);
                 await CalendarLegacySavedReplyAsync(contentRoot, ui, window, depart: true);
+                await CalendarLegacySavedReplyAsync(contentRoot, ui, window, depart: true, recreate: true);
                 foreach (string transition in new[] { "owner", "owner-aba", "activation", "workspace" })
                     await CalendarLateReceiptAsync(contentRoot, ui, window, transition);
                 ui.AssertHealthy();
@@ -248,7 +249,7 @@ internal static partial class AfterRunAuthorityHarness
         }
     }
     private static async Task<Sr5DowntimeCalendarWizardPage> OpenCalendarReceiptReviewAsync(
-        NativeRewardRuntime runtime, IssuedPageUiContext ui, Window window)
+        NativeRewardRuntime runtime, IssuedPageUiContext ui, Window window, bool confirm = true)
     {
         if (window.Page is Sr5DowntimeCalendarWizardPage previous)
             IssuedPageLifecycle(previous, "OnDisappearing");
@@ -259,14 +260,19 @@ internal static partial class AfterRunAuthorityHarness
         await ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing"));
         await ui.DrainDispatchedAsyncVoidAsync();
         RefreshCalendar(page);
-        Require(PageButton(page, "sr5-downtime-calendar-review").IsEnabled,
+        var review = MinimalVisible(page).OfType<Button>().Single(x => x.AutomationId == "sr5-downtime-calendar-review");
+        Require(review.IsEnabled,
             "Receipt fixture did not load real Calendar authority.");
         CalendarField<Entry>(page, "_year").Text = "2078";
         CalendarField<Entry>(page, "_week").Text = "12";
-        await InvokePageActionAsync(page, "ReviewAsync");
-        var session = CalendarField<Sr5DowntimeCalendarDesktopSession>(page, "_session");
-        Require(session.TryConfirm(session.State.Preview!.PreviewDigest),
-            "Receipt fixture could not confirm its real reviewed week.");
+        await ui.BeginAsyncVoid(() => ((IButtonController)review).SendClicked());
+        await ui.DrainDispatchedAsyncVoidAsync();
+        if (confirm)
+        {
+            var session = CalendarField<Sr5DowntimeCalendarDesktopSession>(page, "_session");
+            Require(session.TryConfirm(session.State.Preview!.PreviewDigest),
+                "Receipt fixture could not confirm its real reviewed week.");
+        }
         return page;
     }
 
@@ -470,11 +476,17 @@ internal static partial class AfterRunAuthorityHarness
     }
 
     private static async Task CalendarLegacySavedReplyAsync(
-        string contentRoot, IssuedPageUiContext ui, Window window, bool depart)
+        string contentRoot, IssuedPageUiContext ui, Window window, bool depart, bool recreate = false)
     {
         await using var runtime = new NativeRewardRuntime(contentRoot);
         await runtime.LoadRunnerAsync();
-        var page = await OpenCalendarReceiptReviewAsync(runtime, ui, window);
+        var page = await OpenCalendarReceiptReviewAsync(runtime, ui, window, confirm: false);
+        using var alerts = new IssuedPageAlerts(page, window, args =>
+        {
+            Require(args.Title == "Confirm Calendar change" && args.Accept == "Confirm",
+                "Interrupted Calendar save did not use the real confirmation.");
+            args.SetResult(true);
+        });
         var store = new FileWorkspaceStore(runtime.StateDirectory);
         var original = store.Get(runtime.Id).Value!;
         var client = DispatchProxy.Create<IAfterRunCalendarProjectionClient, CalendarSavedResponseProxy>();
@@ -490,12 +502,14 @@ internal static partial class AfterRunAuthorityHarness
         try
         {
             clientField.SetValue(runtime.Presenter, client);
-            applying = InvokePageActionAsync(page, "ApplyAsync");
+            var save = MinimalVisible(page).OfType<Button>().Single(x => x.AutomationId == "sr5-downtime-calendar-apply");
+            Require(save.IsEnabled, "The reviewed Calendar change has no enabled save control.");
+            applying = ui.BeginAsyncVoid(() => ((IButtonController)save).SendClicked());
             await Task.WhenAny(mutation.Saved.Task, applying).WaitAsync(TimeSpan.FromSeconds(30));
             Require(mutation.Saved.Task.IsCompletedSuccessfully && !applying.IsCompleted,
                 "Calendar did not pause the real saved response before completion/refresh.");
-            await ui.DrainDispatchedAsyncVoidAsync();
-            Require(mutation.ApplyCalls == 1 && mutation.ApplyResult?.Outcome == WorkspaceWizardOutcome.Legacy,
+            Require(alerts.Titles.Count == 1 && mutation.ApplyCalls == 1
+                    && mutation.ApplyResult?.Outcome == WorkspaceWizardOutcome.Legacy,
                 "The imported fixture must explicitly exercise Core's Legacy path, not claim a typed commit.");
             var saved = store.Get(original.Id).Value!;
             Require(saved.ContentRevision == original.ContentRevision + 1 && saved.SavedRevision == saved.ContentRevision
@@ -507,7 +521,41 @@ internal static partial class AfterRunAuthorityHarness
             await applying.WaitAsync(TimeSpan.FromSeconds(30));
             await ui.DrainDispatchedAsyncVoidAsync();
             RefreshCalendar(page);
-            if (depart) RequireNoEarlyCalendarReceipt(page, "departed page's late save reply");
+            if (depart)
+            {
+                RequireNoEarlyCalendarReceipt(page, "departed page's late save reply");
+                var journalStore = Sr5DowntimeCalendarJournalStore.CreateDefault();
+                Require(journalStore.TryReadRetained(out var retained, out _)
+                        && retained is { Phase: Sr5DowntimeCalendarJournalPhase.Applying, CoreRequest: not null },
+                    "Departure must retain the actual Applying operation for read-only recovery.");
+                if (recreate)
+                {
+                    page = new Sr5DowntimeCalendarWizardPage(runtime.Coordinator);
+                    window.Page = page;
+                    await ui.DrainDispatchedAsyncVoidAsync();
+                    IssuedPageLifecycle(page, "OnDisappearing");
+                }
+                await ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing"));
+                await ui.DrainDispatchedAsyncVoidAsync();
+                var visible = MinimalVisible(page).ToArray();
+                var clear = visible.OfType<Button>().SingleOrDefault(x => x.AutomationId == "sr5-downtime-calendar-clear-applied");
+                var recovered = CalendarField<Sr5DowntimeCalendarJournal?>(page, "_journal");
+                Require(clear is { IsEnabled: true }
+                        && visible.OfType<Label>().Count(x => x.Text == "Calendar change saved.") == 1
+                        && recovered is { Phase: Sr5DowntimeCalendarJournalPhase.Applied, CommittedReceipt: null }
+                        && recovered.ActionId == retained!.ActionId && recovered.CoreRequest == retained.CoreRequest
+                        && recovered.CoreOwnerId == retained.CoreOwnerId
+                        && !visible.Any(x => x is Entry or Microsoft.Maui.Controls.Editor or Picker)
+                        && !visible.OfType<Button>().Any(x => x.AutomationId is "sr5-downtime-calendar-review" or "sr5-downtime-calendar-apply"),
+                    "Reopening an interrupted Calendar save lost its visible receipt or offered another write.");
+                MinimalRequireNoMachineValues(page);
+                RequireSameRewardDocument(saved, store.Get(original.Id).Value!);
+                await ui.BeginAsyncVoid(() => ((IButtonController)clear!).SendClicked());
+                await ui.DrainDispatchedAsyncVoidAsync();
+                Require(!journalStore.TryReadRetained(out _, out var blocker) && string.IsNullOrEmpty(blocker)
+                        && MinimalVisible(page).OfType<Button>().Any(x => x.AutomationId == "sr5-downtime-calendar-review" && x.IsEnabled),
+                    "The recovered receipt's control did not return to a usable Calendar form.");
+            }
             else
             {
                 Require(PageButton(page, "sr5-downtime-calendar-clear-applied").IsVisible
@@ -519,7 +567,8 @@ internal static partial class AfterRunAuthorityHarness
             Require(mutation.ApplyCalls == 1, "Calendar refresh dispatched the saved operation again.");
             RequireSameRewardDocument(saved, store.Get(original.Id).Value!);
             Console.WriteLine("PASS Calendar Legacy durable save with its reply held before completion/refresh: no early typed receipt; "
-                + (depart ? "departed page rejects late reply." : "ordinary compatibility receipt after refresh."));
+                + (depart ? (recreate ? "new page" : "same page") + " recovers retained Applying through visible controls."
+                    : "ordinary compatibility receipt after refresh."));
         }
         finally
         {

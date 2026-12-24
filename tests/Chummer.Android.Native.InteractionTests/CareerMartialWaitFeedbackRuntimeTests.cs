@@ -200,7 +200,7 @@ internal static partial class AfterRunAuthorityHarness
                                 && !Find("sr5-career-martial-stop").IsVisible
                                 && journal.Read(entry.Owner, entry.Runner.WorkspaceId) == pending
                                 && gate.CommitCalls == 1,
-                                "Stop waiting must immediately offer the original pending recovery without reopening or another command.");
+                                "Martial arts must offer the original pending recovery without another command.");
                         }
 
                         if (cancel)
@@ -231,7 +231,7 @@ internal static partial class AfterRunAuthorityHarness
                             "SETUP: the held second receipt lookup must follow adoption of the revised, once-charged saved runner.");
                         string savedNotice = string.Format(CultureInfo.CurrentCulture,
                             Sr5CareerFlowStrings.Text("Saved {0}. Karma: {1}."), quote.Name, quote.KarmaAfter);
-                        ((IButtonController)Find("sr5-career-martial-stop")).SendClicked();
+                        if (scenario != "departed") ((IButtonController)Find("sr5-career-martial-stop")).SendClicked();
                         if (scenario == "switched") await runtime.LoadRunnerAsync();
                         if (scenario == "dirty")
                         {
@@ -244,7 +244,11 @@ internal static partial class AfterRunAuthorityHarness
                             runtime.Presenter.GetType().GetProperty("State")!.SetValue(runtime.Presenter, dirty);
                             Require(runtime.Coordinator.State.IsDirty, "SETUP: the retained draft must be dirty.");
                         }
-                        if (scenario == "departed") IssuedPageLifecycle(page, "OnDisappearing");
+                        if (scenario == "departed")
+                        {
+                            ((IButtonController)Find("sr5-career-martial-close")).SendClicked();
+                            IssuedPageLifecycle(page, "OnDisappearing");
+                        }
                         var departedBody = body.Children.ToArray();
                         lookupRelease.Set();
                         await JoinIssuedPageAsync(waiting);
@@ -264,8 +268,29 @@ internal static partial class AfterRunAuthorityHarness
                             await Click(confirm);
                             Require(gate.CommitCalls == 1 && gate.LookupCalls == lookups,
                                 "A stale Confirm callback admitted another command or receipt check.");
+                            if (scenario == "departed")
+                            {
+                                Require(ReferenceEquals(navigation.Navigation.NavigationStack.Last(), root),
+                                    "Close did not leave the page during the held receipt lookup.");
+                                await navigation.PushAsync(page, false);
+                                loading = ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing"));
+                                RequireLoading();
+                                await JoinIssuedPageAsync(loading);
+                                await ui.DrainDispatchedAsyncVoidAsync();
+                                Require(ReferenceEquals(navigation.Navigation.NavigationStack.Last(), page)
+                                    && !runtime.Coordinator.IsCareerSocialEntryCurrent(entry)
+                                    && runtime.Coordinator.CaptureCareerSocialEntry() is { } returned
+                                    && returned.Owner == entry.Owner && returned.Runner.SameSelection(entry.Runner)
+                                    && returned.Runner.SavedRevision == saved.SavedRevision,
+                                    "The same page must return against the current saved revision while its original entry stays stale.");
+                                int previews = gate.PreviewCalls;
+                                await Click(button);
+                                await Click(confirm);
+                                Require(gate.PreviewCalls == previews && gate.CommitCalls == 1 && gate.LookupCalls == lookups,
+                                    "A callback from before departure admitted a preview, command or receipt check after return.");
+                            }
                         }
-                        else
+                        if (scenario is not ("switched" or "dirty"))
                         {
                             RequireRecovery();
                             int lookups = gate.LookupCalls;
@@ -281,7 +306,9 @@ internal static partial class AfterRunAuthorityHarness
                             && x.Workspace == entry.Runner.WorkspaceId && x.Operation == pending.Command.Request.OperationId
                             && x.Digest == pending.CommandDigest), "Recovery changed the saved operation or committed it again.");
                         RequireSameRewardDocument(saved, store.Get(entry.Runner.WorkspaceId).Value!);
-                        if (scenario is "switched" or "dirty" or "departed") continue;
+                        if (scenario == "departed")
+                            Console.WriteLine("PASS Martial arts same-page return after late receipt lookup adopts the current revision and recovers only the original command.");
+                        if (scenario is "switched" or "dirty") continue;
                         await Click(Find("sr5-career-martial-close"));
                         Require(ReferenceEquals(navigation.Navigation.NavigationStack.Last(), root), "Ordinary Close did not leave the page.");
                     }

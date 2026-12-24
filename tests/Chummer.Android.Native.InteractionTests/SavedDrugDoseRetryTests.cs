@@ -147,10 +147,10 @@ internal static partial class AfterRunAuthorityHarness
                 Require(result.CanRetry && !result.Applied && !result.Resolved && probe.Lookups == 1 && probe.Commits == 0
                     && Sr5DrugDoseJournal.SameIntent(pending, journal.Inspect(entry.Owner, entry.Runner.WorkspaceId)!),
                     "Read-only NotFound must retain the exact original intent without committing it.");
-                async Task Resolve(Sr5DrugDoseFrame? checkedIntent, bool canRetry = true)
+                async Task Resolve(Sr5DrugDoseFrame? checkedIntent, bool canRetry = true, CancellationToken token = default)
                 {
                     var method = page.GetType().GetMethod("ResolveAsync", BindingFlags.Instance | BindingFlags.NonPublic)!;
-                    await (Task)method.Invoke(page, [result with { CanRetry = canRetry }, CancellationToken.None, checkedIntent])!;
+                    await (Task)method.Invoke(page, [result with { CanRetry = canRetry }, token, checkedIntent])!;
                     page.GetType().GetMethod("Refresh", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(page, null);
                 }
                 var checkButton = IssuedElements(page).OfType<Button>().Single(x => x.AutomationId == "sr5-play-drug-dose-recover");
@@ -179,9 +179,34 @@ internal static partial class AfterRunAuthorityHarness
                 Require(Retry() is null, "A result without its explicitly checked intent must not offer retry.");
                 await Resolve(Frame(), canRetry: false);
                 Require(Retry() is null, "A receipt result without retry admission must not offer retry.");
+                var departedToken = ((CancellationTokenSource)DoseRetryField(page.GetType(), "_lifetime").GetValue(page)!).Token;
                 IssuedPageLifecycle(page, "OnDisappearing");
-                Console.WriteLine($"PASS actual saved {(clock ? "game clock" : "dose")} page: read-only NotFound, no unchecked retry, replacement at same revision, stale control; commits=0");
+                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+                var returnedFrame = Frame();
+                Require(returnedFrame is { Pending: not null }
+                    && Sr5DrugDoseJournal.SameIntent(replacement, returnedFrame.Pending),
+                    "SETUP: the returned page must load the current replacement intent.");
+                // Deliver the old appearance's continuation after the new appearance has loaded.
+                // This reorders only the UI result; the original command is never dispatched again.
+                try { await Resolve(checkedFrame, token: departedToken); }
+                catch (OperationCanceledException) when (departedToken.IsCancellationRequested) { }
+                Require(ReferenceEquals(returnedFrame, Frame()) && Retry() is null
+                    && probe.Lookups == 2 && probe.Commits == 0
+                    && Sr5DrugDoseJournal.SameIntent(replacement, journal.Inspect(entry.Owner, entry.Runner.WorkspaceId)!),
+                    "A canceled result must not clear a returned page or authorize retry for its replacement intent.");
+                try
+                {
+                    await (Task)page.GetType().GetMethod("LoadAsync", BindingFlags.Instance | BindingFlags.NonPublic)!
+                        .Invoke(page, [departedToken])!;
+                }
+                catch (OperationCanceledException) when (departedToken.IsCancellationRequested) { }
+                Require(ReferenceEquals(returnedFrame, Frame()),
+                    "A canceled reload continuation must not clear a returned page's recovery frame.");
+                IssuedPageLifecycle(page, "OnDisappearing");
+                Console.WriteLine($"PASS actual saved {(clock ? "game clock" : "dose")} page: read-only NotFound, no unchecked retry, replacement at same revision, stale control, canceled result after return; commits=0");
             }
+            foreach (bool lostReply in new[] { false, true })
+                await VerifyLastSavedDrugDoseAsync(contentRoot, ui, lostReply);
         });
     }
 
@@ -212,5 +237,33 @@ public class SavedDoseRetryMutationProbe : DispatchProxy
         }
         if (method.Name == nameof(IWorkspaceWizardMutationCapability.CommitWizardMutation)) Commits++;
         throw new InvalidOperationException($"Unexpected mutation capability call: {method.Name}.");
+    }
+}
+
+// Delegate every rule decision and save to Core. Only the delivery of the
+// already-persisted commit result is delayed or lost at this transport boundary.
+public class SavedDoseCommitReplyProbe : DispatchProxy
+{
+    public IWorkspaceWizardMutationCapability Inner = null!;
+    public ManualResetEventSlim Release = null!;
+    public bool LostReply;
+    public int Commits, Lookups;
+    public WorkspaceWizardCommand? Command;
+    public TaskCompletionSource<WorkspaceWizardResult> Persisted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    protected override object? Invoke(MethodInfo? method, object?[]? args)
+    {
+        if (method!.Name == nameof(IWorkspaceWizardMutationCapability.LookupWizardMutation)) Lookups++;
+        if (method.Name != nameof(IWorkspaceWizardMutationCapability.CommitWizardMutation))
+            return method.Invoke(Inner, args);
+        Commits++;
+        Command = (WorkspaceWizardCommand)args![3]!;
+        WorkspaceWizardResult result;
+        try { result = (WorkspaceWizardResult)method.Invoke(Inner, args)!; }
+        catch (Exception error) { Persisted.TrySetException(error); throw; }
+        Persisted.TrySetResult(result);
+        if (!Release.Wait(TimeSpan.FromSeconds(30))) throw new TimeoutException("The test did not release the commit reply.");
+        if (LostReply) throw new IOException("Test transport lost the persisted dose reply.");
+        return result;
     }
 }

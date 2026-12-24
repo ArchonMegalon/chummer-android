@@ -606,6 +606,9 @@ public partial class Sr5DowntimeCalendarWizardPage : NativePageBase
 
     private void ClearRecoveryDisplay()
     {
+        // A departed appearance can still finish its save. Reopening must read
+        // the retained journal instead of treating this cleared display as loaded.
+        _loaded = false;
         _load = null; _journal = null; _session = null;
         _receiptScope = null; _receiptContext = null;
         _recordedResult = null; _recordedRefreshFailed = false;

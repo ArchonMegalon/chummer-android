@@ -63,6 +63,10 @@ public sealed class CareerMartialAcquisitionPage : NativePageBase
         _screen = null;
         try
         {
+            // A departed receipt check may have refreshed this selection's saved revision.
+            if (CurrentLoad() && Coordinator.CaptureCareerSocialEntry() is { } fresh
+                && fresh.Owner == _entry.Owner && fresh.Runner.SameSelection(_entry.Runner))
+                _entry = fresh;
             var screen = await Coordinator.LoadCareerMartialAcquisitionAsync(_entry, CurrentLoad, linked.Token);
             if (CurrentLoad() && !linked.IsCancellationRequested) _screen = screen;
         }

@@ -86,6 +86,8 @@ public sealed partial class Sr5DrugDoseReviewPage : NativePageBase
 
     private async Task LoadAsync(CancellationToken token)
     {
+        // A retired appearance must not clear state loaded after the page returns.
+        token.ThrowIfCancellationRequested();
         ClearMutationReview();
         _review = null;
         _frame = null;
