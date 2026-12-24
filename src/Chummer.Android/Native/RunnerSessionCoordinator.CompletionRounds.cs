@@ -249,8 +249,7 @@ public sealed partial class RunnerSessionCoordinator
                     if (response.State != "open" || !response.CanDispatch || response.PendingRound is not null)
                     {
                         active.Retire();
-                        return new(CharacterCreationFoundationOutcomes.Blocked, null,
-                            [.. handoff.Blockers, "completion.android.original-recovery-required"]);
+                        return AiCompletionHandoffBlocked(response, handoff);
                     }
                     round = response.NextRound;
                     var command = operation with { Open = null, Round = round, ExpectedVersion = response.Version };
@@ -409,6 +408,32 @@ public sealed partial class RunnerSessionCoordinator
             catch (Exception error) when (error is not OutOfMemoryException)
             { return AiBlocked("completion.android.original-recovery-required"); }
         }, ct), ct);
+    }
+
+    internal static CharacterCreationFoundationResult<CompletionAssistantProposal> AiCompletionHandoffBlocked(
+        CompletionRoundResponse response, CompletionOodaReviewResult handoff)
+    {
+        // Only classify after transport admission and the original advice Observe.
+        // Exact Describe equality rejects unknown codes and mismatched state/action;
+        // project its canonical code, never arbitrary hosted strings. This changes
+        // only the misleading Quality blocker, without settling or releasing custody.
+        CompletionRoundFailure? failure = response.State switch
+        {
+            nameof(CompletionOodaOutcome.Invalid) => CompletionRoundFailure.Describe(
+                CompletionOodaOutcome.Invalid, response.Failure?.Code),
+            nameof(CompletionOodaOutcome.Unavailable) => CompletionRoundFailure.Describe(
+                CompletionOodaOutcome.Unavailable, response.Failure?.Code),
+            _ => null
+        };
+        bool classified = handoff is { Outcome: CompletionOodaOutcome.Invalid, Proposal: null, Session: null,
+                UnresolvedRound: null }
+            && response is { CandidateAdvice: null, PartialCandidateAdvice: null, PendingRound: null,
+                CanDispatch: false, CancellationRequested: false, QualityBundle: null, Failure: not null }
+            && failure == response.Failure;
+        return new(CharacterCreationFoundationOutcomes.Blocked, null,
+            [.. handoff.Blockers.Select(blocker => classified
+                && blocker == "completion.quality-bundle.confirmed-review-required" ? failure!.Code : blocker),
+                "completion.android.original-recovery-required"]);
     }
 
     internal static CharacterCreationFoundationResult<CompletionAssistantProposal> AiTransportBlocked(AndroidCompletionRoundResult result)

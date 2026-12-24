@@ -2,9 +2,12 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Chummer.Android.Native;
 using Chummer.Android.Platform;
+using Chummer.Application.Characters;
 using Chummer.Application.Owners;
 using Chummer.Contracts.Characters;
+using Chummer.Presentation.Creation;
 using Chummer.Run.Contracts.Completion;
 
 internal static partial class AfterRunAuthorityHarness
@@ -19,6 +22,7 @@ internal static partial class AfterRunAuthorityHarness
         await CompletionRoutesAsync();
         await CompletionPreferences589Async();
         await CompletionInvalidResponsesAsync();
+        await CompletionTerminalFailureHandoffAsync();
         await CompletionBoundsAsync();
         await CompletionRedirectsAsync();
         await CompletionAuthorityRefusalAsync();
@@ -209,6 +213,124 @@ internal static partial class AfterRunAuthorityHarness
         Require(accepted.Response?.CandidateAdvice?.DecisionJson == selected.CandidateAdvice.DecisionJson
             && accepted.Response.RequiresFreshApplyReview && accepted.ToString() == nameof(AndroidCompletionRoundResult),
             "Matched opaque advice changed or leaked into result display.");
+    }
+
+    private static async Task CompletionTerminalFailureHandoffAsync()
+    {
+        const string confirmation = "completion.quality-bundle.confirmed-review-required";
+        const string recovery = "completion.android.original-recovery-required";
+        const string nextAction = "review-inputs-before-new-request";
+        using var fixture = new ContinuationAccountFixture();
+        await fixture.LinkAsync("subject", "round-terminal-failure");
+        var owner = fixture.Owner.Capture();
+        var open = CompletionOpen(fixture);
+        open = open with { Open = open.Open! with { QualityReviewSchema = CompletionQualityBundleQuote.SchemaV1 },
+            SupportsQualityContactReviewV1 = true };
+        var original = CompletionAttempt(open);
+        // The shared observer's failed Quality handoff, after its binding guards.
+        // These are transport/classification controls, not a Core review fixture.
+        var handoff = new CompletionOodaReviewResult(CompletionOodaOutcome.Invalid, null, [],
+            [confirmation], [], null, new string('d', 64));
+        var terminal = CompletionObservation(original, 3) with
+        {
+            State = nameof(CompletionOodaOutcome.Invalid), CanDispatch = false,
+            Progress = "review-ready-or-closed", Failure = new("completion.round.invalid", nextAction)
+        };
+        (CompletionOodaOutcome State, string Code)[] admitted =
+        [
+            (CompletionOodaOutcome.Invalid, "completion.ooda.observation-not-admissible"),
+            (CompletionOodaOutcome.Invalid, "completion.ooda.response-invalid"),
+            (CompletionOodaOutcome.Invalid, "completion.ooda.unvalidated-selection"),
+            (CompletionOodaOutcome.Invalid, "completion.round.invalid"),
+            (CompletionOodaOutcome.Unavailable, "completion.ooda.no-candidate-proposed"),
+            (CompletionOodaOutcome.Unavailable, "completion.ooda.no-reviewable-proposal"),
+            (CompletionOodaOutcome.Unavailable, "completion.round.unavailable")
+        ];
+        foreach (var row in admitted)
+        {
+            var reply = terminal with { State = row.State.ToString(), Failure = new(row.Code, nextAction) };
+            fixture.CompletionResponse = (path, body) =>
+            {
+                Require(path == RoundRoute + "/round"
+                    && JsonNode.DeepEquals(body, JsonSerializer.SerializeToNode(original, RoundTestJson)),
+                    "Terminal failure changed the original command or dispatched recovery/new work.");
+                return CompletedOperationReply(original, reply);
+            };
+            int before = fixture.CompletionRequests;
+            var result = await fixture.Account.RunCompletionRoundAsync(owner, original, true);
+            Require(result.Outcome == AndroidCompletionRoundOutcome.Response && result.Response is not null,
+                "A canonical terminal hosted failure was not admitted by transport.");
+            var blocked = RunnerSessionCoordinator.AiCompletionHandoffBlocked(result.Response!, handoff);
+            Require(blocked.Outcome == CharacterCreationFoundationOutcomes.Blocked && blocked.Value is null
+                && blocked.Blockers.SequenceEqual([row.Code, recovery])
+                && fixture.CompletionRequests == before + 1 && fixture.Owner.Capture() == owner
+                && JsonSerializer.Serialize(result.Response, RoundTestJson) == JsonSerializer.Serialize(reply, RoundTestJson)
+                && handoff.Blockers.SequenceEqual([confirmation]),
+                "Terminal failure lost its canonical code/recovery fence, changed bindings or replayed work.");
+        }
+
+        // Hostile/contradictory shapes must never turn a failed handoff into advice
+        // or project arbitrary Failure strings, even if passed to classification.
+        CompletionRoundResponse[] refused =
+        [
+            terminal with { Failure = null },
+            terminal with { Failure = new(null!, nextAction) },
+            terminal with { Failure = new("completion.round.invalid", null!) },
+            terminal with { Failure = new("private-server-detail", nextAction) },
+            terminal with { Failure = new("completion.round.invalid ", nextAction) },
+            terminal with { Failure = new("Completion.round.invalid", nextAction) },
+            terminal with { Failure = new("completion.round.invalid", "private-next-action") },
+            terminal with { Failure = new("completion.round.invalid", nextAction + " ") },
+            terminal with { Failure = new("completion.round.unavailable", nextAction) },
+            terminal with { Failure = new("completion.ooda.no-candidate-proposed", nextAction) },
+            terminal with { State = nameof(CompletionOodaOutcome.Unavailable) },
+            terminal with { State = "invalid" },
+            terminal with { State = "private-server-state" },
+            terminal with { State = "open" },
+            terminal with { State = "AwaitingQualities" },
+            terminal with { State = nameof(CompletionOodaOutcome.ReadyForReview) },
+            terminal with { State = nameof(CompletionOodaOutcome.OutcomeUnknown) },
+            terminal with { State = "canceled", CancellationRequested = true },
+            terminal with { CancellationRequested = true },
+            terminal with { CanDispatch = true },
+            terminal with { PendingRound = 1 },
+            terminal with { QualityBundle = new(0, "awaiting-review", DateTimeOffset.UtcNow, null, null) },
+            terminal with { CandidateAdvice = new("candidate", "{}") },
+            terminal with { PartialCandidateAdvice = new("candidate", "{}") }
+        ];
+        int requests = fixture.CompletionRequests;
+        foreach (var reply in refused)
+        {
+            var blocked = RunnerSessionCoordinator.AiCompletionHandoffBlocked(reply, handoff);
+            Require(blocked.Outcome == CharacterCreationFoundationOutcomes.Blocked && blocked.Value is null
+                && blocked.Blockers.SequenceEqual([confirmation, recovery]),
+                "An unproven failure changed the handoff or exposed hosted strings/advice.");
+        }
+        foreach (var guarded in new[]
+        {
+            handoff with { Outcome = CompletionOodaOutcome.Conflict, Blockers = ["completion.ooda.stale"] },
+            handoff with { Outcome = CompletionOodaOutcome.Canceled },
+            handoff with { Outcome = CompletionOodaOutcome.Unavailable },
+            handoff with { Outcome = CompletionOodaOutcome.OutcomeUnknown },
+            handoff with { UnresolvedRound = 1 },
+            handoff with { Blockers = ["completion.ooda.advice.operation-conflict"] },
+            handoff with { Blockers = ["completion.ooda.advice.history-conflict"] },
+            handoff with { Blockers = ["completion.ooda.advice.data-invalid"] }
+        })
+        {
+            var blocked = RunnerSessionCoordinator.AiCompletionHandoffBlocked(terminal, guarded);
+            Require(blocked.Outcome == CharacterCreationFoundationOutcomes.Blocked && blocked.Value is null
+                && blocked.Blockers.SequenceEqual(guarded.Blockers.Append(recovery)),
+                "Terminal metadata bypassed the original handoff guard or suppressed its blockers.");
+        }
+        var mixed = handoff with { Blockers = ["completion.ooda.advice.history-conflict", confirmation,
+            "completion.ooda.stale"] };
+        var preserved = RunnerSessionCoordinator.AiCompletionHandoffBlocked(terminal, mixed);
+        Require(preserved.Outcome == CharacterCreationFoundationOutcomes.Blocked && preserved.Value is null
+            && preserved.Blockers.SequenceEqual(["completion.ooda.advice.history-conflict", "completion.round.invalid",
+                "completion.ooda.stale", recovery]) && fixture.CompletionRequests == requests,
+            "Failure classification suppressed unrelated blockers or performed more transport work.");
+        Console.WriteLine("PASS terminal failure handoff uses exact canonical metadata; malformed/guarded replies stay blocked without replay");
     }
 
     private static async Task CompletionBoundsAsync()

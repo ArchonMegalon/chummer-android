@@ -80,6 +80,7 @@
   <data name="Completion.Ai.ReviewAuthorityUnavailable" xml:space="preserve"><value>La aplicación no pudo verificar la revisión del personaje necesaria para las sugerencias. Puedes seguir editando manualmente.</value></data>
   <data name="Completion.Ai.CampaignAuthorityUnavailable" xml:space="preserve"><value>La aplicación no pudo verificar los requisitos de la campaña para las sugerencias. Puedes seguir editando manualmente.</value></data>
   <data name="Completion.Coverage.WeaponsMissing" xml:space="preserve"><value>Estas sugerencias no incluyen un arma verificada. Revisa tu elección de arma manualmente en la creación.</value></data>
+  <data name="Completion.Coverage.AmmunitionBlocked" xml:space="preserve"><value>Estas sugerencias no superaron la comprobación de munición. En la creación, revisa tus armas de fuego, la munición compatible y la carga inicial.</value></data>
   <data name="Completion.Coverage.AmmunitionUnavailable" xml:space="preserve"><value>No se pudo verificar la munición de estas sugerencias. Revísala manualmente en la creación.</value></data>
   <data name="Completion.UnknownSkill" xml:space="preserve"><value>Habilidad no disponible</value></data>
   <data name="Completion.SkillGroup" xml:space="preserve"><value>Grupo de habilidades</value></data>
@@ -2459,6 +2460,8 @@
   <data name="Completion.Ai.Disabled" xml:space="preserve"><value>La IA de la cuenta está desactivada o falta el consentimiento. Revisa tu configuración de IA antes de pedir sugerencias.</value></data>
   <data name="Completion.Ai.HistoryUnavailable" xml:space="preserve"><value>El servicio respondió, pero este dispositivo no puede verificar el historial de la solicitud original. Sigue editando manualmente; la solicitud sigue registrada.</value></data>
   <data name="Completion.Ai.IntentUnavailable" xml:space="preserve"><value>Esta conexión de IA no puede enviar preferencias o permisos sin guardar. Consérvalos, completa esas elecciones en Creación y vuelve a revisar.</value></data>
+  <data name="Completion.Ai.PreferenceUnavailable" xml:space="preserve"><value>No se pudo comprobar la configuración de IA de tu cuenta. Revisa tu conexión o sigue editando manualmente. No se envió ninguna solicitud de sugerencias.</value></data>
+  <data name="Completion.Ai.PreferenceAccess" xml:space="preserve"><value>No se pudo acceder a la configuración de IA de tu cuenta. Revisa la vinculación de tu cuenta o sigue editando manualmente. No se envió ninguna solicitud de sugerencias.</value></data>
   <data name="Completion.Ai.LinkRequired" xml:space="preserve"><value>Vincula tu cuenta antes de pedir a la IA que termine este runner.</value></data>
   <data name="Completion.Ai.Missing" xml:space="preserve"><value>El servicio no encontró la solicitud original. Se conserva su registro; no se enviará otra en su lugar.</value></data>
   <data name="Completion.Ai.NoOperation" xml:space="preserve"><value>No se encontró ninguna solicitud de IA guardada para este runner.</value></data>
@@ -2621,4 +2624,14 @@ Fondos compartidos tras la compra: {1}</value></data>
   <data name="Completion.Draft.NeedsReview" xml:space="preserve"><value>Vuelve a revisar las sugerencias para ver cuáles puedes aplicar.</value></data>
   <data name="Completion.Draft.ReviewAgain" xml:space="preserve"><value>Volver a revisar las sugerencias</value></data>
   <data name="Completion.Draft.SkillPolicy" xml:space="preserve"><value>Los puntos de habilidades activas se destinan primero a puntuaciones completas. Un solo rango puede desbloquear una habilidad que requiere entrenamiento.</value></data>
+  <data name="Completion.Ai.CampaignExpired" xml:space="preserve"><value>Se agotó el tiempo de comprobación de la campaña. Tus elecciones guardadas no han cambiado.</value></data>
+  <data name="Completion.Ai.Setup" xml:space="preserve"><value>La vista previa no pudo validar las opciones. Compara el rol, las habilidades y la lengua materna con tus elecciones guardadas.</value></data>
+  <data name="Completion.Ai.SkillBaseline" xml:space="preserve"><value>No se pudieron verificar las habilidades de este rol. Revisa las habilidades guardadas y las reglas activadas.</value></data>
+  <data name="Completion.Ai.SavedReview" xml:space="preserve"><value>La vista previa ya no coincide con el personaje guardado. Vuelve a la creación y abre de nuevo el personaje.</value></data>
+  <data name="Completion.Ai.RulesReview" xml:space="preserve"><value>La vista previa no pudo verificar las reglas de esta selección. Revisa los libros activados y los ajustes de creación.</value></data>
+  <data name="Completion.Ai.NoProposal" xml:space="preserve"><value>El servicio no devolvió sugerencias que se pudieran revisar. Tus elecciones guardadas no han cambiado.</value></data>
+  <data name="Completion.Ai.ResponseInvalid" xml:space="preserve"><value>El servicio no pudo validar las opciones sugeridas. No se aplicó ningún cambio.</value></data>
+  <data name="Completion.Ai.ObservationInvalid" xml:space="preserve"><value>El servicio no pudo verificar los datos del personaje necesarios para esta ronda. No se aplicó ningún cambio.</value></data>
+  <data name="Completion.Ai.RoundUnavailable" xml:space="preserve"><value>El servicio no pudo completar esta ronda. No se aplicó ninguna sugerencia.</value></data>
+  <data name="Completion.Ai.RequestMismatch" xml:space="preserve"><value>La aplicación no pudo verificar la solicitud original. No se aplicó ninguna sugerencia.</value></data>
 </root>

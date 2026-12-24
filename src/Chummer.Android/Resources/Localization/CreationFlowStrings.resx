@@ -80,6 +80,7 @@
   <data name="Completion.Ai.ReviewAuthorityUnavailable" xml:space="preserve"><value>The app could not verify the character review needed for suggestions. You can continue editing manually.</value></data>
   <data name="Completion.Ai.CampaignAuthorityUnavailable" xml:space="preserve"><value>The app could not verify the campaign requirements for suggestions. You can continue editing manually.</value></data>
   <data name="Completion.Coverage.WeaponsMissing" xml:space="preserve"><value>These suggestions include no verified weapon. Review your weapon choice manually in creation.</value></data>
+  <data name="Completion.Coverage.AmmunitionBlocked" xml:space="preserve"><value>These suggestions did not pass the ammunition check. In creation, check your firearms, compatible ammunition and initial load.</value></data>
   <data name="Completion.Coverage.AmmunitionUnavailable" xml:space="preserve"><value>Ammunition could not be verified for these suggestions. Review ammunition manually in creation.</value></data>
   <data name="Completion.UnknownSkill" xml:space="preserve"><value>Unavailable skill</value></data>
   <data name="Completion.SkillGroup" xml:space="preserve"><value>Skill group</value></data>
@@ -3773,6 +3774,8 @@
   <data name="Completion.Ai.Disabled" xml:space="preserve"><value>Account AI is off or consent is missing. Check your account AI setting before requesting suggestions.</value></data>
   <data name="Completion.Ai.HistoryUnavailable" xml:space="preserve"><value>The service replied, but this device cannot verify the original request's history. Continue editing manually; the request remains on record.</value></data>
   <data name="Completion.Ai.IntentUnavailable" xml:space="preserve"><value>This AI connection cannot send your unsaved preferences or permissions. Keep them, finish those choices in creation, and review again.</value></data>
+  <data name="Completion.Ai.PreferenceUnavailable" xml:space="preserve"><value>The app couldn’t check your account’s AI setting. Check your connection or continue editing manually. No suggestion request was sent.</value></data>
+  <data name="Completion.Ai.PreferenceAccess" xml:space="preserve"><value>The app couldn’t access your account’s AI setting. Check your account link or continue editing manually. No suggestion request was sent.</value></data>
   <data name="Completion.Ai.LinkRequired" xml:space="preserve"><value>Link your account before asking AI to finish this runner.</value></data>
   <data name="Completion.Ai.Missing" xml:space="preserve"><value>The service could not find the original request. Its record is kept; no replacement will be sent.</value></data>
   <data name="Completion.Ai.NoOperation" xml:space="preserve"><value>No saved AI request was found for this runner.</value></data>
@@ -3948,4 +3951,14 @@ Shared funds after purchase: {1}</value></data>
   <data name="Completion.Karma.QualityCostUnavailable" xml:space="preserve"><value>Karma cost unavailable</value></data>
   <data name="Completion.Karma.QualityTotalUnavailable" xml:space="preserve"><value>Review your choices to see the total Karma cost.</value></data>
   <data name="Completion.UnknownQuality" xml:space="preserve"><value>Unavailable quality</value></data>
+  <data name="Completion.Ai.CampaignExpired" xml:space="preserve"><value>The campaign check timed out before it finished. Your saved choices are unchanged.</value></data>
+  <data name="Completion.Ai.Setup" xml:space="preserve"><value>Preview could not validate the current choices. Check the suggested role, skill preferences and native language against your saved choices.</value></data>
+  <data name="Completion.Ai.SkillBaseline" xml:space="preserve"><value>The skill list for this role could not be verified. Check your saved skills and enabled rules.</value></data>
+  <data name="Completion.Ai.SavedReview" xml:space="preserve"><value>This preview no longer matches the saved runner. Return to creation and reopen the saved runner.</value></data>
+  <data name="Completion.Ai.RulesReview" xml:space="preserve"><value>Preview could not verify the rules for this selection. Check your enabled sourcebooks and creation settings.</value></data>
+  <data name="Completion.Ai.NoProposal" xml:space="preserve"><value>The service returned no suggestions that could be reviewed. Your saved choices are unchanged.</value></data>
+  <data name="Completion.Ai.ResponseInvalid" xml:space="preserve"><value>The service could not validate the suggested choices. Nothing was applied.</value></data>
+  <data name="Completion.Ai.ObservationInvalid" xml:space="preserve"><value>The service could not verify the character details needed for this round. Nothing was applied.</value></data>
+  <data name="Completion.Ai.RoundUnavailable" xml:space="preserve"><value>The service could not finish this round. No suggestions were applied.</value></data>
+  <data name="Completion.Ai.RequestMismatch" xml:space="preserve"><value>The app could not verify the original request. No suggestions were applied.</value></data>
 </root>

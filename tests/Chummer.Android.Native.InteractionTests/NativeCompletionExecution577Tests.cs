@@ -228,7 +228,7 @@ internal static partial class AfterRunAuthorityHarness
     [
         "discard", "draft", "career", "deny-review", "deny-final", "wrong-digest", "wrong-version",
         "cancel", "unknown-paid", "owner-aba", "grant-replaced", "stale-selection", "stale-revision",
-        "lost-draft-result", "history588"
+        "lost-draft-result", "history588", "preparation-failures"
     ];
 
     internal static async Task RunNativeCompletionCase577Async(string contentRoot, string disposition)
@@ -335,6 +335,122 @@ internal static partial class AfterRunAuthorityHarness
         Console.WriteLine("PASS native1480:intent-roundtrip (comparison only; no candidate or Apply)");
     }
 
+    // AUTHORED, UNEXECUTED. Pure eligibility checks; these records never request
+    // advice or enter Core. The production callback below checks the actual pair.
+    private static void Native1480AssertFreshPreparationEligibility(CompletionAssistantIntent fixtureIntent,
+        CompletionOodaRequestSemantics retained)
+    {
+        var authored = new CompletionAssistantIntent(fixtureIntent.OwnerContext, fixtureIntent.InputsSnapshotDigest,
+            fixtureIntent.ArchetypeId, new(Array.Empty<string>(), Array.Empty<CharacterCreationSkillCompletionTarget>()), new())
+        {
+            Provenance = Array.Empty<CompletionChoiceProvenance>(),
+            ExcludedChoices = Array.Empty<CompletionChoiceIdentity>(),
+            RolePriority = new(CompletionRolePriorityKind.PrimarySkill, "native1480-primary-skill"),
+            PlayStyle = "min-max",
+            MaximumAdditionalPurchaseSpend = decimal.MaxValue,
+            MaximumAdditionalPowerPointKarmaSpend = 0
+        };
+        var transported = Native1480TransportIntent(authored);
+        Require(!ReferenceEquals(authored, transported) && authored == transported
+            && RunnerSessionCoordinator.CanShareFreshPreparation(authored, transported, null),
+            "Exact launcher intent with role priority and explicit spend ceilings could not share fresh preparation.");
+        Require(!RunnerSessionCoordinator.CanShareFreshPreparation(authored, transported, retained),
+            "Retained execution reused fresh preparation.");
+
+        // The native577 fixture explicitly authors zero. An omitted ceiling is
+        // distinct: the production wire converter projects null to zero.
+        var zero = authored with { MaximumAdditionalPurchaseSpend = 0m };
+        Require(RunnerSessionCoordinator.CanShareFreshPreparation(zero, Native1480TransportIntent(zero), null),
+            "Exact explicit-zero ceilings could not share fresh preparation.");
+        foreach (var (field, omitted) in new (string, CompletionAssistantIntent)[]
+        {
+            ("purchase-ceiling", zero with { MaximumAdditionalPurchaseSpend = null }),
+            ("power-point-ceiling", zero with { MaximumAdditionalPowerPointKarmaSpend = null })
+        })
+        {
+            var projected = Native1480TransportIntent(omitted);
+            Require(projected == zero
+                && !RunnerSessionCoordinator.CanShareFreshPreparation(omitted, projected, null)
+                && !RunnerSessionCoordinator.CanShareFreshPreparation(projected, omitted, null),
+                "Null/zero wire mismatch was shared: " + field);
+        }
+
+        var owner = authored.OwnerContext;
+        foreach (var (field, changed) in new (string, CompletionAssistantIntent)[]
+        {
+            ("owner", authored with { OwnerContext = new(new OwnerScope("native1480-other-owner"), owner.AuthorityInstanceId, owner.TransitionRevision) }),
+            ("owner-authority", authored with { OwnerContext = new(owner.Owner, owner.AuthorityInstanceId + "-changed", owner.TransitionRevision) }),
+            ("owner-revision", authored with { OwnerContext = new(owner.Owner, owner.AuthorityInstanceId, owner.TransitionRevision + 1) }),
+            ("snapshot", authored with { InputsSnapshotDigest = authored.InputsSnapshotDigest + "-changed" }),
+            ("archetype", authored with { ArchetypeId = authored.ArchetypeId + "-changed" }),
+            ("normal-reserve", authored with { Reserves = authored.Reserves with { NormalAttributePoints = 1 } }),
+            ("special-reserve", authored with { Reserves = authored.Reserves with { SpecialAttributePoints = 1 } }),
+            ("skill-reserve", authored with { Reserves = authored.Reserves with { ActiveSkillPoints = 1 } }),
+            ("group-reserve", authored with { Reserves = authored.Reserves with { SkillGroupPoints = 1 } }),
+            ("knowledge-reserve", authored with { Reserves = authored.Reserves with { KnowledgeSkillPoints = 1 } }),
+            ("karma-reserve", authored with { Reserves = authored.Reserves with { Karma = 1 } }),
+            ("nuyen-reserve", authored with { Reserves = authored.Reserves with { Nuyen = 1m } }),
+            ("role-priority", authored with { RolePriority = null }),
+            ("primary-skill", authored with { RolePriority = new(CompletionRolePriorityKind.PrimarySkill, "native1480-other-skill") }),
+            ("concept", authored with { Concept = "native1480-concept" }),
+            ("secondary-role", authored with { SecondaryRole = "native1480-role" }),
+            ("play-style", authored with { PlayStyle = null }),
+            ("native-language", authored with { NativeLanguageSourceId = "native1480-language" }),
+            ("tradition", authored with { PreferredTradition = new(CharacterCreationMagicResonanceKinds.Tradition, "native1480-tradition") }),
+            ("stream", authored with { PreferredStream = new(CharacterCreationMagicResonanceKinds.Stream, "native1480-stream") }),
+            ("lifestyle", authored with { StartingLifestyleId = Guid.Parse("14800000-0000-0000-0000-000000000001") }),
+            ("purchase-ceiling", authored with { MaximumAdditionalPurchaseSpend = 0m }),
+            ("power-point-ceiling", authored with { MaximumAdditionalPowerPointKarmaSpend = 1 }),
+            ("negative-qualities", authored with { PermitNegativeQualities = true }),
+            ("implants", authored with { PermitImplants = true }),
+            ("vehicles", authored with { VehicleRequirements = new(CharacterCreationMobilityRequirement.ExternalTransport,
+                CharacterCreationDroneRequirement.NotRequired, 0, 0, false) })
+        })
+            Require(!RunnerSessionCoordinator.CanShareFreshPreparation(authored, changed, null)
+                && !RunnerSessionCoordinator.CanShareFreshPreparation(changed, transported, null),
+                "Fresh preparation ignored an intent mismatch: " + field);
+
+        foreach (var (field, unsupported) in new (string, CompletionAssistantIntent)[]
+        {
+            ("nonempty-attributes", authored with { Permissions = authored.Permissions with { AttributeIds = ["native1480-attribute"] } }),
+            ("nonempty-skills", authored with { Permissions = authored.Permissions with { SkillTargets = new CharacterCreationSkillCompletionTarget[1] } }),
+            ("nonempty-provenance", authored with { Provenance = [new(new(CompletionChoiceDomain.ActiveSkill, "native1480-skill"), CompletionChoiceOrigin.PlayerSet)] }),
+            ("nonempty-exclusions", authored with { ExcludedChoices = [new(CompletionChoiceDomain.ActiveSkill, "native1480-skill")] }),
+            ("mutable-attributes", authored with { Permissions = authored.Permissions with { AttributeIds = new List<string>() } }),
+            ("mutable-skills", authored with { Permissions = authored.Permissions with { SkillTargets = new List<CharacterCreationSkillCompletionTarget>() } }),
+            ("mutable-provenance", authored with { Provenance = new List<CompletionChoiceProvenance>() }),
+            ("mutable-exclusions", authored with { ExcludedChoices = new List<CompletionChoiceIdentity>() })
+        })
+        {
+            // Equal records isolate collection eligibility from equality refusal.
+            var equal = unsupported with { };
+            Require(unsupported == equal
+                && !RunnerSessionCoordinator.CanShareFreshPreparation(unsupported, equal, null)
+                && !RunnerSessionCoordinator.CanShareFreshPreparation(equal, unsupported, null),
+                "Fresh preparation accepted caller-owned choice collections: " + field);
+        }
+    }
+
+    private static CompletionAssistantIntent Native1480TransportIntent(CompletionAssistantIntent authored)
+    {
+        // Use the real wire converter/serializer. This unit projection does not
+        // stand in for the actual serverIntent observed in the full-path callback.
+        var wire = JsonSerializer.Deserialize<CompletionRoundIntent>(JsonSerializer.Serialize(
+            RunnerSessionCoordinator.CreateHostedCompletionWireIntent(authored), RoundTestJson), RoundTestJson)!;
+        return new(authored.OwnerContext, authored.InputsSnapshotDigest, wire.ArchetypeId,
+            new(Array.Empty<string>(), Array.Empty<CharacterCreationSkillCompletionTarget>()),
+            new(Karma: wire.KarmaReserve, Nuyen: wire.NuyenReserve))
+        {
+            RolePriority = wire.RolePriority, VehicleRequirements = wire.VehicleRequirements,
+            Concept = wire.Concept, SecondaryRole = wire.SecondaryRole, PlayStyle = wire.PlayStyle,
+            MaximumAdditionalPurchaseSpend = wire.MaximumAdditionalPurchaseSpend,
+            MaximumAdditionalPowerPointKarmaSpend = wire.MaximumAdditionalPowerPointKarmaSpend,
+            NativeLanguageSourceId = wire.NativeLanguageSourceId,
+            PreferredTradition = wire.PreferredTradition, PreferredStream = wire.PreferredStream,
+            StartingLifestyleId = wire.StartingLifestyleId
+        };
+    }
+
     private static async Task Native577ActualHandlersAsync(string contentRoot, string disposition,
         bool intentRoundtripOnly = false)
     {
@@ -344,11 +460,15 @@ internal static partial class AfterRunAuthorityHarness
         Native577CompletionProxy? completionService = null;
         var phases = new List<CharacterCreationCampaignPhase>();
         var order = new List<string>();
+        int signatures1480 = 0, signaturesAtFirstObservation1480 = 0;
         bool denyReview = false, sawFinalFlush = false;
+        Func<CompletionNativeCampaignRequest, CancellationToken, HttpResponseMessage>? preparationResponse = null;
         using var cancellation = new CancellationTokenSource();
         using var fixture = new ContinuationAccountFixture(() =>
-            new AndroidNativeCampaignHttpTransport(new Native1154SignedHandler(accountFixture!, (request, _) =>
+            new AndroidNativeCampaignHttpTransport(new Native1154SignedHandler(accountFixture!, (request, token) =>
             {
+                if (intentRoundtripOnly && phases.Count == 0)
+                    signaturesAtFirstObservation1480 = Volatile.Read(ref signatures1480);
                 phases.Add(request.Phase);
                 order.Add("observe:" + request.Phase);
                 Require(request.CoreIdentity.InputsDigest.Length > 0, "Missing exact retained identity.");
@@ -356,6 +476,7 @@ internal static partial class AfterRunAuthorityHarness
                     && !CompletionNativeCampaignProtocol.ValidSourcebookRequest(request)
                     && !CompletionNativeCampaignProtocol.ValidPurchaseRequest(request),
                     "Fresh result comparison used a historical protocol identity.");
+                if (preparationResponse is not null) return preparationResponse(request, token);
                 bool denyFinal = disposition == "deny-final"
                     && request.Phase == CharacterCreationCampaignPhase.Apply
                     && Directory.EnumerateFiles(activeRuntime!.StateDirectory, "*.tmp.*",
@@ -410,6 +531,12 @@ internal static partial class AfterRunAuthorityHarness
                 SourcebookSelection: not null },
             "SETUP: fresh Core V4 result inputs are required: " + string.Join(",", loaded.Blockers));
         var inputs = loaded.Value!;
+        if (disposition == "preparation-failures")
+        {
+            await Native577PreparationFailuresAsync(runtime, fixture, exported.Value!, inputs,
+                response => preparationResponse = response);
+            return;
+        }
         CompletionOodaRequestSemantics? historicalSourcebooks = null;
         if (disposition == "discard")
         {
@@ -592,7 +719,10 @@ internal static partial class AfterRunAuthorityHarness
         var files = CompletionFiles(runtime);
         var progress = new List<CompletionRoundProgress>();
         int comparisons1480 = 0;
+        int signaturesAtComparison1480 = 0;
         bool equal1480 = false, tamperRejected1480 = false;
+        bool eligible1480 = false, shared1480 = false;
+        string differingFields1480 = string.Empty;
         Exception? probeError1480 = null;
         // Observe the exact production local and transported preparations, not a
         // test copy of the converter or a separately read baseline. No raw values,
@@ -601,7 +731,21 @@ internal static partial class AfterRunAuthorityHarness
         {
             prepared = local with { Campaign = null, RuleSources = null, FreshEvaluation = null, OriginalReviewAdmission = null };
             if (!intentRoundtripOnly) return;
-            try { (equal1480, tamperRejected1480) = Native1480ComparePreparedIntents(local, remote); }
+            eligible1480 = RunnerSessionCoordinator.CanShareFreshPreparation(authored, transported, null);
+            shared1480 = ReferenceEquals(local, remote.Value);
+            signaturesAtComparison1480 = Volatile.Read(ref signatures1480);
+            if (!eligible1480)
+                differingFields1480 = authored == transported ? "choice-collection-shape"
+                    : string.Join(",", typeof(CompletionAssistantIntent).GetProperties()
+                        .Where(property => !Equals(property.GetValue(authored), property.GetValue(transported)))
+                        .Select(property => property.Name));
+            try
+            {
+                (equal1480, tamperRejected1480) = Native1480ComparePreparedIntents(local, remote);
+                Native1480AssertFreshPreparationEligibility(authored, local.RequestSemantics!);
+                Require(eligible1480 && shared1480,
+                    "Fresh native577 intent used separate authored and transported preparation contexts.");
+            }
             catch (Exception error) { probeError1480 = error; }
             finally { Interlocked.Increment(ref comparisons1480); }
         };
@@ -636,7 +780,15 @@ internal static partial class AfterRunAuthorityHarness
         NativePreparationReturn1621? preparationTrace1621 = null;
         try
         {
-            if (intentRoundtripOnly) preparationTrace1621 = new();
+            if (intentRoundtripOnly)
+            {
+                preparationTrace1621 = new();
+                fixture.Keys.BeforeRelease = () =>
+                {
+                    Interlocked.Increment(ref signatures1480);
+                    return Task.CompletedTask;
+                };
+            }
             built = await runtime.Coordinator.BuildCreationCompletionAiProposalAsync(inputs, intent,
                 true, () => !cancellation.IsCancellationRequested
                     && (!intentRoundtripOnly || Volatile.Read(ref comparisons1480) == 0),
@@ -660,11 +812,26 @@ internal static partial class AfterRunAuthorityHarness
             Require(probeError1480 is null && comparisons1480 == 1,
                 $"Intent roundtrip comparison was unavailable or failed; comparisons={comparisons1480}; " +
                 $"probe_error={probeError1480 is not null}; " +
+                $"fresh_eligible={eligible1480}; fresh_shared={shared1480}; differing_fields={differingFields1480}; " +
                 $"campaign_blocker={built.Blockers.Contains(CharacterCreationCampaignExecutionContext.Blocker)}; " +
                 $"fixed_authority={built.Blockers.Contains(CharacterCreationCompleteAssessment.FixedAuthorityUnavailable)}; " +
                 $"prepare_elapsed_ms={intentPreparationClock1612.Elapsed.TotalMilliseconds.ToString("F3", System.Globalization.CultureInfo.InvariantCulture)}.");
             Require(equal1480, "Intent roundtrip changed request semantics or semantic scope.");
             Require(tamperRejected1480, "Intent roundtrip normalized a deliberate intent or sourcebook difference.");
+            // Preparation's packets are signed before its first read. Count the
+            // one Review budget after that read, excluding earlier sync signing.
+            Require(signaturesAtFirstObservation1480 >= AndroidAccountLinkService.NativeCampaignOperation.ObservationsPerPhase
+                && signaturesAtComparison1480 - signaturesAtFirstObservation1480
+                    == AndroidAccountLinkService.NativeCampaignOperation.ObservationsPerPhase
+                && signatures1480 == signaturesAtComparison1480,
+                "Fresh intent comparison admitted more than one Preparation/Review pair or signed after page retirement.");
+            int preparationReads1480 = phases.TakeWhile(phase => phase == CharacterCreationCampaignPhase.Preparation).Count();
+            Require(preparationReads1480 > 0
+                && preparationReads1480 <= AndroidAccountLinkService.NativeCampaignOperation.ObservationsPerPhase
+                && phases.Count > preparationReads1480
+                && phases.Count - preparationReads1480 <= AndroidAccountLinkService.NativeCampaignOperation.ObservationsPerPhase
+                && phases.Skip(preparationReads1480).All(phase => phase == CharacterCreationCampaignPhase.Review),
+                "Fresh intent observations exceeded one phase budget or repeated Preparation after Review.");
             return;
         }
         if (disposition is not ("wrong-version" or "cancel" or "unknown-paid"))
@@ -1292,6 +1459,177 @@ internal static partial class AfterRunAuthorityHarness
             CharacterCreationCompletionDraftReceiptLookup request, CancellationToken ct = default) => core.LookupDraft(owner, request, ct);
     }
 
+    // AUTHORED, UNEXECUTED. Use the actual runtime's detached Core/source capture,
+    // shared preparation catch and native phase runner. Only HTTP, clock and the
+    // deliberate callback exceptions are synthetic; no Open/Run or Apply occurs.
+    private static async Task Native577PreparationFailuresAsync(NativeRewardRuntime runtime,
+        ContinuationAccountFixture fixture, WorkspaceContinuationExport exported,
+        CharacterCreationCompletionReviewInputs inputs,
+        Action<Func<CompletionNativeCampaignRequest, CancellationToken, HttpResponseMessage>> respond)
+    {
+        var files = CompletionFiles(runtime);
+        var owner = fixture.Owner.Capture();
+        var reader = ActivatorUtilities.CreateInstance<WorkspaceContinuationCompletionReader>(runtime.Services);
+        byte[] bytes = WorkspaceContinuationCodec.Encode(exported, WorkspaceContinuationTransport.MaximumCanonicalBytes);
+        var captured = await Task.Run(() =>
+        {
+            try
+            {
+                return reader.EvaluateCompletionInputs(owner, bytes, WorkspaceContinuationTransport.MaximumCanonicalBytes,
+                    CharacterCreationCompletionReviewSchemas.RuleSourceExecutionV4,
+                    (fresh, sources) => (Fresh: fresh, Sources: sources), sourcebookSelection: true);
+            }
+            finally { System.Security.Cryptography.CryptographicOperations.ZeroMemory(bytes); }
+        });
+        Require(captured.Fresh.Success && captured.Fresh.Identity is not null && captured.Sources is not null
+            && captured.Fresh.Inputs?.SnapshotDigest == inputs.SnapshotDigest,
+            "SETUP preparation lost its actual Core/source identity.");
+        var sourceInputs = captured.Fresh.Inputs!;
+        var intent = new CompletionAssistantIntent(owner, sourceInputs.SnapshotDigest, "native577", new([], []), new())
+        { MaximumAdditionalPurchaseSpend = 0m, MaximumAdditionalPowerPointKarmaSpend = 0 };
+        var selection = new CompletionRoundSelection(runtime.Id.Value, 1, new string('b', 64), exported.SnapshotDigest);
+        foreach (string failure in new[] { "expiry-signing", "expiry-admission", "expiry-capture", "expiry-return", "retained-expiry",
+            "transport-expiry", "transport-unknown", "refusal", "malformed", "identity", "transition", "binding", "stale", "stale-signing",
+            "cancel-signing", "cancel-expiry-signing", "cancel-callback", "core-error", "core-error-after-refusal", "invalid-intent",
+            "invalid-source", "snapshot-conflict" })
+        {
+            var clock = new Native1494Clock();
+            bool current = true, armed = failure != "transport-expiry", canceled = false;
+            int reads = 0, attemptReads = 0, signatures = 0, callbacks = 0;
+            var requests = new HashSet<string>();
+            using var cancellation = new CancellationTokenSource();
+            fixture.Keys.BeforeRelease = () =>
+            {
+                signatures++;
+                Require(!fixture.Account.OwnerAuthority.IsLeaseHeldOnCurrentThread, "Preparation signed under an owner lease.");
+                // Expire admission before any observation; expiry-admission below is post-signing.
+                if (armed && (failure is "expiry-signing" or "cancel-expiry-signing"))
+                    clock.Advance(TimeSpan.FromSeconds(CompletionNativeCampaignProtocol.MaximumSeconds));
+                if (armed && failure == "stale-signing") current = false;
+                if (armed && (failure is "cancel-signing" or "cancel-expiry-signing")) cancellation.Cancel();
+                return Task.CompletedTask;
+            };
+            respond((request, _) =>
+            {
+                reads++; attemptReads++;
+                Require(requests.Add(request.RequestId), "Failed preparation replayed a signed observation.");
+                var response = Native551Response(request) with { Schema = request.Schema };
+                if (!armed) return Native564Json(response);
+                if (failure == "transport-unknown") throw new IOException("Synthetic uncertain preparation observation.");
+                if (failure == "expiry-admission"
+                    || (failure is "expiry-capture" or "retained-expiry" or "transport-expiry") && attemptReads == 4)
+                    clock.Advance(TimeSpan.FromSeconds(60));
+                if (failure == "stale" && attemptReads == 4) current = false;
+                if (failure == "malformed") return Native564Json(response with { Schema = "malformed" });
+                if (failure == "identity") return Native564Json(response with
+                { RequestDigest = CompletionNativeCampaignProtocol.RequestDigest(request with
+                    { CoreIdentity = request.CoreIdentity with { InputsDigest = CharacterCreationFinalizationDigest.Compute("other-inputs") } }) });
+                if (failure == "refusal" || failure == "core-error-after-refusal" && attemptReads >= 3)
+                    return Native564Json(response with { State = CompletionNativeCampaignState.Denied,
+                        Failure = CompletionNativeCampaignFailure.Denied, AuthorityTransitionDigest = null });
+                if (failure == "transition" && attemptReads == 2
+                    || failure == "binding" && request.Phase == CharacterCreationCampaignPhase.Review)
+                    response = response with { AuthorityTransitionDigest = CharacterCreationFinalizationDigest.Compute("changed-preparation") };
+                return Native564Json(response);
+            });
+            var phases = new RunnerSessionCoordinator.NativeCompletionPreparationCampaign(fixture.Account, owner,
+                selection, captured.Fresh.Identity!, () => current, clock);
+            Task<CharacterCreationFoundationResult<CompletionOodaPreparedContext>> Prepare(
+                CharacterCreationCompletionReviewInputs input, CompletionAssistantIntent authored, CancellationToken ct)
+                => phases.PrepareAsync(runPhase =>
+                {
+                    Task Run(CharacterCreationCampaignPhase phase, Action<CompletionOodaCampaignExecution> evaluate, CancellationToken token)
+                        => runPhase(phase, campaign =>
+                        {
+                            callbacks++;
+                            if (armed && failure == "cancel-callback") throw new OperationCanceledException();
+                            if (armed && failure == "core-error-after-refusal")
+                            {
+                                bool refused = false;
+                                try { campaign.Capture(phase, token); }
+                                catch (InvalidOperationException) { refused = true; }
+                                Require(refused, "SETUP expected a refused observation before the unrelated callback error.");
+                            }
+                            if (armed && (failure is "core-error" or "core-error-after-refusal"))
+                                throw new InvalidOperationException(CharacterCreationCampaignExecutionContext.Blocker);
+                            evaluate(campaign);
+                            if (armed && failure == "expiry-return")
+                            {
+                                var live = campaign.Capture(phase, token);
+                                clock.Advance(TimeSpan.FromSeconds(60));
+                                Require(live.Revalidate(campaign.Binding, token).Failure != CharacterCreationCampaignFailure.None,
+                                    "SETUP expected late callback expiry.");
+                            }
+                        }, token);
+                    return failure == "retained-expiry"
+                        ? CompletionOodaPreparation.PrepareMissingOnlyWithRetainedExecutionAsync(input, authored,
+                            CompletionOodaRequestSemantics.ForResultExecutionComplete(input), captured.Sources!, Run, ct)
+                        : CompletionOodaPreparation.PrepareMissingOnlyWithResultExecutionAsync(input, authored, captured.Sources!, Run, ct);
+                }, ct);
+            if (failure == "transport-expiry")
+            {
+                var authored = await Prepare(sourceInputs, intent, default);
+                Require(authored.Value is not null, "SETUP authored preparation did not reach transported comparison.");
+                armed = true; attemptReads = 0;
+            }
+            CharacterCreationFoundationResult<CompletionOodaPreparedContext>? result = null;
+            try
+            {
+                result = await Prepare(failure == "invalid-source" ? sourceInputs with
+                    { SourcebookSelection = sourceInputs.SourcebookSelection! with { FilterInputsDigest = "invalid" } } : sourceInputs,
+                    failure == "invalid-intent" ? intent with { ArchetypeId = string.Empty }
+                        : failure == "snapshot-conflict" ? intent with { InputsSnapshotDigest = CharacterCreationFinalizationDigest.Compute("other-inputs") }
+                        : intent, cancellation.Token);
+            }
+            catch (OperationCanceledException) { canceled = true; }
+            if (failure is "cancel-signing" or "cancel-expiry-signing" or "cancel-callback")
+                Require(canceled && result is null, "Cancellation became a validation/campaign result: " + failure);
+            else
+            {
+                string expected = failure switch
+                {
+                    "expiry-signing" or "expiry-admission" or "expiry-capture" or "expiry-return" or "retained-expiry" or "transport-expiry"
+                        => "completion.android.campaign-expired",
+                    "stale" or "stale-signing" => "completion.ooda.stale",
+                    "core-error" or "core-error-after-refusal" or "invalid-intent" => "completion-assistant-intent-invalid",
+                    "invalid-source" => CharacterCreationSourcebookSelectionAuthority.Invalid,
+                    "snapshot-conflict" => "completion-assistant-snapshot-conflict",
+                    _ => CharacterCreationCampaignExecutionContext.Blocker
+                };
+                string outcome = failure is "core-error" or "core-error-after-refusal" or "invalid-intent"
+                    ? CharacterCreationFoundationOutcomes.Invalid : failure == "snapshot-conflict"
+                        ? CharacterCreationFoundationOutcomes.Conflict : CharacterCreationFoundationOutcomes.Blocked;
+                Require(!canceled && result is { Value: null } && result.Outcome == outcome
+                    && result.Blockers.SequenceEqual([expected]), "Preparation misclassified " + failure);
+            }
+            Require(!fixture.Account.OwnerAuthority.IsLeaseHeldOnCurrentThread, "Failed preparation retained an owner lease.");
+            if (failure is "expiry-signing" or "cancel-expiry-signing")
+                Require(signatures == 1 && reads == 0 && callbacks == 0,
+                    "Signing expiry admitted an observation, callback or additional signed packet.");
+            if (failure is "invalid-intent" or "invalid-source" or "snapshot-conflict")
+                Require(reads == 0 && signatures == 0 && callbacks == 0, "Local validation admitted a campaign phase.");
+            else
+            {
+                int previousReads = reads, previousSignatures = signatures;
+                current = true; armed = false;
+                bool refused = false;
+                try { await phases.RunAsync(CharacterCreationCampaignPhase.Preparation, _ => { }, default); }
+                catch (InvalidOperationException) { refused = true; }
+                Require(refused && reads == previousReads && signatures == previousSignatures,
+                    "Failed preparation renewed or replayed: " + failure);
+                // A previous refusal cannot relabel independent validation in a later call.
+                var invalid = await Prepare(sourceInputs, intent with { ArchetypeId = string.Empty }, default);
+                Require(invalid.Outcome == CharacterCreationFoundationOutcomes.Invalid
+                    && invalid.Blockers.SequenceEqual(["completion-assistant-intent-invalid"])
+                    && reads == previousReads && signatures == previousSignatures,
+                    "A previous phase refusal contaminated local validation: " + failure);
+            }
+            AssertCompletionFilesUnchanged(runtime, files);
+            Require(runtime.CompletionCustody.ReadActiveRounds().Length == 0,
+                "Failed preparation exposed a new request or paid custody.");
+        }
+    }
+
     // Harness-only, invocation-local metadata. First-chance observations are not
     // proof that an exception caused the returned result. Never read Message,
     // Data, ToString(), stack text, file paths, or any character/source payload.
@@ -1405,6 +1743,7 @@ internal static partial class AfterRunAuthorityHarness
             "completion.ai-disabled" => "ai-disabled",
             "completion.android.execution-identity-invalid" => "execution-identity-invalid",
             "completion.android.intent-binding-unavailable" => "intent-binding-unavailable",
+            "completion.android.campaign-expired" => "campaign-expired",
             "completion.ooda.rule-source-execution-unavailable" => "rule-source-execution-unavailable",
             CharacterCreationCampaignExecutionContext.Blocker => "campaign",
             CharacterCreationCompleteAssessment.FixedAuthorityUnavailable => "fixed-authority",

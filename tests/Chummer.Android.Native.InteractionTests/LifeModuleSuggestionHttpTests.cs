@@ -281,6 +281,7 @@ internal static partial class AfterRunAuthorityHarness
 
     public static async Task RunAiPreferenceHttp9714Async()
     {
+        await RunAiPreferenceReadInterruptionAsync();
         using var fixture = new SuggestionAccountFixture();
         await fixture.LinkAsync();
         var owner = fixture.Owner.Capture();
@@ -351,6 +352,170 @@ internal static partial class AfterRunAuthorityHarness
         Console.WriteLine("PASS signed preference read/update envelope and exact revisions, conflict, malformed/denied/unknown response, late owner/view refusal.");
     }
 
+    private static async Task RunAiPreferenceReadInterruptionAsync()
+    {
+        using var preferenceFixture = new SuggestionAccountFixture();
+        await preferenceFixture.LinkAsync();
+        var preferenceOwner = preferenceFixture.Owner.Capture();
+        var preferenceStored = new AccountAiPreferenceDto(false, 7, Guid.NewGuid());
+        var preferenceUpdate = new UpdateAccountAiPreferenceRequest(true, preferenceStored.Revision, preferenceStored.RevisionId);
+        const string preferenceReadRoute = "/api/v2/android/linked/account/ai-preference/read";
+        const string preferenceUpdateRoute = "/api/v2/android/linked/account/ai-preference/update";
+        var preferenceRoutes = new List<string>();
+        var preferencePacketKeys = new HashSet<string>(StringComparer.Ordinal);
+        var preferenceSignatures = new HashSet<string>(StringComparer.Ordinal);
+        string? preferenceInstallation = null;
+        bool preferenceWireValid = true;
+        preferenceFixture.ObserveSignedRequest = (request, body) =>
+        {
+            string route = request.RequestUri!.AbsolutePath;
+            preferenceRoutes.Add(route);
+            string installation = request.Headers.GetValues("X-Chummer-Installation").Single();
+            preferenceInstallation ??= installation;
+            var expectedBody = new JsonObject { ["installationId"] = preferenceInstallation };
+            if (route == preferenceUpdateRoute)
+                expectedBody["update"] = JsonSerializer.SerializeToNode(preferenceUpdate, AndroidLifeModuleSuggestions.Json);
+            // Assert outside the HTTP callback: the service can catch assertion exceptions as failures.
+            preferenceWireValid &= (route == preferenceReadRoute || route == preferenceUpdateRoute)
+                && installation == preferenceInstallation && JsonNode.DeepEquals(body, expectedBody)
+                && preferenceFixture.Owner.Capture() == preferenceOwner
+                && preferencePacketKeys.Add(request.Headers.GetValues("X-Chummer-Packet-Key").Single())
+                && preferenceSignatures.Add(request.Headers.GetValues("X-Chummer-Packet-Signature").Single());
+        };
+        void PreferenceDispatches(int before, int count, string route = preferenceReadRoute)
+            => Require(preferenceWireValid && preferenceRoutes.Count == before + count
+                && preferenceRoutes.Skip(before).All(sent => sent == route),
+                "Preference recovery changed owner, reused signed proof, disclosed facts, or dispatched unexpected work.");
+        HttpResponseMessage PreferenceReady() => new(HttpStatusCode.OK) { Content = new StringContent(
+            JsonSerializer.Serialize(preferenceStored, AndroidLifeModuleSuggestions.Json), Encoding.UTF8, "application/json") };
+        Type preferenceInterruptedType = typeof(AndroidAccountLinkService).Assembly.GetType(
+            "Chummer.Android.Platform.AndroidAccountLinkHttpTransport+InterruptedException", true)!;
+        Exception PreferenceInterrupted(bool readingBody) => (Exception)Activator.CreateInstance(
+            preferenceInterruptedType, BindingFlags.Instance | BindingFlags.NonPublic, null, new object[] { readingBody }, null)!;
+        Func<Exception>[] preferenceDeadlines = [() => PreferenceInterrupted(false),
+            () => PreferenceInterrupted(true), () => new TaskCanceledException("Synthetic handler deadline; caller is not cancelled.")];
+        foreach (var deadline in preferenceDeadlines)
+        {
+            int before = preferenceRoutes.Count, attempts = 0;
+            preferenceFixture.Reply = (_, _) => ++attempts == 1 ? throw deadline() : PreferenceReady();
+            var recovered = await preferenceFixture.Account.ReadAiPreferenceAsync(preferenceOwner, () => true);
+            Require(recovered.Status == "ready" && recovered.Preference == preferenceStored && attempts == 2,
+                "An interrupted signed preference read did not recover exact revisions with one fresh read.");
+            PreferenceDispatches(before, 2);
+
+            before = preferenceRoutes.Count;
+            int exhaustedAttempts = 0;
+            preferenceFixture.Reply = (_, _) => ++exhaustedAttempts <= 2 ? throw deadline() : PreferenceReady();
+            var exhausted = await preferenceFixture.Account.ReadAiPreferenceAsync(preferenceOwner, () => true);
+            Require(exhausted.Status == "unavailable" && exhausted.Preference is null && exhaustedAttempts == 2,
+                "Two preference deadlines retained eligibility or escaped the read failure result.");
+            PreferenceDispatches(before, 2);
+
+            before = preferenceRoutes.Count;
+            int updateAttempts = 0;
+            preferenceFixture.Reply = (_, _) => ++updateAttempts == 1 ? throw deadline() : PreferenceReady();
+            var uncertainUpdate = await preferenceFixture.Account.UpdateAiPreferenceAsync(preferenceOwner, preferenceUpdate, () => true);
+            Require(uncertainUpdate.Status == "outcome-unknown" && uncertainUpdate.Preference is null && updateAttempts == 1,
+                "An interrupted dispatched preference update was reported as safely rejected.");
+            PreferenceDispatches(before, 1, preferenceUpdateRoute);
+
+            using var callerCancellation = new CancellationTokenSource();
+            before = preferenceRoutes.Count;
+            preferenceFixture.Reply = (_, _) => { callerCancellation.Cancel(); throw deadline(); };
+            var cancelled = await preferenceFixture.Account.ReadAiPreferenceAsync(preferenceOwner, () => true, callerCancellation.Token);
+            Require(cancelled.Status == "stale" && cancelled.Preference is null, "Cancelled preference read retained eligibility.");
+            PreferenceDispatches(before, 1);
+
+            bool viewCurrent = true;
+            before = preferenceRoutes.Count;
+            preferenceFixture.Reply = (_, _) => { viewCurrent = false; throw deadline(); };
+            var staleView = await preferenceFixture.Account.ReadAiPreferenceAsync(preferenceOwner, () => viewCurrent);
+            Require(staleView.Status == "stale" && staleView.Preference is null, "Interrupted preference read escaped its current-view fence.");
+            PreferenceDispatches(before, 1);
+        }
+
+        foreach (HttpStatusCode status in new[] { HttpStatusCode.BadRequest, HttpStatusCode.Unauthorized, HttpStatusCode.Forbidden,
+            HttpStatusCode.RequestTimeout, HttpStatusCode.Conflict, HttpStatusCode.TooManyRequests,
+            HttpStatusCode.InternalServerError, HttpStatusCode.ServiceUnavailable, HttpStatusCode.GatewayTimeout })
+        {
+            int before = preferenceRoutes.Count;
+            preferenceFixture.Reply = (_, _) => new(status);
+            var denied = await preferenceFixture.Account.ReadAiPreferenceAsync(preferenceOwner, () => true);
+            string expectedStatus = status is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden ? "unauthorized"
+                : status == HttpStatusCode.Conflict ? "conflict" : "unavailable";
+            Require(denied.Status == expectedStatus && denied.Preference is null,
+                "An ordinary HTTP preference failure retained eligibility or became a deadline.");
+            PreferenceDispatches(before, 1);
+        }
+        Func<Exception>[] preferenceFailures = [() => new HttpRequestException("Synthetic ordinary HTTP failure."),
+            () => new IOException("Synthetic IO failure."), () => new UnauthorizedAccessException("Synthetic authorization failure."),
+            () => new CryptographicException("Synthetic authentication failure."),
+            () => new HttpRequestException("Synthetic TLS failure.", new System.Security.Authentication.AuthenticationException())];
+        foreach (var failure in preferenceFailures)
+        {
+            int before = preferenceRoutes.Count;
+            preferenceFixture.Reply = (_, _) => throw failure();
+            var failed = await preferenceFixture.Account.ReadAiPreferenceAsync(preferenceOwner, () => true);
+            Require((failed.Status is "unavailable" or "unauthorized") && failed.Preference is null,
+                "An ordinary preference transport/auth failure retained eligibility.");
+            PreferenceDispatches(before, 1);
+        }
+        int malformedBefore = preferenceRoutes.Count;
+        preferenceFixture.Reply = (_, _) => new(HttpStatusCode.OK) { Content = new StringContent("{", Encoding.UTF8, "application/json") };
+        var malformed = await preferenceFixture.Account.ReadAiPreferenceAsync(preferenceOwner, () => true);
+        Require(malformed.Status == "unavailable" && malformed.Preference is null, "Invalid preference JSON retained eligibility.");
+        PreferenceDispatches(malformedBefore, 1);
+
+        // A typed interruption during signing has not released an actual HTTP read or update.
+        foreach (bool updateBeforeRelease in new[] { false, true })
+        {
+            int before = preferenceRoutes.Count, signingAttempts = 0;
+            preferenceFixture.Keys.BeforeRelease = () => { signingAttempts++; throw PreferenceInterrupted(false); };
+            try
+            {
+                var unreleased = updateBeforeRelease
+                    ? await preferenceFixture.Account.UpdateAiPreferenceAsync(preferenceOwner, preferenceUpdate, () => true)
+                    : await preferenceFixture.Account.ReadAiPreferenceAsync(preferenceOwner, () => true);
+                Require(unreleased.Status == "unavailable" && unreleased.Preference is null && signingAttempts == 1,
+                    "An unreleased signing interruption was retried or treated as an uncertain dispatched update.");
+                PreferenceDispatches(before, 0);
+            }
+            finally { preferenceFixture.Keys.BeforeRelease = null; }
+        }
+        int inactiveBefore = preferenceRoutes.Count;
+        preferenceFixture.Reply = (_, _) => PreferenceReady();
+        using (var alreadyCancelled = new CancellationTokenSource())
+        {
+            alreadyCancelled.Cancel();
+            var inactive = await preferenceFixture.Account.ReadAiPreferenceAsync(preferenceOwner, () => true, alreadyCancelled.Token);
+            Require(inactive.Status == "stale" && inactive.Preference is null, "A pre-cancelled preference read became eligible.");
+        }
+        var inactiveView = await preferenceFixture.Account.ReadAiPreferenceAsync(preferenceOwner, () => false);
+        Require(inactiveView.Status == "stale" && inactiveView.Preference is null, "An inactive preference view became eligible.");
+        PreferenceDispatches(inactiveBefore, 0);
+
+        foreach (bool relinkBeforeFailure in new[] { false, true })
+        {
+            int before = preferenceRoutes.Count;
+            preferenceFixture.BeforeReply = async () =>
+            {
+                await preferenceFixture.Account.UnlinkAsync();
+                if (relinkBeforeFailure) await preferenceFixture.LinkAsync();
+            };
+            preferenceFixture.Reply = (_, _) => throw PreferenceInterrupted(false);
+            var retiredOwner = await preferenceFixture.Account.ReadAiPreferenceAsync(preferenceOwner, () => true);
+            preferenceFixture.BeforeReply = null;
+            Require(retiredOwner.Status == "stale" && retiredOwner.Preference is null
+                && preferenceFixture.Owner.Capture() != preferenceOwner,
+                "An interrupted preference read survived unlink or retargeted a replacement owner epoch.");
+            PreferenceDispatches(before, 1);
+            if (!relinkBeforeFailure) await preferenceFixture.LinkAsync();
+            preferenceOwner = preferenceFixture.Owner.Capture();
+            preferenceInstallation = null;
+        }
+        Console.WriteLine("PASS preference signed-read deadline recovery bound, same-owner/current/cancellation fences, metadata-only fresh proofs and no update/error replay.");
+    }
+
     private static HttpResponseMessage SuggestionReply(LifeModuleSuggestionResponse response)
         => new(HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(response, AndroidLifeModuleSuggestions.Json), Encoding.UTF8, "application/json") };
 
@@ -367,6 +532,7 @@ internal static partial class AfterRunAuthorityHarness
         internal Func<string, JsonObject, HttpResponseMessage>? Reply;
         internal Func<Task>? BeforeReply;
         internal Func<string, Task>? BeforeRouteReply;
+        internal Action<HttpRequestMessage, JsonObject>? ObserveSignedRequest;
         internal SuggestionAccountFixture()
         {
             var metadata = Metadata;
@@ -408,6 +574,7 @@ internal static partial class AfterRunAuthorityHarness
                 using var rsa = RSA.Create(); rsa.ImportSubjectPublicKeyInfo(Convert.FromBase64String(Keys.PublicKey!), out _);
                 Require(rsa.VerifyData(Encoding.UTF8.GetBytes(canonical), Convert.FromBase64String(Header("X-Chummer-Packet-Signature")),
                     HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1), "Suggestion body/path not covered by installation signature.");
+                ObserveSignedRequest?.Invoke(request, body);
                 if (BeforeRouteReply is not null) await BeforeRouteReply(path);
                 if (BeforeReply is not null) await BeforeReply();
                 return Reply?.Invoke(path, body) ?? new(HttpStatusCode.ServiceUnavailable);
