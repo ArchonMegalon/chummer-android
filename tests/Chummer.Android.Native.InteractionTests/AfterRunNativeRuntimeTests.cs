@@ -2324,7 +2324,7 @@ internal static partial class AfterRunAuthorityHarness
             ICharacterCareerComplexFormLearningService? complexFormLearning = null,
             Func<IShellPresenter, IShellPresenter>? coordinatorShell = null,
             Func<IServiceProvider, IOwnerBoundWorkspaceRuleEnvironmentClient>? ruleEnvironmentsFactory = null,
-            WorkspaceOriginTrustConfiguration? originTrustConfiguration = null)
+            WorkspaceOriginTrustConfiguration? originTrustConfiguration = null, bool careerLifestyles = false)
         {
             Require(!realNaturalRecovery || durablePlay && retainedRuleSources && sessionRecovery is null,
                 "Real recovery requires durable Play, retained rules and the production bridge.");
@@ -2360,7 +2360,7 @@ internal static partial class AfterRunAuthorityHarness
                     : ServiceDescriptor.Singleton<IWorkspaceStore>(new FileWorkspaceStore(StateDirectory)));
                 if (linkedOwners is not null)
                     services.Replace(ServiceDescriptor.Singleton(linkedOwners));
-                if (martialAcquisitionDecorator is not null || dosePurchases is not null)
+                if (martialAcquisitionDecorator is not null || dosePurchases is not null || careerLifestyles)
                 {
                     // Match MauiProgram by taking the lease from the same owner accessor.
                     services.Replace(ServiceDescriptor.Singleton<IOwnerContextLeaseAccessor>(provider =>
@@ -2394,6 +2394,14 @@ internal static partial class AfterRunAuthorityHarness
                 // without an active workspace and must fail closed.
                 services.AddSingleton<IWorkspaceOperationCoordinator, WorkspaceOperationCoordinator>();
                 services.AddChummerWorkspaceRecovery();
+                if (careerLifestyles)
+                {
+                    // Same Core services and app-private durable journals as MauiProgram.
+                    services.AddSingleton(new CareerLifestyleMaintenanceJournal(
+                        Path.Combine(StateDirectory, "career-lifestyle-maintenance")));
+                    services.AddSingleton(new CareerLifestylePaymentJournal(
+                        Path.Combine(StateDirectory, "career-lifestyle-payments")));
+                }
                 if (durablePlay)
                 {
                     services.RemoveAll<FileSessionLedgerStore>();
@@ -2634,6 +2642,14 @@ internal static partial class AfterRunAuthorityHarness
                         ? _provider.GetRequiredService<ICharacterCareerImplantCommerceService>() : null,
                     careerImplantCommerceJournal: implantCommerce
                         ? new CareerImplantCommerceJournal(Path.Combine(StateDirectory, "career-implant-commerce")) : null,
+                    careerLifestyleMaintenance: careerLifestyles
+                        ? _provider.GetRequiredService<ICharacterCareerLifestyleMaintenanceService>() : null,
+                    careerLifestyleMaintenanceJournal: careerLifestyles
+                        ? _provider.GetRequiredService<CareerLifestyleMaintenanceJournal>() : null,
+                    careerLifestylePayments: careerLifestyles
+                        ? _provider.GetRequiredService<ICharacterCareerLifestylePaymentService>() : null,
+                    careerLifestylePaymentJournal: careerLifestyles
+                        ? _provider.GetRequiredService<CareerLifestylePaymentJournal>() : null,
                     careerGearPurchases: careerGearPurchases
                         ? _provider.GetRequiredService<ICharacterCareerGearPurchaseService>() : null,
                     careerGearPurchaseJournal: careerGearPurchases

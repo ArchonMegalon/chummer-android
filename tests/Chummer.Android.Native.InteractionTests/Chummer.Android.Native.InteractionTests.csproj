@@ -96,6 +96,7 @@
     <Compile Include="AndroidWorkspaceContinuationRoamingTests.cs" />
     <Compile Include="AutomaticSavedRunnerSyncTests.cs" />
     <Compile Include="AndroidWorkspaceContinuationNativeTests.cs" />
+    <Compile Include="AndroidWorkspaceContinuationNativeTests.Lifestyle6085.cs" />
     <Compile Include="TabletInspectorBindingTests.cs" />
     <Compile Include="LinkedCharacterBindingTests.cs" />
     <Compile Include="LinkedCharacterDurabilityTests.cs" />
