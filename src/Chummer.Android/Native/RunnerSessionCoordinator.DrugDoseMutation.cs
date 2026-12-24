@@ -49,8 +49,24 @@ public sealed partial class RunnerSessionCoordinator
             if (!IsDrugDoseCurrent(entry) || _damageJournalOwnerAccessor is not IOwnerContextLeaseAccessor owners
                 || owners.Capture() != entry.Owner || _drugDoseWorkspaces is null)
                 throw new InvalidOperationException("Reopen the original saved runner and account.");
-            var read = _drugDoseWorkspaces.GetWorkspaceObservation(entry.Owner.Owner, entry.Runner.WorkspaceId);
-            if (!read.Success || read.Value is not { } saved || owners.Capture() != entry.Owner
+            // Retained rules require a current display read under the original
+            // owner's lease. Never retry a refused observation through a weaker
+            // reader. Core revalidates the actual record for preview and commit.
+            var saved = WithDrugDoseOwner<WorkspaceStoredDocument?>(entry, true, lease =>
+            {
+                if (_drugDoseWorkspaces is IWorkspaceCurrentRuleEnvironmentReadCapability current)
+                {
+                    var result = current.GetCurrentDisplayWorkspace(owners, entry.Owner, lease,
+                        entry.Runner.WorkspaceId, token);
+                    if (!result.Success || result.Value is not { } snapshot) return null;
+                    return new WorkspaceStoredDocument(snapshot.Id, snapshot.Document,
+                        snapshot.ContentRevision, snapshot.SavedRevision, snapshot.LastUpdatedUtc);
+                }
+                var read = _drugDoseWorkspaces.GetWorkspaceObservation(entry.Owner.Owner, entry.Runner.WorkspaceId);
+                return read.Success ? read.Value : null;
+            });
+            token.ThrowIfCancellationRequested();
+            if (saved is null || owners.Capture() != entry.Owner
                 || !IsDrugDoseCurrent(entry) || saved.Id != entry.Runner.WorkspaceId
                 || saved.ContentRevision != entry.Runner.ContentRevision || saved.SavedRevision != saved.ContentRevision
                 || !new NativeWorkspaceAuthoritySnapshot(saved.Id.Value, saved.ContentRevision, saved.SavedRevision,

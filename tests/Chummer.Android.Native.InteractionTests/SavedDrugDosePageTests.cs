@@ -403,19 +403,33 @@ internal static partial class AfterRunAuthorityHarness
                 await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)value).SendClicked()));
                 await ui.DrainDispatchedAsyncVoidAsync();
             }
-            Button FindButton(Page value, string id) => IssuedElements(value).OfType<Button>().Single(x => x.AutomationId == id);
+            T FindControl<T>(Page value, string id) where T : Element
+            {
+                var matches = IssuedElements(value).OfType<T>().Where(x => x.AutomationId == id).ToArray();
+                Require(matches.Length == 1,
+                    $"Expected exactly one {typeof(T).Name}:{id}; found {matches.Length}.");
+                return matches[0];
+            }
             await Appear(parent);
-            await Click(FindButton(parent, "sr5-local-play-drug-dose"));
+            var doseEntry = FindControl<Button>(parent, "sr5-local-play-drug-dose");
+            Require(doseEntry.IsEnabled, "SETUP: Saved doses must be clickable.");
+            await Click(doseEntry);
             Require(navigation.CurrentPage is Sr5DrugDoseReviewPage, "Normal Play must open the real saved recipe.");
             IssuedPageLifecycle(parent, "OnDisappearing");
             var page = (Sr5DrugDoseReviewPage)navigation.CurrentPage;
             await Appear(page);
             await page.CompleteInitialNavigationAsync();
-            T Find<T>(string id) where T : Element => IssuedElements(page).OfType<T>().Single(x => x.AutomationId == id);
+            T Find<T>(string id) where T : Element => FindControl<T>(page, id);
             bool Has(string id) => IssuedElements(page).Any(x => x.AutomationId == id);
             Sr5DrugDoseFrame Frame() => (Sr5DrugDoseFrame)DoseRetryField(page.GetType(), "_frame").GetValue(page)!;
             using var alerts = new IssuedPageAlerts(page, window, confirm: args => args.SetResult(true));
-            await Click(Find<Button>($"sr5-play-drug-dose-select-{target:N}"));
+            var stackEntry = Find<Button>($"sr5-play-drug-dose-select-{target:N}");
+            Require(stackEntry.IsEnabled, "SETUP: The real one-dose stack must be clickable.");
+            await Click(stackEntry);
+            var reviewed = (Sr5DrugDoseReview?)DoseRetryField(page.GetType(), "_review").GetValue(page);
+            Require(reviewed is not null && Sr5DrugDoseReviewContract.Matches(reviewed),
+                "The selected stack must have a matching Core review.");
+            Require(reviewed!.Frame.ClockBlocker is null, "The saved recipe must have an authoritative clock.");
             Find<Entry>("sr5-play-drug-dose-clock").Text = "last-dose-campaign";
             Find<Entry>("sr5-play-drug-dose-seconds").Text = "100";
             Find<Entry>("sr5-play-drug-dose-duration").Text = "60";
@@ -474,7 +488,13 @@ internal static partial class AfterRunAuthorityHarness
                 && !Find<Button>($"sr5-play-drug-dose-select-{target:N}").IsEnabled
                 && journal.Inspect(entry.Owner, runtime.Id) is null && reply.Commits == 1
                 && reply.Lookups == (lostReply ? 1 : 0),
-                "Returning after the last dose must expose its saved use and empty stock without another commit.");
+                "Returning after the last dose must expose its saved use and empty stock without another commit. " +
+                $"lostReply={lostReply}, pending={Frame().Pending is not null}, uses={Frame().SavedUses.Count}, " +
+                $"scheduled={Frame().SavedUses.Count == 1 && Frame().SavedUses[0].Phase == "Scheduled"}, " +
+                $"journal={journal.Inspect(entry.Owner, runtime.Id) is not null}, commits={reply.Commits}, lookups={reply.Lookups}, " +
+                $"blocked={Frame().Blocker is not null}, historyBlocked={Frame().SavedUsesBlocker is not null}, " +
+                $"button={Has($"sr5-play-drug-dose-select-{target:N}")}, " +
+                $"enabled={Has($"sr5-play-drug-dose-select-{target:N}") && Find<Button>($"sr5-play-drug-dose-select-{target:N}").IsEnabled}.");
 
             var returnedFrame = Frame();
             var resolve = page.GetType().GetMethod("ResolveAsync", BindingFlags.Instance | BindingFlags.NonPublic)!;
