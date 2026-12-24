@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Reflection;
 using System.Security.Cryptography;
@@ -266,50 +267,142 @@ internal static partial class AfterRunAuthorityHarness
         CharacterWorkspaceId id, string packet)
     {
         var coordinator = runtime.Coordinator;
-        Require(coordinator.CanEnterCareerGearPurchase, "The cold retained Career runner cannot enter native Buy gear.");
-        var entry = coordinator.CaptureCareerSocialEntry()
-            ?? throw new InvalidOperationException("The cold retained Career runner has no native commerce entry.");
         bool Current() => owners.Capture() == owner && coordinator.State.WorkspaceId == id;
-        var screen = await coordinator.LoadCareerGearPurchaseAsync(entry, Current, default)
-            ?? throw new InvalidOperationException("Native retained gear catalog loading returned no screen.");
-        Require(screen.Pending is null && screen.CatalogResult is
-            { Outcome: CharacterCareerGearPurchaseOutcome.Available, Blockers.Count: 0, Catalog: not null },
-            $"Native retained gear catalog unavailable: {screen.CatalogResult?.Outcome}; {JsonSerializer.Serialize(screen.CatalogResult?.Blockers)}");
-        var sourceId = Guid.Parse("22222222-2222-2222-2222-222222222222");
-        var row = screen.CatalogResult!.Catalog!.Rows.SingleOrDefault(candidate => candidate.SourceId == sourceId);
-        Require(row is not null && coordinator.SelectCareerGearPurchase(screen, row)
-            && coordinator.ConfigureCareerGearPurchase(screen, 0, "1", "0", false),
-            $"The amended native gear row cannot be selected: {JsonSerializer.Serialize(row?.Blockers)}");
-        var quoted = await coordinator.PreviewCareerGearPurchaseAsync(screen, Current, default);
-        var review = quoted.Review
-            ?? throw new InvalidOperationException("Native retained gear preview blocked: " + quoted.Blocker);
-        Require(review.Preview.Quote.TotalCost == 80m && review.Preview.Quote.NuyenBefore == 1000m
-            && review.Preview.Quote.NuyenAfter == 920m && review.Preview.Command.Request.Quantity == 1m
-            && !review.Preview.Command.ExplicitlyConfirmed,
-            "Native Buy gear did not quote the ordered retained amendments at 80 instead of 50.");
-        RequireReceivedAmendedEdit(runtime, owners, owner, id, packet);
-        Require(File.ReadAllBytes(RetainedSavedRunnerPath(runtime.StateDirectory, id)).AsSpan()
-            .SequenceEqual(File.ReadAllBytes(Path.Combine(packet, "retained-record.json"))),
-            "Loading or reviewing native gear changed the saved runner before confirmation.");
-        var before = ReadRetainedSavedRunnerSources(runtime, owners, owner, id).Saved;
-        Require(XElement.Parse(before.Document.Content).Element("gears")?.Elements("gear")
-            .Any(gear => (string?)gear.Element("sourceid") == sourceId.ToString("D")) != true,
-            "The amended purchase fixture already owns this item.");
+        CharacterCareerGearPurchaseReceipt? receipt = null;
+        using var ui = new IssuedPageUiContext();
+        await ui.RunAsync(async () =>
+        {
+            var career = new Sr5CareerWizardPage(coordinator);
+            var navigation = new NavigationPage(career);
+            NativePageBase? appeared = null;
+            async Task ActivateAsync()
+            {
+                if (ReferenceEquals(appeared, navigation.CurrentPage)) return;
+                if (appeared is not null) IssuedPageLifecycle(appeared, "OnDisappearing");
+                var page = (NativePageBase)navigation.CurrentPage;
+                appeared = page;
+                // Managed navigation has no Android handler to deliver lifecycle events.
+                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+                await ui.DrainDispatchedAsyncVoidAsync();
+            }
+            T Find<T>(string automationId) where T : Element => IssuedElements(navigation.CurrentPage).OfType<T>()
+                .SingleOrDefault(element => element.AutomationId == automationId)
+                ?? throw new InvalidOperationException("Missing " + automationId + " on " + navigation.CurrentPage.GetType().Name
+                    + ": " + string.Join(" | ", IssuedElements(navigation.CurrentPage).OfType<Label>().Select(label => label.Text)));
+            object? Field(string name) => navigation.CurrentPage.GetType()
+                .GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(navigation.CurrentPage);
+            async Task Click(Button button)
+            {
+                Require(button.IsEnabled && button.IsVisible, "The received-runner route is unavailable: " + button.AutomationId);
+                await ui.DrainDispatchedAsyncVoidAsync();
+                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)button).SendClicked()));
+                await ui.DrainDispatchedAsyncVoidAsync();
+                await ActivateAsync();
+            }
+            Task ClickId(string automationId) => Click(Find<Button>(automationId));
+            void RequireAmount(string automationId, string format, decimal amount)
+            {
+                var label = Find<Label>(automationId);
+                Require(label.IsVisible && label.Text == Sr5CareerFlowStrings.Format(format, amount.ToString(CultureInfo.CurrentCulture)),
+                    "The received-runner gear page did not render the expected amount: " + automationId + "; " + label.Text);
+            }
+            try
+            {
+                Require(Current() && coordinator.CanEnterCareerGearPurchase && coordinator.CanEnterCareerCommerce,
+                    "The cold retained Career runner cannot enter native Buy gear.");
+                await ActivateAsync();
+                await ClickId(Sr5CareerRunCapabilityCatalog.CyberwareCommerceRoute);
+                Require(navigation.CurrentPage is Sr5CareerCommerceHubPage, "Career did not navigate to the actual commerce hub.");
+                await ClickId("sr5-career-purchase-gear");
+                Require(navigation.CurrentPage is CareerGearPurchasePage && navigation.Navigation.NavigationStack.Count == 3,
+                    "The received runner did not reach the actual Buy gear page through Career navigation.");
+                var screen = Field("_screen") as CareerGearPurchaseScreen
+                    ?? throw new InvalidOperationException("Native retained gear page loading returned no screen.");
+                Require(screen.Entry.Owner == owner && screen.Entry.Runner.WorkspaceId == id
+                    && screen.Entry.Runner.ContentRevision == 3 && screen.Entry.Runner.SavedRevision == 3
+                    && screen.Pending is null && screen.CatalogResult is
+                        { Outcome: CharacterCareerGearPurchaseOutcome.Available, Blockers.Count: 0, Catalog: not null },
+                    $"Native retained gear catalog unavailable or incorrectly bound: {screen.CatalogResult?.Outcome}; {JsonSerializer.Serialize(screen.CatalogResult?.Blockers)}");
+                var sourceId = Guid.Parse("22222222-2222-2222-2222-222222222222");
+                var row = screen.CatalogResult!.Catalog!.Rows.Single(candidate => candidate.SourceId == sourceId);
+                Find<Entry>("sr5-career-gear-search").Text = row.Name;
+                await ClickId("sr5-career-gear-find");
+                Require(screen.Input is null && IssuedElements(navigation.CurrentPage).OfType<Label>()
+                    .Any(label => label.IsVisible && label.Text == row.Name), "Search must show the amended item without selecting it.");
+                await ClickId("sr5-career-gear-select-0");
+                Require(ReferenceEquals(screen.Input?.Row, row), "The rendered item button did not select the actual amended catalog row.");
+                // TextChanged must configure the real screen before returning to no markup.
+                var quantity = Find<Entry>("sr5-career-gear-quantity");
+                var markup = Find<Entry>("sr5-career-gear-markup");
+                Require(quantity.IsVisible && quantity.IsEnabled && quantity.Text == "1"
+                    && markup.IsVisible && markup.IsEnabled && !markup.IsReadOnly,
+                    "The amended gear page must show one item and an editable markup entry.");
+                markup.Text = "5";
+                Require(screen.Input is { Quantity: "1", MarkupPercent: "5" }, "Rendered gear inputs did not update the actual draft.");
+                markup.Text = "0";
+                Require(screen.Input is { Rating: 0, Quantity: "1", MarkupPercent: "0", BlackMarketDiscount: false },
+                    "The amended native gear options were not restored through their rendered controls.");
+                await ClickId("sr5-career-gear-preview");
+                var review = Field("_review") as CareerGearPurchaseReview
+                    ?? throw new InvalidOperationException("Native retained gear page did not offer an explicit review.");
+                Require(ReferenceEquals(review.Screen, screen) && review.Preview.Quote.Source.SourceId == sourceId
+                    && review.Preview.Quote.TotalCost == 80m && review.Preview.Quote.NuyenBefore == 1000m
+                    && review.Preview.Quote.NuyenAfter == 920m && review.Preview.Command.Request.Quantity == 1m
+                    && !review.Preview.Command.ExplicitlyConfirmed,
+                    "Native Buy gear did not quote the ordered retained amendments at 80 instead of 50.");
+                RequireAmount("sr5-career-gear-cost", "Quoted cost: {0} Nuyen", 80m);
+                RequireAmount("sr5-career-gear-balance-before", "Nuyen before purchase: {0}", 1000m);
+                RequireAmount("sr5-career-gear-balance-after", "Projected Nuyen after purchase: {0}", 920m);
+                Require(Find<Button>("sr5-career-gear-cancel").IsEnabled && Field("_completedPurchase") is null,
+                    "The actual purchase review must allow cancellation before anything is saved.");
+                RequireReceivedAmendedEdit(runtime, owners, owner, id, packet);
+                Require(File.ReadAllBytes(RetainedSavedRunnerPath(runtime.StateDirectory, id)).AsSpan()
+                    .SequenceEqual(File.ReadAllBytes(Path.Combine(packet, "retained-record.json"))),
+                    "Loading or reviewing native gear changed the saved runner before confirmation.");
+                var before = ReadRetainedSavedRunnerSources(runtime, owners, owner, id).Saved;
+                Require(XElement.Parse(before.Document.Content).Element("gears")?.Elements("gear")
+                    .Any(gear => (string?)gear.Element("sourceid") == sourceId.ToString("D")) != true,
+                    "The amended purchase fixture already owns this item.");
 
-        // Queue the repeated native confirmation against the same issued review.
-        // Only the coordinator may dispatch the actual production commit.
-        var confirmation = coordinator.ConfirmCareerGearPurchaseAsync(review, Current, default);
-        var duplicate = coordinator.ConfirmCareerGearPurchaseAsync(review, Current, default);
-        var result = await confirmation;
-        Require(await duplicate is null, "A repeated native confirmation dispatched the purchase again.");
-        Require(result is { Status: CareerGearPurchaseStatus.Saved, Receipt: not null },
-            $"Native retained gear confirmation did not resolve Saved: {result?.Status}; {coordinator.Notice}");
-        var receipt = result!.Receipt!;
-        Require(receipt.Command == (review.Preview.Command with { ExplicitlyConfirmed = true })
-            && receipt.CommittedWorkspaceRevision == before.ContentRevision + 1,
-            "The native purchase receipt is not the exact confirmed command and next actual revision.");
-        RequireReceivedAmendedPurchase(runtime, owners, owner, id, packet, receipt);
-        return receipt;
+                var confirm = Find<Button>("sr5-career-gear-confirm");
+                Require(confirm.IsVisible && confirm.IsEnabled, "The actual gear review has no usable confirmation button.");
+                Task<CareerGearPurchaseResolution?>? duplicate = null;
+                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() =>
+                {
+                    ((IButtonController)confirm).SendClicked();
+                    ((IButtonController)confirm).SendClicked();
+                    // Retain the coordinator's queued, same-review replay check as well as the real double tap.
+                    duplicate = coordinator.ConfirmCareerGearPurchaseAsync(review, Current, default);
+                }));
+                Require(await duplicate! is null, "A repeated native confirmation dispatched the purchase again.");
+                await ui.DrainDispatchedAsyncVoidAsync();
+                var result = Field("_completedPurchase") as CareerGearPurchaseResolution;
+                Require(result is { Status: CareerGearPurchaseStatus.Saved, Pending: null, Receipt: not null },
+                    $"Native retained gear confirmation did not resolve Saved: {result?.Status}; {coordinator.Notice}");
+                receipt = result!.Receipt!;
+                Require(receipt.Command == (review.Preview.Command with { ExplicitlyConfirmed = true })
+                    && receipt.CommittedWorkspaceRevision == before.ContentRevision + 1,
+                    "The native purchase receipt is not the exact confirmed command and next actual revision.");
+                Require(Find<Label>("sr5-career-gear-notice").Text == Sr5CareerFlowStrings.Text("Gear purchase saved.")
+                    && Find<Label>("sr5-career-gear-saved-item").Text == row.Name
+                    && !IssuedElements(navigation.CurrentPage).Any(element => element.AutomationId == "sr5-career-gear-confirm"),
+                    "The real gear page did not replace confirmation with the saved item and outcome.");
+                RequireAmount("sr5-career-gear-saved-cost", "Paid: {0} Nuyen", 80m);
+                RequireAmount("sr5-career-gear-saved-balance", "Nuyen after purchase: {0}", 920m);
+                RequireReceivedAmendedPurchase(runtime, owners, owner, id, packet, receipt);
+                byte[] saved = File.ReadAllBytes(RetainedSavedRunnerPath(runtime.StateDirectory, id));
+                await Click(confirm); // A retained callback from the previous render cannot purchase again.
+                Require(ReferenceEquals(Field("_completedPurchase"), result)
+                    && File.ReadAllBytes(RetainedSavedRunnerPath(runtime.StateDirectory, id)).AsSpan().SequenceEqual(saved),
+                    "The detached gear confirmation changed the saved outcome or repeated the transaction.");
+            }
+            finally
+            {
+                if (appeared is not null) IssuedPageLifecycle(appeared, "OnDisappearing");
+                await ui.DrainDispatchedAsyncVoidAsync();
+            }
+        });
+        return receipt ?? throw new InvalidOperationException("The actual received-runner gear page produced no purchase receipt.");
     }
 
     private static void RequireReceivedAmendedPurchase(NativeRewardRuntime runtime, IOwnerContextLeaseAccessor owners,
