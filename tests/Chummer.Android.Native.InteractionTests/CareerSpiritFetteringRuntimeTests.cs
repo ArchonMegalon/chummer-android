@@ -15,8 +15,9 @@ internal static partial class AfterRunAuthorityHarness
         await ui.RunAsync(async () =>
         {
             foreach (bool sprite in new[] { false, true })
-            foreach (string phase in new[] { "preview", "confirm", "recover" })
+            foreach (string phase in new[] { "preview", "confirm", "recover", "return-after-reload", "stale-without-journal" })
             {
+                bool returningAfterReload = phase == "return-after-reload";
                 var owners = new ControlledLinkedOwner();
                 owners.Set(ContactsOwnerA);
                 await using var runtime = new NativeRewardRuntime(contentRoot, linkedOwners: owners);
@@ -35,7 +36,9 @@ internal static partial class AfterRunAuthorityHarness
                     <improvement><improvementttype>AllowSpriteFettering</improvementttype><enabled>True</enabled></improvement>
                     """));
                 await runtime.LoadRunnerAsync(xml.ToString(SaveOptions.DisableFormatting));
-                var service = DispatchProxy.Create<ICharacterCareerSpiritFetteringService, SpiritCareerFeedbackProbe>();
+                var service = returningAfterReload
+                    ? DispatchProxy.Create<ICharacterCareerSpiritFetteringService, SpiritCareerReturnProbe>()
+                    : DispatchProxy.Create<ICharacterCareerSpiritFetteringService, SpiritCareerFeedbackProbe>();
                 var probe = (SpiritCareerFeedbackProbe)(object)service;
                 probe.Inner = new CharacterCareerSpiritFetteringService(
                     runtime.Services.GetRequiredService<IWorkspaceStore>(), runtime.SourceResolver, owners);
@@ -66,19 +69,47 @@ internal static partial class AfterRunAuthorityHarness
                 }
                 try
                 {
+                    if (phase == "stale-without-journal")
+                    {
+                        Require(await runtime.Coordinator.ApplyCharacterNotesEditAsync(new(runtime.Id, entry.Runner.ContentRevision,
+                            "Later ordinary save", string.Empty, string.Empty) { OriginalOwner = entry.Owner }),
+                            "SETUP: ordinary save did not advance the runner revision.");
+                        var fresh = runtime.Coordinator.CaptureCareerSocialEntry()
+                            ?? throw new InvalidOperationException("SETUP: current Career entry unavailable after save.");
+                        Require(entry.Runner.IsCleanSavedSr5() && fresh.Runner.IsCleanSavedSr5()
+                            && fresh.Owner == entry.Owner && fresh.Runner.SameSelection(entry.Runner)
+                            && fresh.Runner.SavedRevision > entry.Runner.SavedRevision
+                            && !runtime.Coordinator.IsCareerSocialEntryCurrent(entry)
+                            && journal.Read(entry.Owner, entry.Runner.WorkspaceId) is null,
+                            "SETUP: refusal requires a clean stale entry in the same owner/activation without recovery evidence.");
+                        var files = new FileWorkspaceStore(runtime.StateDirectory);
+                        var before = files.Get(ContactsOwnerA, runtime.Id).Value!;
+                        int lists = probe.Lists;
+                        Require(await runtime.Coordinator.LoadCareerSpiritFetteringAsync(entry, () => true, default) is null
+                            && probe.Lists == lists && probe.Commits == 0 && probe.Lookups == 0 && probe.Finalizes == 0,
+                            "A stale entry without a journal listed a newer revision or dispatched work.");
+                        var current = await runtime.Coordinator.LoadCareerSpiritFetteringAsync(fresh, () => true, default);
+                        Require(current is { Pending: null, Spirits.Count: 1 } && current.Entry == fresh
+                            && probe.Lists == lists + 1 && probe.Commits == 0 && probe.Lookups == 0 && probe.Finalizes == 0
+                            && journal.Read(entry.Owner, entry.Runner.WorkspaceId) is null,
+                            "The exact current entry must remain listable without creating a recovery operation.");
+                        RequireSameRewardDocument(before, files.Get(ContactsOwnerA, runtime.Id).Value!);
+                        Console.WriteLine($"PASS Career {entity} stale without journal: refused before listing, exact current revision admitted.");
+                        continue;
+                    }
                     await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => SpiritFeedbackLifecycle(page, "OnAppearing")));
                     await ui.DrainDispatchedAsyncVoidAsync();
                     if (phase != "preview") await Tap(Find(page, reviewId));
-                    if (phase == "recover")
+                    if (phase == "recover" || returningAfterReload)
                     {
-                        probe.Scenario = "stop-recovery";
+                        probe.Scenario = returningAfterReload ? "lost-reply" : "stop-recovery";
                         probe.Release.Set();
                         await Tap(Find(page, confirmId));
                         Require(journal.Read(entry.Owner, entry.Runner.WorkspaceId) is not null && probe.Commits == 1,
                             "SETUP: the missing first lookup must retain the original commit for recovery.");
                         probe.Release.Reset();
                         probe.Entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
-                        probe.PendingRead = "Lookup";
+                        if (!returningAfterReload) probe.PendingRead = "Lookup";
                     }
                     else if (phase == "preview") probe.PendingRead = "Preview";
 
@@ -100,9 +131,15 @@ internal static partial class AfterRunAuthorityHarness
                         ?? throw new InvalidOperationException("SETUP: linked runner was not saved.");
                     int commits = probe.Commits, finalizes = probe.Finalizes;
                     // The probe counts a held lookup only when Release lets it return.
-                    // Recovery has one failed lookup followed by exactly one held read.
-                    int lookups = phase == "recover" ? 2 : 0;
-                    Require(probe.Lookups == (phase == "recover" ? 1 : 0), "Unexpected lookup before Close.");
+                    // Return-after-reload holds the second recovery lookup, after
+                    // the lost commit reply and failed initial receipt lookup.
+                    int lookups = returningAfterReload ? 3 : phase == "recover" ? 2 : 0;
+                    Require(probe.Lookups == (returningAfterReload ? 2 : phase == "recover" ? 1 : 0),
+                        "Unexpected lookup before Close.");
+                    if (returningAfterReload)
+                        Require(runtime.Coordinator.State.SavedRevision == 2
+                            && !runtime.Coordinator.IsCareerSocialEntryCurrent(entry),
+                            "SETUP: recovery must load the paid revision before leaving the original page.");
                     var operation = (CancellationTokenSource)typeof(CareerSpiritFetteringPage)
                         .GetField("_operation", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page)!;
                     // Observe the actual stack while the original service reply is still held.
@@ -136,12 +173,26 @@ internal static partial class AfterRunAuthorityHarness
                     if (pending is not null)
                     {
                         probe.PendingRead = null;
-                        reopened = new CareerSpiritFetteringPage(runtime.Coordinator, entry);
+                        if (returningAfterReload)
+                        {
+                            // Recreate the readers: recovery must use disk evidence,
+                            // not a retained service result or journal instance.
+                            journal = new CareerSpiritFetteringJournal(Path.Combine(runtime.StateDirectory, "spirit-close"));
+                            SetMagicDependency(runtime.Coordinator, "_careerSpiritFetteringJournal", journal);
+                            probe.Inner = new CharacterCareerSpiritFetteringService(
+                                new FileWorkspaceStore(runtime.StateDirectory), runtime.SourceResolver, owners);
+                            Require(journal.Read(entry.Owner, entry.Runner.WorkspaceId) == pending,
+                                "Reopening lost the durable original operation.");
+                        }
+                        reopened = returningAfterReload ? page : new CareerSpiritFetteringPage(runtime.Coordinator, entry);
                         await navigation.PushAsync(reopened, false);
                         await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => SpiritFeedbackLifecycle(reopened, "OnAppearing")));
                         await ui.DrainDispatchedAsyncVoidAsync();
                         Require(!IssuedElements(reopened).OfType<Button>().Any(x => x.AutomationId == reviewId || x.AutomationId == confirmId),
                             "Reopening an uncertain operation offered another review or confirmation.");
+                        Require(IssuedElements(reopened).OfType<Button>().SingleOrDefault(x => x.AutomationId == recoverId)
+                            is { IsEnabled: true },
+                            "Returning after a saved reload did not admit recovery of the original operation.");
                         await Tap(Find(reopened, recoverId));
                         // Recovery looks up the original receipt, then checks it again
                         // after reloading the saved runner before clearing the journal.
@@ -149,6 +200,33 @@ internal static partial class AfterRunAuthorityHarness
                             && probe.Lookups == lookups + 2 && probe.Finalizes == finalizes && runtime.Coordinator.State.SavedRevision == 2,
                             "Reopening failed to reconcile the original saved operation without another dispatch.");
                         RequireSameRewardDocument(saved, store.Get(ContactsOwnerA, runtime.Id).Value!);
+                        if (returningAfterReload)
+                        {
+                            var persisted = new FileWorkspaceStore(runtime.StateDirectory).Get(ContactsOwnerA, runtime.Id).Value!;
+                            var receipt = persisted.Document.AuxiliaryState.CharacterCareerSpiritFetteringReceipts?.Single();
+                            var graph = XElement.Parse(persisted.Document.Content);
+                            var expenses = graph.Element("expenses")!.Elements("expense").ToArray();
+                            Require(receipt is { NeverApplied: false, Quote: { KarmaCost: > 0 } quote }
+                                && receipt.Command == pending.Command && receipt.CommandDigest == pending.CommandDigest
+                                && receipt.Command.Binding.OwnerId == ContactsOwnerA.NormalizedValue
+                                && !receipt.Command.Binding.LocalSingleUser
+                                && CharacterCareerSpiritFetteringTransaction.IsCoherent(receipt)
+                                && (int?)xml.Element("karma") == quote.KarmaBefore
+                                && (int?)graph.Element("karma") == quote.KarmaAfter
+                                && expenses.Length == xml.Element("expenses")!.Elements("expense").Count() + 1
+                                && expenses.Count(expense => (string?)expense.Element("guid") == receipt.ExpenseId?.ToString("D")
+                                    && (int?)expense.Element("amount") == -quote.KarmaCost) == 1,
+                                "Reopening did not preserve exactly one paid fettering receipt and Karma charge for the saved owner.");
+                            Require(string.Equals((string?)graph.Element("spirits")!.Elements("spirit").Single().Element("fettered"),
+                                    "True", StringComparison.OrdinalIgnoreCase)
+                                && graph.Element("improvements")!.Elements("improvement").Count(improvement =>
+                                    (string?)improvement.Element("improvementsource") == "SpiritFettering") == (sprite ? 0 : 1)
+                                && runtime.Coordinator.CaptureCareerSocialEntry() is { } current
+                                && current.Owner == entry.Owner && current.Runner.SameSelection(entry.Runner)
+                                && current.Runner.SavedRevision == persisted.SavedRevision
+                                && Find(reopened, reviewId).IsEnabled,
+                                "Returning did not show the saved bond and effects for the original owner and runner.");
+                        }
                     }
                     else Require(probe.Commits == 0 && probe.Lookups == 0 && probe.Finalizes == 0,
                         "Closing a preview performed a mutation or recovery.");
@@ -158,11 +236,24 @@ internal static partial class AfterRunAuthorityHarness
                     probe.Release.Set();
                     if (waiting is not null) await JoinIssuedPageAsync(waiting);
                     SpiritFeedbackLifecycle(page, "OnDisappearing");
-                    if (reopened is not null) SpiritFeedbackLifecycle(reopened, "OnDisappearing");
+                    if (reopened is not null && !ReferenceEquals(reopened, page)) SpiritFeedbackLifecycle(reopened, "OnDisappearing");
                     probe.Release.Dispose();
                 }
                 Console.WriteLine($"PASS Career {entity} Close during {phase}: late reply fenced, original operation retained.");
             }
         });
+    }
+
+    public class SpiritCareerReturnProbe : SpiritCareerFeedbackProbe
+    {
+        protected override object? Invoke(MethodInfo? method, object?[]? args)
+        {
+            if (method?.Name == "Lookup" && Lookups == 2)
+            {
+                Entered.TrySetResult();
+                Require(Release.Wait(TimeSpan.FromSeconds(15)), "Post-reload receipt check was not released.");
+            }
+            return base.Invoke(method, args);
+        }
     }
 }

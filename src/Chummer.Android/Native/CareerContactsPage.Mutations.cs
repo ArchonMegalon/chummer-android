@@ -6,11 +6,13 @@ namespace Chummer.Android.Native;
 public sealed partial class CareerContactsPage
 {
     private CareerContactsActions? _actions;
+    private CareerContactsRecovery? _pendingRecovery;
     private CareerContactsDraft? _draft;
     private CareerContactsReview? _review;
     private CancellationTokenSource? _contactsLifetime;
     private string? _message;
-    private bool CanDraft => _actions is { Pending: null } && _screen is not null;
+    private CareerContactsPending? PendingContactChange => _pendingRecovery?.Pending ?? _actions?.Pending;
+    private bool CanDraft => _pendingRecovery is null && _actions is { Pending: null } && _screen is not null;
     private CancellationToken ContactsToken => _contactsLifetime?.Token ?? new CancellationToken(true);
 
     private bool ContactsPageCurrent(long appearance) => IsCurrentAppearanceGeneration(appearance)
@@ -65,13 +67,28 @@ public sealed partial class CareerContactsPage
     private async Task ReloadContactsActionsSafelyAsync(long appearance)
     {
         _actions = null;
+        _pendingRecovery = null;
+        var token = ContactsToken;
+        bool Current() => !token.IsCancellationRequested && ContactsPageCurrent(appearance)
+            && Coordinator.IsCareerSocialEntryCurrent(_entry);
+        if (!Current()) return;
         try
         {
-            if (_screen is { } screen && ContactsPageCurrent(appearance))
+            if (_screen is { } screen)
             {
-                var actions = await Coordinator.LoadCareerContactsActionsAsync(screen,
-                    () => ContactsPageCurrent(appearance), ContactsToken);
-                if (ContactsPageCurrent(appearance)) _actions = actions;
+                var actions = await Coordinator.LoadCareerContactsActionsAsync(screen, Current, token);
+                if (Current()) _actions = actions;
+            }
+        }
+        catch (Exception error) when (error is not OutOfMemoryException) { }
+        if (!Current() || _actions is not null) return;
+        try
+        {
+            var recovery = await Coordinator.LoadCareerContactsRecoveryAsync(_entry, Current, token);
+            if (Current())
+            {
+                _pendingRecovery = recovery;
+                if (recovery is not null) _screen = null;
             }
         }
         catch (Exception error) when (error is not OutOfMemoryException) { }
@@ -89,7 +106,7 @@ public sealed partial class CareerContactsPage
         {
             _message = Sr5CareerFlowStrings.Text("This change is unavailable. Reopen the contact and check the editable fields before trying again. No change was saved.");
             await ReloadContactsActionsSafelyAsync(appearance);
-            if (_actions?.Pending is not null) _draft = null;
+            if (PendingContactChange is not null) _draft = null;
         }
     }
 
@@ -193,16 +210,20 @@ public sealed partial class CareerContactsPage
 
     private void RenderContactRecovery(long render, long appearance)
     {
-        var actions = _actions!;
-        bool confirmed = actions.Pending!.Command.ExplicitlyConfirmed;
+        var actions = _actions;
+        var recovery = _pendingRecovery;
+        bool confirmed = PendingContactChange!.Command.ExplicitlyConfirmed;
         _body.Add(NativeTheme.Body(confirmed
             ? Sr5CareerFlowStrings.Text("A contact change is pending. Check its result before making another change.")
             : Sr5CareerFlowStrings.Text("An earlier review was not confirmed. Discard it before starting another change."), NativeTheme.Muted));
         _body.Add(ContactAction(confirmed ? "Check contact change" : "Discard unconfirmed review",
             "sr5-career-contact-recover", true, render, appearance, async () =>
         {
-            var result = await Coordinator.RecoverCareerContactsAsync(actions,
-                () => ContactsPageCurrent(appearance), ContactsToken);
+            var result = recovery is not null
+                ? await Coordinator.RecoverCareerContactsAsync(recovery,
+                    () => ContactsPageCurrent(appearance), ContactsToken)
+                : await Coordinator.RecoverCareerContactsAsync(actions!,
+                    () => ContactsPageCurrent(appearance), ContactsToken);
             if (ContactsPageCurrent(appearance)) await ApplyContactResolutionAsync(result, appearance);
         }, pendingText: Sr5CareerFlowStrings.Text("Checking…")));
     }

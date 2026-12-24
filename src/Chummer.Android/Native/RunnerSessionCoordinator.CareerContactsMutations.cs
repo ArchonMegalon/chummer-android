@@ -7,6 +7,9 @@ using Chummer.Presentation.Overview;
 
 namespace Chummer.Android.Native;
 
+// Journal-only recovery admission. It carries no contact projection or edit authority.
+internal sealed record CareerContactsRecovery(CareerSocialEntry Entry, CareerContactsPending Pending);
+
 public sealed partial class RunnerSessionCoordinator
 {
     // Root adds optional constructor injection. Missing services never admit mutations.
@@ -14,6 +17,7 @@ public sealed partial class RunnerSessionCoordinator
     private readonly CareerContactsJournal? _careerContactsJournal;
     private readonly ConditionalWeakTable<CareerContactsActions, object> _contactsActions = new();
     private readonly ConditionalWeakTable<CareerContactsReview, object> _contactsReviews = new();
+    private readonly ConditionalWeakTable<CareerContactsRecovery, object> _contactsRecoveries = new();
 
     internal bool IsCareerContactsIdentityCurrent(CareerSocialEntry entry)
         => !_disposed && IsCareerNavigationOwnerCurrent(entry.Owner)
@@ -52,6 +56,24 @@ public sealed partial class RunnerSessionCoordinator
         var actions = new CareerContactsActions(screen, pending);
         _contactsActions.Add(actions, new());
         return actions;
+    }, token);
+
+    internal Task<CareerContactsRecovery?> LoadCareerContactsRecoveryAsync(CareerSocialEntry entry,
+        Func<bool> currentPage, CancellationToken token) => WithWorkspaceActivationGateAsync<CareerContactsRecovery?>(async () =>
+    {
+        if (!Current() || _careerContacts is null || _careerContactsJournal is null) return null;
+        var pending = await Task.Run(() => WithContactsOwner(entry, true, () =>
+        {
+            token.ThrowIfCancellationRequested();
+            return _careerContactsJournal.Read(entry.Owner, entry.Runner.WorkspaceId);
+        }), token);
+        if (!Current() || pending is null) return null;
+        var recovery = new CareerContactsRecovery(entry, pending);
+        _contactsRecoveries.Add(recovery, new());
+        return recovery;
+
+        bool Current() => !token.IsCancellationRequested && currentPage()
+            && IsCareerContactsIdentityCurrent(entry) && IsCareerSocialEntryCurrent(entry);
     }, token);
 
     internal Task<CareerContactsReview?> PreviewCareerContactsAsync(CareerContactsActions actions,
@@ -160,7 +182,23 @@ public sealed partial class RunnerSessionCoordinator
     {
         if (!currentPage() || !ContactsActionsCurrent(actions) || actions.Pending is not { } pending) return null;
         _contactsActions.Remove(actions);
-        var entry = actions.Screen.Entry;
+        return await RecoverContactsPendingAsync(actions.Screen.Entry, pending, currentPage, token);
+    }, token);
+
+    internal Task<CareerContactsResolution?> RecoverCareerContactsAsync(CareerContactsRecovery recovery,
+        Func<bool> currentPage, CancellationToken token) => WithWorkspaceActivationGateAsync<CareerContactsResolution?>(async () =>
+    {
+        if (token.IsCancellationRequested || !currentPage()
+            || !_contactsRecoveries.TryGetValue(recovery, out _)
+            || !IsCareerContactsIdentityCurrent(recovery.Entry)
+            || !IsCareerSocialEntryCurrent(recovery.Entry)) return null;
+        _contactsRecoveries.Remove(recovery);
+        return await RecoverContactsPendingAsync(recovery.Entry, recovery.Pending, currentPage, token);
+    }, token);
+
+    private async Task<CareerContactsResolution> RecoverContactsPendingAsync(CareerSocialEntry entry,
+        CareerContactsPending pending, Func<bool> currentPage, CancellationToken token)
+    {
         if (!pending.Command.ExplicitlyConfirmed)
         {
             // Cold unconfirmed reviews are discard-only. No automatic preview, confirmation or commit.
@@ -168,7 +206,7 @@ public sealed partial class RunnerSessionCoordinator
             return new(CareerContactsStatus.NotApplied, entry, null);
         }
         return await ResolveCareerContactsAsync(entry, pending, currentPage, token);
-    }, token);
+    }
 
     private async Task<CareerContactsResolution> ResolveCareerContactsAsync(CareerSocialEntry entry,
         CareerContactsPending pending, Func<bool> currentPage, CancellationToken token)
