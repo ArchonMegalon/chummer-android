@@ -143,10 +143,13 @@ public sealed class Sr5CareerSpecializationWizardPage : NativePageBase
     protected override void OnDisappearing()
     {
         Coordinator.Changed -= OnCurrentViewBindingChanged;
+        // Retire this appearance before cancellation can resume an awaited action.
+        base.OnDisappearing();
         _operation?.Cancel();
         RetireDisplayedResult();
         ClearCatalog();
-        base.OnDisappearing();
+        // Clearing an already empty picker need not raise a selection event.
+        Refresh();
     }
     protected override async Task PrepareForAppearanceRefreshAsync(CancellationToken token)
     {
@@ -350,7 +353,7 @@ public sealed class Sr5CareerSpecializationWizardPage : NativePageBase
         _skills.ItemsSource = null;
         _options.ItemsSource = null;
         if (!string.IsNullOrEmpty(_custom.Text)) _custom.Text = string.Empty;
-        _currentSpecializations.Text = Text("Current specializations have not been loaded. Reopen this runner to try again.");
+        _currentSpecializations.Text = string.Empty;
     }
 
     private void SelectSkill()
@@ -364,7 +367,8 @@ public sealed class Sr5CareerSpecializationWizardPage : NativePageBase
     protected override void Refresh()
     {
         if (_loading is null) return;
-        bool bound = _authority?.IsCurrent == true;
+        bool appeared = IsCurrentAppearanceGeneration(CaptureAppearanceGeneration());
+        bool bound = appeared && _authority?.IsCurrent == true;
         if (!bound && (_locked || _outcome is not null)) RetireDisplayedResult();
         if (_catalog is not null && _authority?.IsCatalogCurrent(_catalog) != true) ClearCatalog();
         if (_catalogRetryContext is { } retryContext && !retryContext())
@@ -374,7 +378,7 @@ public sealed class Sr5CareerSpecializationWizardPage : NativePageBase
         }
         bool hasVerifiedResult = _outcome is { } outcome && HasVerifiedResult(outcome);
         bool retryChoices = !_busy && CanRetryCatalog;
-        _choiceStep.IsVisible = !_locked && _catalog is not null && !hasVerifiedResult && !retryChoices;
+        _choiceStep.IsVisible = bound && !_locked && _catalog is not null && !hasVerifiedResult && !retryChoices;
         _currentSpecializations.Text = !_choiceStep.IsVisible || _catalog is null ? string.Empty
             : _catalog.Skills.Count == 0 ? Text("No skills are available with the current sources.")
             : Selected is not { } selected ? Text("Choose a skill to view its current specializations.")
@@ -382,7 +386,7 @@ public sealed class Sr5CareerSpecializationWizardPage : NativePageBase
                 ? Text("Current specializations could not be loaded. Reopen this runner to try again.")
             : selected.CurrentSpecializations.Count == 0 ? Text("No saved specializations for this skill.")
             : string.Join("\n", selected.CurrentSpecializations.Select(name => $"• {name}"));
-        _loading.IsRunning = _busy; _loading.IsVisible = _busy;
+        _loading.IsRunning = appeared && _busy; _loading.IsVisible = _loading.IsRunning;
         bool current = !_busy && bound;
         _retryCatalog.IsVisible = retryChoices;
         _retryCatalog.IsEnabled = current && _retryCatalog.IsVisible;

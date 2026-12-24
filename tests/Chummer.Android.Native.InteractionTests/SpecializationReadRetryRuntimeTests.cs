@@ -6,7 +6,10 @@ using Chummer.Contracts.Characters;
 using Chummer.Contracts.Owners;
 using Chummer.Contracts.Workspaces;
 using Chummer.Presentation.Overview;
+using Chummer.Application.Workspaces;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Maui.Controls;
+using System.Xml.Linq;
 
 internal static partial class AfterRunAuthorityHarness
 {
@@ -15,6 +18,8 @@ internal static partial class AfterRunAuthorityHarness
         using var ui = new IssuedPageUiContext();
         await ui.RunAsync(async () =>
         {
+            await VerifyCoreSpecializationRecoveryAsync(ui, contentRoot);
+            await VerifyCoreSpecializationRecoveryAsync(ui, contentRoot, loseCommitResponse: false);
             var owners = new ControlledLinkedOwner();
             owners.Set(OwnerScope.LocalSingleUser);
             await using var runtime = new NativeRewardRuntime(contentRoot, linkedOwners: owners);
@@ -207,6 +212,7 @@ internal static partial class AfterRunAuthorityHarness
                             service.LookupRelease.TrySetResult();
                             await JoinIssuedPageAsync(pending);
                             pending = null;
+                            await VerifySpecializationDepartedDialogAsync(ui, page, window, service, store);
                         }
                         else
                             IssuedPageLifecycle(page, "OnDisappearing");
@@ -245,6 +251,298 @@ internal static partial class AfterRunAuthorityHarness
         });
         ui.AssertHealthy();
         Console.WriteLine("PASS specialization choices recovered in place, duplicate taps ignored, departure, journal and owner changes rejected.");
+    }
+
+    private static async Task VerifyCoreSpecializationRecoveryAsync(IssuedPageUiContext ui, string contentRoot,
+        bool loseCommitResponse = true)
+    {
+        var owners = new ControlledLinkedOwner();
+        owners.Set(OwnerScope.LocalSingleUser);
+        await using var runtime = new NativeRewardRuntime(contentRoot, linkedOwners: owners, retainedRuleSources: true);
+        await runtime.Coordinator.InitializeAsync();
+        await AccountStartupTask(runtime.Coordinator).WaitAsync(TimeSpan.FromSeconds(10));
+        var sources = XDocument.Load(Path.Combine(contentRoot, "data", "skills.xml"));
+        XElement SavedSkill(string name)
+        {
+            var source = sources.Root!.Element("skills")!.Elements("skill")
+                .Single(skill => (string?)skill.Element("name") == name);
+            return new XElement("skill", new XElement("guid", Guid.NewGuid()),
+                new XElement("suid", source.Element("id")!.Value), new XElement("name", name),
+                new XElement("skillcategory", source.Element("category")!.Value),
+                new XElement("isknowledge", "False"), new XElement("base", 4), new XElement("karma", 0),
+                new XElement("specs"));
+        }
+        await runtime.LoadRunnerAsync($"""
+            <character><name>Core specialization recovery</name><gameedition>SR5</gameedition>
+            <settings>{CharacterCreationBootstrapProfiles.PrioritySettingsProfileId}</settings>
+            <metatype>Human</metatype><metatypeguid>a53d885d-a4a4-443d-b6a6-b0a55b0a96c7</metatypeguid>
+            <buildmethod>Priority</buildmethod><createdversion>5.225.0</createdversion><appversion>5.225.0</appversion>
+            <created>True</created><karma>30</karma><nuyen>1000</nuyen>
+            <newskills><skills>{SavedSkill("Perception")}{SavedSkill("Sneaking")}</skills><knoskills/><groups/></newskills>
+            <qualities/><improvements/><contacts/><expenses/><notes>Keep specialization recovery notes</notes></character>
+            """);
+        var files = (FileWorkspaceStore)runtime.Services.GetRequiredService<IWorkspaceStore>();
+        var service = new CoreSpecializationRecoveryProbe(
+            new WorkspaceCharacterCareerSpecializationService(files, runtime.SourceResolver, owners))
+            { LoseCommitResponse = loseCommitResponse };
+        var store = new MemoryBackend();
+        var journal = new Sr5CareerSpecializationJournal(store, new MemoryBackend(), new MemoryBackend(),
+            new Sr5CareerMutationOwnerStore(new MemoryBackend()));
+        int savedRefreshes = 0;
+        var host = new SpecializationReadHost(runtime.Coordinator)
+        {
+            // This managed harness installs a dispatcher, not a platform MainThread.
+            // Refresh the real presenter on that pump so a missing platform dispatcher
+            // cannot be swallowed by recovery as an unverified receipt.
+            RefreshSaved = token => Microsoft.Maui.Dispatching.DispatcherExtensions.DispatchAsync(ui, async () =>
+            {
+                Require(ReferenceEquals(SynchronizationContext.Current, ui),
+                    "The saved specialization refresh must run on the managed UI pump.");
+                await runtime.Presenter.LoadAsync(runtime.Id, token);
+                savedRefreshes++;
+            })
+        };
+        var owner = host.DisplayOwner ?? throw new InvalidOperationException("Missing Core specialization owner.");
+        var authority = new Sr5CareerSpecializationDurableCoordinator(service, host, journal, owner, runtime.Id);
+        var page = new Sr5CareerSpecializationWizardPage(runtime.Coordinator, authority);
+        var navigation = new NavigationPage(new ContentPage());
+        await navigation.PushAsync(page, false);
+        var window = new Window(navigation);
+        using var alerts = new IssuedPageAlerts(page, window);
+        T Control<T>(string suffix) where T : Element => IssuedElements(page).OfType<T>()
+            .Single(element => element.AutomationId == "sr5-career-specialization-" + suffix);
+        Task AppearAsync() => JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+        Task ClickAsync(string suffix) => JoinIssuedPageAsync(ui.BeginAsyncVoid(
+            () => ((IButtonController)Control<Button>(suffix)).SendClicked()));
+        void RequireNoChoices(string reason) => Require(!Control<VerticalStackLayout>("choices").IsVisible
+            && Control<Picker>("skill-picker").Items.Count == 0 && Control<Picker>("option-picker").Items.Count == 0
+            && string.IsNullOrEmpty(Control<Entry>("custom-name").Text)
+            && string.IsNullOrEmpty(Control<Label>("current").Text)
+            && !Control<Button>("quote").IsEnabled && !Control<Button>("apply").IsEnabled, reason);
+        void RequireDeparted(string reason)
+        {
+            RequireNoChoices(reason);
+            Require(string.IsNullOrEmpty(Control<Label>("review-status").Text)
+                && string.IsNullOrEmpty(Control<Label>("recovery").Text)
+                && !Control<Button>("receipt-acknowledge").IsVisible
+                && !Control<Button>("resolve").IsEnabled && !Control<Button>("cancel-unadmitted").IsEnabled
+                && !Control<ActivityIndicator>("loading").IsRunning, reason);
+        }
+        async Task ReviewCustomAsync()
+        {
+            var catalog = service.Catalog ?? throw new InvalidOperationException("Core returned no specialization catalog.");
+            int index = catalog.Skills.ToList().FindIndex(skill => skill.SkillName == "Sneaking");
+            Require(index >= 0, "The exact Core sources must admit the saved Sneaking skill.");
+            Control<Picker>("skill-picker").SelectedIndex = index;
+            Control<Picker>("option-picker").SelectedIndex = catalog.Skills[index].AvailableOptions.Count;
+            Control<Entry>("custom-name").Text = "Rainfall";
+            await ClickAsync("quote");
+            Require(Control<Button>("apply").IsEnabled && service.LastPreview is { Quote.CanAdd: true } preview
+                && preview.Request.SkillIdentity == catalog.Skills[index].Identity
+                && preview.Request.Selection.Name == "Rainfall", "Core did not review the selected custom specialization.");
+        }
+        async Task SaveLaterRevisionAsync()
+        {
+            var saved = files.Get(runtime.Id).Value!;
+            Require((await runtime.Client.UpdateMetadataAsync(runtime.Id, saved.SavedRevision,
+                new UpdateWorkspaceMetadata($"Core specialization revision {saved.SavedRevision}", "PROBE", "Saved independently"),
+                default)).Success, "The unrelated Core metadata update failed.");
+            Require((await runtime.Client.SaveAsync(runtime.Id, default)).Success, "The unrelated Core save failed.");
+            await runtime.Presenter.LoadAsync(runtime.Id, default);
+            Require(runtime.Coordinator.State.ContentRevision == saved.ContentRevision + 1
+                && runtime.Coordinator.State.SavedRevision == runtime.Coordinator.State.ContentRevision,
+                "The unrelated save must advance the displayed saved revision exactly once.");
+        }
+        Task? pending = null;
+        try
+        {
+            await AppearAsync();
+            await ReviewCustomAsync();
+            var original = files.Get(runtime.Id).Value!;
+            IssuedPageLifecycle(page, "OnDisappearing");
+            RequireDeparted("Leaving a reviewed specialization retained its choices or actions.");
+            service.ReadEntered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            service.ReadRelease = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            pending = AppearAsync();
+            await service.ReadEntered.Task.WaitAsync(TimeSpan.FromSeconds(20));
+            RequireNoChoices("A delayed Core read retained previously selected specialization controls.");
+            Require(string.IsNullOrEmpty(Control<Label>("review-status").Text), "A delayed read retained the old cost review.");
+            RequireSameRewardDocument(original, files.Get(runtime.Id).Value!);
+            await SaveLaterRevisionAsync();
+            service.ReadRelease.TrySetResult();
+            await pending;
+            pending = null;
+            RequireNoChoices("A Core catalog from before the saved revision change became selectable.");
+            Require(service.Previews == 1 && service.Confirms == 0 && service.Commits == 0 && string.IsNullOrEmpty(store.Read()),
+                "A delayed read replayed the previous review or purchase.");
+
+            IssuedPageLifecycle(page, "OnDisappearing");
+            service.ReadEntered = service.ReadRelease = null;
+            await AppearAsync();
+            Require(string.IsNullOrEmpty(Control<Entry>("custom-name").Text) && !Control<Button>("apply").IsEnabled,
+                "Reopening the saved runner restored an earlier custom choice or confirmation.");
+            await ReviewCustomAsync();
+            var preview = service.LastPreview!;
+            service.CommitEntered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            service.CommitRelease = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            service.FailNextLookup = loseCommitResponse ? 1 : 0;
+            pending = ClickAsync("apply");
+            await service.CommitEntered.Task.WaitAsync(TimeSpan.FromSeconds(20));
+            ((IButtonController)Control<Button>("apply")).SendClicked();
+            Require(service.Committed is { Receipt.Outcome: CharacterCareerSpecializationOutcome.Applied },
+                "The real Core purchase must be saved before its response is delivered.");
+            Require(journal.TryRead(out var applying, out _) && applying is { Phase: SpecializationJournalPhase.Applying }
+                && CharacterCareerSpecializationTransaction.Same(applying.Command, preview with { ExplicitlyConfirmed = true }),
+                "Confirmation did not retain the exact original Core command before dispatch.");
+            string? applyingRecord = store.Read();
+            var paid = files.Get(runtime.Id).Value!;
+            var document = XDocument.Parse(paid.Document.Content);
+            var skill = document.Descendants("skill").Single(item => (string?)item.Element("guid")
+                == preview.Request.SkillIdentity.SkillId.ToString("D"));
+            var specialization = skill.Element("specs")!.Elements("spec").Single();
+            var expense = document.Root!.Element("expenses")!.Elements("expense").Single();
+            Require((int)document.Root.Element("karma")! == preview.Quote.AvailableKarma - preview.Quote.KarmaCost
+                && (string?)specialization.Element("guid") == preview.Request.SpecializationId.ToString("D")
+                && (string?)specialization.Element("name") == preview.Request.Selection.Name
+                && (string?)expense.Element("guid") == preview.Request.ExpenseId.ToString("D")
+                && (decimal)expense.Element("amount")! == -preview.Quote.KarmaCost
+                && paid.ContentRevision == preview.Binding.ContentRevision + 1 && paid.SavedRevision == paid.ContentRevision,
+                "Core did not persist exactly one specialization and its quoted Karma expense.");
+            IssuedPageLifecycle(page, "OnDisappearing");
+            RequireDeparted("Leaving an admitted confirmation retained choices or actions before its response.");
+            service.CommitRelease.TrySetResult();
+            await pending;
+            pending = null;
+            RequireNoChoices("The departed confirmation restored old choices.");
+            RequireDeparted("A late confirmation outcome restored private details or actions.");
+            if (loseCommitResponse)
+                Require(string.IsNullOrEmpty(Control<Label>("review-status").Text)
+                    && !Control<Button>("receipt-acknowledge").IsVisible && journal.TryRead(out var unresolved, out _)
+                    && unresolved is { Phase: SpecializationJournalPhase.Applying } && store.Read() == applyingRecord,
+                    "A lost commit/lookup response exposed a receipt or changed original custody.");
+            else
+                Require(journal.TryRead(out var completed, out _) && completed is { Phase: SpecializationJournalPhase.Resolved }
+                    && completed.CommandDigest == applying!.CommandDigest && service.LastLookup is { } completedResult
+                    && Sr5CareerSpecializationDurableCoordinator.IsTerminal(completed, completedResult),
+                    "An admitted purchase did not retain its verified result after page departure.");
+            RequireSameRewardDocument(paid, files.Get(runtime.Id).Value!);
+
+            await SaveLaterRevisionAsync();
+            var later = files.Get(runtime.Id).Value!;
+            service.LookupEntered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            service.LookupRelease = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            pending = AppearAsync();
+            await service.LookupEntered.Task.WaitAsync(TimeSpan.FromSeconds(20));
+            RequireNoChoices("Original-operation recovery showed earlier selected controls.");
+            Require(Control<ActivityIndicator>("loading").IsRunning && string.IsNullOrEmpty(Control<Label>("review-status").Text)
+                && !Control<Button>("receipt-acknowledge").IsEnabled, "Recovery enabled completion before Core lookup returned.");
+            string? beforeDepartedLookup = store.Read();
+            IssuedPageLifecycle(page, "OnDisappearing");
+            RequireDeparted("Leaving an in-flight recovery retained choices or recovery actions.");
+            service.LookupRelease.TrySetResult();
+            await pending;
+            pending = null;
+            RequireDeparted("A late recovery outcome restored private details or actions.");
+            Require(store.Read() == beforeDepartedLookup && service.Confirms == 1 && service.Commits == 1,
+                "A departed recovery changed original custody or replayed the purchase.");
+            RequireSameRewardDocument(later, files.Get(runtime.Id).Value!);
+            await AppearAsync();
+            string expected = Sr5CareerFlowStrings.Format("{0}: {1}\nKarma spent: {2} (charged once)",
+                preview.Quote.SkillName, preview.Quote.Selection.Name,
+                preview.Quote.KarmaCost.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            bool reviewMatches = Control<Label>("review-status").Text == expected;
+            bool canAcknowledge = Control<Button>("receipt-acknowledge").IsEnabled;
+            bool readable = journal.TryRead(out var resolved, out _);
+            bool exactCommand = resolved is not null && resolved.CommandDigest == applying!.CommandDigest;
+            bool terminal = resolved is not null && service.LastLookup is { } result
+                && Sr5CareerSpecializationDurableCoordinator.IsTerminal(resolved, result);
+            Require(reviewMatches && canAcknowledge && readable && resolved is { Phase: SpecializationJournalPhase.Resolved }
+                && exactCommand && terminal && savedRefreshes == (loseCommitResponse ? 1 : 2),
+                "The same runner did not recover its exact original paid receipt after a later saved revision. "
+                + $"LostResponse={loseCommitResponse}; Refreshes={savedRefreshes}; Current={authority.IsCurrent}; "
+                + $"Readable={readable}; Phase={resolved?.Phase}; ExactCommand={exactCommand}; "
+                + $"Terminal={terminal}; ReviewMatches={reviewMatches}; CanAcknowledge={canAcknowledge}.");
+            RequireSameRewardDocument(later, files.Get(runtime.Id).Value!);
+            string? retained = store.Read();
+            int lookups = service.Lookups;
+            IssuedPageLifecycle(page, "OnDisappearing");
+            await AppearAsync();
+            Require(service.Lookups == lookups + 1 && store.Read() == retained
+                && Control<Label>("review-status").Text == expected && Control<Button>("receipt-acknowledge").IsEnabled,
+                "Retrying recovery changed the original operation or lost its verified receipt.");
+            RequireSameRewardDocument(later, files.Get(runtime.Id).Value!);
+
+            owners.Set(new OwnerScope("different-core-specialist"));
+            typeof(RunnerSessionCoordinator).GetMethod("NotifyChanged",
+                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.Invoke(runtime.Coordinator, null);
+            await ui.DrainDispatchedAsyncVoidAsync();
+            Require(string.IsNullOrEmpty(Control<Label>("review-status").Text)
+                && !Control<Button>("receipt-acknowledge").IsVisible && !Control<Button>("resolve").IsEnabled,
+                "A stale Core owner retained purchase details or recovery actions.");
+            Require(service.Reads == 3 && service.Previews == 2 && service.Confirms == 1 && service.Commits == 1
+                && service.Lookups == lookups + 1 && service.Cancellations == 0 && store.Read() == retained,
+                "Recovery or owner invalidation replayed the purchase, changed custody, or read unrelated choices.");
+            RequireSameRewardDocument(later, files.Get(runtime.Id).Value!);
+        }
+        finally
+        {
+            service.ReadRelease?.TrySetResult();
+            service.CommitRelease?.TrySetResult();
+            service.LookupRelease?.TrySetResult();
+            if (pending is not null) await pending;
+            if (IssuedPageField<int>(page, "_subscribed") != 0) IssuedPageLifecycle(page, "OnDisappearing");
+            await ui.DrainDispatchedAsyncVoidAsync();
+        }
+        Console.WriteLine($"PASS specialization Core recovery (lost response={loseCommitResponse}): stale choices and late outcomes retired; purchase charged once; later-revision retries and stale owner never replay.");
+    }
+
+    private static async Task VerifySpecializationDepartedDialogAsync(IssuedPageUiContext ui,
+        Sr5CareerSpecializationWizardPage page, Window window, DelayedSpecializationRead service, MemoryBackend store)
+    {
+        T Control<T>(string suffix) where T : Element => IssuedElements(page).OfType<T>()
+            .Single(element => element.AutomationId == "sr5-career-specialization-" + suffix);
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Action? accept = null;
+        using var alerts = new IssuedPageAlerts(page, window, args =>
+        {
+            accept = () => args.SetResult(true);
+            entered.TrySetResult();
+        });
+        Task? pending = null;
+        try
+        {
+            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+            var cancel = Control<Button>("cancel-unadmitted");
+            Require(cancel.IsEnabled, "The pending original must offer the real cancellation dialog.");
+            string? retained = store.Read();
+            int lookups = service.Lookups, reads = service.Reads, mutations = service.OtherCalls;
+            pending = ui.BeginAsyncVoid(() => ((IButtonController)cancel).SendClicked());
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(20));
+            ((IButtonController)cancel).SendClicked();
+            Require(alerts.Titles.Count == 1, "A duplicate cancellation tap opened another dialog.");
+            IssuedPageLifecycle(page, "OnDisappearing");
+            var reply = accept!;
+            accept = null;
+            reply();
+            await JoinIssuedPageAsync(pending);
+            pending = null;
+            Require(string.IsNullOrEmpty(Control<Label>("review-status").Text)
+                && string.IsNullOrEmpty(Control<Label>("current").Text)
+                && !Control<VerticalStackLayout>("choices").IsVisible
+                && !Control<Button>("resolve").IsEnabled && !cancel.IsEnabled
+                && !Control<Button>("receipt-acknowledge").IsVisible
+                && !Control<ActivityIndicator>("loading").IsRunning,
+                "A late dialog acceptance restored departed purchase details or actions.");
+            Require(service.Lookups == lookups && service.Reads == reads && service.OtherCalls == mutations
+                && store.Read() == retained, "A departed dialog dispatched cancellation, recovery or a new purchase.");
+        }
+        finally
+        {
+            if (IssuedPageField<int>(page, "_subscribed") != 0) IssuedPageLifecycle(page, "OnDisappearing");
+            accept?.Invoke();
+            if (pending is not null) await JoinIssuedPageAsync(pending);
+            await ui.DrainDispatchedAsyncVoidAsync();
+        }
     }
 
     private static async Task VerifySpecializationSelectionAsync(IssuedPageUiContext ui,
@@ -556,6 +854,7 @@ internal static partial class AfterRunAuthorityHarness
         internal bool OtherOwner;
         internal bool OtherRunner;
         internal bool Recovering;
+        internal Func<CancellationToken, Task>? RefreshSaved;
         public OwnerContextStamp? DisplayOwner => OtherOwner ? null : coordinator.State.DisplayOwnerContext;
         public bool TryAcquire(OwnerContextStamp expected, CharacterWorkspaceId workspace, out IDisposable? lease)
         {
@@ -564,8 +863,77 @@ internal static partial class AfterRunAuthorityHarness
             return current;
         }
         public Task RefreshAsync(CharacterWorkspaceId workspace, OwnerContextStamp owner, CancellationToken token)
-            => Recovering && owner == DisplayOwner && workspace == Binding.WorkspaceId ? Task.CompletedTask
+            => owner == DisplayOwner && workspace == Binding.WorkspaceId && RefreshSaved is { } refresh ? refresh(token)
+                : Recovering && owner == DisplayOwner && workspace == Binding.WorkspaceId ? Task.CompletedTask
                 : throw new InvalidOperationException("Reading choices cannot refresh a committed purchase.");
+    }
+
+    // Only delays or drops delivery; every catalog, quote, commit and receipt comes from Core.
+    private sealed class CoreSpecializationRecoveryProbe(ICharacterCareerSpecializationService inner)
+        : ICharacterCareerSpecializationService
+    {
+        internal int Reads, Previews, Confirms, Commits, Lookups, Cancellations, FailNextLookup;
+        internal bool LoseCommitResponse = true;
+        internal CharacterCareerSpecializationCatalog? Catalog;
+        internal CharacterCareerSpecializationCommand? LastPreview;
+        internal CharacterCareerSpecializationResult? Committed, LastLookup;
+        internal TaskCompletionSource? ReadEntered, ReadRelease, CommitEntered, CommitRelease, LookupEntered, LookupRelease;
+
+        private static void Delay(TaskCompletionSource? entered, TaskCompletionSource? release)
+        {
+            entered?.TrySetResult();
+            if (release is not null && !release.Task.Wait(TimeSpan.FromSeconds(30)))
+                throw new TimeoutException("The specialization delivery gate was not released.");
+        }
+        public CharacterCareerSpecializationReadResult Read(OwnerContextStamp owner, CharacterWorkspaceId workspace)
+        {
+            Interlocked.Increment(ref Reads);
+            var result = inner.Read(owner, workspace);
+            Catalog = result.Catalog;
+            Delay(ReadEntered, ReadRelease);
+            return result;
+        }
+        public CharacterCareerSpecializationPreviewResult Preview(OwnerContextStamp owner,
+            CharacterCareerSpecializationBinding displayed, CharacterCareerSpecializationRequest request)
+        {
+            Interlocked.Increment(ref Previews);
+            var result = inner.Preview(owner, displayed, request);
+            LastPreview = result.Command;
+            return result;
+        }
+        public CharacterCareerSpecializationCommand Confirm(CharacterCareerSpecializationCommand preview)
+        {
+            Interlocked.Increment(ref Confirms);
+            return inner.Confirm(preview);
+        }
+        public CharacterCareerSpecializationResult Commit(OwnerContextStamp owner, CharacterCareerSpecializationCommand command,
+            CancellationToken cancellationToken = default)
+        {
+            Interlocked.Increment(ref Commits);
+            var result = inner.Commit(owner, command, cancellationToken);
+            Committed = result;
+            Delay(CommitEntered, CommitRelease);
+            if (LoseCommitResponse) throw new IOException("Injected loss of an already saved specialization response.");
+            return result;
+        }
+        public CharacterCareerSpecializationResult Lookup(OwnerContextStamp owner, string originalOwnerId, bool trustedLocalOwner,
+            CharacterWorkspaceId workspace, Guid operationId, string commandDigest, string incarnationId, string slotGeneration)
+        {
+            Interlocked.Increment(ref Lookups);
+            var result = inner.Lookup(owner, originalOwnerId, trustedLocalOwner, workspace, operationId,
+                commandDigest, incarnationId, slotGeneration);
+            LastLookup = result;
+            if (Interlocked.Exchange(ref FailNextLookup, 0) != 0)
+                throw new IOException("Injected loss of the first original-operation lookup response.");
+            Delay(LookupEntered, LookupRelease);
+            return result;
+        }
+        public CharacterCareerSpecializationResult CancelUnadmittedOriginal(OwnerContextStamp currentOwner,
+            CharacterCareerSpecializationCommand originalCommand, CancellationToken cancellationToken = default)
+        {
+            Interlocked.Increment(ref Cancellations);
+            return inner.CancelUnadmittedOriginal(currentOwner, originalCommand, cancellationToken);
+        }
     }
 
     private sealed class DelayedSpecializationRead(long revision) : ICharacterCareerSpecializationService
