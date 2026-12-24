@@ -26,7 +26,8 @@ internal static partial class AfterRunAuthorityHarness
 {
     // Runs through the existing fresh-process saved-runner selector. Only the
     // sender imports XML; the receiving installation must use Account review.
-    private static async Task RunReceivedAmendedRunnerProcessAsync(string contentRoot, string packet, string phase)
+    private static async Task RunReceivedAmendedRunnerProcessAsync(string contentRoot, string packet, string phase,
+        bool lifestyleScenario = false)
     {
         const string issuerId = "android-amended-receive-fixture";
         string statePath = Path.Combine(packet, "device");
@@ -43,7 +44,8 @@ internal static partial class AfterRunAuthorityHarness
                 Convert.ToBase64String(issuer.ExportSubjectPublicKeyInfo()), AndroidPrivateFileDurability.SyncDirectory);
             File.WriteAllText(Path.Combine(packet, "issuer-public-key"), configuration.IssuerPublicKey);
             var remote = new ReceivedAmendedTransport(issuer, configuration.IssuerId, owner);
-            var source = await CreateReceivedAmendedSourceAsync(contentRoot, packet, account, configuration, remote);
+            var source = await CreateReceivedAmendedSourceAsync(contentRoot, packet, account, configuration, remote,
+                lifestyleScenario);
             using var exported = source.Export;
             var id = exported.Continuation.Snapshot.Workspace.Id;
             File.WriteAllText(Path.Combine(packet, "workspace"), id.Value);
@@ -57,7 +59,8 @@ internal static partial class AfterRunAuthorityHarness
             row["remoteRevision"] = 1L;
             row["serverToken"] = new string('b', 64);
             account.Rows = new JsonArray(row);
-            await using var runtime = CreateReceivedAmendedRuntime(contentRoot, statePath, account, configuration);
+            await using var runtime = CreateReceivedAmendedRuntime(contentRoot, statePath, account, configuration,
+                lifestyleScenario);
             await InitializeReceivedAmendedRuntimeAsync(runtime);
             await runtime.Coordinator.RefreshOnlineRunnersAsync();
             var selected = runtime.Coordinator.OnlineCharacters.Single(item => item.WorkspaceId == id.Value);
@@ -104,7 +107,11 @@ internal static partial class AfterRunAuthorityHarness
                 && File.ReadAllBytes(RetainedSavedRunnerPath(statePath, id)).AsSpan().SequenceEqual(saved),
                 "Repeated received confirmation changed the adopted checkpoint.");
             RequireReceivedAmendedReceipt(runtime, account.Owner, owner, id, packet);
-            Console.WriteLine("PASS simulated Account receive: real origin authority, canceled/explicit review, Core adoption and retained 80-nuyen quote");
+            if (lifestyleScenario)
+                await ExerciseReceivedLifestyle6085Async(runtime, account.Owner, owner, id, packet, "receive");
+            Console.WriteLine(lifestyleScenario
+                ? "PASS simulated Account receive: real origin authority, canceled/explicit review, Core adoption and retained lifestyle read"
+                : "PASS simulated Account receive: real origin authority, canceled/explicit review, Core adoption and retained 80-nuyen quote");
             return;
         }
 
@@ -114,7 +121,7 @@ internal static partial class AfterRunAuthorityHarness
         account.OfflineContinuation = true;
         var pin = new WorkspaceOriginTrustConfiguration(issuerId,
             File.ReadAllText(Path.Combine(packet, "issuer-public-key")), AndroidPrivateFileDurability.SyncDirectory);
-        await using var reopened = CreateReceivedAmendedRuntime(contentRoot, statePath, account, pin);
+        await using var reopened = CreateReceivedAmendedRuntime(contentRoot, statePath, account, pin, lifestyleScenario);
         await InitializeReceivedAmendedRuntimeAsync(reopened);
         bool offlineRefused = false;
         try { await reopened.Coordinator.RefreshOnlineRunnersAsync(); }
@@ -128,7 +135,14 @@ internal static partial class AfterRunAuthorityHarness
         Require(activation is not null && reopened.Coordinator.State.WorkspaceId == receivedId,
             "The cold offline receiver could not open its admitted runner.");
         RequireReceivedAmendedReceipt(reopened, account.Owner, owner, receivedId, packet);
-        if (phase == "reopen")
+        if (lifestyleScenario)
+        {
+            if (phase == "reopen")
+                await ExerciseReceivedLifestyle6085Async(reopened, account.Owner, owner, receivedId, packet, "reopen");
+            else
+                await ExerciseReceivedLifestyle6085Async(reopened, account.Owner, owner, receivedId, packet, "purchase-reopen");
+        }
+        else if (phase == "reopen")
         {
             RequireReceivedAmendedEdit(reopened, account.Owner, owner, receivedId, packet);
             var purchase = await PurchaseReceivedAmendedGearAsync(reopened, account.Owner, owner, receivedId, packet);
@@ -148,15 +162,18 @@ internal static partial class AfterRunAuthorityHarness
         }
         Require(account.OfflineContinuationRequests > 0 && account.SignedLists == 0 && account.UnexpectedContinuationWrites == 0,
             "The offline receive scenario did not exercise transport refusal or admitted an online response.");
-        Console.WriteLine("PASS cold offline received runner: " + phase + "; actual 80-nuyen purchase/receipt, 1000 to 920, no source files");
+        Console.WriteLine(lifestyleScenario
+            ? "PASS cold offline received runner: " + phase + "; retained lifestyle maintenance/payment receipts, no source files"
+            : "PASS cold offline received runner: " + phase + "; actual 80-nuyen purchase/receipt, 1000 to 920, no source files");
     }
 
     private static NativeRewardRuntime CreateReceivedAmendedRuntime(string contentRoot, string statePath,
-        NativeContinuationAccount account, WorkspaceOriginTrustConfiguration configuration)
+        NativeContinuationAccount account, WorkspaceOriginTrustConfiguration configuration, bool careerLifestyles = false)
     {
         IOwnerBoundWorkspaceRuleEnvironmentClient? rules = null;
         var runtime = new NativeRewardRuntime(contentRoot, linkedOwners: account.Owner, accountService: account.Service,
             retainedStateDirectory: statePath, retainedRuleSources: true, localRosterMetadata: true, careerGearPurchases: true,
+            careerLifestyles: careerLifestyles,
             originTrustConfiguration: configuration, persistenceRoamingFactory: services =>
             {
                 var store = services.GetRequiredService<IWorkspaceStore>();
@@ -196,11 +213,11 @@ internal static partial class AfterRunAuthorityHarness
 
     private static async Task<(WorkspaceRoamingRuleEnvironmentExport Export, string History)>
         CreateReceivedAmendedSourceAsync(string contentRoot, string packet, NativeContinuationAccount account,
-            WorkspaceOriginTrustConfiguration configuration, ReceivedAmendedTransport remote)
+            WorkspaceOriginTrustConfiguration configuration, ReceivedAmendedTransport remote, bool lifestyleScenario = false)
     {
         string finalized = await CreateRunContactImportAsync(contentRoot,
             Guid.Parse("68d13c30-c402-4c85-8e04-2ad87e6ccc01"), Guid.Parse("68d13c30-c402-4c85-8e04-2ad87e6ccc02"));
-        var (sources, xml) = PrepareAmendedSyncImport(packet, finalized);
+        var (sources, xml) = PrepareAmendedSyncImport(packet, finalized, lifestyleAmendments: lifestyleScenario);
         await using var sender = new NativeRewardRuntime(sources, linkedOwners: account.Owner, accountService: account.Service,
             retainedStateDirectory: Path.Combine(packet, "sender"), retainedRuleSources: true, originTrustConfiguration: configuration);
         var owner = account.Owner.Capture();

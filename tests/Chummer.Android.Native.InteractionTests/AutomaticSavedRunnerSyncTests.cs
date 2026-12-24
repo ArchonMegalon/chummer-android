@@ -664,7 +664,7 @@ internal static partial class AfterRunAuthorityHarness
     private static async Task RunSavedRunnerReopenProcessesAsync(string contentRoot)
     {
         bool baseline = Environment.GetEnvironmentVariable("CHUMMER_SAVED_REOPEN_BASELINE") == "1";
-        foreach (string scenario in baseline ? new[] { "offline" } : new[] { "offline", "offline-open", "retained-offline-open", "retained-offline-purchase", "received-retained-offline-purchase", "retained-lost-response-newer", "clean", "imported", "owner", "unknown", "unknown-offline", "unknown-newer", "unknown-newer-offline", "coalesced", "remote-conflict", "cancel-open", "switch-inspection", "switch-open", "edit-open", "save-open", "owner-open", "owner-aba-open" })
+        foreach (string scenario in baseline ? new[] { "offline" } : new[] { "offline", "offline-open", "retained-offline-open", "retained-offline-purchase", "received-retained-offline-purchase", "received-retained-offline-lifestyle", "retained-lost-response-newer", "clean", "imported", "owner", "unknown", "unknown-offline", "unknown-newer", "unknown-newer-offline", "coalesced", "remote-conflict", "cancel-open", "switch-inspection", "switch-open", "edit-open", "save-open", "owner-open", "owner-aba-open" })
         {
             if (Environment.GetEnvironmentVariable("CHUMMER_SAVED_REOPEN_CASE") is { } only && !only.Split(',').Contains(scenario)) continue;
             var directory = Directory.CreateTempSubdirectory("saved-runner-cold-");
@@ -675,7 +675,7 @@ internal static partial class AfterRunAuthorityHarness
                 if (scenario is "retained-offline-open" or "retained-offline-purchase")
                     Directory.Delete(Path.Combine(directory.FullName, "amended-sources"), recursive: true);
                 await Child("reopen");
-                if (scenario is "retained-offline-purchase" or "received-retained-offline-purchase") await Child("purchase-reopen");
+                if (scenario is "retained-offline-purchase" or "received-retained-offline-purchase" or "received-retained-offline-lifestyle") await Child("purchase-reopen");
                 if (scenario is "retained-offline-open" or "retained-offline-purchase" or "retained-lost-response-newer") await Child("confirm");
                 if (scenario is "offline" or "coalesced") await Child("unmodified");
                 Console.WriteLine("PASS fresh-process saved runner: " + scenario);
@@ -698,7 +698,7 @@ internal static partial class AfterRunAuthorityHarness
                 // the entire ordered rule environment in the first child.
                 // Keep the separate deadlines on actual Save and roster actions.
                 using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(
-                    scenario is "retained-offline-open" or "retained-offline-purchase" or "received-retained-offline-purchase" or "retained-lost-response-newer" ? 300 : 90));
+                    scenario is "retained-offline-open" or "retained-offline-purchase" or "received-retained-offline-purchase" or "received-retained-offline-lifestyle" or "retained-lost-response-newer" ? 300 : 90));
                 try { await process.WaitForExitAsync(deadline.Token); }
                 catch (OperationCanceledException) when (deadline.IsCancellationRequested)
                 {
@@ -715,9 +715,10 @@ internal static partial class AfterRunAuthorityHarness
     private static async Task RunSavedRunnerReopenProcessAsync(string contentRoot, string packet, string phase)
     {
         string scenario = File.ReadAllText(Path.Combine(packet, "scenario"));
-        if (scenario == "received-retained-offline-purchase")
+        if (scenario is "received-retained-offline-purchase" or "received-retained-offline-lifestyle")
         {
-            await RunReceivedAmendedRunnerProcessAsync(contentRoot, packet, phase);
+            await RunReceivedAmendedRunnerProcessAsync(contentRoot, packet, phase,
+                lifestyleScenario: scenario == "received-retained-offline-lifestyle");
             return;
         }
         bool purchaseScenario = scenario == "retained-offline-purchase";
@@ -1728,7 +1729,8 @@ internal static partial class AfterRunAuthorityHarness
         }
     }
 
-    private static (string Sources, string Xml) PrepareAmendedSyncImport(string packet, string finalized)
+    private static (string Sources, string Xml) PrepareAmendedSyncImport(string packet, string finalized,
+        bool lifestyleAmendments = false)
     {
         string fixtures = Path.Combine(AppContext.BaseDirectory, "sync-inputs");
         string baseline = Chummer.Tests.AppliedAmendFixtureData.RequireBaseSources(Path.Combine(fixtures, "base"));
@@ -1739,6 +1741,29 @@ internal static partial class AfterRunAuthorityHarness
         CopyXml(baseline, "lang");
         CopyXml(Path.Combine(amend, "initialize"), "data");
         CopyXml(Path.Combine(amend, "amended"), "customdata");
+
+        if (lifestyleAmendments)
+        {
+            // Only the private synthetic copy changes, before sender admission.
+            // Keep the stock identity and existing gear overlays; order must yield
+            // 400 nuyen, while reversing First and Second would yield 300.
+            var squatter = XElement.Load(Path.Combine(sources, "data", "lifestyles.xml"))
+                .Element("lifestyles")!.Elements("lifestyle")
+                .Single(row => row.Element("name")?.Value == "Squatter");
+            Require(squatter.Element("cost")?.Value == "500"
+                && Guid.TryParse(squatter.Element("id")?.Value, out var squatterId) && squatterId != Guid.Empty,
+                "The lifestyle fixture requires the real stock 500-nuyen Squatter identity.");
+            foreach (var (directory, cost) in new[] { ("First", 300), ("Second", 400) })
+            {
+                string path = Path.Combine(sources, "customdata", directory, "amend_lifestyles.xml");
+                Require(Directory.Exists(Path.GetDirectoryName(path)!) && !File.Exists(path),
+                    "Expected an existing ordered overlay without a lifestyle amendment.");
+                new XElement("chummer", new XElement("lifestyles", new XElement("lifestyle",
+                    new XElement(squatter.Element("id")!),
+                    new XElement("cost", new XAttribute("amendoperation", "replace"), cost))))
+                    .Save(path);
+            }
+        }
 
         // This is synthetic import XML, before any admission or local history.
         // Select the real ordered overlays. Reversing them would yield 50 instead of 80.
