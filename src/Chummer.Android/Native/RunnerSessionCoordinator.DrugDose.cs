@@ -35,6 +35,7 @@ public sealed partial class RunnerSessionCoordinator
                 if (pending is not null) return new Sr5DrugDoseFrame(entry, null, null) { Pending = pending };
             }
 #if CHUMMER_CORE_DRUG_DOSE_TABLE_RULING
+            Chummer.Application.Workspaces.WorkspaceStoredDocument? savedForReview = null;
             WorkspaceDrugDoseTime? clock = null;
             string? clockBlocker = null;
             if (SupportsDrugDoseMutation)
@@ -43,6 +44,7 @@ public sealed partial class RunnerSessionCoordinator
                 {
                     var saved = await ReadDrugDoseSavedAsync(entry, token);
                     clock = Chummer.Application.Workspaces.WorkspaceDrugDoseLifecycle.Read(saved, entry.Owner.Owner)?.Time;
+                    savedForReview = saved;
                 }
                 catch (Exception error) when (error is not OutOfMemoryException && !token.IsCancellationRequested)
                 { clockBlocker = "The saved dose clock could not be verified. Reload the runner."; }
@@ -54,11 +56,24 @@ public sealed partial class RunnerSessionCoordinator
             {
                 try
                 {
-                    var sheet = await LoadBeforeRunSavedDoseSheetAsync(entry, isPageCurrent, token);
+#if CHUMMER_CORE_DRUG_DOSE_TABLE_RULING && CHUMMER_CORE_DRUG_DOSE_REVIEW
+                    // Use the same retained-rule observation as the clock. A refused
+                    // read must never fall back to a sheet from a different source.
+                    if (SupportsDrugDoseMutation && _drugDoseWorkspaces is Chummer.Application.Workspaces.IWorkspaceCurrentRuleEnvironmentReadCapability)
+                    {
+                        if (savedForReview is null) throw new InvalidOperationException("Saved dose history unavailable.");
+                        savedUses = await Task.Run(() => Chummer.Application.Workspaces.WorkspaceDrugDoseLifecycle
+                            .Project(savedForReview, entry.Owner.Owner).Select(dose => Sr5DrugDoseReviewContract.SavedStatus(dose, null)).ToArray(), token);
+                    }
+                    else
+#endif
+                    {
+                        var sheet = await LoadBeforeRunSavedDoseSheetAsync(entry, isPageCurrent, token);
+                        if (sheet is null) throw new InvalidOperationException("Saved sheet unavailable.");
+                        savedUses = Sr5DrugDoseReviewContract.SavedStatuses(sheet);
+                    }
                     token.ThrowIfCancellationRequested();
                     if (!isPageCurrent() || !IsDrugDoseCurrent(entry)) return null;
-                    if (sheet is null) throw new InvalidOperationException("Saved sheet unavailable.");
-                    savedUses = Sr5DrugDoseReviewContract.SavedStatuses(sheet);
                 }
                 catch (Exception error) when (error is not OutOfMemoryException && !token.IsCancellationRequested)
                 {
