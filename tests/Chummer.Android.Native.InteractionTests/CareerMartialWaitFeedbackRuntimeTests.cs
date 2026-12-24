@@ -35,7 +35,7 @@ internal static partial class AfterRunAuthorityHarness
             using var ui = new IssuedPageUiContext();
             await ui.RunAsync(async () =>
             {
-                foreach (string scenario in new[] { "confirm", "recover", "switched", "dirty", "departed" })
+                foreach (string scenario in new[] { "confirm", "recover", "switched", "dirty", "departed", "reopened" })
                 {
                     bool cancel = scenario == "recover";
                     var service = DispatchProxy.Create<ICharacterCareerMartialAcquisitionService, CareerMartialFeedbackProxy>();
@@ -179,6 +179,13 @@ internal static partial class AfterRunAuthorityHarness
                         // Recovery starts with an earlier canceled lookup so its refresh advances the page too.
                         await Click(Find(button.AutomationId!));
                         var confirm = Find("sr5-career-martial-confirm");
+                        Require(body.Children.Contains(confirm) && confirm is { IsVisible: true, IsEnabled: true },
+                            "SETUP: capture Confirm while it is an attached, enabled page control.");
+                        // Retain the real page handler for an event already dispatched before
+                        // disabling or detaching its control; normal input still uses SendClicked.
+                        var dispatchedConfirm = typeof(Button).GetField(nameof(Button.Clicked), BindingFlags.Instance | BindingFlags.NonPublic)
+                            ?.GetValue(confirm) as EventHandler
+                            ?? throw new InvalidOperationException("SETUP: the real MAUI Confirm Clicked handler was not attached.");
                         var store = runtime.Services.GetRequiredService<IWorkspaceStore>();
                         var before = store.Get(entry.Runner.WorkspaceId).Value!;
                         var journal = new CareerMartialAcquisitionJournal(Path.Combine(runtime.StateDirectory, "career-martial-acquisition"));
@@ -231,7 +238,7 @@ internal static partial class AfterRunAuthorityHarness
                             "SETUP: the held second receipt lookup must follow adoption of the revised, once-charged saved runner.");
                         string savedNotice = string.Format(CultureInfo.CurrentCulture,
                             Sr5CareerFlowStrings.Text("Saved {0}. Karma: {1}."), quote.Name, quote.KarmaAfter);
-                        if (scenario != "departed") ((IButtonController)Find("sr5-career-martial-stop")).SendClicked();
+                        if (scenario is not ("departed" or "reopened")) ((IButtonController)Find("sr5-career-martial-stop")).SendClicked();
                         if (scenario == "switched") await runtime.LoadRunnerAsync();
                         if (scenario == "dirty")
                         {
@@ -244,12 +251,35 @@ internal static partial class AfterRunAuthorityHarness
                             runtime.Presenter.GetType().GetProperty("State")!.SetValue(runtime.Presenter, dirty);
                             Require(runtime.Coordinator.State.IsDirty, "SETUP: the retained draft must be dirty.");
                         }
-                        if (scenario == "departed")
+                        if (scenario is "departed" or "reopened")
                         {
                             ((IButtonController)Find("sr5-career-martial-close")).SendClicked();
                             IssuedPageLifecycle(page, "OnDisappearing");
                         }
                         var departedBody = body.Children.ToArray();
+                        int heldLookups = gate.LookupCalls, heldPreviews = gate.PreviewCalls;
+                        if (scenario == "reopened")
+                        {
+                            Require(ReferenceEquals(navigation.Navigation.NavigationStack.Last(), root)
+                                && !waiting.IsCompleted && !lookupRelease.IsSet,
+                                "SETUP: Close must leave the page while the original Confirm receipt lookup is still held.");
+                            await navigation.PushAsync(page, false).WaitAsync(TimeSpan.FromSeconds(10));
+                            int appearances = ui.AsyncVoidStarts;
+                            // The original callback still owns admission. Its task joins this actual
+                            // appearance too, once both async-void callbacks have settled on the pump.
+                            IssuedPageLifecycle(page, "OnAppearing");
+                            RequireLoading();
+                            Require(ui.AsyncVoidStarts > appearances && !waiting.IsCompleted && !lookupRelease.IsSet
+                                && ReferenceEquals(navigation.Navigation.NavigationStack.Last(), page)
+                                && journal.Read(entry.Owner, entry.Runner.WorkspaceId) == pending,
+                                "The same page must start re-entry before the original Confirm is released, retaining its exact pending command.");
+                            ((IButtonController)button).SendClicked();
+                            ((IButtonController)confirm).SendClicked();
+                            dispatchedConfirm(confirm, EventArgs.Empty);
+                            Require(gate.PreviewCalls == heldPreviews && gate.CommitCalls == 1 && gate.LookupCalls == heldLookups,
+                                "Re-entry admitted a stale preview, second submission or receipt check while the original Confirm was held.");
+                            RequireLoading();
+                        }
                         lookupRelease.Set();
                         await JoinIssuedPageAsync(waiting);
                         await ui.DrainDispatchedAsyncVoidAsync();
@@ -290,6 +320,39 @@ internal static partial class AfterRunAuthorityHarness
                                     "A callback from before departure admitted a preview, command or receipt check after return.");
                             }
                         }
+                        if (scenario == "reopened")
+                        {
+                            Require(ReferenceEquals(navigation.Navigation.NavigationStack.Last(), page)
+                                && !runtime.Coordinator.IsCareerSocialEntryCurrent(entry)
+                                && runtime.Coordinator.CaptureCareerSocialEntry() is { } returned
+                                && returned.Owner == entry.Owner && returned.Runner.SameSelection(entry.Runner)
+                                && returned.Runner.SavedRevision == saved.SavedRevision && !runtime.Coordinator.State.IsDirty,
+                                "Re-entry must retain the current saved runner after the departed Confirm finishes.");
+                            RequireRecovery();
+                            Require(body.Children.OfType<Button>().Count() == 3
+                                && body.Children.OfType<Button>().All(x => x.AutomationId is "sr5-career-martial-recover"
+                                    or "sr5-career-martial-stop" or "sr5-career-martial-close")
+                                && Find("sr5-career-martial-close") is { IsVisible: true, IsEnabled: true }
+                                && !body.Children.OfType<ActivityIndicator>().Any(x => x.IsVisible || x.IsRunning)
+                                && !body.Children.OfType<Label>().Any(x => x.AutomationId == "sr5-career-martial-progress" && x.IsVisible)
+                                && !body.Children.OfType<Label>().Any(x => x.AutomationId is "sr5-career-martial-notice"
+                                    or "sr5-career-martial-loading"),
+                                "The completed departed Confirm must leave enabled recovery without stale results, busy feedback or new learning controls.");
+                            await Click(button);
+                            Require(!confirm.IsEnabled && confirm.Parent is null && !body.Children.Contains(confirm),
+                                "The old Confirm must remain disabled and detached after re-entry replaces the action controls.");
+                            int callbacks = ui.AsyncVoidStarts;
+                            ((IButtonController)confirm).SendClicked();
+                            Require(ui.AsyncVoidStarts == callbacks,
+                                "Normal input on the disabled old Confirm dispatched a page callback.");
+                            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => dispatchedConfirm(confirm, EventArgs.Empty)));
+                            await ui.DrainDispatchedAsyncVoidAsync();
+                            Require(gate.PreviewCalls == heldPreviews && gate.CommitCalls == 1 && gate.LookupCalls == heldLookups,
+                                "A callback from before departure admitted work after the original Confirm finished on the reopened page.");
+                            RequireRecovery();
+                            RequireSameRewardDocument(saved, store.Get(entry.Runner.WorkspaceId).Value!);
+                        }
+
                         if (scenario is not ("switched" or "dirty"))
                         {
                             RequireRecovery();
@@ -308,6 +371,8 @@ internal static partial class AfterRunAuthorityHarness
                         RequireSameRewardDocument(saved, store.Get(entry.Runner.WorkspaceId).Value!);
                         if (scenario == "departed")
                             Console.WriteLine("PASS Martial arts same-page return after late receipt lookup adopts the current revision and recovers only the original command.");
+                        if (scenario == "reopened")
+                            Console.WriteLine("PASS Martial arts same-page re-entry during a held Confirm survives its completion and recovers only the original saved command.");
                         if (scenario is "switched" or "dirty") continue;
                         await Click(Find("sr5-career-martial-close"));
                         Require(ReferenceEquals(navigation.Navigation.NavigationStack.Last(), root), "Ordinary Close did not leave the page.");

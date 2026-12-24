@@ -261,7 +261,236 @@ internal static partial class AfterRunAuthorityHarness
         });
         await CheckTrainingCalendarReturnAsync(contentRoot);
         await CheckTrainingSkillGroupHandoffAsync(contentRoot);
+        await CheckSavedTrainingSkillGroupAsync(contentRoot);
         await CheckTrainingScreenAfterRunnerSwitchAsync(contentRoot);
+    }
+
+    // Real saved character, installed rule sources and production presenters; recreation is
+    // of pages and stores in this harness, not evidence of native process death.
+    private static async Task CheckSavedTrainingSkillGroupAsync(string contentRoot)
+    {
+        using var ui = new IssuedPageUiContext();
+        await ui.RunAsync(async () =>
+        {
+            using var account = new ActualAccountFixture();
+            await account.Owner.InitializeAsync();
+            await using var runtime = new NativeRewardRuntime(contentRoot, governedConsequences: true,
+                linkedOwners: account.Owner, accountService: account.Account,
+                careerSkillGroups: true);
+            await runtime.Coordinator.InitializeAsync();
+            // Use the saved group schema and every canonical Close Combat member so
+            // the owner-bound Core service can quote the saved source directly.
+            await runtime.LoadRunnerAsync("""
+                <character><name>Saved group training fixture</name><gameedition>SR5</gameedition>
+                <settings>223a11ff-80e0-428b-89a9-6ef1c243b8b6</settings><metatype>Human</metatype>
+                <buildmethod>Priority</buildmethod><createdversion>5.225.0</createdversion><appversion>5.225.0</appversion>
+                <created>True</created><magenabled>False</magenabled><resenabled>False</resenabled><adept>False</adept><magician>False</magician>
+                <newskills><skills>
+                <skill><guid>93c1cf65-c6cb-4bb3-85fa-bdd7863c8b32</guid><suid>48763fa5-4b89-48c7-80ff-d0a2761de4c0</suid>
+                <name>Blades</name><skillcategory>Combat Active</skillcategory><isknowledge>False</isknowledge><base>0</base><karma>0</karma><specs/></skill>
+                <skill><guid>b033ae82-c149-491f-a033-5f8d166119d5</guid><suid>cd9f6bf7-fa48-464b-9a8f-c7ce26713a72</suid>
+                <name>Clubs</name><skillcategory>Combat Active</skillcategory><isknowledge>False</isknowledge><base>0</base><karma>0</karma><specs/></skill>
+                <skill><guid>451d5b66-c11f-4854-b3bc-b2f6d5ab431a</guid><suid>4fcd40cb-4b02-4b7e-afcb-f44d46cd5706</suid>
+                <name>Unarmed Combat</name><skillcategory>Combat Active</skillcategory><isknowledge>False</isknowledge><base>0</base><karma>0</karma><specs/></skill>
+                </skills><knoskills/><groups><group>
+                <id>e4f3fa84-7353-4f2e-b201-c20991b89565</id><name>Close Combat</name>
+                <base>2</base><karma>1</karma><isbroken>False</isbroken>
+                </group></groups></newskills>
+                <attributes><attribute><name>BOD</name><base>1</base><karma>0</karma><metatypemin>1</metatypemin>
+                <metatypemax>6</metatypemax><metatypeaugmax>9</metatypeaugmax><totalvalue>2</totalvalue></attribute></attributes>
+                <karma>40</karma><nuyen>1000</nuyen><improvements/><contacts/><expenses/></character>
+                """);
+            var groupId = Guid.Parse("e4f3fa84-7353-4f2e-b201-c20991b89565");
+            var owner = runtime.Coordinator.State.DisplayOwnerContext!.Value;
+            var documents = new FileWorkspaceStore(runtime.StateDirectory);
+            var original = documents.Get(runtime.Id).Value!;
+            var plans = Sr5DowntimeTrainingStore.CreateDefault(runtime.StateDirectory);
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            Sr5DowntimeCalendarWizardPage calendar = null!;
+            NavigationPage navigation = null!;
+            Sr5DowntimeTrainingCompletionPage? completion = null;
+            T Find<T>(Element root, string id) where T : Element => IssuedElements(root).OfType<T>()
+                .Single(e => e.AutomationId == id);
+            T Training<T>(string id) where T : Element => Find<T>(calendar, "sr5-training-" + id);
+            T Completion<T>(string id) where T : Element => Find<T>(completion!, "sr5-training-completion-" + id);
+            T CompletionField<T>(string name) => (T)typeof(Sr5DowntimeTrainingCompletionPage)
+                .GetField(name, flags)!.GetValue(completion)!;
+            Sr5DowntimeTrainingPlan Read() => plans.Read(owner.Owner.NormalizedValue, runtime.Id.Value).Single();
+            async Task Drain() => await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(TimeSpan.FromSeconds(45));
+            async Task Click(NativePageBase page, Button button)
+            {
+                Require(MinimalVisible(page).Contains(button) && button.IsEnabled,
+                    "Saved group training action is unavailable: " + button.AutomationId);
+                // Ordinary enabled clicks must enter the real async-void handler.
+                await ui.BeginAsyncVoid(() => ((IButtonController)button).SendClicked());
+                await Drain();
+            }
+            async Task RecreateCalendar()
+            {
+                if (calendar is not null) IssuedPageLifecycle(calendar, "OnDisappearing");
+                plans = Sr5DowntimeTrainingStore.CreateDefault(runtime.StateDirectory);
+                calendar = new Sr5DowntimeCalendarWizardPage(runtime.Coordinator);
+                typeof(Sr5DowntimeCalendarWizardPage).GetField("_trainingStore", flags)!.SetValue(calendar, plans);
+                navigation = new NavigationPage(calendar);
+                _ = new Window(navigation);
+                await ui.BeginAsyncVoid(() => IssuedPageLifecycle(calendar, "OnAppearing"));
+                await Drain();
+            }
+            async Task OpenCompletion()
+            {
+                await Click(calendar, Training<Button>("complete-" + Read().OperationId.ToString("D")));
+                IssuedPageLifecycle(calendar, "OnDisappearing");
+                completion = navigation.CurrentPage as Sr5DowntimeTrainingCompletionPage;
+                Require(completion is not null, "The saved group plan did not open its completion page.");
+                await ui.BeginAsyncVoid(() => IssuedPageLifecycle(completion!, "OnAppearing"));
+                await Drain();
+            }
+            async Task LeaveCompletion()
+            {
+                IssuedPageLifecycle(completion!, "OnDisappearing");
+                await navigation.PopAsync();
+                completion = null;
+                await RecreateCalendar();
+            }
+            async Task Review()
+            {
+                var editor = CompletionField<CareerSkillGroupAdvanceEditorState>("_groupEditor");
+                Require(editor is not null, "The real saved source did not load a skill-group editor.");
+                var quote = editor.SkillGroups.Single(q => q.Identity.InternalId == groupId);
+                Require(quote.CanAdvance && quote.GroupRating == 3 && quote.AvailableKarma == 40
+                    && quote.KarmaCost > 0 && quote.KarmaCost <= quote.AvailableKarma,
+                    "Core must verify the exact saved Career group and affordable cost: " + quote.Blocker);
+                var picker = Completion<Picker>("group");
+                Require(picker.SelectedIndex == -1, "A saved plan must not infer its group from the goal text.");
+                picker.SelectedIndex = Enumerable.Range(0, picker.Items.Count).Single(i =>
+                    picker.Items[i].Contains(groupId.ToString("D"), StringComparison.Ordinal));
+                Completion<Entry>("date").Text = "2080-01-08";
+                Completion<Entry>("gm").Text = "GM approved completion";
+                await Click(completion!, Completion<Button>("review"));
+                var linked = Read();
+                Require(linked.SkillGroupAdvancement is { Receipt: null } link && linked.IsExact()
+                    && link.Checkpoint.Draft.Quote.Identity.InternalId == groupId
+                    && link.Checkpoint.Draft.OwnerId == runtime.Coordinator.CreateSkillGroupCheckpointOwnerAuthority().CurrentOwnerId
+                    && link.Checkpoint.TryResume(editor, out _, out _),
+                    "The normal owner-bound review did not retain the exact Core group quote.");
+            }
+            async Task LateCallbacks(Button[] buttons, Sr5DowntimeTrainingPlan expected)
+            {
+                var document = documents.Get(runtime.Id).Value!;
+                var currentPage = navigation.CurrentPage;
+                var stack = navigation.Navigation.NavigationStack.ToArray();
+                void Unchanged(string delivery, Button button)
+                {
+                    Require(Read().Digest == expected.Digest,
+                        delivery + " changed the saved group plan or its new review: " + button.AutomationId);
+                    RequireSameRewardDocument(document, documents.Get(runtime.Id).Value!);
+                    Require(ReferenceEquals(navigation.CurrentPage, currentPage)
+                        && navigation.Navigation.NavigationStack.SequenceEqual(stack),
+                        delivery + " changed training navigation: " + button.AutomationId);
+                }
+                foreach (var button in buttons)
+                {
+                    Require(!MinimalVisible(currentPage).Contains(button) || !button.IsEnabled,
+                        "SETUP: retained training action is still available in the current UI: " + button.AutomationId);
+                    if (!button.IsEnabled)
+                    {
+                        int started = ui.AsyncVoidStarts;
+                        ((IButtonController)button).SendClicked();
+                        Require(ui.AsyncVoidStarts == started,
+                            "Ordinary disabled training click entered a callback: " + button.AutomationId);
+                    }
+                    else
+                    {
+                        // Hidden or detached enabled controls can still dispatch a
+                        // managed click; the page's appearance/visibility guard denies it.
+                        await ui.BeginAsyncVoid(() => ((IButtonController)button).SendClicked());
+                    }
+                    await Drain();
+                    Unchanged("Ordinary stale click", button);
+
+                    // Exercise the same registered handler even when MAUI suppresses
+                    // SendClicked. Never re-enable the control or call Apply/Cancel directly.
+                    await ui.BeginAsyncVoid(() => RewardPropagateClick(button));
+                    await Drain();
+                    Unchanged("Retained Clicked callback", button);
+                }
+            }
+            try
+            {
+                await RecreateCalendar();
+                Training<Picker>("subject").SelectedIndex = (int)Sr5TrainingSubject.SkillGroup;
+                Training<Entry>("goal").Text = "Close Combat";
+                Training<Entry>("start").Text = "2080-01-01";
+                Training<Entry>("end").Text = "2080-01-08";
+                Training<Entry>("authority").Text = "GM approved schedule";
+                await Click(calendar, Training<Button>("review"));
+                await Click(calendar, Training<Button>("save"));
+                var plan = Read();
+                Require(plan.Phase == Sr5TrainingPlanPhase.Planned && plan.SkillGroupAdvancement is null,
+                    "The fixture must exercise a saved plan, not an unsaved scheduling review.");
+                await OpenCompletion();
+                await Review();
+                var linked = Read();
+                var firstActions = new[] { Completion<Button>("apply"), Completion<Button>("cancel") };
+                await LeaveCompletion();
+                await LateCallbacks(firstActions, linked);
+                await OpenCompletion();
+                await Click(completion!, Completion<Button>("recover"));
+                Require(Read().Digest == linked.Digest && Completion<Button>("apply").IsEnabled
+                    && CompletionField<Sr5CareerSkillGroupCheckpointStore>("_groupCheckpoints")
+                        .TryRead(out var retained, out _)
+                    && JsonSerializer.Serialize(retained) == JsonSerializer.Serialize(linked.SkillGroupAdvancement!.Checkpoint),
+                    "Recreation did not restore the unchanged group review from its real retained source.");
+                var cancelledActions = new[] { Completion<Button>("apply"), Completion<Button>("cancel") };
+                await Click(completion!, Completion<Button>("cancel"));
+                Require(Read().Digest == plan.Digest
+                    && !CompletionField<Sr5CareerSkillGroupCheckpointStore>("_groupCheckpoints").TryRead(out _, out _),
+                    "Cancellation must preserve the saved plan and retire only its original review.");
+                await LateCallbacks(cancelledActions, plan);
+                RequireSameRewardDocument(original, documents.Get(runtime.Id).Value!);
+                await LeaveCompletion();
+                await OpenCompletion();
+                Require(Read().Digest == plan.Digest && !Completion<Button>("apply").IsVisible
+                    && !Completion<Button>("cancel").IsVisible
+                    && CompletionField<Sr5CareerWizardBinding>("_binding") == plan.Binding,
+                    "Reopening the cancelled plan changed its source or silently recreated advancement.");
+                await LateCallbacks(cancelledActions, plan);
+                await Review();
+                var retry = Read();
+                Require(retry.SkillGroupAdvancement!.Checkpoint.Draft.Plan.TransactionId
+                        != linked.SkillGroupAdvancement!.Checkpoint.Draft.Plan.TransactionId
+                    && retry.SkillGroupAdvancement.Binding == linked.SkillGroupAdvancement.Binding
+                    && JsonSerializer.Serialize(retry.SkillGroupAdvancement.Checkpoint.Draft.Quote)
+                        == JsonSerializer.Serialize(linked.SkillGroupAdvancement.Checkpoint.Draft.Quote),
+                    "Explicit retry must use the same verified group/source with a new Career operation.");
+                await LateCallbacks(cancelledActions, retry);
+                RequireSameRewardDocument(original, documents.Get(runtime.Id).Value!);
+                await Click(completion!, Completion<Button>("apply"));
+                var applied = Read();
+                var saved = documents.Get(runtime.Id).Value!;
+                Require(applied.IsExact() && applied.SkillGroupAdvancement is { Receipt: not null } purchased
+                    && purchased.Checkpoint.Draft.Plan.TransactionId == retry.SkillGroupAdvancement.Checkpoint.Draft.Plan.TransactionId
+                    && purchased.Receipt.GroupRatingBefore == purchased.Checkpoint.Draft.Quote.GroupRating
+                    && purchased.Receipt.GroupRatingAfter == purchased.Checkpoint.Draft.Quote.TargetGroupRating
+                    && saved.ContentRevision == original.ContentRevision + 1 && saved.SavedRevision == saved.ContentRevision,
+                    "Explicit owner-bound retry did not save exactly its new group operation and receipt.");
+                var after = await new RunnerSessionSr5CareerSkillGroupPresenter(runtime.Coordinator).LoadSkillGroupsAsync(default);
+                var advanced = after!.SkillGroups.Single(q => q.Identity.InternalId == groupId);
+                Require(advanced.GroupRating == retry.SkillGroupAdvancement.Checkpoint.Draft.Quote.TargetGroupRating
+                    && advanced.AvailableKarma == retry.SkillGroupAdvancement.Checkpoint.Draft.Plan.SavedCharacterKarma,
+                    "The saved group identity, rating or Core Karma result differs from the explicit retry.");
+                await LateCallbacks(firstActions.Concat(cancelledActions).ToArray(), applied);
+                await Click(completion!, Completion<Button>("recover"));
+                Require(Read().Digest == applied.Digest, "Receipt recovery replaced the saved group operation.");
+                RequireSameRewardDocument(saved, documents.Get(runtime.Id).Value!);
+                Console.WriteLine("PASS saved group training: real source and owner-bound review, recreation, cancellation, late callbacks, explicit retry saved once with exact SkillGroup identity.");
+            }
+            finally
+            {
+                if (completion is not null) IssuedPageLifecycle(completion, "OnDisappearing");
+                if (calendar is not null) IssuedPageLifecycle(calendar, "OnDisappearing");
+            }
+        });
     }
 
     private sealed class TrainingGroupHandoffBackend : ISr5CareerCommandJournalBackend, ISr5CareerCheckpointBackend
