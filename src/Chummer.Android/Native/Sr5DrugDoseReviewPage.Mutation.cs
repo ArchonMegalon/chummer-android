@@ -55,6 +55,7 @@ public sealed partial class Sr5DrugDoseReviewPage
     private async Task ResolveAsync(Sr5DrugDoseResolution result, CancellationToken token,
         Sr5DrugDoseFrame? checkedFrame = null)
     {
+        token.ThrowIfCancellationRequested();
         ClearMutationReview();
         await LoadAsync(token);
         _canRetry = result.CanRetry && Sr5DrugDoseReviewContract.CanRetryOriginal(checkedFrame, _frame);

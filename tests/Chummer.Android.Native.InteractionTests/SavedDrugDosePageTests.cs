@@ -5,12 +5,16 @@ using System.Xml.Linq;
 using Chummer.Android.Native;
 using Chummer.Application.Characters;
 using Chummer.Application.Owners;
+using Chummer.Application.Workspaces;
 using Chummer.Contracts.Characters;
 using Chummer.Contracts.Owners;
 using Chummer.Contracts.Workspaces;
+using Chummer.Infrastructure.Files;
+using Chummer.Infrastructure.Workspaces;
 using Chummer.Presentation;
 using Chummer.Presentation.Overview;
 using Chummer.Presentation.Shell;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Maui.Controls;
 
 internal static partial class AfterRunAuthorityHarness
@@ -322,6 +326,184 @@ internal static partial class AfterRunAuthorityHarness
             }
             finally { CultureInfo.CurrentUICulture = priorCulture; }
         });
+    }
+
+    private static async Task VerifyLastSavedDrugDoseAsync(string contentRoot, IssuedPageUiContext ui, bool lostReply)
+    {
+        var culture = CultureInfo.CurrentUICulture;
+        CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo("en-US");
+        try
+        {
+            // The same production recipe authority used by Windows authors this
+            // one-dose Standard/Tank stack. No lifecycle plan or receipt is seeded.
+            string xml = await CreateRunContactImportAsync(contentRoot, Guid.NewGuid(), Guid.NewGuid());
+            var owners = new ControlledLinkedOwner();
+            await using var runtime = new NativeRewardRuntime(contentRoot, retainedRuleSources: true,
+                runContacts: true, linkedOwners: owners);
+            await runtime.Coordinator.InitializeAsync();
+            var authority = runtime.Services.GetRequiredService<ICharacterCustomDrugAuthority>();
+            var prepared = authority.Prepare(xml, 1, CharacterCustomDrugContext.Career);
+            Require(prepared.Exact, "SETUP: real dose recipe sources unavailable: " + string.Join(";", prepared.Blockers));
+            var target = Guid.NewGuid();
+            var selection = new CharacterCustomDrugSelection("Windows Tank recipe",
+                new(Guid.Parse("b00a075a-2c2c-4816-bb4a-0d0a33d06370")), 1, false, false, 0,
+                [new(new(Guid.Parse("33ae6b1c-62f6-4824-967d-0e2b37c7d1b9")), 0)]);
+            var quote = authority.Quote(prepared, selection);
+            Require(quote.Exact, "SETUP: real dose recipe quote unavailable: " + quote.BlockReason);
+            var acquired = authority.Commit(xml, 1, CharacterCustomDrugContext.Career,
+                new(prepared.ContentRevision, prepared.CharacterDigest, prepared.CatalogDigest,
+                    prepared.RulesDigest, quote.QuoteDigest, "native-last-dose-recipe", selection,
+                    new(target), [Guid.NewGuid()]));
+            Require(acquired.Committed, "SETUP: real dose recipe was not authored: " + acquired.BlockReason);
+            await runtime.LoadRunnerAsync(acquired.CharacterXml);
+            await runtime.Coordinator.SwitchWorkspaceAsync(runtime.Coordinator.State.OpenWorkspaces.Single(x => x.Id == runtime.Id));
+            await AdmitRunContactFixtureAsync(runtime);
+            var coordinator = runtime.Coordinator;
+            var entry = coordinator.CaptureCareerSocialEntry()!;
+            Require(entry is not null, "SETUP: saved recipe runner is unavailable.");
+            var journalDirectory = Path.Combine(runtime.StateDirectory, "last-dose");
+            var mutationOwners = Sr5CareerMutationOwnerStore.CreateIsolated();
+            var journal = new Sr5DrugDoseJournal(journalDirectory, mutationOwners);
+            DoseRetryField(typeof(RunnerSessionCoordinator), "_drugDoseJournal").SetValue(coordinator, journal);
+            DoseRetryField(typeof(RunnerSessionCoordinator), "_careerCustomDrugPurchases").SetValue(coordinator,
+                runtime.Services.GetRequiredService<ICharacterCareerCustomDrugPurchaseService>());
+            var mutationField = DoseRetryField(typeof(RunnerSessionCoordinator), "_runContactWorkspaces");
+            var mutationProxy = DispatchProxy.Create<IWorkspaceWizardMutationCapability, SavedDoseCommitReplyProbe>();
+            var reply = (SavedDoseCommitReplyProbe)(object)mutationProxy;
+            using var release = new ManualResetEventSlim();
+            reply.Inner = (IWorkspaceWizardMutationCapability)mutationField.GetValue(coordinator)!;
+            reply.Release = release;
+            reply.LostReply = lostReply;
+            mutationField.SetValue(coordinator, mutationProxy);
+            Require(coordinator.SupportsDrugDoseMutation, "SETUP: real dose mutations are unavailable.");
+
+            WorkspaceStoredDocument ReadPersisted()
+            {
+                var store = FileWorkspaceStore.CreateWithRetainedRuleSources(runtime.StateDirectory,
+                    runtime.Services.GetRequiredService<ICharacterFileQueries>(),
+                    new FileWorkspaceStore.OriginTrustDomain(Path.Combine(runtime.StateDirectory,
+                        "app-no-backup", "workspace-origin-custody")));
+                return store.WithCurrentRuleEnvironment(owners, entry.Owner, runtime.Id, (saved, _) => saved);
+            }
+            XElement Drug(XElement root) => root.Element("drugs")!.Elements("drug")
+                .Single(x => Guid.Parse(x.Element("guid")!.Value) == target);
+            var original = ReadPersisted();
+            var expectedXml = XElement.Parse(original.Document.Content);
+            Require(Drug(expectedXml).Element("quantity")!.Value == "1"
+                && WorkspaceDrugDoseLifecycle.Read(original, entry.Owner.Owner) is null,
+                "SETUP: the real recipe must have exactly one unused dose.");
+            Drug(expectedXml).SetElementValue("quantity", "0");
+
+            var parent = new Sr5TableWizardPage(coordinator, Sr5TableWizardLane.Playtime);
+            var navigation = new NavigationPage(parent);
+            var window = new Window(navigation);
+            Task Appear(NativePageBase value) => JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(value, "OnAppearing")));
+            async Task Click(Button value)
+            {
+                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)value).SendClicked()));
+                await ui.DrainDispatchedAsyncVoidAsync();
+            }
+            Button FindButton(Page value, string id) => IssuedElements(value).OfType<Button>().Single(x => x.AutomationId == id);
+            await Appear(parent);
+            await Click(FindButton(parent, "sr5-local-play-drug-dose"));
+            Require(navigation.CurrentPage is Sr5DrugDoseReviewPage, "Normal Play must open the real saved recipe.");
+            IssuedPageLifecycle(parent, "OnDisappearing");
+            var page = (Sr5DrugDoseReviewPage)navigation.CurrentPage;
+            await Appear(page);
+            await page.CompleteInitialNavigationAsync();
+            T Find<T>(string id) where T : Element => IssuedElements(page).OfType<T>().Single(x => x.AutomationId == id);
+            bool Has(string id) => IssuedElements(page).Any(x => x.AutomationId == id);
+            Sr5DrugDoseFrame Frame() => (Sr5DrugDoseFrame)DoseRetryField(page.GetType(), "_frame").GetValue(page)!;
+            using var alerts = new IssuedPageAlerts(page, window, confirm: args => args.SetResult(true));
+            await Click(Find<Button>($"sr5-play-drug-dose-select-{target:N}"));
+            Find<Entry>("sr5-play-drug-dose-clock").Text = "last-dose-campaign";
+            Find<Entry>("sr5-play-drug-dose-seconds").Text = "100";
+            Find<Entry>("sr5-play-drug-dose-duration").Text = "60";
+            Find<Picker>("sr5-play-drug-dose-delivery").SelectedIndex = 0;
+            Find<Entry>("sr5-play-drug-dose-ruling-reference").Text = "TEST GM duration, not a published rule";
+            Find<CheckBox>("sr5-play-drug-dose-ruling-confirmed").IsChecked = true;
+            Find<CheckBox>("sr5-play-drug-dose-aftermath-acknowledged").IsChecked = true;
+            await Click(Find<Button>("sr5-play-drug-dose-preview"));
+            var confirm = Find<Button>("sr5-play-drug-dose-confirm");
+            var previewed = ReadPersisted();
+            Require(Find<Label>("sr5-play-drug-dose-quantity-preview").Text.Contains("1 → 0")
+                && previewed.ContentRevision == original.ContentRevision && previewed.SavedRevision == original.SavedRevision
+                && previewed.Document.Content == original.Document.Content
+                && previewed.Document.AuxiliaryStateDigest == original.Document.AuxiliaryStateDigest && reply.Commits == 0,
+                "Real preview must show the last dose without changing the saved graph.");
+            var oldFrame = Frame();
+            var departedToken = ((CancellationTokenSource)DoseRetryField(page.GetType(), "_lifetime").GetValue(page)!).Token;
+            Task commit = ui.BeginAsyncVoid(() => ((IButtonController)confirm).SendClicked());
+            try
+            {
+                var result = await reply.Persisted.Task.WaitAsync(TimeSpan.FromSeconds(30));
+                Require(result.Outcome == WorkspaceWizardOutcome.Applied && result.Receipt is not null,
+                    "SETUP: Core must persist the actual reviewed dose before its reply is interrupted.");
+                IssuedPageLifecycle(page, "OnDisappearing");
+                await navigation.PopAsync(false);
+            }
+            finally
+            {
+                release.Set();
+                await JoinIssuedPageAsync(commit);
+                await ui.DrainDispatchedAsyncVoidAsync();
+            }
+            Require(DoseRetryField(page.GetType(), "_frame").GetValue(page) is null
+                && !Has("sr5-play-drug-dose-confirm"), "A late commit reply must not repopulate the departed page.");
+            // Recreate the journal and reopen a cold workspace reader. Recovery
+            // must use durable custody and the saved receipt, not the reply object.
+            journal = new Sr5DrugDoseJournal(journalDirectory, mutationOwners);
+            DoseRetryField(typeof(RunnerSessionCoordinator), "_drugDoseJournal").SetValue(coordinator, journal);
+            await navigation.PushAsync(page, false);
+            await Appear(page);
+            await page.CompleteInitialNavigationAsync();
+            if (lostReply)
+            {
+                Require(Frame().Pending?.Command == reply.Command && Has("sr5-play-drug-dose-recover")
+                    && !Has("sr5-play-drug-dose-retry") && !Has("sr5-play-drug-dose-confirm")
+                    && !Has($"sr5-play-drug-dose-select-{target:N}") && !Has("sr5-play-drug-dose-time-preview-button"),
+                    "A lost last-dose reply must retain only original-operation recovery, never a new change or unchecked retry.");
+                await Click(confirm);
+                Require(reply.Commits == 1 && reply.Lookups == 0 && Frame().Pending is not null,
+                    "A retained confirmation control must not replay the uncertain last-dose command.");
+                await Click(Find<Button>("sr5-play-drug-dose-recover"));
+            }
+            else await Click(Find<Button>("sr5-play-drug-dose-reload"));
+            Require(Frame().Pending is null && Frame().SavedUses.Count == 1
+                && Frame().SavedUses[0].Phase == "Scheduled"
+                && !Find<Button>($"sr5-play-drug-dose-select-{target:N}").IsEnabled
+                && journal.Inspect(entry.Owner, runtime.Id) is null && reply.Commits == 1
+                && reply.Lookups == (lostReply ? 1 : 0),
+                "Returning after the last dose must expose its saved use and empty stock without another commit.");
+
+            var returnedFrame = Frame();
+            var resolve = page.GetType().GetMethod("ResolveAsync", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            try
+            {
+                await (Task)resolve.Invoke(page, [new Sr5DrugDoseResolution(false, false, false, "Late dose reply"),
+                    departedToken, oldFrame])!;
+            }
+            catch (OperationCanceledException) when (departedToken.IsCancellationRequested) { }
+            Require(ReferenceEquals(returnedFrame, Frame()),
+                "A canceled dose-result continuation must not erase the reopened last-dose frame.");
+            await Click(confirm);
+            await Click(Find<Button>("sr5-play-drug-dose-reload"));
+            var saved = ReadPersisted();
+            var lifecycle = WorkspaceDrugDoseLifecycle.Read(saved, entry.Owner.Owner)!;
+            Require(saved.ContentRevision == original.ContentRevision + 1 && saved.SavedRevision == saved.ContentRevision
+                && XNode.DeepEquals(expectedXml, XElement.Parse(saved.Document.Content))
+                && lifecycle.Instances.Count == 1 && lifecycle.ClockChanges.Count == 1
+                && lifecycle.Instances[0].ApplicationId == reply.Command!.Request.OperationId
+                && lifecycle.Instances[0].QuantityBefore == 1 && lifecycle.Instances[0].QuantityAfter == 0
+                && lifecycle.Instances[0].Plan.Aftermath == WorkspaceDrugDoseAftermath.PendingTableResolution
+                && saved.Document.AuxiliaryState.WorkspaceWizardReceipts!.Count
+                    == (original.Document.AuxiliaryState.WorkspaceWizardReceipts?.Count ?? 0) + 1
+                && reply.Commits == 1 && reply.Lookups == (lostReply ? 1 : 0),
+                "Cold persisted graph must retain the Windows recipe, money and unrelated XML, one decrement, one use and one receipt.");
+            IssuedPageLifecycle(page, "OnDisappearing");
+            Console.WriteLine($"PASS actual last-dose Play controls: {(lostReply ? "lost" : "delayed")} reply, leave/return, cold graph, retained recipe, commits=1");
+        }
+        finally { CultureInfo.CurrentUICulture = culture; }
     }
 }
 
