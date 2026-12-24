@@ -31,6 +31,7 @@ public sealed partial class CareerContactsPage : NativePageBase
     {
         _screen = null;
         _actions = null;
+        _pendingRecovery = null;
         _draft = null;
         _review = null;
         _contactsLifetime?.Cancel();
@@ -94,15 +95,15 @@ public sealed partial class CareerContactsPage : NativePageBase
             cancellationToken.ThrowIfCancellationRequested();
             if (!Current()) return;
             _screen = screen;
-            var actions = screen is null ? null
-                : await Coordinator.LoadCareerContactsActionsAsync(screen, Current, cancellationToken);
-            if (Current()) _actions = actions;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
-            if (Current()) _actions = null;
+            if (Current()) _screen = null;
         }
+        // A failed or throwing projection read must not hide durable recovery.
+        // This path needs only a clean current entry, including on a fresh page.
+        if (Current()) await ReloadContactsActionsSafelyAsync(appearance);
     }
 
     protected override void OnDisappearing()
@@ -111,6 +112,7 @@ public sealed partial class CareerContactsPage : NativePageBase
         _draft = null;
         _review = null;
         _actions = null;
+        _pendingRecovery = null;
         _screen = null;
         _body.Clear();
         ++_renderGeneration;
@@ -123,6 +125,7 @@ public sealed partial class CareerContactsPage : NativePageBase
             || !Coordinator.IsCareerSocialEntryCurrent(_entry)) return;
         _screen = null;
         _actions = null;
+        _pendingRecovery = null;
         var read = ReadAppearanceAsync(appearance, ContactsToken);
         _appearanceRead = read;
         if (!read.IsCompleted) Refresh();
@@ -137,12 +140,13 @@ public sealed partial class CareerContactsPage : NativePageBase
         _body.Add(NativeTheme.Title(Title));
         if (!Coordinator.IsCareerContactsIdentityCurrent(_entry)
             || _draft is not null && !Coordinator.IsCareerSocialEntryCurrent(_entry)
+            || _pendingRecovery is not null && !Coordinator.IsCareerSocialEntryCurrent(_entry)
             || _screen is { } stale && !Coordinator.IsCareerContactsScreenCurrent(stale))
-        { _screen = null; _actions = null; _draft = null; _review = null; _message = null; }
+        { _screen = null; _actions = null; _pendingRecovery = null; _draft = null; _review = null; _message = null; }
         // A retained draft cannot conceal durable recovery after an uncertain preview.
-        if (_actions?.Pending is not null) _draft = null;
+        if (PendingContactChange is not null) _draft = null;
         if (_message is not null) AddNotice(_message, "sr5-career-contacts-status");
-        if (_actions is null)
+        if (_actions is null && _pendingRecovery is null)
         {
             if (_appearanceRead is { IsCompleted: false })
             {
@@ -159,7 +163,7 @@ public sealed partial class CareerContactsPage : NativePageBase
 
         if (_review is not null) { RenderContactReview(render, appearance); AddClose(render, appearance); return; }
         if (_draft is not null) { RenderContactDraft(render, appearance); AddClose(render, appearance); return; }
-        if (_actions?.Pending is not null) RenderContactRecovery(render, appearance);
+        if (PendingContactChange is not null) RenderContactRecovery(render, appearance);
         if (CanDraft)
             _body.Add(ContactAction("Add contact", "sr5-career-contacts-add", true,
                 render, appearance, () => { _draft = new(null); _message = null; return Task.CompletedTask; }));

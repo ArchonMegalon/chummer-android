@@ -455,6 +455,7 @@ internal static partial class AfterRunAuthorityHarness
         var shell = DispatchProxy.Create<IShellPresenter, LearningRecoveryShellProbe>();
         var shellProbe = (LearningRecoveryShellProbe)(object)shell;
         shellProbe.Inner = runtime.Shell;
+        var journal = new CareerContactsJournal(Path.Combine(runtime.StateDirectory, "career-contacts-return"));
         var originals = new Dictionary<FieldInfo, object?>();
         void Replace(string name, object value)
         {
@@ -488,7 +489,7 @@ internal static partial class AfterRunAuthorityHarness
             // Install actual runtime capabilities; never manufacture a screen,
             // review, receipt, owner stamp or selection binding for admission.
             Replace("_careerContacts", service);
-            Replace("_careerContactsJournal", new CareerContactsJournal(Path.Combine(runtime.StateDirectory, "career-contacts-return")));
+            Replace("_careerContactsJournal", journal);
             Replace("_careerContactsWorkspaceCodecs", runtime.Services.GetRequiredService<IRulesetWorkspaceCodecResolver>());
             Replace("_shellPresenter", shell);
             await navigation.PushAsync(page);
@@ -557,6 +558,139 @@ internal static partial class AfterRunAuthorityHarness
                 "An explicit check must resolve the original saved operation without another commit.");
             RequireSameRewardDocument(saved, ReadRunContactFixture(runtime));
 
+            // Hold the real saved commit result before the coordinator can look
+            // it up or refresh the presenter. Return on the same page, then lose
+            // that old result: only explicit recovery may publish the saved edit.
+            var lateEntry = (CareerSocialEntry)Field("_entry")!;
+            int commitsBeforeLate = probe.Commits, lookupsBeforeLate = probe.Lookups;
+            var lateEdit = Find("sr5-career-contact-edit-" + index.ToString(CultureInfo.InvariantCulture));
+            var lateClose = Find("sr5-career-contacts-close");
+            await Click(lateEdit);
+            var lateInput = IssuedElements(page).OfType<Entry>().Single(input => input.AutomationId == "sr5-career-contact-draft-notes");
+            const string lateNotes = "Saved before the delayed contact callback";
+            lateInput.Text = lateNotes;
+            await Click(Find("sr5-career-contact-preview"));
+            var lateConfirm = Find("sr5-career-contact-confirm");
+            var lateReview = (CareerContactsReview)Field("_review")!;
+            int previewsBeforeReturn = probe.Previews;
+            var commitReached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var releaseCommit = new ManualResetEventSlim();
+            probe.AfterCommit = () =>
+            {
+                commitReached.TrySetResult();
+                releaseCommit.Wait();
+            };
+            probe.LoseNextCommitResult = true;
+            Task? lateCallbacks = null;
+            try
+            {
+                await ui.DrainDispatchedAsyncVoidAsync();
+                lateCallbacks = ui.BeginAsyncVoid(() => ((IButtonController)lateConfirm).SendClicked());
+                Require(!lateConfirm.IsEnabled && lateConfirm.Text == PhoneStrings.Get("SavingRunnerSync", "Saving runner…"),
+                    "A contact save with a delayed result must disable its actual confirmation control.");
+                await ObserveRunContactCallbackAsync(ui, commitReached.Task, "career-contact-real-commit-held");
+                var lateSaved = ReadRunContactFixture(runtime);
+                var pending = journal.Read(lateEntry.Owner, lateEntry.Runner.WorkspaceId)
+                    ?? throw new InvalidOperationException("The held contact commit has no durable pending record.");
+                var receipt = probe.LastCommit?.Receipt
+                    ?? throw new InvalidOperationException("The held contact commit has no actual saved receipt.");
+                Require(probe.Commits == commitsBeforeLate + 1 && probe.Lookups == lookupsBeforeLate
+                    && !lateCallbacks.IsCompleted && pending is { Command.ExplicitlyConfirmed: true }
+                    && pending.Command == (lateReview.Preview.Command with { ExplicitlyConfirmed = true })
+                    && CharacterCareerContactsTransaction.IsCoherent(receipt)
+                    && receipt.Command == pending.Command && receipt.CommandDigest == pending.CommandDigest
+                    && receipt.CommittedWorkspaceRevision == lateSaved.SavedRevision
+                    && receipt.CharacterPayloadDigestAfter == CharacterCareerContactsTransaction.Hash(lateSaved.Document.Content)
+                    && coordinator.State.SavedRevision == lateEntry.Runner.SavedRevision
+                    && lateSaved.SavedRevision > coordinator.State.SavedRevision
+                    && XElement.Parse(lateSaved.Document.Content).Element("contacts")!.Elements("contact")
+                        .Single(contact => Guid.TryParse((string?)contact.Element("guid"), out var id) && id == contactId)
+                        .Element("notes")?.Value == lateNotes,
+                    "The delayed result must follow a real saved edit and coherent receipt while the presenter still has the old revision.");
+
+                IssuedPageLifecycle(page, "OnDisappearing");
+                Require(Field("_screen") is null && Field("_actions") is null && Field("_pendingRecovery") is null
+                    && Field("_draft") is null && Field("_review") is null
+                    && ((VerticalStackLayout)Field("_body")!).Children.Count == 0,
+                    "Departure must clear contact projections, pending controls and private review state.");
+                await navigation.PushAsync(new ContentPage());
+                await navigation.PopAsync();
+                long departed = IssuedPageField<long>(page, "_appearanceGeneration");
+                // BeginAsyncVoid owns the combined BCL completion count. Invoke
+                // this real overlapping appearance without replacing that waiter.
+                IssuedPageLifecycle(page, "OnAppearing");
+                Require(ReferenceEquals(navigation.CurrentPage, page)
+                    && IssuedPageField<long>(page, "_appearanceGeneration") > departed
+                    && Field("_appearanceRead") is Task { IsCompleted: false }
+                    && IssuedElements(page).Any(item => item.AutomationId == "sr5-career-contacts-loading")
+                    && !lateCallbacks.IsCompleted && Field("_message") is null,
+                    "The same page must start its new appearance before the retired save callback is released.");
+                lateInput.Text = "Detached input after return";
+                ((IButtonController)lateEdit).SendClicked();
+                ((IButtonController)lateConfirm).SendClicked();
+                ((IButtonController)lateClose).SendClicked();
+                Require(probe.Previews == previewsBeforeReturn && probe.Commits == commitsBeforeLate + 1
+                    && probe.Lookups == lookupsBeforeLate && ReferenceEquals(navigation.CurrentPage, page)
+                    && Field("_draft") is null && Field("_review") is null,
+                    "Retired controls must remain inert while the returned appearance overlaps the old callback.");
+
+                releaseCommit.Set();
+                await ObserveRunContactCallbackAsync(ui, lateCallbacks, "career-contact-late-return-callbacks");
+                lateCallbacks = null;
+                await ui.DrainDispatchedAsyncVoidAsync();
+                Require(Field("_screen") is null && ReferenceEquals(Field("_entry"), lateEntry)
+                    && Field("_actions") is null
+                    && Field("_pendingRecovery") is CareerContactsRecovery lateRecovery && lateRecovery.Pending == pending
+                    && ReferenceEquals(lateRecovery.Entry, lateEntry)
+                    && lateRecovery.Entry.Owner == lateEntry.Owner
+                    && lateRecovery.Entry.Runner.SameSelection(lateEntry.Runner)
+                    && journal.Read(lateEntry.Owner, lateEntry.Runner.WorkspaceId) == pending
+                    && Field("_draft") is null && Field("_review") is null && Field("_message") is null
+                    && !lateConfirm.IsEnabled && probe.LostCommitResults == 1
+                    && probe.Previews == previewsBeforeReturn && probe.Commits == commitsBeforeLate + 1
+                    && probe.Lookups == lookupsBeforeLate
+                    && !IssuedElements(page).Any(item => item.AutomationId is "sr5-career-contacts-add" or "sr5-career-contact-confirm"
+                        || item.AutomationId?.StartsWith("sr5-career-contact-edit-", StringComparison.Ordinal) == true)
+                    && !IssuedElements(page).OfType<Label>().Any(label => label.Text == savedNotes || label.Text == lateNotes),
+                    "A late lost result must leave only explicit recovery available, with durable evidence and no stale contacts, success notice or new change.");
+                probe.LoseNextLookupResult = true;
+                await Click(Find("sr5-career-contact-recover"), Sr5CareerFlowStrings.Text("Checking…"));
+                Require(probe.LostLookupResults == 1 && probe.Commits == commitsBeforeLate + 1
+                    && probe.Lookups == lookupsBeforeLate + 1 && Field("_screen") is null
+                    && Field("_actions") is null
+                    && Field("_pendingRecovery") is CareerContactsRecovery retryRecovery && retryRecovery.Pending == pending
+                    && journal.Read(lateEntry.Owner, lateEntry.Runner.WorkspaceId) == pending
+                    && !IssuedElements(page).Any(item => item.AutomationId == "sr5-career-contacts-add"),
+                    "A lost recovery lookup must retain the same explicit retry and journal without exposing a new change.");
+                RequireSameRewardDocument(lateSaved, ReadRunContactFixture(runtime));
+                await Click(Find("sr5-career-contact-recover"), Sr5CareerFlowStrings.Text("Checking…"));
+                var lateReturned = (CareerContactsScreen)Field("_screen")!;
+                Require(probe.Previews == previewsBeforeReturn && probe.Commits == commitsBeforeLate + 1
+                    && probe.Lookups == lookupsBeforeLate + 2
+                    && probe.LastLookup?.Receipt is { } recovered && CharacterCareerContactsTransaction.IsCoherent(recovered)
+                    && recovered.Command == receipt.Command && recovered.CommandDigest == receipt.CommandDigest
+                    && recovered.ReceiptDigest == receipt.ReceiptDigest
+                    && journal.Read(lateEntry.Owner, lateEntry.Runner.WorkspaceId) is null
+                    && Field("_actions") is CareerContactsActions { Pending: null }
+                    && lateReturned.Entry.Owner == lateEntry.Owner && lateReturned.Entry.Runner.SameSelection(lateEntry.Runner)
+                    && lateReturned.Entry.Runner.SavedRevision == lateSaved.SavedRevision
+                    && coordinator.IsCareerContactsScreenCurrent(lateReturned)
+                    && lateReturned.Section.Contacts.Single(contact => Guid.TryParse(contact.Guid, out var id) && id == contactId).Notes == lateNotes,
+                    "Explicit recovery must reuse the exact saved receipt, refresh contacts and clear durable evidence without a second mutation.");
+                RequireSameRewardDocument(lateSaved, ReadRunContactFixture(runtime));
+                Console.WriteLine($"PASS lost Career contact result and late same-page callback: linked={account is not null}, exact receipt, one commit, explicit recovery.");
+            }
+            finally
+            {
+                probe.AfterCommit = null;
+                releaseCommit.Set();
+                if (lateCallbacks is not null)
+                    await ObserveRunContactCallbackAsync(ui, lateCallbacks, "career-contact-late-return-cleanup");
+            }
+
+            var throwingReturn = await VerifyCareerContactsThrowingReadRecoveryAsync(runtime, ui, page,
+                navigation, probe, journal, contactId);
+            page = throwingReturn.Page;
             var beforeAba = (CareerSocialEntry)Field("_entry")!;
             var guardedEdit = Find("sr5-career-contact-edit-" + index.ToString(CultureInfo.InvariantCulture));
             IssuedPageLifecycle(page, "OnDisappearing");
@@ -586,14 +720,17 @@ internal static partial class AfterRunAuthorityHarness
             await Appear();
             await Click(guardedEdit);
             await TapRetiredConfirm();
+            Require(await coordinator.LoadCareerContactsRecoveryAsync(beforeAba, () => true, default) is null
+                && await coordinator.RecoverCareerContactsAsync(throwingReturn.Recovery, () => true, default) is null,
+                "An old owner stamp or activation must refuse both pending-only admission and an issued recovery capability.");
             Require(probe.Calls == calls && ReferenceEquals(Field("_entry"), beforeAba)
-                && Field("_screen") is null && Field("_actions") is null
+                && Field("_screen") is null && Field("_pendingRecovery") is null && Field("_actions") is null
                 && Field("_draft") is null && Field("_review") is null && Field("_message") is null
                 && !IssuedElements(page).Any(item => item.AutomationId == "sr5-career-contacts-reload"
                     || item.AutomationId?.StartsWith("sr5-career-contact-", StringComparison.Ordinal) == true)
-                && !IssuedElements(page).OfType<Label>().Any(label => label.Text == savedNotes),
+                && !IssuedElements(page).OfType<Label>().Any(label => label.Text == savedNotes || label.Text == lateNotes),
                 "Owner/selection ABA must keep the old page blocked without reads, stale controls or contact disclosure.");
-            Console.WriteLine($"PASS saved Career contact return: linked={account is not null}, one commit, explicit lookup, stale controls and selection changes blocked.");
+            Console.WriteLine($"PASS saved Career contact return: linked={account is not null}, one commit per edit, explicit lookup, stale controls and selection changes blocked.");
         }
         finally
         {
@@ -604,10 +741,206 @@ internal static partial class AfterRunAuthorityHarness
         }
     }
 
+    private static async Task<(CareerContactsPage Page, CareerContactsRecovery Recovery)> VerifyCareerContactsThrowingReadRecoveryAsync(
+        NativeRewardRuntime runtime, IssuedPageUiContext ui, CareerContactsPage page, NavigationPage navigation,
+        CareerContactsReturnServiceProbe probe, CareerContactsJournal journal, Guid contactId)
+    {
+        var coordinator = runtime.Coordinator;
+        object? Field(string name) => typeof(CareerContactsPage).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page);
+        Button Find(string id) => IssuedElements(page).OfType<Button>().Single(button => button.AutomationId == id);
+        async Task Click(Button button, string? pendingText = null)
+        {
+            await ui.DrainDispatchedAsyncVoidAsync();
+            var callback = ui.BeginAsyncVoid(() => ((IButtonController)button).SendClicked());
+            bool pending = pendingText is null || !button.IsEnabled && button.Text == pendingText;
+            await ObserveRunContactCallbackAsync(ui, callback, button.AutomationId!);
+            await ui.DrainDispatchedAsyncVoidAsync();
+            Require(pending, "An explicit recovery must show progress while its original lookup is pending.");
+        }
+        void RequireCleared()
+            => Require(Field("_screen") is null && Field("_actions") is null && Field("_pendingRecovery") is null
+                && Field("_draft") is null && Field("_review") is null
+                && ((VerticalStackLayout)Field("_body")!).Children.Count == 0,
+                "Disappearance must clear all contact projection, recovery and private editor state.");
+
+        var entry = (CareerSocialEntry)Field("_entry")!;
+        var screen = (CareerContactsScreen)Field("_screen")!;
+        int index = Enumerable.Range(0, screen.Section.Contacts.Count)
+            .Single(i => Guid.TryParse(screen.Section.Contacts[i].Guid, out var id) && id == contactId);
+        string? oldNotes = screen.Section.Contacts[index].Notes;
+        const string savedNotes = "Saved before the throwing contact projection";
+        int commits = probe.Commits, lookups = probe.Lookups, lostResults = probe.LostCommitResults;
+        await Click(Find("sr5-career-contact-edit-" + index.ToString(CultureInfo.InvariantCulture)));
+        var input = IssuedElements(page).OfType<Entry>().Single(item => item.AutomationId == "sr5-career-contact-draft-notes");
+        input.Text = savedNotes;
+        await Click(Find("sr5-career-contact-preview"));
+        var confirm = Find("sr5-career-contact-confirm");
+        var review = (CareerContactsReview)Field("_review")!;
+        int previews = probe.Previews;
+        var commitReached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var releaseCommit = new ManualResetEventSlim();
+        probe.AfterCommit = () => { commitReached.TrySetResult(); releaseCommit.Wait(); };
+        probe.LoseNextCommitResult = true;
+        Task? callbacks = null;
+        bool completed = false;
+        try
+        {
+            await ui.DrainDispatchedAsyncVoidAsync();
+            callbacks = ui.BeginAsyncVoid(() => ((IButtonController)confirm).SendClicked());
+            Require(!confirm.IsEnabled && confirm.Text == PhoneStrings.Get("SavingRunnerSync", "Saving runner…"),
+                "The held real commit must disable the confirmation control.");
+            await ObserveRunContactCallbackAsync(ui, commitReached.Task, "career-contact-throwing-read-commit-held");
+            var saved = ReadRunContactFixture(runtime);
+            var pending = journal.Read(entry.Owner, entry.Runner.WorkspaceId)
+                ?? throw new InvalidOperationException("The held commit must retain its pending command.");
+            var receipt = probe.LastCommit?.Receipt
+                ?? throw new InvalidOperationException("The held commit must provide its real receipt.");
+            Require(pending is { Command.ExplicitlyConfirmed: true }
+                && pending.Command == (review.Preview.Command with { ExplicitlyConfirmed = true })
+                && CharacterCareerContactsTransaction.IsCoherent(receipt)
+                && receipt.Command == pending.Command && receipt.CommandDigest == pending.CommandDigest
+                && receipt.CommittedWorkspaceRevision == saved.SavedRevision
+                && receipt.CharacterPayloadDigestAfter == CharacterCareerContactsTransaction.Hash(saved.Document.Content)
+                && coordinator.State.SavedRevision == entry.Runner.SavedRevision
+                && saved.SavedRevision > coordinator.State.SavedRevision
+                && probe.Commits == commits + 1 && probe.Lookups == lookups && !callbacks.IsCompleted,
+                "The read-failure case must begin after one real saved commit with its original receipt and pending command.");
+
+            void RequirePendingOnly()
+            {
+                Require(Field("_screen") is null && Field("_actions") is null
+                    && Field("_pendingRecovery") is CareerContactsRecovery recovery && recovery.Pending == pending
+                    && recovery.Entry == (CareerSocialEntry)Field("_entry")!
+                    && recovery.Entry.Owner == entry.Owner && recovery.Entry.Runner.SameSelection(entry.Runner)
+                    && coordinator.IsCareerSocialEntryCurrent(recovery.Entry)
+                    && journal.Read(entry.Owner, entry.Runner.WorkspaceId) == pending
+                    && Field("_draft") is null && Field("_review") is null
+                    && probe.Commits == commits + 1 && probe.Previews == previews
+                    && Find("sr5-career-contact-recover") is { IsEnabled: true }
+                    && !IssuedElements(page).Any(item => item.AutomationId == "sr5-career-contacts-add"
+                        || item.AutomationId?.StartsWith("sr5-career-contact-", StringComparison.Ordinal) == true
+                            && item.AutomationId != "sr5-career-contact-recover")
+                    && !IssuedElements(page).OfType<Label>().Any(label => label.Text == oldNotes || label.Text == savedNotes),
+                    "A throwing read may expose only the current pending check, never stale contacts, new edits or a replay.");
+            }
+
+            IssuedPageLifecycle(page, "OnDisappearing");
+            RequireCleared();
+            probe.ThrowProjectionReads = true;
+            int failedReads = probe.ThrownProjectionReads;
+            await navigation.PushAsync(new ContentPage());
+            await navigation.PopAsync();
+            IssuedPageLifecycle(page, "OnAppearing");
+            Require(Field("_appearanceRead") is Task { IsCompleted: false } && !callbacks.IsCompleted,
+                "The throwing projection must overlap the retired save while recovery waits for the serial gate.");
+            releaseCommit.Set();
+            await ObserveRunContactCallbackAsync(ui, callbacks, "career-contact-throwing-read-return");
+            callbacks = null;
+            await ui.DrainDispatchedAsyncVoidAsync();
+            RequirePendingOnly();
+            Require(probe.ThrownProjectionReads > failedReads && probe.LostCommitResults == lostResults + 1
+                && probe.Lookups == lookups && Field("_message") is null && !confirm.IsEnabled,
+                "The real throwing projection must retain explicit recovery without an automatic lookup or stale save notice.");
+
+            var retiredCheck = Find("sr5-career-contact-recover");
+            IssuedPageLifecycle(page, "OnDisappearing");
+            RequireCleared();
+            page = new CareerContactsPage(coordinator, coordinator.CaptureCareerSocialEntry()!);
+            failedReads = probe.ThrownProjectionReads;
+            await navigation.PushAsync(page);
+            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+            await ui.DrainDispatchedAsyncVoidAsync();
+            RequirePendingOnly();
+            Require(probe.ThrownProjectionReads > failedReads && probe.Lookups == lookups,
+                "A fresh page with no previous projection must recover the same pending operation after its read throws.");
+            int calls = probe.Calls;
+            await Click(retiredCheck);
+            Require(probe.Calls == calls && ReferenceEquals(navigation.CurrentPage, page),
+                "A recovery control from a departed page must remain inert.");
+
+            var oldRevisionRecovery = await coordinator.LoadCareerContactsRecoveryAsync(entry, () => true, default)
+                ?? throw new InvalidOperationException("The original current entry must admit pending-only recovery.");
+            failedReads = probe.ThrownProjectionReads;
+            await Click(Find("sr5-career-contact-recover"), Sr5CareerFlowStrings.Text("Checking…"));
+            RequirePendingOnly();
+            var revised = (CareerSocialEntry)Field("_entry")!;
+            Require(revised.Runner.SavedRevision == saved.SavedRevision
+                && revised.Runner.SavedRevision > entry.Runner.SavedRevision
+                && probe.Lookups == lookups + 1 && probe.ThrownProjectionReads >= failedReads + 2
+                && probe.LastLookup?.Receipt is { } firstLookup
+                && firstLookup.Command == receipt.Command && firstLookup.CommandDigest == receipt.CommandDigest
+                && firstLookup.ReceiptDigest == receipt.ReceiptDigest,
+                "Failed readback after a clean presenter advance must retain the original lookup and pending check at the new revision.");
+            Require(await coordinator.LoadCareerContactsRecoveryAsync(entry, () => true, default) is null
+                && await coordinator.RecoverCareerContactsAsync(oldRevisionRecovery, () => true, default) is null
+                && probe.Lookups == lookups + 1,
+                "A previous saved revision must not admit or dispatch pending-only recovery after the presenter advances.");
+            RequireSameRewardDocument(saved, ReadRunContactFixture(runtime));
+            // Keep a separately issued capability to verify real owner/activation ABA refusal below.
+            var retainedRecovery = await coordinator.LoadCareerContactsRecoveryAsync(revised, () => true, default)
+                ?? throw new InvalidOperationException("The clean revised entry must admit pending-only recovery.");
+            Require(await coordinator.LoadCareerContactsRecoveryAsync(revised, () => false, default) is null
+                && await coordinator.RecoverCareerContactsAsync(retainedRecovery, () => false, default) is null,
+                "A departed page predicate must refuse pending admission and recovery.");
+
+            probe.ThrowProjectionReads = false;
+            await Click(Find("sr5-career-contact-recover"), Sr5CareerFlowStrings.Text("Checking…"));
+            var returned = (CareerContactsScreen)Field("_screen")!;
+            Require(probe.Commits == commits + 1 && probe.Previews == previews && probe.Lookups == lookups + 2
+                && probe.LastLookup?.Receipt is { } recovered && CharacterCareerContactsTransaction.IsCoherent(recovered)
+                && recovered.Command == receipt.Command && recovered.CommandDigest == receipt.CommandDigest
+                && recovered.ReceiptDigest == receipt.ReceiptDigest
+                && journal.Read(entry.Owner, entry.Runner.WorkspaceId) is null
+                && Field("_pendingRecovery") is null && Field("_actions") is CareerContactsActions { Pending: null }
+                && returned.Entry.Owner == entry.Owner && returned.Entry.Runner.SameSelection(entry.Runner)
+                && returned.Entry.Runner.SavedRevision == saved.SavedRevision
+                && coordinator.IsCareerContactsScreenCurrent(returned)
+                && returned.Section.Contacts.Single(contact => Guid.TryParse(contact.Guid, out var id) && id == contactId).Notes == savedNotes,
+                "Only a later explicit check with verified readback may clear pending evidence and show the saved contacts, with one commit.");
+            RequireSameRewardDocument(saved, ReadRunContactFixture(runtime));
+            IssuedPageLifecycle(page, "OnDisappearing");
+            RequireCleared();
+            probe.ThrowProjectionReads = true;
+            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+            await ui.DrainDispatchedAsyncVoidAsync();
+            Require(Field("_screen") is null && Field("_actions") is null && Field("_pendingRecovery") is null
+                && Field("_draft") is null && Field("_review") is null
+                && !IssuedElements(page).Any(item => item.AutomationId is "sr5-career-contact-recover" or "sr5-career-contacts-add")
+                && journal.Read(entry.Owner, entry.Runner.WorkspaceId) is null
+                && probe.Commits == commits + 1 && probe.Previews == previews && probe.Lookups == lookups + 2,
+                "A failed projection with no pending journal must not manufacture recovery or enable a new request.");
+            probe.ThrowProjectionReads = false;
+            await Click(Find("sr5-career-contacts-reload"));
+            Require(Field("_screen") is CareerContactsScreen reloaded && coordinator.IsCareerContactsScreenCurrent(reloaded)
+                && Field("_actions") is CareerContactsActions { Pending: null }
+                && probe.Commits == commits + 1 && probe.Previews == previews && probe.Lookups == lookups + 2,
+                "An ordinary reload after recovery must restore only the verified saved contacts without replay.");
+            RequireSameRewardDocument(saved, ReadRunContactFixture(runtime));
+            completed = true;
+            Console.WriteLine("PASS throwing Career contact read recovery: held real commit, fresh page, revised readback, original lookup, no stale contacts.");
+            return (page, retainedRecovery);
+        }
+        finally
+        {
+            probe.AfterCommit = null;
+            probe.ThrowProjectionReads = false;
+            releaseCommit.Set();
+            if (callbacks is not null)
+                await ObserveRunContactCallbackAsync(ui, callbacks, "career-contact-throwing-read-cleanup");
+            if (!completed) IssuedPageLifecycle(page, "OnDisappearing");
+        }
+    }
+
     public class CareerContactsReturnServiceProbe : DispatchProxy
     {
         internal ICharacterCareerContactsService Inner = null!;
         internal int Calls, Reads, Previews, Commits, Lookups;
+        internal bool LoseNextCommitResult, LoseNextLookupResult;
+        internal int LostCommitResults, LostLookupResults;
+        internal bool ThrowProjectionReads;
+        internal int ThrownProjectionReads;
+        internal CharacterCareerContactsResult? LastCommit, LastLookup;
+        internal Action? AfterCommit;
 
         protected override object? Invoke(MethodInfo? method, object?[]? args)
         {
@@ -620,7 +953,39 @@ internal static partial class AfterRunAuthorityHarness
                 case "Commit": Commits++; break;
                 case "Lookup": Lookups++; break;
             }
-            try { return method.Invoke(Inner, args); }
+            try
+            {
+                var result = method.Invoke(Inner, args);
+                if (method.Name == "Read" && ThrowProjectionReads)
+                {
+                    ThrownProjectionReads++;
+                    throw new IOException("Synthetic lost contact projection after real service read.");
+                }
+                if (method.Name == "Lookup")
+                {
+                    LastLookup = (CharacterCareerContactsResult?)result;
+                    if (LoseNextLookupResult)
+                    {
+                        LoseNextLookupResult = false;
+                        LostLookupResults++;
+                        throw new IOException("Synthetic lost contact lookup result after real service completion.");
+                    }
+                }
+                if (method.Name == "Commit")
+                {
+                    LastCommit = (CharacterCareerContactsResult?)result;
+                    var after = AfterCommit;
+                    AfterCommit = null;
+                    after?.Invoke();
+                }
+                if (method.Name == "Commit" && LoseNextCommitResult)
+                {
+                    LoseNextCommitResult = false;
+                    LostCommitResults++;
+                    throw new IOException("Synthetic lost contact commit result after real service completion.");
+                }
+                return result;
+            }
             catch (TargetInvocationException error) when (error.InnerException is not null)
             { ExceptionDispatchInfo.Capture(error.InnerException).Throw(); throw; }
         }

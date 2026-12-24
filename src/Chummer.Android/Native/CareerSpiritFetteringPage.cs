@@ -73,7 +73,7 @@ public sealed class CareerSpiritFetteringPage : NativePageBase
         bool CurrentLoad() => IsCurrentAppearanceGeneration(appearance) && render == _render
             && Volatile.Read(ref _identityEnded) == 0
             && Coordinator.IsCareerSpiritFetteringIdentityCurrent(_entry);
-        _screen = await Coordinator.LoadCareerSpiritFetteringAsync(_entry, CurrentLoad, linked.Token);
+        await ReloadScreenAsync(CurrentLoad, linked.Token);
     }
     protected override void OnDisappearing()
     {
@@ -230,6 +230,7 @@ public sealed class CareerSpiritFetteringPage : NativePageBase
     {
         var screen = await Coordinator.LoadCareerSpiritFetteringAsync(_entry, current, token);
         if (!current() || token.IsCancellationRequested) return;
+        if (screen is not null) _entry = screen.Entry;
         _screen = screen;
         _reloadRequired = screen is null;
     }

@@ -20,20 +20,31 @@ public sealed partial class RunnerSessionCoordinator
     internal Task<CareerSpiritFetteringScreen?> LoadCareerSpiritFetteringAsync(CareerSocialEntry entry, Func<bool> currentPage, CancellationToken token)
         => WithWorkspaceActivationGateAsync<CareerSpiritFetteringScreen?>(async () =>
         {
-            if (!currentPage() || !IsCareerSocialEntryCurrent(entry)) return null;
-            var screen = await Task.Run(() =>
+            if (!currentPage() || !entry.Runner.IsCleanSavedSr5() || !IsCareerSpiritFetteringIdentityCurrent(entry)
+                || CaptureCareerSocialEntry() is not { } fresh || fresh.Owner != entry.Owner
+                || !fresh.Runner.SameSelection(entry.Runner)) return null;
+            bool stale = !IsCareerSocialEntryCurrent(entry);
+            var screen = await Task.Run<CareerSpiritFetteringScreen?>(() =>
             {
                 token.ThrowIfCancellationRequested();
                 if (_careerSpiritFettering is null || _careerSpiritFetteringJournal is null)
-                    return new CareerSpiritFetteringScreen(entry, null, Blocker: "spirit_fettering_unavailable");
+                    return stale ? null : new CareerSpiritFetteringScreen(entry, null, Blocker: "spirit_fettering_unavailable");
                 var pending = _careerSpiritFetteringJournal.Read(entry.Owner, entry.Runner.WorkspaceId);
-                if (pending is not null) return new CareerSpiritFetteringScreen(entry, pending);
+                if (pending is not null)
+                {
+                    if (!pending.Matches(entry.Owner, entry.Runner.WorkspaceId)) return null;
+                    // A reload may have advanced the revision before departure. Only
+                    // this validated recovery may rebind the same owner/activation.
+                    if (stale) entry = fresh;
+                    return new CareerSpiritFetteringScreen(entry, pending);
+                }
+                if (stale) return null;
                 var list = _careerSpiritFettering.List(entry.Owner, entry.Runner.WorkspaceId, entry.Runner.SavedRevision);
                 return list.Outcome == CharacterCareerSpiritFetteringOutcome.Available && list.CurrentWorkspaceRevision == entry.Runner.SavedRevision
                     ? new CareerSpiritFetteringScreen(entry, null, list.Entries)
                     : new CareerSpiritFetteringScreen(entry, null, Blocker: list.Error ?? "spirit_fettering_unavailable");
             }, token);
-            if (!currentPage() || !IsCareerSocialEntryCurrent(entry) || token.IsCancellationRequested) return null;
+            if (screen is null || !currentPage() || !IsCareerSocialEntryCurrent(entry) || token.IsCancellationRequested) return null;
             _spiritFetteringScreens.Add(screen, CareerSpiritFetteringModel.Identity(screen)); return screen;
         }, token);
     internal Task<CareerSpiritFetteringPreviewState?> PreviewCareerSpiritFetteringAsync(CareerSpiritFetteringScreen screen,
