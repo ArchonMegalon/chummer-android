@@ -1,22 +1,480 @@
 using System.Net;
 using System.Reflection;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Xml.Linq;
 using Chummer.Android.Native;
 using Chummer.Android.Platform;
 using Chummer.Application.Characters;
 using Chummer.Application.Owners;
 using Chummer.Application.Workspaces;
 using Chummer.Contracts.Characters;
+using Chummer.Contracts.Api;
 using Chummer.Contracts.Workspaces;
+using Chummer.Desktop.Runtime;
 using Chummer.Infrastructure.Workspaces;
+using Chummer.Presentation;
+using Chummer.Presentation.Overview;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Maui.Controls;
 using Microsoft.Maui.Networking;
 
 internal static partial class AfterRunAuthorityHarness
 {
+    // Runs through the existing fresh-process saved-runner selector. Only the
+    // sender imports XML; the receiving installation must use Account review.
+    private static async Task RunReceivedAmendedRunnerProcessAsync(string contentRoot, string packet, string phase)
+    {
+        const string issuerId = "android-amended-receive-fixture";
+        string statePath = Path.Combine(packet, "device");
+        Directory.CreateDirectory(statePath);
+        using var account = new NativeContinuationAccount();
+        await account.LinkAsync("subject", "received-" + phase);
+        var owner = account.Owner.Capture();
+        if (phase == "save")
+        {
+            // Ephemeral test authority, following Core's origin-enrollment fixtures.
+            // Only its public pin survives into the offline child processes.
+            using var issuer = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+            var configuration = new WorkspaceOriginTrustConfiguration(issuerId,
+                Convert.ToBase64String(issuer.ExportSubjectPublicKeyInfo()), AndroidPrivateFileDurability.SyncDirectory);
+            File.WriteAllText(Path.Combine(packet, "issuer-public-key"), configuration.IssuerPublicKey);
+            var remote = new ReceivedAmendedTransport(issuer, configuration.IssuerId, owner);
+            var source = await CreateReceivedAmendedSourceAsync(contentRoot, packet, account, configuration, remote);
+            using var exported = source.Export;
+            var id = exported.Continuation.Snapshot.Workspace.Id;
+            File.WriteAllText(Path.Combine(packet, "workspace"), id.Value);
+            // The receiver never has the original files, even during admission.
+            Directory.Delete(Path.Combine(packet, "amended-sources"), recursive: true);
+            Directory.Delete(Path.Combine(packet, "sender"), recursive: true);
+            remote.Receive(exported, source.History);
+            account.PrivateContinuationResponse = remote.Respond;
+            var row = JsonSerializer.SerializeToNode(exported.Snapshot,
+                new JsonSerializerOptions(JsonSerializerDefaults.Web))!.AsObject();
+            row["remoteRevision"] = 1L;
+            row["serverToken"] = new string('b', 64);
+            account.Rows = new JsonArray(row);
+            await using var runtime = CreateReceivedAmendedRuntime(contentRoot, statePath, account, configuration);
+            await InitializeReceivedAmendedRuntimeAsync(runtime);
+            await runtime.Coordinator.RefreshOnlineRunnersAsync();
+            var selected = runtime.Coordinator.OnlineCharacters.Single(item => item.WorkspaceId == id.Value);
+            Require(runtime.Coordinator.HasCompleteOnlineContinuation(selected), "The received amended pointer is not reviewable.");
+            void NoTarget() => Require(!Directory.EnumerateFiles(statePath, id.Value + ".json", SearchOption.AllDirectories)
+                .Any(path => Path.GetFileName(Path.GetDirectoryName(path)) == "workspaces"),
+                "Review or cancellation wrote the received runner before explicit confirmation.");
+            NoTarget();
+            using (var canceled = await runtime.Coordinator.ReviewOnlineAsync(selected))
+            {
+                Require(canceled is { CanConfirm: true, IncludesRuleEnvironment: true }
+                    && canceled.Result.Outcome == WorkspaceContinuationRestoreOutcome.Available,
+                    "Actual amended receive review failed: " + JsonSerializer.Serialize(canceled?.Result));
+                NoTarget();
+                var result = await runtime.Coordinator.ConfirmOnlineAsync(canceled!, explicitlyConfirmed: false);
+                Require(result.Restore.Outcome == WorkspaceContinuationRestoreOutcome.Canceled
+                    && result.Restore.Receipt is null && result.Activation is null,
+                    "Canceling the received rule review produced adoption authority.");
+                Require((await runtime.Coordinator.ConfirmOnlineAsync(canceled!, explicitlyConfirmed: true)).Restore.Outcome
+                    == WorkspaceContinuationRestoreOutcome.ReviewConsumed, "Canceled receive review was reusable.");
+                NoTarget();
+            }
+            using var review = await runtime.Coordinator.ReviewOnlineAsync(selected);
+            Require(review is { CanConfirm: true, IncludesRuleEnvironment: true }
+                && review.Result.Outcome == WorkspaceContinuationRestoreOutcome.Available,
+                "Fresh received rule review failed: " + JsonSerializer.Serialize(review?.Result));
+            NoTarget();
+            var restored = await runtime.Coordinator.ConfirmOnlineAsync(review!, explicitlyConfirmed: true);
+            Require(restored.Restore.Outcome == WorkspaceContinuationRestoreOutcome.Applied
+                && restored.Restore.Receipt is not null && restored.Activation is not null
+                && restored.Restore.Receipt.SnapshotDigest == exported.Continuation.SnapshotDigest
+                && restored.Restore.Receipt.ContentRevision == 3 && restored.Restore.Receipt.SavedRevision == 3
+                && runtime.Coordinator.IsWorkspaceActivationCurrent(restored.Activation, NativeWorkspaceActivationKind.OnlineCharacter),
+                "Received rules were not durably adopted and activated: " + JsonSerializer.Serialize(restored.Restore));
+            Require(remote.Begins == 2 && remote.Proofs == 2 && remote.HistoryReads >= 2 && remote.ChunkReads > 0
+                && account.UnexpectedContinuationWrites == 0,
+                "Receive bypassed real possession, exact-history authorization or chunk download.");
+            RequireReceivedAmendedEdit(runtime, account.Owner, owner, id, packet);
+            byte[] saved = File.ReadAllBytes(RetainedSavedRunnerPath(statePath, id));
+            File.WriteAllBytes(Path.Combine(packet, "retained-record.json"), saved);
+            File.WriteAllText(Path.Combine(packet, "received-restore.json"), JsonSerializer.Serialize(restored.Restore.Receipt));
+            Require((await runtime.Coordinator.ConfirmOnlineAsync(review!, explicitlyConfirmed: true)).Restore.Outcome
+                == WorkspaceContinuationRestoreOutcome.ReviewConsumed
+                && File.ReadAllBytes(RetainedSavedRunnerPath(statePath, id)).AsSpan().SequenceEqual(saved),
+                "Repeated received confirmation changed the adopted checkpoint.");
+            RequireReceivedAmendedReceipt(runtime, account.Owner, owner, id, packet);
+            Console.WriteLine("PASS simulated Account receive: real origin authority, canceled/explicit review, Core adoption and retained 80-nuyen quote");
+            return;
+        }
+
+        Require(phase is "reopen" or "purchase-reopen", "Unknown received-runner process phase.");
+        Require(!Directory.Exists(Path.Combine(packet, "amended-sources")) && !Directory.Exists(Path.Combine(packet, "sender")),
+            "Offline received reopen still has original source files or sender custody.");
+        account.OfflineContinuation = true;
+        var pin = new WorkspaceOriginTrustConfiguration(issuerId,
+            File.ReadAllText(Path.Combine(packet, "issuer-public-key")), AndroidPrivateFileDurability.SyncDirectory);
+        await using var reopened = CreateReceivedAmendedRuntime(contentRoot, statePath, account, pin);
+        await InitializeReceivedAmendedRuntimeAsync(reopened);
+        bool offlineRefused = false;
+        try { await reopened.Coordinator.RefreshOnlineRunnersAsync(); }
+        catch (HttpRequestException) { offlineRefused = true; }
+        Require(offlineRefused && !reopened.Coordinator.OnlineRunnersLoaded,
+            "The cold receive fixture must have no online roster available.");
+        var receivedId = new CharacterWorkspaceId(File.ReadAllText(Path.Combine(packet, "workspace")));
+        var activation = await reopened.Coordinator.SwitchWorkspaceAsync(
+            reopened.Coordinator.State.OpenWorkspaces.Single(item => item.Id == receivedId));
+        await reopened.Coordinator.AutomaticSavedRunnerSync.WaitAsync(TimeSpan.FromSeconds(10));
+        Require(activation is not null && reopened.Coordinator.State.WorkspaceId == receivedId,
+            "The cold offline receiver could not open its admitted runner.");
+        RequireReceivedAmendedReceipt(reopened, account.Owner, owner, receivedId, packet);
+        if (phase == "reopen")
+        {
+            RequireReceivedAmendedEdit(reopened, account.Owner, owner, receivedId, packet);
+            var purchase = await PurchaseReceivedAmendedGearAsync(reopened, account.Owner, owner, receivedId, packet);
+            await reopened.Coordinator.AutomaticSavedRunnerSync.WaitAsync(TimeSpan.FromSeconds(10));
+            File.WriteAllText(Path.Combine(packet, "purchase.json"), JsonSerializer.Serialize(purchase));
+            File.WriteAllBytes(Path.Combine(packet, "received-purchase-record.json"),
+                File.ReadAllBytes(RetainedSavedRunnerPath(statePath, receivedId)));
+        }
+        else
+        {
+            var purchase = JsonSerializer.Deserialize<CharacterCareerGearPurchaseReceipt>(File.ReadAllText(Path.Combine(packet, "purchase.json")))
+                ?? throw new InvalidDataException("Missing actual received-runner purchase receipt.");
+            RequireReceivedAmendedPurchase(reopened, account.Owner, owner, receivedId, packet, purchase);
+            Require(File.ReadAllBytes(RetainedSavedRunnerPath(statePath, receivedId)).AsSpan()
+                .SequenceEqual(File.ReadAllBytes(Path.Combine(packet, "received-purchase-record.json"))),
+                "The second cold reopen changed or repeated the received-runner purchase.");
+        }
+        Require(account.OfflineContinuationRequests > 0 && account.SignedLists == 0 && account.UnexpectedContinuationWrites == 0,
+            "The offline receive scenario did not exercise transport refusal or admitted an online response.");
+        Console.WriteLine("PASS cold offline received runner: " + phase + "; actual 80-nuyen purchase/receipt, 1000 to 920, no source files");
+    }
+
+    private static NativeRewardRuntime CreateReceivedAmendedRuntime(string contentRoot, string statePath,
+        NativeContinuationAccount account, WorkspaceOriginTrustConfiguration configuration)
+    {
+        IOwnerBoundWorkspaceRuleEnvironmentClient? rules = null;
+        var runtime = new NativeRewardRuntime(contentRoot, linkedOwners: account.Owner, accountService: account.Service,
+            retainedStateDirectory: statePath, retainedRuleSources: true, localRosterMetadata: true, careerGearPurchases: true,
+            originTrustConfiguration: configuration, persistenceRoamingFactory: services =>
+            {
+                var store = services.GetRequiredService<IWorkspaceStore>();
+                rules = new WorkspaceRuleEnvironmentClient(store, account.Owner,
+                    services.GetRequiredService<ICharacterSourceDataResolver>(), services.GetRequiredService<ICharacterFileQueries>());
+                return new AndroidWorkspaceContinuationRoamingSync(account.Owner,
+                    new WorkspaceContinuationExportService(store, account.Owner), account.Service, statePath, rules);
+            }, ruleEnvironmentsFactory: _ => rules!);
+        typeof(AndroidAccountLinkService).GetMethod("ConfigureRuleEnvironmentTransfers", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(account.Service, [statePath, (Func<FileWorkspaceStore>)(() => (FileWorkspaceStore)runtime.Services.GetRequiredService<IWorkspaceStore>()),
+                (Func<IOwnerContextLeaseAccessor>)(() => account.Owner)]);
+        return runtime;
+    }
+
+    private static async Task InitializeReceivedAmendedRuntimeAsync(NativeRewardRuntime runtime)
+    {
+        await runtime.Coordinator.InitializeAsync();
+        if (typeof(RunnerSessionCoordinator).GetField("_accountInitialization", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .GetValue(runtime.Coordinator) is Task startup)
+            await startup.WaitAsync(TimeSpan.FromSeconds(10));
+    }
+
+    private static void RequireReceivedAmendedReceipt(NativeRewardRuntime runtime, IOwnerContextLeaseAccessor owners,
+        OwnerContextStamp owner, CharacterWorkspaceId id, string packet)
+    {
+        var saved = ReadRetainedSavedRunnerSources(runtime, owners, owner, id).Saved;
+        Require(saved.LocalHistory?.LastRestore is not null
+            && JsonSerializer.Serialize(saved.LocalHistory.LastRestore) == File.ReadAllText(Path.Combine(packet, "received-restore.json"))
+            && new AndroidRuleEnvironmentTransferJournal(runtime.StateDirectory).ReadRestore(owner, id) is null
+            && !new FileWorkspaceStore(runtime.StateDirectory).Get(id).Success,
+            "Cold Core adoption lost its actual restore receipt, retained unfinished custody or leaked a local-owner copy.");
+        Require(WorkspaceWizardTransaction.ValidLedger(id, saved.ContentRevision, saved.Document.AuxiliaryState.WorkspaceWizardReceipts)
+            && saved.Document.AuxiliaryState.WorkspaceWizardReceipts?.Any(receipt =>
+                JsonSerializer.Serialize(receipt) == File.ReadAllText(Path.Combine(packet, "received-preparation.json"))) == true,
+            "The received runner lost the actual typed sender preparation receipt.");
+    }
+
+    private static async Task<(WorkspaceRoamingRuleEnvironmentExport Export, string History)>
+        CreateReceivedAmendedSourceAsync(string contentRoot, string packet, NativeContinuationAccount account,
+            WorkspaceOriginTrustConfiguration configuration, ReceivedAmendedTransport remote)
+    {
+        string finalized = await CreateRunContactImportAsync(contentRoot,
+            Guid.Parse("68d13c30-c402-4c85-8e04-2ad87e6ccc01"), Guid.Parse("68d13c30-c402-4c85-8e04-2ad87e6ccc02"));
+        var (sources, xml) = PrepareAmendedSyncImport(packet, finalized);
+        await using var sender = new NativeRewardRuntime(sources, linkedOwners: account.Owner, accountService: account.Service,
+            retainedStateDirectory: Path.Combine(packet, "sender"), retainedRuleSources: true, originTrustConfiguration: configuration);
+        var owner = account.Owner.Capture();
+        Require(owner.IsValid && !owner.Owner.IsLocalSingleUser, "Sender history requires a live account owner.");
+        var store = (FileWorkspaceStore)sender.Services.GetRequiredService<IWorkspaceStore>();
+        await WorkspaceOriginEnrollmentClient.EnrollAsync(store.WorkspaceOriginTrust, account.Owner, owner,
+            "synthetic-sender", Guid.NewGuid(), remote);
+        Require(remote.Begins == 1 && remote.Proofs == 1, "The sender did not complete actual origin possession enrollment.");
+        var id = (await sender.Client.ImportAsync(new WorkspaceImportDocument(xml, "sr5"), default)).Id;
+        Require(store.SaveCheckpoint(owner.Owner, id, 1).Success, "Sender's initial Career import was not saved.");
+        await CaptureNativeRunnerRulesAsync(sender, id);
+        await InitializeReceivedAmendedRuntimeAsync(sender);
+        await sender.Coordinator.SwitchWorkspaceAsync(sender.Coordinator.State.OpenWorkspaces.Single(item => item.Id == id));
+
+        // Enrollment and metadata cannot start authenticated history. Prepare one
+        // real imported contact through Core's admitted typed SR5 transaction,
+        // after source capture and under the live account owner. It spends no nuyen.
+        var workspaces = (IWorkspaceWizardMutationCapability)sender.Services.GetRequiredService<IWorkspaceService>();
+        Require(account.Owner.TryAcquire(owner, out var lease), "Sender preparation lost the original account owner.");
+        CharacterRunContactsReadResult contacts;
+        using (lease)
+            contacts = workspaces.ReadWizardRunContacts(account.Owner, owner, lease!, id, 1, default);
+        Require(contacts is { Outcome: WorkspaceWizardOutcome.Available, Snapshot: not null },
+            "The captured sender could not read its real typed contact selection.");
+        var selection = new WorkspaceRunContacts(Guid.NewGuid(), contacts.Snapshot!.Plan?.RewardId,
+            contacts.Snapshot.Plan?.ContactIds.ToArray() ?? [], [Guid.Parse("68d13c30-c402-4c85-8e04-2ad87e6ccc01")]);
+        var preparation = new WorkspaceWizardRequest(id, 1, Guid.NewGuid(), selection);
+        bool dispatched = false;
+        var prepared = await ((IWorkspaceWizardMutationClient)sender.Client).ApplyWizardMutationAsync(
+            owner, preparation, () => dispatched = true, default);
+        Require(dispatched && prepared.Outcome == WorkspaceWizardOutcome.Applied
+            && Sr5WizardReceiptRecovery.Matches(prepared.Receipt, preparation, owner.Owner.NormalizedValue, id, 2),
+            "The sender did not commit its exact typed preparation: " + JsonSerializer.Serialize(prepared));
+        File.WriteAllText(Path.Combine(packet, "received-preparation.json"), JsonSerializer.Serialize(prepared.Receipt));
+        var preparedSaved = ReadRetainedSavedRunnerSources(sender, account.Owner, owner, id).Saved;
+        Require(preparedSaved.ContentRevision == 2 && preparedSaved.SavedRevision == 2
+            && XElement.Parse(preparedSaved.Document.Content).Element("nuyen")?.Value == "1000",
+            "The typed sender preparation did not save exactly one revision with unchanged nuyen.");
+        await sender.Presenter.LoadAsync(id, default);
+        var profile = sender.Coordinator.State.Profile!;
+        var edited = await ((IOwnerBoundWorkspacePersistencePresenter)sender.Presenter).UpdateMetadataAsync(owner, id, 2,
+            new UpdateWorkspaceMetadata(profile.Name, profile.Alias, "Offline original modification")
+                { GameNotes = "Offline retained game notes", GroupNotes = "Offline retained group notes" }, default);
+        Require(edited.Success && edited.Value is { ContentRevision: 3, SavedRevision: 2 },
+            "Sender's actual retained metadata edit failed to create the next dirty revision.");
+        await sender.Presenter.LoadAsync(id, default);
+        await sender.Coordinator.SaveAsync();
+        var retained = ReadRetainedSavedRunnerSources(sender, account.Owner, owner, id);
+        Require(retained.Saved.ContentRevision == 3 && retained.Saved.SavedRevision == 3,
+            "Sender did not establish the real saved revision expected by the existing purchase controls.");
+        File.WriteAllText(Path.Combine(packet, "retained-sources.json"), retained.Sources);
+        var exported = new WorkspaceRoamingRuleEnvironmentBridge(store, account.Owner, sender.SourceResolver,
+            sender.Services.GetRequiredService<ICharacterFileQueries>()).Export(owner, id);
+        string history = store.InspectOriginHistoryDigest(exported.Bytes, exported.Snapshot.RuleEnvironment.Binding)
+            ?? throw new InvalidOperationException("The received fixture must carry real signed Core history.");
+        return (exported, history);
+    }
+
+    // The received fixture has a real typed preparation before its metadata edit.
+    // Keep its revision-3 / revision-4 controls separate from the revision-2 /
+    // revision-3 checks used by the original retained-runner scenarios.
+    private static async Task<CharacterCareerGearPurchaseReceipt> PurchaseReceivedAmendedGearAsync(
+        NativeRewardRuntime runtime, IOwnerContextLeaseAccessor owners, OwnerContextStamp owner,
+        CharacterWorkspaceId id, string packet)
+    {
+        var coordinator = runtime.Coordinator;
+        Require(coordinator.CanEnterCareerGearPurchase, "The cold retained Career runner cannot enter native Buy gear.");
+        var entry = coordinator.CaptureCareerSocialEntry()
+            ?? throw new InvalidOperationException("The cold retained Career runner has no native commerce entry.");
+        bool Current() => owners.Capture() == owner && coordinator.State.WorkspaceId == id;
+        var screen = await coordinator.LoadCareerGearPurchaseAsync(entry, Current, default)
+            ?? throw new InvalidOperationException("Native retained gear catalog loading returned no screen.");
+        Require(screen.Pending is null && screen.CatalogResult is
+            { Outcome: CharacterCareerGearPurchaseOutcome.Available, Blockers.Count: 0, Catalog: not null },
+            $"Native retained gear catalog unavailable: {screen.CatalogResult?.Outcome}; {JsonSerializer.Serialize(screen.CatalogResult?.Blockers)}");
+        var sourceId = Guid.Parse("22222222-2222-2222-2222-222222222222");
+        var row = screen.CatalogResult!.Catalog!.Rows.SingleOrDefault(candidate => candidate.SourceId == sourceId);
+        Require(row is not null && coordinator.SelectCareerGearPurchase(screen, row)
+            && coordinator.ConfigureCareerGearPurchase(screen, 0, "1", "0", false),
+            $"The amended native gear row cannot be selected: {JsonSerializer.Serialize(row?.Blockers)}");
+        var quoted = await coordinator.PreviewCareerGearPurchaseAsync(screen, Current, default);
+        var review = quoted.Review
+            ?? throw new InvalidOperationException("Native retained gear preview blocked: " + quoted.Blocker);
+        Require(review.Preview.Quote.TotalCost == 80m && review.Preview.Quote.NuyenBefore == 1000m
+            && review.Preview.Quote.NuyenAfter == 920m && review.Preview.Command.Request.Quantity == 1m
+            && !review.Preview.Command.ExplicitlyConfirmed,
+            "Native Buy gear did not quote the ordered retained amendments at 80 instead of 50.");
+        RequireReceivedAmendedEdit(runtime, owners, owner, id, packet);
+        Require(File.ReadAllBytes(RetainedSavedRunnerPath(runtime.StateDirectory, id)).AsSpan()
+            .SequenceEqual(File.ReadAllBytes(Path.Combine(packet, "retained-record.json"))),
+            "Loading or reviewing native gear changed the saved runner before confirmation.");
+        var before = ReadRetainedSavedRunnerSources(runtime, owners, owner, id).Saved;
+        Require(XElement.Parse(before.Document.Content).Element("gears")?.Elements("gear")
+            .Any(gear => (string?)gear.Element("sourceid") == sourceId.ToString("D")) != true,
+            "The amended purchase fixture already owns this item.");
+
+        // Queue the repeated native confirmation against the same issued review.
+        // Only the coordinator may dispatch the actual production commit.
+        var confirmation = coordinator.ConfirmCareerGearPurchaseAsync(review, Current, default);
+        var duplicate = coordinator.ConfirmCareerGearPurchaseAsync(review, Current, default);
+        var result = await confirmation;
+        Require(await duplicate is null, "A repeated native confirmation dispatched the purchase again.");
+        Require(result is { Status: CareerGearPurchaseStatus.Saved, Receipt: not null },
+            $"Native retained gear confirmation did not resolve Saved: {result?.Status}; {coordinator.Notice}");
+        var receipt = result!.Receipt!;
+        Require(receipt.Command == (review.Preview.Command with { ExplicitlyConfirmed = true })
+            && receipt.CommittedWorkspaceRevision == before.ContentRevision + 1,
+            "The native purchase receipt is not the exact confirmed command and next actual revision.");
+        RequireReceivedAmendedPurchase(runtime, owners, owner, id, packet, receipt);
+        return receipt;
+    }
+
+    private static void RequireReceivedAmendedPurchase(NativeRewardRuntime runtime, IOwnerContextLeaseAccessor owners,
+        OwnerContextStamp owner, CharacterWorkspaceId id, string packet, CharacterCareerGearPurchaseReceipt receipt)
+    {
+        byte[] record = File.ReadAllBytes(RetainedSavedRunnerPath(runtime.StateDirectory, id));
+        var (saved, sources) = ReadRetainedSavedRunnerSources(runtime, owners, owner, id);
+        Require(sources == File.ReadAllText(Path.Combine(packet, "retained-sources.json"))
+            && receipt.CommittedWorkspaceRevision == 4 && saved.ContentRevision == 4 && saved.SavedRevision == 4
+            && runtime.Coordinator.State.WorkspaceId == id
+            && runtime.Coordinator.State.ContentRevision == 4 && runtime.Coordinator.State.SavedRevision == 4,
+            "The actual native purchase lost its saved revision or original ordered retained sources.");
+        RequireRetainedPurchasedGear(saved.Document.Content, receipt);
+        var purchases = (WorkspaceCharacterCareerGearPurchaseService)runtime.Services
+            .GetRequiredService<ICharacterCareerGearPurchaseService>();
+        var lookup = purchases.RunWithOwnerLease(owners, owner, current => current.Lookup(owner.Owner, id,
+            receipt.Command.Request.OperationId, receipt.CommandDigest));
+        Require(lookup.Outcome is CharacterCareerGearPurchaseOutcome.Applied or CharacterCareerGearPurchaseOutcome.Replayed
+            && lookup.Receipt is not null && CharacterCareerGearPurchaseTransaction.IsCoherent(lookup.Receipt)
+            && JsonSerializer.Serialize(lookup.Receipt) == JsonSerializer.Serialize(receipt)
+            && new CareerGearPurchaseJournal(Path.Combine(runtime.StateDirectory, "career-gear-purchases")).Read(owner, id) is null
+            && File.ReadAllBytes(RetainedSavedRunnerPath(runtime.StateDirectory, id)).AsSpan().SequenceEqual(record),
+            "Durable native purchase lookup lost the exact receipt, left pending custody or changed the runner.");
+    }
+
+    private static void RequireReceivedAmendedEdit(NativeRewardRuntime runtime, IOwnerContextLeaseAccessor owners,
+        OwnerContextStamp owner, CharacterWorkspaceId id, string packet)
+    {
+        var (saved, sources) = ReadRetainedSavedRunnerSources(runtime, owners, owner, id);
+        Require(sources == File.ReadAllText(Path.Combine(packet, "retained-sources.json")),
+            "Offline edit/save or process restart replaced the captured SR5 source identities.");
+        var xml = XElement.Parse(saved.Document.Content);
+        Require(saved.ContentRevision == 3 && saved.SavedRevision == 3
+            && runtime.Coordinator.State.WorkspaceId == id
+            && runtime.Coordinator.State.ContentRevision == 3 && runtime.Coordinator.State.SavedRevision == 3
+            && xml.Element("nuyen")?.Value == "1000"
+            && xml.Element("customdatadirectorynames")?.Elements("directoryname").Select(item => item.Value)
+                .SequenceEqual(new[] { "Seed9967", "First", "Second" }) == true
+            && xml.Element("notes")?.Value == "Offline original modification"
+            && xml.Element("gamenotes")?.Value == "Offline retained game notes"
+            && xml.Element("groupnotes")?.Value == "Offline retained group notes",
+            "The admitted retained runner lost the native notes edit or exact durable revision on reopen.");
+    }
+
+    // Isolated remote endpoint only. Core verifies the issuer pin, actual origin
+    // possession, history, downloaded bytes and restore; no receipt is fabricated.
+    private sealed class ReceivedAmendedTransport(ECDsa issuer, string issuerId, OwnerContextStamp owner)
+        : IWorkspaceOriginEnrollmentTransport
+    {
+        private readonly object _gate = new();
+        private readonly Guid _epoch = Guid.NewGuid();
+        private readonly Dictionary<Guid, WorkspaceOriginOperation> _operations = new();
+        private readonly Dictionary<string, WorkspaceOriginBinding> _origins = new(StringComparer.Ordinal);
+        private readonly HashSet<string> _references = new(StringComparer.Ordinal);
+        private WorkspaceRoamingRuleEnvironmentExport? _exported;
+        private string? _history, _senderOrigin;
+        internal int Begins, Proofs, HistoryReads, ChunkReads;
+
+        internal void Receive(WorkspaceRoamingRuleEnvironmentExport exported, string history)
+        {
+            lock (_gate)
+            {
+                Require(_exported is null && _origins.Count == 1 && WorkspaceOriginProtocol.Hash(history),
+                    "Receive requires the enrolled sender and its actual exported history.");
+                _senderOrigin = _origins.Keys.Single();
+                _exported = exported;
+                _history = history;
+            }
+        }
+
+        // The sender uses Core's public enrollment client. Both installations
+        // enter the issuer snapshot only after proving their own private origin.
+        public Task<T> SendAsync<T>(string action, WorkspaceOriginRequest request, WorkspaceOriginProof? proof,
+            CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            lock (_gate) return Task.FromResult((T)OriginResponse(action, request, proof));
+        }
+
+        private object OriginResponse(string action, WorkspaceOriginRequest request, WorkspaceOriginProof? proof)
+        {
+            Require(WorkspaceOriginProtocol.Valid(request) && request.OriginId != _senderOrigin,
+                "Invalid or repeated sender origin request.");
+            long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            if (action == "begin")
+            {
+                Require(!_operations.ContainsKey(request.OperationId) && !_origins.ContainsKey(request.OriginId)
+                    && !_origins.Values.Any(origin => origin.InstallationId == request.InstallationId)
+                    && request.HistoryDigest == "", "Replayed origin enrollment.");
+                var challenge = new WorkspaceOriginChallenge(request, owner.Owner.NormalizedValue, _epoch,
+                    WorkspaceOriginProtocol.Digest(Encoding.UTF8.GetBytes(request.InstallationId)), now,
+                    now + WorkspaceOriginProtocol.LifetimeSeconds, WorkspaceOriginProtocol.NewNonce());
+                var operation = new WorkspaceOriginOperation(Sign("challenge", challenge), false);
+                _operations.Add(request.OperationId, operation); Begins++;
+                return operation;
+            }
+            if (action is "prove" or "recover")
+            {
+                Require(_operations.TryGetValue(request.OperationId, out var operation)
+                    && operation.Challenge.Payload.Request == request, "Unknown original origin operation.");
+                if (action == "prove")
+                {
+                    Require(!operation!.Completed && proof is not null && proof.Challenge == operation.Challenge.Payload
+                        && WorkspaceOriginProtocol.Fresh(proof.Challenge.IssuedAt, proof.Challenge.ExpiresAt, now)
+                        && WorkspaceOriginProtocol.Verify(request.PublicKey, "possession", proof.Challenge, proof.Signature),
+                        "The installation did not prove possession of its actual private origin.");
+                    _origins.Add(request.OriginId, new(request.OriginId, request.PublicKey, request.InstallationId,
+                        proof!.Challenge.InstallationEpoch, true));
+                    _operations[request.OperationId] = operation = operation with { Completed = true }; Proofs++;
+                }
+                return operation!;
+            }
+            Require(action == "snapshot" && _origins.TryGetValue(request.OriginId, out var binding)
+                && request.PublicKey == binding.PublicKey && request.InstallationId == binding.InstallationId
+                && (request.HistoryDigest == "" || request.HistoryDigest == _history), "Unenrolled or changed history request.");
+            if (request.HistoryDigest == _history) HistoryReads++;
+            return Sign("snapshot", new WorkspaceOriginSnapshot(request, owner.Owner.NormalizedValue, _epoch,
+                _origins.Count, now, now + WorkspaceOriginProtocol.LifetimeSeconds, false, _origins.Values.ToArray()));
+        }
+
+        internal HttpResponseMessage Respond(string path, JsonElement body)
+        {
+            lock (_gate)
+            {
+                if (path.StartsWith("/api/v2/install-linking/origins/", StringComparison.Ordinal))
+                {
+                    var request = body.GetProperty("request").Deserialize<WorkspaceOriginRequest>(WorkspaceOriginProtocol.Json)!;
+                    Require(request.InstallationId == body.GetProperty("installationId").GetString(),
+                        "The origin request changed its authenticated installation.");
+                    string action = path[(path.LastIndexOf('/') + 1)..];
+                    var proof = action == "prove"
+                        ? body.GetProperty("proof").Deserialize<WorkspaceOriginProof>(WorkspaceOriginProtocol.Json) : null;
+                    return Response(OriginResponse(action, request, proof));
+                }
+                var exported = _exported ?? throw new InvalidOperationException("The sender has not exported the receive fixture.");
+                var transfer = exported.Snapshot.RuleEnvironment;
+                Require(body.GetProperty("transfer").Deserialize<WorkspaceRuleEnvironmentTransfer>(WorkspaceOriginProtocol.Json) == transfer
+                    && body.GetProperty("remoteRevision").GetInt64() == 1
+                    && body.GetProperty("serverToken").GetString() == new string('b', 64), "Changed received archive selection.");
+                string reference = body.GetProperty("referenceId").GetString()!;
+                Require(!string.IsNullOrEmpty(reference), "Missing received archive reference.");
+                if (path.EndsWith("/environments/reference", StringComparison.Ordinal))
+                {
+                    if (!body.TryGetProperty("inspectOnly", out var inspect) || !inspect.GetBoolean())
+                        Require(_references.Add(reference), "Repeated original reference mutation.");
+                    return Response(new { retained = _references.Contains(reference), maxReadChunks = WorkspaceRuleEnvironmentReadProtocol.MaxChunks });
+                }
+                Require(_references.Contains(reference) && (path.EndsWith("/environments/chunk/read", StringComparison.Ordinal)
+                    || path.EndsWith("/environments/chunks/read", StringComparison.Ordinal)), "Unexpected receive mutation or unpinned read.");
+                int index = body.GetProperty("index").GetInt32();
+                int count = body.TryGetProperty("count", out var batch) ? batch.GetInt32() : 1;
+                int length = WorkspaceRuleEnvironmentReadProtocol.ByteLength(transfer, index, count);
+                ChunkReads++;
+                return Response(new { found = true, readIndex = index, readCount = count,
+                    bytes = exported.Bytes.AsSpan(index * WorkspaceRuleEnvironmentTransfer.ChunkBytes, length).ToArray() });
+            }
+        }
+
+        private WorkspaceOriginSigned<T> Sign<T>(string purpose, T payload) => new(issuerId, payload,
+            Convert.ToBase64String(issuer.SignData(WorkspaceOriginProtocol.Bytes(purpose, payload),
+                HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation)));
+        private static HttpResponseMessage Response<T>(T value)
+            => ContinuationJsonResponse(JsonSerializer.SerializeToNode(value, WorkspaceOriginProtocol.Json)!);
+    }
+
     public static async Task RunAndroidContinuationNativeCasesAsync(string contentRoot)
     {
         await RunNativeContinuationCanceledAsync(contentRoot);
@@ -1085,6 +1543,10 @@ internal static partial class AfterRunAuthorityHarness
         internal int SignedRevokes;
         internal int RevokeDisposals;
         internal int UiRevokeDisposals;
+        internal Func<string, JsonElement, HttpResponseMessage>? PrivateContinuationResponse;
+        internal bool OfflineContinuation;
+        internal int OfflineContinuationRequests;
+        internal int UnexpectedContinuationWrites;
 
         internal NativeContinuationAccount()
         {
@@ -1116,6 +1578,33 @@ internal static partial class AfterRunAuthorityHarness
             using JsonDocument document = JsonDocument.Parse(await request.Content!.ReadAsByteArrayAsync(ct));
             string installation = document.RootElement.GetProperty("installationId").GetString()!;
             string path = request.RequestUri!.AbsolutePath;
+            if ((PrivateContinuationResponse is not null || OfflineContinuation)
+                && (path.StartsWith("/api/v2/install-linking/continuation/workspaces/", StringComparison.Ordinal)
+                        && !path.EndsWith("/list", StringComparison.Ordinal)
+                    || path.StartsWith("/api/v2/install-linking/continuation/environments/", StringComparison.Ordinal)
+                        && !path.EndsWith("/reference", StringComparison.Ordinal) && !path.EndsWith("/read", StringComparison.Ordinal)))
+            {
+                Interlocked.Increment(ref UnexpectedContinuationWrites);
+                throw new InvalidOperationException("The receive-only fixture must not publish a continuation.");
+            }
+            if (OfflineContinuation && (path.Contains("/continuation/", StringComparison.Ordinal)
+                || path.StartsWith("/api/v2/install-linking/origins/", StringComparison.Ordinal)))
+            {
+                Interlocked.Increment(ref OfflineContinuationRequests);
+                throw new HttpRequestException("Synthetic offline received runner.");
+            }
+            if (PrivateContinuationResponse is not null
+                && (path.StartsWith("/api/v2/install-linking/continuation/environments/", StringComparison.Ordinal)
+                    || path.StartsWith("/api/v2/install-linking/origins/", StringComparison.Ordinal)))
+            {
+                Require(request.Headers.Authorization?.Scheme == "Bearer"
+                    && request.Headers.Contains("X-Chummer-Packet-Signature")
+                    && request.Headers.GetValues("X-Chummer-Installation").Single() == installation
+                    && request.Headers.GetValues("X-Chummer-Grant").Single() == _grant
+                    && !document.RootElement.TryGetProperty("accessToken", out _),
+                    "Private receive bypassed the actual owner-bound signed transport.");
+                return PrivateContinuationResponse(path, document.RootElement);
+            }
             if (path.EndsWith("/status", StringComparison.Ordinal))
             {
                 Interlocked.Increment(ref SignedStatuses);

@@ -2323,7 +2323,8 @@ internal static partial class AfterRunAuthorityHarness
             ICharacterCareerSpellLearningService? spellLearning = null,
             ICharacterCareerComplexFormLearningService? complexFormLearning = null,
             Func<IShellPresenter, IShellPresenter>? coordinatorShell = null,
-            Func<IServiceProvider, IOwnerBoundWorkspaceRuleEnvironmentClient>? ruleEnvironmentsFactory = null)
+            Func<IServiceProvider, IOwnerBoundWorkspaceRuleEnvironmentClient>? ruleEnvironmentsFactory = null,
+            WorkspaceOriginTrustConfiguration? originTrustConfiguration = null)
         {
             Require(!realNaturalRecovery || durablePlay && retainedRuleSources && sessionRecovery is null,
                 "Real recovery requires durable Play, retained rules and the production bridge.");
@@ -2354,7 +2355,8 @@ internal static partial class AfterRunAuthorityHarness
                 services.Replace(retainedRuleSources
                     ? ServiceDescriptor.Singleton<IWorkspaceStore>(provider => FileWorkspaceStore.CreateWithRetainedRuleSources(
                         StateDirectory, provider.GetRequiredService<ICharacterFileQueries>(),
-                        new FileWorkspaceStore.OriginTrustDomain(Path.Combine(StateDirectory, "app-no-backup", "workspace-origin-custody"))))
+                        originTrustConfiguration?.Create(Path.Combine(StateDirectory, "app-no-backup", "workspace-origin-custody"))
+                            ?? new FileWorkspaceStore.OriginTrustDomain(Path.Combine(StateDirectory, "app-no-backup", "workspace-origin-custody"))))
                     : ServiceDescriptor.Singleton<IWorkspaceStore>(new FileWorkspaceStore(StateDirectory)));
                 if (linkedOwners is not null)
                     services.Replace(ServiceDescriptor.Singleton(linkedOwners));
@@ -2620,6 +2622,7 @@ internal static partial class AfterRunAuthorityHarness
                             ?? _provider.GetRequiredService<IOwnerBoundCharacterCreationCompletionService>() : null,
                     completionCustody: CompletionCustody,
                     ruleEnvironments: ruleEnvironmentsFactory?.Invoke(_provider),
+                    ruleEnvironmentJournal: originTrustConfiguration is null ? null : new AndroidRuleEnvironmentTransferJournal(StateDirectory),
                     continuationRoaming: persistenceRoaming as AndroidWorkspaceContinuationRoamingSync,
                     careerAugmentationPurchaseService: careerAugmentationPurchases
                         ? _provider.GetRequiredService<Sr5CareerAugmentationPurchaseService>() : null,
