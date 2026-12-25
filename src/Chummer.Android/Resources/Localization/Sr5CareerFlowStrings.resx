@@ -5792,4 +5792,5 @@ Cost {3} Karma · Expected balance {4} Karma</value></data>
   <data name="Show in Career Karma/Nuyen" xml:space="preserve"><value>Show in Career Karma/Nuyen</value></data>
   <data name="You can go back and reopen Qualities to check the saved result. Checking does not apply the change again." xml:space="preserve"><value>You can go back and reopen Qualities to check the saved result. Checking does not apply the change again.</value></data>
   <data name="Back to Qualities" xml:space="preserve"><value>Back to Qualities</value></data>
+  <data name="Check the original calendar save" xml:space="preserve"><value>Check the original calendar save</value></data>
 </root>
