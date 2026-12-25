@@ -27,7 +27,7 @@ internal static partial class AfterRunAuthorityHarness
     // Runs through the existing fresh-process saved-runner selector. Only the
     // sender imports XML; the receiving installation must use Account review.
     private static async Task RunReceivedAmendedRunnerProcessAsync(string contentRoot, string packet, string phase,
-        bool lifestyleScenario = false)
+        bool lifestyleScenario = false, bool skillGroupScenario = false)
     {
         const string issuerId = "android-amended-receive-fixture";
         string statePath = Path.Combine(packet, "device");
@@ -45,7 +45,7 @@ internal static partial class AfterRunAuthorityHarness
             File.WriteAllText(Path.Combine(packet, "issuer-public-key"), configuration.IssuerPublicKey);
             var remote = new ReceivedAmendedTransport(issuer, configuration.IssuerId, owner);
             var source = await CreateReceivedAmendedSourceAsync(contentRoot, packet, account, configuration, remote,
-                lifestyleScenario);
+                lifestyleScenario, skillGroupScenario);
             using var exported = source.Export;
             var id = exported.Continuation.Snapshot.Workspace.Id;
             File.WriteAllText(Path.Combine(packet, "workspace"), id.Value);
@@ -59,8 +59,9 @@ internal static partial class AfterRunAuthorityHarness
             row["remoteRevision"] = 1L;
             row["serverToken"] = new string('b', 64);
             account.Rows = new JsonArray(row);
+            if (skillGroupScenario) File.WriteAllText(Path.Combine(packet, "received-remote.json"), row.ToJsonString());
             await using var runtime = CreateReceivedAmendedRuntime(contentRoot, statePath, account, configuration,
-                lifestyleScenario);
+                lifestyleScenario, skillGroupScenario);
             await InitializeReceivedAmendedRuntimeAsync(runtime);
             await runtime.Coordinator.RefreshOnlineRunnersAsync();
             var selected = runtime.Coordinator.OnlineCharacters.Single(item => item.WorkspaceId == id.Value);
@@ -109,7 +110,11 @@ internal static partial class AfterRunAuthorityHarness
             RequireReceivedAmendedReceipt(runtime, account.Owner, owner, id, packet);
             if (lifestyleScenario)
                 await ExerciseReceivedLifestyle6085Async(runtime, account.Owner, owner, id, packet, "receive");
-            Console.WriteLine(lifestyleScenario
+            if (skillGroupScenario)
+                await ExerciseReceivedSkillGroupAsync(runtime, account.Owner, owner, id, packet, "receive");
+            Console.WriteLine(skillGroupScenario
+                ? "PASS simulated Account receive: real origin authority, canceled/explicit review, Core adoption and retained 21-Karma group quote"
+                : lifestyleScenario
                 ? "PASS simulated Account receive: real origin authority, canceled/explicit review, Core adoption and retained lifestyle read"
                 : "PASS simulated Account receive: real origin authority, canceled/explicit review, Core adoption and retained 80-nuyen quote");
             return;
@@ -121,7 +126,10 @@ internal static partial class AfterRunAuthorityHarness
         account.OfflineContinuation = true;
         var pin = new WorkspaceOriginTrustConfiguration(issuerId,
             File.ReadAllText(Path.Combine(packet, "issuer-public-key")), AndroidPrivateFileDurability.SyncDirectory);
-        await using var reopened = CreateReceivedAmendedRuntime(contentRoot, statePath, account, pin, lifestyleScenario);
+        ReceivedSkillGroupReturnTransport? returnTransport = null;
+        await using var reopened = CreateReceivedAmendedRuntime(contentRoot, statePath, account, pin,
+            lifestyleScenario, skillGroupScenario, skillGroupScenario ? queries =>
+                returnTransport = new ReceivedSkillGroupReturnTransport(account, queries, statePath) : null);
         await InitializeReceivedAmendedRuntimeAsync(reopened);
         bool offlineRefused = false;
         try { await reopened.Coordinator.RefreshOnlineRunnersAsync(); }
@@ -135,7 +143,9 @@ internal static partial class AfterRunAuthorityHarness
         Require(activation is not null && reopened.Coordinator.State.WorkspaceId == receivedId,
             "The cold offline receiver could not open its admitted runner.");
         RequireReceivedAmendedReceipt(reopened, account.Owner, owner, receivedId, packet);
-        if (lifestyleScenario)
+        if (skillGroupScenario)
+            await ExerciseReceivedSkillGroupAsync(reopened, account.Owner, owner, receivedId, packet, phase);
+        else if (lifestyleScenario)
         {
             if (phase == "reopen")
                 await ExerciseReceivedLifestyle6085Async(reopened, account.Owner, owner, receivedId, packet, "reopen");
@@ -162,25 +172,34 @@ internal static partial class AfterRunAuthorityHarness
         }
         Require(account.OfflineContinuationRequests > 0 && account.SignedLists == 0 && account.UnexpectedContinuationWrites == 0,
             "The offline receive scenario did not exercise transport refusal or admitted an online response.");
-        Console.WriteLine(lifestyleScenario
+        if (skillGroupScenario && phase == "purchase-reopen")
+            await CheckReceivedSkillGroupReturnAsync(reopened, account, owner, receivedId, packet, returnTransport!);
+        Console.WriteLine(skillGroupScenario
+            ? "PASS cold offline received runner: " + phase + "; retained skill-group advance/receipt, 40 to 19 Karma, rank 2 to 3, no duplicate"
+            : lifestyleScenario
             ? "PASS cold offline received runner: " + phase + "; retained lifestyle maintenance/payment receipts, no source files"
             : "PASS cold offline received runner: " + phase + "; actual 80-nuyen purchase/receipt, 1000 to 920, no source files");
     }
 
     private static NativeRewardRuntime CreateReceivedAmendedRuntime(string contentRoot, string statePath,
-        NativeContinuationAccount account, WorkspaceOriginTrustConfiguration configuration, bool careerLifestyles = false)
+        NativeContinuationAccount account, WorkspaceOriginTrustConfiguration configuration, bool careerLifestyles = false,
+        bool careerSkillGroups = false,
+        Func<ICharacterFileQueries, IAndroidWorkspaceContinuationTransport>? returnTransportFactory = null)
     {
         IOwnerBoundWorkspaceRuleEnvironmentClient? rules = null;
         var runtime = new NativeRewardRuntime(contentRoot, linkedOwners: account.Owner, accountService: account.Service,
             retainedStateDirectory: statePath, retainedRuleSources: true, localRosterMetadata: true, careerGearPurchases: true,
-            careerLifestyles: careerLifestyles,
+            careerLifestyles: careerLifestyles, careerSkillGroups: careerSkillGroups,
+            preferenceStore: careerSkillGroups ? new RestartPlayPreferences(Path.Combine(statePath, "skill-group-preferences.json")) : null,
             originTrustConfiguration: configuration, persistenceRoamingFactory: services =>
             {
                 var store = services.GetRequiredService<IWorkspaceStore>();
                 rules = new WorkspaceRuleEnvironmentClient(store, account.Owner,
                     services.GetRequiredService<ICharacterSourceDataResolver>(), services.GetRequiredService<ICharacterFileQueries>());
                 return new AndroidWorkspaceContinuationRoamingSync(account.Owner,
-                    new WorkspaceContinuationExportService(store, account.Owner), account.Service, statePath, rules);
+                    new WorkspaceContinuationExportService(store, account.Owner),
+                    returnTransportFactory?.Invoke(services.GetRequiredService<ICharacterFileQueries>()) ?? account.Service,
+                    statePath, rules);
             }, ruleEnvironmentsFactory: _ => rules!);
         typeof(AndroidAccountLinkService).GetMethod("ConfigureRuleEnvironmentTransfers", BindingFlags.Instance | BindingFlags.NonPublic)!
             .Invoke(account.Service, [statePath, (Func<FileWorkspaceStore>)(() => (FileWorkspaceStore)runtime.Services.GetRequiredService<IWorkspaceStore>()),
@@ -213,11 +232,13 @@ internal static partial class AfterRunAuthorityHarness
 
     private static async Task<(WorkspaceRoamingRuleEnvironmentExport Export, string History)>
         CreateReceivedAmendedSourceAsync(string contentRoot, string packet, NativeContinuationAccount account,
-            WorkspaceOriginTrustConfiguration configuration, ReceivedAmendedTransport remote, bool lifestyleScenario = false)
+            WorkspaceOriginTrustConfiguration configuration, ReceivedAmendedTransport remote, bool lifestyleScenario = false,
+            bool skillGroupScenario = false)
     {
         string finalized = await CreateRunContactImportAsync(contentRoot,
             Guid.Parse("68d13c30-c402-4c85-8e04-2ad87e6ccc01"), Guid.Parse("68d13c30-c402-4c85-8e04-2ad87e6ccc02"));
         var (sources, xml) = PrepareAmendedSyncImport(packet, finalized, lifestyleAmendments: lifestyleScenario);
+        if (skillGroupScenario) xml = PrepareReceivedSkillGroupImport(sources, xml);
         await using var sender = new NativeRewardRuntime(sources, linkedOwners: account.Owner, accountService: account.Service,
             retainedStateDirectory: Path.Combine(packet, "sender"), retainedRuleSources: true, originTrustConfiguration: configuration);
         var owner = account.Owner.Capture();
@@ -274,6 +295,277 @@ internal static partial class AfterRunAuthorityHarness
         string history = store.InspectOriginHistoryDigest(exported.Bytes, exported.Snapshot.RuleEnvironment.Binding)
             ?? throw new InvalidOperationException("The received fixture must carry real signed Core history.");
         return (exported, history);
+    }
+
+    private static readonly Guid ReceivedSkillGroupId = Guid.Parse("aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb");
+
+    private static string PrepareReceivedSkillGroupImport(string sources, string xml)
+    {
+        // Change only synthetic inputs before sender admission. Resolve identities
+        // from the installed SR5 sources; the receiver never gets these files.
+        var character = XElement.Parse(xml);
+        string profileId = character.Element("settings")!.Value;
+        Require(profileId == CharacterCreationBootstrapProfiles.PrioritySettingsProfileId,
+            "The skill-group sender must use the current Priority profile.");
+        string settingsFile = CharacterCreationBootstrapProfiles.SettingsSourceFile(profileId);
+        var profile = XElement.Load(Path.Combine(sources, "data", settingsFile))
+            .Descendants("setting").Single(row => row.Element("id")?.Value == profileId);
+        Require(profile.Element("karmacost")?.Element("karmaimproveskillgroup")?.Value == "5",
+            "The received skill-group fixture requires the real default improve multiplier 5.");
+        foreach (var (directory, multiplier) in new[] { ("First", 6), ("Second", 7) })
+        {
+            string path = Path.Combine(sources, "customdata", directory, "amend_" + settingsFile);
+            Require(Directory.Exists(Path.GetDirectoryName(path)!) && !File.Exists(path),
+                "Expected an existing ordered overlay without a settings amendment.");
+            new XElement("chummer", new XElement("settings", new XElement("setting",
+                new XElement("id", profileId), new XElement("karmacost",
+                    new XElement("karmaimproveskillgroup", new XAttribute("amendoperation", "replace"), multiplier)))))
+                .Save(path);
+        }
+        var members = XElement.Load(Path.Combine(sources, "data", "skills.xml")).Element("skills")!
+            .Elements("skill").Where(row => row.Element("skillgroup")?.Value == "Electronics").ToArray();
+        Require(members.Select(row => row.Element("name")!.Value).OrderBy(name => name, StringComparer.Ordinal)
+                .SequenceEqual(new[] { "Computer", "Hardware", "Software" })
+            && members.All(row => Guid.TryParse(row.Element("id")?.Value, out var id) && id != Guid.Empty),
+            "The received skill-group fixture requires all three canonical Electronics members.");
+        character.SetElementValue("karma", 40);
+        character.Elements("newskills").Remove();
+        character.Add(new XElement("newskills", new XElement("skills", members.Select(member =>
+            new XElement("skill", new XElement("guid", Guid.NewGuid()), new XElement("suid", member.Element("id")!.Value),
+                new XElement("name", member.Element("name")!.Value), new XElement("isknowledge", "False"),
+                new XElement("skillcategory", member.Element("category")!.Value),
+                new XElement("base", 0), new XElement("karma", 0), new XElement("specs")))),
+            new XElement("knoskills"), new XElement("groups", new XElement("group",
+                new XElement("id", ReceivedSkillGroupId), new XElement("name", "Electronics"),
+                new XElement("base", 2), new XElement("karma", 0), new XElement("isbroken", "False")))));
+        return character.ToString(SaveOptions.DisableFormatting);
+    }
+
+    private static async Task ExerciseReceivedSkillGroupAsync(NativeRewardRuntime runtime,
+        IOwnerContextLeaseAccessor owners, OwnerContextStamp owner, CharacterWorkspaceId id, string packet, string phase)
+    {
+        Require(phase is "receive" or "reopen" or "purchase-reopen", "Unknown received skill-group phase.");
+        var coordinator = runtime.Coordinator;
+        bool Current() => owners.Capture() == owner && coordinator.State.WorkspaceId == id
+            && coordinator.IsCareerNavigationOwnerCurrent(owner) && coordinator.State.ConflictState is null;
+        Require(Current() && owner.IsValid && !owner.Owner.IsLocalSingleUser,
+            "Received skill groups require the current authenticated runner.");
+        await coordinator.AutomaticSavedRunnerSync.WaitAsync(TimeSpan.FromSeconds(10));
+        string recordPath = RetainedSavedRunnerPath(runtime.StateDirectory, id);
+        byte[] before = File.ReadAllBytes(recordPath);
+        var presenter = new RunnerSessionSr5CareerSkillGroupPresenter(coordinator);
+        var ownerAuthority = coordinator.CreateSkillGroupCheckpointOwnerAuthority();
+        var authority = new Sr5CareerSkillGroupCoordinator(presenter, ownerAuthority);
+        var editor = await authority.PrepareAsync()
+            ?? throw new InvalidOperationException("PrepareCurrentCareerSkillGroupsAsync did not admit the received retained runner.");
+        Require(editor.WorkspaceId == id && editor.OmittedSkillGroupCount == 0 && editor.SkillGroups.Count == 1,
+            "ReadCurrentSkillGroups must admit the exact retained Electronics group without omitted targets.");
+        var quote = editor.SkillGroups.Single();
+        Require(quote.Identity.InternalId == ReceivedSkillGroupId && quote.Name == "Electronics",
+            "The received quote selected a different saved group.");
+        var live = new Sr5CareerSkillGroupLiveCheckpointAuthority(ownerAuthority, editor, () => presenter.Binding,
+            Current, () => coordinator.TryAcquireDamageJournalOwner(owner, id, out var lease) ? lease : null);
+        var checkpoints = Sr5CareerSkillGroupCheckpointStore.CreateDefault(live);
+        string receiptPath = Path.Combine(packet, "received-skill-group-receipt.json");
+        string appliedPath = Path.Combine(packet, "received-skill-group-checkpoint.json");
+        string savedPath = Path.Combine(packet, "received-skill-group-record.json");
+        if (phase == "purchase-reopen")
+        {
+            Require(File.ReadAllText(Path.Combine(packet, "received-skill-group-writer-pid")) != Environment.ProcessId.ToString(),
+                "Skill-group recovery must run in another process.");
+            Require(before.AsSpan().SequenceEqual(File.ReadAllBytes(savedPath)),
+                "The second offline reopen changed the saved skill-group operation.");
+            Require(checkpoints.TryRead(out var applied, out var blocker)
+                && applied.Phase == Sr5CareerCheckpointPhase.Applied
+                && JsonSerializer.Serialize(applied) == File.ReadAllText(appliedPath),
+                "Cold skill-group recovery lost its exact durable checkpoint: " + blocker);
+            var recovery = await authority.ResolveAsync(applied, checkpoints);
+            Require(recovery.Status == Sr5CareerSkillGroupRecoveryStatus.AppliedVerified
+                && JsonSerializer.Serialize(recovery.Receipt) == File.ReadAllText(receiptPath),
+                "Cold current-authority lookup did not recover the exact saved skill-group receipt.");
+            var replay = await coordinator.AdvanceCurrentCareerSkillGroupAsync(applied.Draft.ToCommand());
+            Require(replay?.Outcome == CharacterCareerSkillGroupAdvanceServiceOutcome.Replayed
+                && JsonSerializer.Serialize(replay.Receipt) == File.ReadAllText(receiptPath),
+                "Repeating the exact received skill-group command did not resolve as Replayed.");
+            await RequireSavedAsync();
+            NoWrite(before, "Cold receipt lookup or repeated confirmation charged the group again.");
+            return;
+        }
+
+        RequireReceivedAmendedEdit(runtime, owners, owner, id, packet);
+        Require(editor.ContentRevision == 3 && quote.GroupRating == 2 && quote.TargetGroupRating == 3
+            && quote.AvailableKarma == 40 && quote.KarmaCost == 21 && quote.CanAdvance,
+            "Retained ordered settings must quote 3 x 7 = 21 Karma, not default 15 or reversed-overlay 18.");
+        Require(!checkpoints.TryRead(out _, out _), "A new received runner unexpectedly has a skill-group checkpoint.");
+        NoWrite(before, "Loading the received skill-group quote changed the saved runner.");
+        if (phase == "receive") return;
+
+        Require(Sr5CareerSkillGroupDraft.TryCreate(editor, quote, ownerAuthority.CurrentOwnerId, Guid.NewGuid(),
+            new DateTime(2081, 6, 3, 19, 30, 0, DateTimeKind.Unspecified), out var draft, out var draftBlocker),
+            "Could not bind the exact current skill-group review: " + draftBlocker);
+        Require(draft.IsExact() && draft.Plan.SavedCharacterKarma == 19 && draft.ActionPlan.CostQuote.KarmaCost == 21,
+            "The reviewed skill-group plan lost the amended cost or projected balance.");
+        Require(checkpoints.TryCreate(Sr5CareerSkillGroupCheckpoint.FromDraft(draft), out var reviewed, out var error),
+            "Could not persist Reviewed skill-group checkpoint: " + error);
+        NoWrite(before, "Reviewing the received skill-group advance wrote the runner before apply.");
+        Require(checkpoints.TryBeginApply(Sr5CareerSkillGroupCheckpointCas.From(reviewed), out var applying, out error),
+            "Could not persist Applying skill-group checkpoint: " + error);
+        NoWrite(before, "Beginning the received skill-group apply changed the runner before dispatch.");
+        var originalXml = XElement.Parse(ReadRetainedSavedRunnerSources(runtime, owners, owner, id).Saved.Document.Content);
+        int expensesBefore = originalXml.Element("expenses")?.Elements("expense").Count() ?? 0;
+        File.WriteAllText(Path.Combine(packet, "received-skill-group-expenses-before"), expensesBefore.ToString(CultureInfo.InvariantCulture));
+        File.WriteAllText(Path.Combine(packet, "received-skill-group-members.xml"),
+            originalXml.Element("newskills")!.Element("skills")!.ToString(SaveOptions.DisableFormatting));
+        var result = await authority.ApplyAsync(draft, applying, checkpoints);
+        Require(result.Status == Sr5CareerSkillGroupApplyStatus.Applied && result.SavedContentRevision == 4 && result.Receipt is not null,
+            "The actual current retained skill-group apply did not resolve Applied: " + result.Message);
+        Require(checkpoints.TryRecordAuthoritativeResolution(Sr5CareerSkillGroupCheckpointCas.From(applying),
+            result.Resolution, out var completed, out error), "Could not persist Applied skill-group receipt: " + error);
+        File.WriteAllText(receiptPath, JsonSerializer.Serialize(result.Receipt));
+        File.WriteAllText(appliedPath, JsonSerializer.Serialize(completed));
+        File.WriteAllText(Path.Combine(packet, "received-skill-group-writer-pid"), Environment.ProcessId.ToString());
+        await coordinator.AutomaticSavedRunnerSync.WaitAsync(TimeSpan.FromSeconds(10));
+        byte[] saved = File.ReadAllBytes(recordPath);
+        var duplicate = await coordinator.AdvanceCurrentCareerSkillGroupAsync(draft.ToCommand());
+        Require(duplicate?.Outcome == CharacterCareerSkillGroupAdvanceServiceOutcome.Replayed
+            && JsonSerializer.Serialize(duplicate.Receipt) == File.ReadAllText(receiptPath),
+            "Same-process received skill-group confirmation did not resolve as Replayed.");
+        await RequireSavedAsync();
+        NoWrite(saved, "A duplicate skill-group confirmation or fresh quote changed the saved operation.");
+        File.WriteAllBytes(savedPath, saved);
+
+        void NoWrite(byte[] expected, string message) => Require(File.ReadAllBytes(recordPath).AsSpan().SequenceEqual(expected), message);
+        async Task RequireSavedAsync()
+        {
+            var (savedRunner, sources) = ReadRetainedSavedRunnerSources(runtime, owners, owner, id);
+            var next = await authority.PrepareAsync();
+            var nextQuote = next?.SkillGroups.Single();
+            var xml = XElement.Parse(savedRunner.Document.Content);
+            var group = xml.Element("newskills")!.Element("groups")!.Elements("group").Single();
+            Require(Current() && savedRunner.ContentRevision == 4 && savedRunner.SavedRevision == 4
+                && coordinator.State.ContentRevision == 4 && coordinator.State.SavedRevision == 4
+                && sources == File.ReadAllText(Path.Combine(packet, "retained-sources.json"))
+                && next is { ContentRevision: 4, OmittedSkillGroupCount: 0 }
+                && nextQuote is { GroupRating: 3, TargetGroupRating: 4, AvailableKarma: 19, KarmaCost: 28 }
+                && nextQuote.Identity.InternalId == ReceivedSkillGroupId
+                && (int?)xml.Element("karma") == 19 && (decimal?)xml.Element("nuyen") == 1000m
+                && (Guid?)group.Element("id") == ReceivedSkillGroupId
+                && (int?)group.Element("base") == 2 && (int?)group.Element("karma") == 1
+                && XNode.DeepEquals(xml.Element("newskills")!.Element("skills"),
+                    XElement.Parse(File.ReadAllText(Path.Combine(packet, "received-skill-group-members.xml"))))
+                && xml.Element("expenses")!.Elements("expense").Count() == 1 + int.Parse(
+                    File.ReadAllText(Path.Combine(packet, "received-skill-group-expenses-before")), CultureInfo.InvariantCulture)
+                && xml.Element("notes")?.Value == "Offline original modification"
+                && xml.Element("gamenotes")?.Value == "Offline retained game notes"
+                && xml.Element("groupnotes")?.Value == "Offline retained group notes",
+                "The received skill-group operation lost rank 3, 19 Karma, its single expense, metadata or retained rules.");
+            RequireReceivedAmendedReceipt(runtime, owners, owner, id, packet);
+        }
+    }
+
+    private static async Task CheckReceivedSkillGroupReturnAsync(NativeRewardRuntime runtime,
+        NativeContinuationAccount account, OwnerContextStamp owner, CharacterWorkspaceId id, string packet,
+        ReceivedSkillGroupReturnTransport transport)
+    {
+        byte[] before = File.ReadAllBytes(RetainedSavedRunnerPath(runtime.StateDirectory, id));
+        var saved = ReadRetainedSavedRunnerSources(runtime, account.Owner, owner, id).Saved;
+        using var record = JsonDocument.Parse(before);
+        transport.ExpectedDocument = saved.Document;
+        transport.ExpectedEnvironment = record.RootElement.GetProperty("RetainedRuleSources")
+            .GetProperty("CurrentEnvironment").Deserialize<WorkspaceCurrentRuleEnvironmentBinding>()!;
+        account.Rows = new JsonArray(JsonNode.Parse(File.ReadAllText(Path.Combine(packet, "received-remote.json"))));
+        account.OfflineContinuation = false;
+        transport.Remote = (await ((IAndroidWorkspaceContinuationTransport)account.Service).ListContinuationsAsync(owner)).Single();
+        Require(transport.Remote.RemoteRevision == 1 && transport.Remote.ServerToken == new string('b', 64)
+            && transport.Remote.Character.WorkspaceId == id.Value,
+            "Return sync lost the received remote baseline.");
+        transport.Enabled = true;
+        var sync = (AndroidWorkspaceContinuationRoamingSync)runtime.Services.GetRequiredService<IDesktopWorkspaceRoamingSync>();
+        await runtime.Coordinator.SyncSavedRunnerAsync();
+        Require(transport.Attempts == 1 && transport.Recoveries == 0 && transport.LegacyAttempts == 0
+            && transport.Remote.RemoteRevision == 2 && transport.Remote.ServerToken == new string('c', 64)
+            && sync.ReadPendingSync(owner, id) == false && !runtime.Coordinator.ShouldOfferSavedRunnerSync
+            && File.ReadAllBytes(RetainedSavedRunnerPath(runtime.StateDirectory, id)).AsSpan().SequenceEqual(before),
+            "Return sync did not confirm the real skill-group operation once against its received base: " + sync.RecoveryMessage);
+        await runtime.Coordinator.SyncSavedRunnerAsync();
+        Require(transport.Attempts == 1 && transport.Recoveries == 0 && transport.LegacyAttempts == 0
+            && sync.ReadPendingSync(owner, id) == false && !runtime.Coordinator.ShouldOfferSavedRunnerSync
+            && File.ReadAllBytes(RetainedSavedRunnerPath(runtime.StateDirectory, id)).AsSpan().SequenceEqual(before)
+            && account.UnexpectedContinuationWrites == 0,
+            "The confirmed skill-group return failed to advance its baseline or replayed a publication.");
+        Console.WriteLine("PASS simulated skill-group return: actual retained archive/content, received CAS 1 to 2, repeated sync does not publish");
+    }
+
+    // Only the remote publication response is controlled. Reuse the existing
+    // private archive importer and production journal to inspect the real request.
+    private sealed class ReceivedSkillGroupReturnTransport(NativeContinuationAccount account,
+        ICharacterFileQueries queries, string stateDirectory) : IAndroidWorkspaceContinuationTransport
+    {
+        private readonly RetainedSyncInterruptedTransport _capture = new(account.Service, queries, stateDirectory);
+        internal bool Enabled;
+        internal AndroidWorkspaceContinuationItem? Remote;
+        internal WorkspaceDocument? ExpectedDocument;
+        internal WorkspaceCurrentRuleEnvironmentBinding? ExpectedEnvironment;
+        internal int Attempts, Recoveries, LegacyAttempts;
+
+        public Task<IReadOnlyList<AndroidWorkspaceContinuationItem>> ListContinuationsAsync(
+            OwnerContextStamp owner, CancellationToken ct = default)
+        {
+            ct.ThrowIfCancellationRequested();
+            Require(account.Owner.Capture() == owner, "Received skill-group return changed its account owner.");
+            return Enabled
+                ? Task.FromResult<IReadOnlyList<AndroidWorkspaceContinuationItem>>([Remote!])
+                : ((IAndroidWorkspaceContinuationTransport)account.Service).ListContinuationsAsync(owner, ct);
+        }
+
+        public async Task<AndroidWorkspaceContinuationWriteResult> PublishOriginalContinuationAsync(
+            OwnerContextStamp owner, Guid operation, WorkspaceContinuationExport continuation,
+            WorkspaceRuleEnvironmentTransfer? transfer, ReadOnlyMemory<byte> bytes,
+            long expectedRevision, string? expectedToken, CancellationToken ct = default)
+        {
+            ct.ThrowIfCancellationRequested();
+            Require(Enabled && account.Owner.Capture() == owner && ++Attempts == 1 && Recoveries == 0
+                && operation != Guid.Empty && Remote is { RemoteRevision: 1 }
+                && expectedRevision == 1 && expectedToken == new string('b', 64)
+                && Remote.ServerToken == expectedToken && Remote.Character.WorkspaceId == continuation.Snapshot.Workspace.Id.Value
+                && continuation.Snapshot.OwnerId == owner.Owner.NormalizedValue
+                && ExpectedDocument is not null && ExpectedEnvironment is not null
+                && JsonSerializer.Serialize(continuation.Snapshot.Workspace.Document) == JsonSerializer.Serialize(ExpectedDocument),
+                "Return publication changed the original received baseline, owner or actual saved skill-group content.");
+            await _capture.CaptureInterruptedPublicationAsync(owner, operation, continuation, transfer, bytes,
+                expectedRevision, expectedToken, ct);
+            Require(_capture.LegacyAttempts == 0 && _capture.Attempts == 1
+                && _capture.Environment is { ContentRevision: 4, SavedRevision: 4 }
+                && JsonSerializer.Serialize(_capture.Environment) == JsonSerializer.Serialize(ExpectedEnvironment),
+                "Return publication omitted the real retained operation revision or changed its full rule binding.");
+            var journal = new AndroidRuleEnvironmentTransferJournal(stateDirectory);
+            using var writer = journal.Enter();
+            var original = journal.ReadOriginalPublication(owner, continuation.Snapshot.Workspace.Id, operation)
+                ?? throw new InvalidDataException("The real skill-group return request was not retained.");
+            Require(journal.OriginalWasDispatched(owner, operation) && original.ExpectedRevision == expectedRevision
+                && original.ExpectedToken == expectedToken && original.Submitted.Environment == transfer
+                && original.Submitted.Digest == continuation.SnapshotDigest && journal.ReadOriginalOutcome(owner, original) is null,
+                "The skill-group return journal does not own the exact dispatched request.");
+            string token = new('c', 64);
+            journal.RecordOriginalOutcome(owner, original, new(original.Digest, "committed", 2, token, null));
+            Remote = Remote! with { Continuation = null, RemoteRevision = 2, ServerToken = token, RuleEnvironment = transfer };
+            return new(AndroidWorkspaceContinuationWriteOutcome.Applied, 2, token, OriginalOperationId: operation);
+        }
+
+        public Task<AndroidWorkspaceContinuationWriteResult> RecoverOriginalContinuationAsync(
+            OwnerContextStamp owner, CharacterWorkspaceId id, Guid operation, CancellationToken ct = default)
+        {
+            Recoveries++;
+            throw new InvalidOperationException("A confirmed skill-group return must not recover or repeat a publication.");
+        }
+
+        public Task<AndroidWorkspaceContinuationWriteResult> UpsertContinuationAsync(
+            OwnerContextStamp owner, WorkspaceContinuationExport continuation, long expectedRevision, string? expectedToken,
+            CancellationToken ct = default)
+        {
+            LegacyAttempts++;
+            throw new InvalidOperationException("A retained skill-group return must not publish without its rules.");
+        }
     }
 
     // The received fixture has a real typed preparation before its metadata edit.
