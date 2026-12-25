@@ -988,7 +988,7 @@ public partial class Sr5DowntimeCalendarWizardPage : NativePageBase
             try { await ReconcileDispatchedAsync(receiptScope); }
             catch (Exception exception) when (exception is not OutOfMemoryException)
             {
-                if (!ReceiptScopeIsCurrent(receiptScope)) ClearOrRetainRecordedChange();
+                if (!ReceiptScopeIsCurrent(receiptScope)) ClearOrRetainRecordedChange(receiptScope);
                 else MarkOutcomeUnknown(Text("Calendar save was interrupted. Keep this identity for receipt recovery."));
             }
         }
@@ -1012,17 +1012,27 @@ public partial class Sr5DowntimeCalendarWizardPage : NativePageBase
 
     private async Task ReconcileDispatchedAsync(ReceiptScope scope)
     {
-        if (!ReceiptScopeIsCurrent(scope)) { ClearOrRetainRecordedChange(); return; }
+        // Finish the original read-only reload even after departure, so a queued
+        // appearance can recover the same journal. The coordinator fences owner
+        // and activation; only the current appearance may publish its receipt.
+        if (ReferenceEquals(_journal, scope.Applying)
+            && Coordinator.LastWizardMutationResult is { Outcome: WorkspaceWizardOutcome.Unknown, Receipt: null })
+        {
+            using var readBudget = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            await Coordinator.ReloadUnknownSr5DowntimeCalendarAsync(
+                scope.Applying, scope.Origin, scope.Activation, readBudget.Token);
+        }
+        if (!ReceiptScopeIsCurrent(scope)) { ClearOrRetainRecordedChange(scope); return; }
         var context = Coordinator.State;
         var refreshed = await _authority.LoadAfterApplyAsync(scope.Applying.CoreRequest!,
             Coordinator.LastWizardMutationResult, _entryOwner);
-        if (!ReceiptContextIsCurrent(scope, context)) { ClearRecoveryDisplay(); return; }
+        if (!ReceiptContextIsCurrent(scope, context)) { ClearExpiredReceiptDisplay(scope); return; }
         if (!refreshed.IsReady)
         { MarkOutcomeUnknown(Text("The saved runner could not be projected after Calendar apply.")); return; }
         var applying = scope.Applying;
         var durable = refreshed.CommittedResult
             ?? await Coordinator.LookupWizardMutationAsync(applying.CoreRequest!, CancellationToken.None, applying.CoreOwnerId);
-        if (!ReceiptContextIsCurrent(scope, context)) { ClearRecoveryDisplay(); return; }
+        if (!ReceiptContextIsCurrent(scope, context)) { ClearExpiredReceiptDisplay(scope); return; }
         _load = refreshed;
         _loadOwner = context.DisplayOwnerContext;
         if (durable.Applied)
@@ -1033,7 +1043,7 @@ public partial class Sr5DowntimeCalendarWizardPage : NativePageBase
                     durable, applying.CoreOwnerId, out var saved, out string blocker);
                 return (Success: success, Journal: saved, Blocker: blocker);
             });
-            if (!ReceiptContextIsCurrent(scope, context)) { ClearRecoveryDisplay(); return; }
+            if (!ReceiptContextIsCurrent(scope, context)) { ClearExpiredReceiptDisplay(scope); return; }
             if (!recovered.Success) { MarkOutcomeUnknown(recovered.Blocker); return; }
             _journal = recovered.Journal;
         }
@@ -1050,7 +1060,7 @@ public partial class Sr5DowntimeCalendarWizardPage : NativePageBase
                 bool success = _journalStore.TryComplete(applying, receipt, out var saved, out string blocker);
                 return (Success: success, Journal: saved, Blocker: blocker);
             });
-            if (!ReceiptContextIsCurrent(scope, context)) { ClearRecoveryDisplay(); return; }
+            if (!ReceiptContextIsCurrent(scope, context)) { ClearExpiredReceiptDisplay(scope); return; }
             if (!completed.Success) { MarkOutcomeUnknown(completed.Blocker); return; }
             _journal = completed.Journal;
         }
@@ -1118,12 +1128,25 @@ public partial class Sr5DowntimeCalendarWizardPage : NativePageBase
             && _journal is { Phase: Sr5DowntimeCalendarJournalPhase.Applying, CoreRequest: { } request } journal
             && Coordinator.IsRecordedCalendarMutationCurrent(request, _recordedResult, _entryOwner, journal.CoreOwnerId);
 
-    private void ClearOrRetainRecordedChange()
+    private void ClearExpiredReceiptDisplay(ReceiptScope scope)
+    {
+        ClearRecoveryDisplay();
+        // Clearing the view does not start a read. A still-visible, expired
+        // selection must offer a way out instead of spinning indefinitely.
+        // A later appearance owns its own load and the retained journal.
+        if (IsCurrentAppearanceGeneration(scope.Appearance))
+        {
+            _entryExpired = true;
+            RefreshEnabledState();
+        }
+    }
+
+    private void ClearOrRetainRecordedChange(ReceiptScope scope)
     {
         // A refresh error can block full receipt recovery while the original
         // owner/activation still holds an exact recorded acknowledgement.
         if (HasRecordedChange()) ShowRecordedRefreshFailure();
-        else ClearRecoveryDisplay();
+        else ClearExpiredReceiptDisplay(scope);
     }
 
     private void ShowRecordedRefreshFailure()
