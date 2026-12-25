@@ -71,16 +71,27 @@ internal static partial class AfterRunAuthorityHarness
             Require(pdf.Cancelled && picker.IsEnabled && picker.SelectedIndex == originalIndex,
                 "Cancel must restore the picker on the runner whose sheet was prepared.");
             await ui.BeginAsyncVoid(TapShare).WaitAsync(TimeSpan.FromSeconds(60));
-            Require(pdf.Sheets.Count == 2 && pdf.Sheets.All(html => html.Contains("Orchid", StringComparison.Ordinal))
+            await ui.DrainDispatchedAsyncVoidAsync();
+            string chooserRefused = PhoneStrings.Get("CharacterPdfChooserFailed",
+                "The share chooser could not be opened. Return to the sheet and try again.");
+            Require(pdf.Sheets.Count == 2 && picker.SelectedIndex == originalIndex && picker.IsEnabled
+                && button.IsEnabled && button.Text == PhoneStrings.Get("CharacterPdfRetryAction", "Try sharing PDF again")
+                && !Control<ActivityIndicator>("character-sheet-pdf-progress").IsRunning
+                && !Control<ActivityIndicator>("character-sheet-pdf-progress").IsVisible
+                && Control<Label>("character-sheet-pdf-status").Text == chooserRefused
+                && announcements.Messages[^1] == chooserRefused && alerts.Titles.Count == 0,
+                "A typed chooser refusal must restore retry, announce its status and never resend automatically.");
+            await ui.BeginAsyncVoid(TapShare).WaitAsync(TimeSpan.FromSeconds(60));
+            Require(pdf.Sheets.Count == 3 && pdf.Sheets.All(html => html.Contains("Orchid", StringComparison.Ordinal))
                 && picker.SelectedIndex == originalIndex && picker.IsEnabled && alerts.Titles.Count == 0,
-                "Retry did not prepare the visible runner's sheet.");
+                "Fresh retry after chooser refusal did not prepare the visible runner's sheet.");
             await ui.BeginAsyncVoid(() => picker.SelectedIndex = otherIndex);
             await ui.DrainDispatchedAsyncVoidAsync();
             Require(runtime.Coordinator.State.WorkspaceId == other
                 && Control<Picker>("build-workspace-picker").IsEnabled, "Switching did not resume after sharing.");
             IssuedPageLifecycle(page, "OnDisappearing");
         });
-        Console.WriteLine("PASS PDF cancellation, retained runner, retry and subsequent workspace selection.");
+        Console.WriteLine("PASS PDF cancellation, typed chooser refusal without resend, retained runner, retry and subsequent workspace selection.");
     }
 
     // The managed MAUI target has no platform announcer. Keep the actual page
@@ -120,6 +131,13 @@ internal static partial class AfterRunAuthorityHarness
                     throw;
                 }
             }
+            cancellationToken.ThrowIfCancellationRequested();
+            using var ownerLease = acquireOriginalOwnerLease();
+            Require(ownerLease is not null && isOriginalContextCurrent(), "PDF handoff lost its original owner.");
+            // Managed boundary refusal only; this does not execute Android StartActivity.
+            if (Sheets.Count == 2)
+                throw new CharacterPdfShareException(CharacterPdfShareFailure.ChooserUnavailable,
+                    "Return to the sheet and try sharing again.");
             return false; // No Android intent or external recipient.
         }
     }

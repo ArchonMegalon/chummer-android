@@ -134,7 +134,12 @@ public sealed class AndroidPdfShareService : IAndroidPdfShareService
                 token.ThrowIfCancellationRequested();
                 if (!isOriginalContextCurrent()) throw new OperationCanceledException();
                 uncertainOrDispatched = true;
-                activity.StartActivity(chooser);
+                try { activity.StartActivity(chooser); }
+                catch (global::Android.Content.ActivityNotFoundException)
+                {
+                    throw new CharacterPdfShareException(CharacterPdfShareFailure.ChooserUnavailable,
+                        "Return to the sheet and try sharing again.");
+                }
                 return true; // Chooser opened; delivery is neither observed nor claimed.
             });
         }
