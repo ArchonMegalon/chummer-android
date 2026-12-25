@@ -359,7 +359,8 @@ public sealed partial class CreationCompletionPage
                 // A failed original-account authority decision ends this Continue.
                 // Do not admit another expensive cash review after that failure.
                 // Keep the proposal and confirmed choices for explicit recovery.
-                if (draft.Blockers.Contains(CharacterCreationCampaignExecutionContext.Blocker, StringComparer.Ordinal)) return;
+                if (draft.Blockers.Contains(CharacterCreationCampaignExecutionContext.Blocker, StringComparer.Ordinal)
+                    || draft.Blockers.Contains("completion.android.campaign-expired", StringComparer.Ordinal)) return;
             }
             if (_draftReview is { } currentDraft && Coordinator.GetCreationCompletionDraftStartingCash(currentDraft) is { } computedCash)
             {

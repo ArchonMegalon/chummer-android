@@ -60,6 +60,14 @@ internal static partial class AfterRunAuthorityHarness
         => RunCreationCompletionHostedDraftSelectionAsync(contentRoot, deselectOptionalQuality: false,
             checkAttachedProposalValidationRecovery: true);
 
+    internal static Task RunHostedColdPageStatusRecoveryAsync(string contentRoot)
+        => RunCreationCompletionHostedDraftSelectionAsync(contentRoot, deselectOptionalQuality: false,
+            checkColdPageRestart: true);
+
+    internal static Task RunHostedColdPageUnavailableAsync(string contentRoot)
+        => RunCreationCompletionHostedDraftSelectionAsync(contentRoot, deselectOptionalQuality: false,
+            checkColdPageRestart: true, checkColdPageUnavailable: true);
+
     internal static async Task RunPreviewCustodyRecoveryAsync(string contentRoot)
     {
         await RunAttachedProposalStatusRecoveryAsync(contentRoot);
@@ -72,18 +80,26 @@ internal static partial class AfterRunAuthorityHarness
                 checkPreviewCustodyRecovery: true, stopCleanupCase: stopCleanupCase);
         await RunCreationCompletionHostedDraftSelectionAsync(contentRoot, deselectOptionalQuality: false,
             checkPreviewCustodyRecovery: true, stopCleanupCase: HostedPreviewStopCleanupCase.EmptyBeforeDispatch);
+        await RunHostedColdPageStatusRecoveryAsync(contentRoot);
+        await RunHostedColdPageUnavailableAsync(contentRoot);
     }
 
-    internal static Task RunHostedCampaignRefusalAsync(string contentRoot)
+    internal static async Task RunHostedCampaignRefusalAsync(string contentRoot)
     {
-        return RunCreationCompletionHostedDraftSelectionAsync(contentRoot, deselectOptionalQuality: false,
+        await RunCreationCompletionHostedDraftSelectionAsync(contentRoot, deselectOptionalQuality: false,
             reviewCashAfterCampaignRefusal: true);
+        await RunHostedCampaignExpiryAsync(contentRoot);
     }
+
+    internal static Task RunHostedCampaignExpiryAsync(string contentRoot)
+        => RunCreationCompletionHostedDraftSelectionAsync(contentRoot, deselectOptionalQuality: false,
+            reviewCashAfterCampaignRefusal: true, expireCampaignReviewAdmission: true);
 
     private static async Task RunCreationCompletionHostedDraftSelectionAsync(string contentRoot, bool deselectOptionalQuality,
         bool reviewCashAfterCampaignRefusal = false, bool checkPreviewCustodyRecovery = false,
         HostedPreviewStopCleanupCase? stopCleanupCase = null, bool checkAttachedProposalValidationRecovery = false,
-        bool checkSelectedDraftReviewRejection = false)
+        bool checkSelectedDraftReviewRejection = false, bool expireCampaignReviewAdmission = false,
+        bool checkColdPageRestart = false, bool checkColdPageUnavailable = false)
     {
         using var ui = new IssuedPageUiContext();
 
@@ -164,7 +180,7 @@ internal static partial class AfterRunAuthorityHarness
                         return Native564Json(Native551Response(request) with { Schema = CompletionNativeCampaignProtocol.ResultSchema });
                     })), productionDeadlines: true) { EnableStarterAi = true };
                 accountFixture = fixture;
-                await fixture.LinkAsync("subject", "hosted-draft-qualities");
+                await fixture.LinkAsync(checkColdPageRestart ? "cold-page-private-subject" : "subject", "hosted-draft-qualities");
                 WorkspaceRuleEnvironmentClient? ruleEnvironments = null;
                 CompletionServiceProbe? service = null;
                 await using var runtime = new NativeRewardRuntime(contentRoot, linkedOwners: fixture.Owner,
@@ -258,11 +274,16 @@ internal static partial class AfterRunAuthorityHarness
                 // work without a mandatory manual language choice.
                 var request = CompletionPageControl<Button>(page, "creation-completion-ai-request");
                 Require(request.IsEnabled, "The current hosted request is unavailable before any manual language choice.");
-                if (checkPreviewCustodyRecovery || checkAttachedProposalValidationRecovery || checkSelectedDraftReviewRejection)
+                if (checkPreviewCustodyRecovery || checkAttachedProposalValidationRecovery || checkSelectedDraftReviewRejection
+                    || checkColdPageRestart)
                 {
                     try
                     {
-                        if (checkSelectedDraftReviewRejection)
+                        if (checkColdPageRestart)
+                            await CheckHostedColdPageRestartAsync(contentRoot, ui, runtime, fixture, peer, service!, root, page,
+                                request, alerts, before, files, loaded.Value!.SnapshotDigest, window,
+                                JoinAppearanceAsync, ClickHostedAsync, checkColdPageUnavailable);
+                        else if (checkSelectedDraftReviewRejection)
                         {
                             var rejectionService = service!;
                             await ClickHostedAsync(request);
@@ -585,6 +606,56 @@ internal static partial class AfterRunAuthorityHarness
                             && coordinator.IsCreationCompletionDraftReviewCurrent(freshDraft)
                             && service is HostedCampaignServiceProbe { CampaignReviewPreparations: 0, ReviewCalls: 0 },
                             "Correcting the roll must retain the hosted proposal until explicit Review.");
+                        if (expireCampaignReviewAdmission)
+                        {
+                            var beforeExpiry = Observe();
+                            int originalStatusReads = peer.ConfirmedQualityReads, statusReads = peer.QualityReads;
+                            int nativeReads = campaignReads, expiredAdmissions = 0;
+                            string retainedCustody = JsonSerializer.Serialize(runtime.CompletionCustody.ReadActiveRounds(), RoundTestJson);
+                            var previousBeforeRelease = fixture.Keys.BeforeRelease;
+                            // Inject the existing typed expiry at the signing seam only after
+                            // the original confirmed status succeeds. This tests propagation,
+                            // not elapsed time, and never waits for the real admission deadline.
+                            fixture.Keys.BeforeRelease = async () =>
+                            {
+                                if (previousBeforeRelease is not null) await previousBeforeRelease();
+                                if (peer.ConfirmedQualityReads == originalStatusReads) return;
+                                Require(peer.ConfirmedQualityReads == originalStatusReads + 1,
+                                    "Admission expiry must follow exactly one original confirmed-status read.");
+                                expiredAdmissions++;
+                                throw new AndroidAccountLinkService.NativeCampaignCurrentException(
+                                    AndroidAccountLinkService.NativeCampaignCurrentFailure.Expired);
+                            };
+                            try { await ClickHostedAsync(reviewCash); }
+                            finally { fixture.Keys.BeforeRelease = previousBeforeRelease; }
+                            var afterExpiry = Observe();
+                            Require(expiredAdmissions == 1 && peer.ConfirmedQualityReads == originalStatusReads + 1
+                                && peer.QualityReads == statusReads + 1 && campaignReads == nativeReads
+                                && DraftPageField<IReadOnlyList<string>>(page, "_blockers")
+                                    .SequenceEqual(new[] { "completion.android.campaign-expired" }, StringComparer.Ordinal)
+                                && DraftPageFieldOrNull<CharacterCreationCompletionApplyReview>(page, "_review") is null
+                                && ReferenceEquals(DraftPageFieldOrNull<CompletionAssistantProposal>(page, "_proposalNeedingStatus"), cashProposal),
+                                "Review admission expiry after successful original status must retain the exact expiry blocker.");
+                            Require((afterExpiry with { ConfirmedQualityOptionIds = beforeExpiry.ConfirmedQualityOptionIds }) == beforeExpiry
+                                && afterExpiry.ConfirmedQualityOptionIds.SequenceEqual(beforeExpiry.ConfirmedQualityOptionIds)
+                                && service is HostedCampaignServiceProbe { CampaignReviewPreparations: 0, ReviewCalls: 0 }
+                                && service.CampaignDraftPreparations == 3 && service.CampaignApplyPreparations == 0
+                                && service.CashCalls == 0 && service.DraftLookupCalls == 0 && alerts.Titles.Count == 1
+                                && coordinator.State.Profile?.Created == false
+                                && !coordinator.TryGetPendingCreationCompletion(out _, out _, out _) && !coordinator.HasColdCompletionCustody()
+                                && JsonSerializer.Serialize(runtime.CompletionCustody.ReadActiveRounds(), RoundTestJson) == retainedCustody,
+                                "Expired Review admission must not read cash, replay, apply, or change creation custody.");
+                            Require(!MinimalVisible(page).Any(control => control.AutomationId is
+                                    "creation-completion-ai-request" or "creation-completion-ai-resume"
+                                    or "creation-completion-apply-draft" or "creation-completion-draft-apply"
+                                    or "creation-completion-apply"),
+                                "Expired Review admission exposed a new request or an Apply action.");
+                            AssertCompletionFilesUnchanged(runtime, files);
+                            MinimalRequireNoMachineValues(page);
+                            ui.AssertHealthy();
+                            Console.WriteLine("PASS hosted Review admission expiry after original status preserves the exact blocker, files and custody without cash or replay");
+                            return;
+                        }
                         await ClickHostedAsync(reviewCash);
                         var reviewed = DraftPageField<CharacterCreationCompletionApplyReview>(page, "_review");
                         var afterReview = Observe();
@@ -846,6 +917,311 @@ internal static partial class AfterRunAuthorityHarness
                 CultureInfo.CurrentUICulture = previousCulture;
             }
         });
+    }
+
+    private static async Task CheckHostedColdPageRestartAsync(string contentRoot, IssuedPageUiContext ui,
+        NativeRewardRuntime runtime, ContinuationAccountFixture fixture, NativeQualityPeerCounters peer,
+        CompletionServiceProbe service, BuildPage oldRoot, CreationCompletionPage page, Button request, IssuedPageAlerts alerts,
+        WorkspaceStoredDocument saved, IReadOnlyDictionary<string, string> files, string expectedInputsDigest, Window window,
+        Func<NativePageBase, long, Task> joinAppearanceAsync, Func<Button, Task> clickAsync, bool validUnavailable)
+    {
+        var owner = fixture.Owner.Capture();
+        var timeout = TimeSpan.FromSeconds(CompletionRoundLimits.MaximumCompleteSeconds);
+        var respond = fixture.CompletionResponse!;
+        var commands = new List<(string Path, CompletionRoundRequest Command, JsonObject Body)>();
+        CompletionRoundRequest? lostCommand = null;
+        bool peerRestored = false;
+        const string privatePayload = "synthetic-cold-restart-private-payload";
+        const string unavailableCode = "completion.round.primary-observation-unavailable";
+        const string unavailableTraceId = "1234567890abcdef1234567890abcdef";
+        string? unavailableResponse = null;
+        if (validUnavailable)
+        {
+            // The Android parser accepts exactly these recovery fields. This is
+            // Rejected/ServerRejected with reconciliation, not InvalidResponse.
+            unavailableResponse = JsonSerializer.Serialize(new
+            {
+                code = unavailableCode, recoverOriginalIdentity = true, traceId = unavailableTraceId
+            });
+            using var error = JsonDocument.Parse(unavailableResponse);
+            Require(typeof(AndroidAccountLinkService)
+                    .GetMethod("ValidCompletionErrorMetadata", BindingFlags.Static | BindingFlags.NonPublic)!
+                    .Invoke(null, new object[] { error.RootElement, unavailableCode }) is true,
+                "SETUP: unavailable recovery must use the Android parser's accepted error envelope.");
+        }
+        Require(!MinimalVisible(page).Any(control => control.AutomationId == "creation-completion-ai-status")
+            && runtime.CompletionCustody.ReadActiveRounds().Length == 0 && fixture.CompletionRequests == 0,
+            "SETUP: original-request status must be absent before any unresolved Send.");
+        fixture.CompletionResponse = (path, body) =>
+        {
+            var command = body.Deserialize<CompletionRoundRequest>(RoundTestJson)!;
+            commands.Add((path, command, (JsonObject)body.DeepClone()));
+            if (lostCommand is not null)
+            {
+                var read = lostCommand with { Open = null, Round = null, ExpectedVersion = null, Quality = null };
+                Require(JsonNode.DeepEquals(body, JsonSerializer.SerializeToNode(read, RoundTestJson))
+                    && (path == RoundRoute + "/operations/" + CompletionHostedIdentity.OperationId(lostCommand)
+                        || path == RoundRoute + "/status"),
+                    "Cold-page recovery changed the original identity, disclosed a payload or dispatched a mutation.");
+                if (!path.EndsWith("/status", StringComparison.Ordinal)) return new(System.Net.HttpStatusCode.NotFound);
+                return peerRestored ? respond(path, body)
+                    : CompletionRaw(unavailableResponse ?? ("{\"code\":\"completion.round.unavailable\",\"detail\":\"" + privatePayload
+                        + "\",\"account\":\"hosted-draft-qualities\"}"), System.Net.HttpStatusCode.ServiceUnavailable);
+            }
+            var response = respond(path, body);
+            if (path == RoundRoute + "/round" && command.Round == 2)
+            {
+                // The signed synthetic peer processed the actual consented command;
+                // lose its reply before the page can adopt any suggestions.
+                lostCommand = command;
+                response.Dispose();
+                throw new System.Net.Http.HttpRequestException(privatePayload);
+            }
+            return response;
+        };
+        try
+        {
+            await clickAsync(request);
+            await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(timeout);
+            var retained = runtime.CompletionCustody.ReadActiveRounds().Single();
+            string identity = JsonSerializer.Serialize(retained, RoundTestJson);
+            int originalPreparations = service.CampaignDraftPreparations;
+            Require(lostCommand is not null && commands.Count == 3 && fixture.CompletionRequests == 3
+                && peer.OpenCalls == 1 && peer.RoundCalls == 2
+                && retained.SameOwner(owner) && retained.CanRead(owner) && retained.Workspace == saved.Id.Value
+                && retained.InputsDigest == expectedInputsDigest && retained.LastCommand.Round == 2
+                && JsonSerializer.Serialize(retained.LastCommand, RoundTestJson) == JsonSerializer.Serialize(lostCommand, RoundTestJson)
+                && alerts.Titles.SequenceEqual(new[] { CreationCompletionPage.Copy("Ai.ConsentTitle", "Send this Finish request?") }),
+                "SETUP: cold-page recovery requires one consented Send with its exact dispatched original retained after reply loss.");
+            Button oldStatus = RequireRecovery(runtime, page, service, alerts, owner);
+            string directory = Path.Combine(runtime.StateDirectory, "completion-private");
+            string envelope = Path.Combine(directory, CreationCompletionCustodyJournal.FileName);
+            string marker = directory + CreationCompletionCustodyJournal.ExpectedSuffix;
+            byte[] envelopeBytes = File.ReadAllBytes(envelope), markerBytes = File.ReadAllBytes(marker);
+            Require(ReferenceEquals(await page.Navigation.PopAsync(false), page), "The lost-reply page did not close.");
+            Depart(page);
+            await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(timeout);
+            Depart(oldRoot);
+            window.Page = null;
+            ((IButtonController)oldStatus).SendClicked();
+            ((IButtonController)request).SendClicked();
+            await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(timeout);
+            Require(commands.Count == 3 && fixture.CompletionRequests == 3 && alerts.Titles.Count == 1,
+                "Closing the lost-reply page dispatched recovery or replayed Send/consent.");
+
+            CompletionServiceProbe? coldService = null;
+            // Reinitialize a fresh account service from the retained synthetic stores,
+            // then reconstruct the runtime without injecting page, proposal or custody objects.
+            var (coldAccount, coldOwners) = await fixture.CreateFreshAccountAsync().WaitAsync(timeout);
+            var coldOwner = coldOwners.Capture();
+            Require(!ReferenceEquals(coldAccount, fixture.Account) && !ReferenceEquals(coldOwners, fixture.Owner)
+                && coldOwner.Owner == owner.Owner && coldOwner.AuthorityInstanceId != owner.AuthorityInstanceId
+                && retained.SameOwner(coldOwner) && retained.CanRead(coldOwner),
+                "SETUP: fresh account authority did not retain the same owner's exact original read permission.");
+            await using var cold = new NativeRewardRuntime(contentRoot, linkedOwners: coldOwners,
+                accountService: coldAccount, retainedStateDirectory: runtime.StateDirectory,
+                retainedRuleSources: true, creationCompletion: true, creationFinalization: true,
+                productionCreationOverview: true, creationPrerequisite: true, creationAttributes: true, creationSkills: true,
+                completionServiceDecorator: inner => coldService = new CompletionServiceProbe(inner, ui),
+                // The linked roster contains a rule-environment pointer. Recreate
+                // the client over this runtime's stores and fresh owner authority.
+                ruleEnvironmentsFactory: services => new WorkspaceRuleEnvironmentClient(
+                    services.GetRequiredService<IWorkspaceStore>(), services.GetRequiredService<IOwnerContextAccessor>(),
+                    services.GetRequiredService<ICharacterSourceDataResolver>(), services.GetRequiredService<ICharacterFileQueries>()));
+            cold.Id = saved.Id;
+            await cold.Coordinator.InitializeAsync();
+            await AccountStartupTask(cold.Coordinator).WaitAsync(timeout);
+            await cold.Shell.InitializeAsync(default);
+            await cold.Presenter.InitializeAsync(default);
+            await cold.Presenter.LoadAsync(saved.Id, default);
+            Require(!ReferenceEquals(cold.Coordinator, runtime.Coordinator)
+                && !ReferenceEquals(cold.CompletionCustody, runtime.CompletionCustody)
+                && !ReferenceEquals(cold.Presenter, runtime.Presenter) && coldOwners.Capture() == coldOwner,
+                "SETUP: cold-page recovery reused the original runtime graph.");
+            var root = new BuildPage(cold.Coordinator);
+            var scroll = (IScrollViewController)(ScrollView)root.Content!;
+            scroll.ScrollToRequested += (_, _) => scroll.SendScrollFinished();
+            var shell = new Shell();
+            shell.Items.Add(new ShellContent { Content = root });
+            CreationCompletionPage? fresh = null;
+            try
+            {
+                window.Page = shell;
+                await joinAppearanceAsync(root, 0);
+                await clickAsync(CompletionPageControl<Button>(root, "creation-completion-open"));
+                fresh = (CreationCompletionPage)root.Navigation.NavigationStack.Last();
+                Depart(root);
+                using var freshAlerts = new IssuedPageAlerts(fresh, window, confirmation => confirmation.SetResult(false));
+                await freshAlerts.PreflightAsync();
+                await joinAppearanceAsync(fresh, 0);
+                Button status = RequireRecovery(cold, fresh, coldService!, freshAlerts, coldOwner);
+                Require(!ReferenceEquals(fresh, page) && !ReferenceEquals(status, oldStatus)
+                    && commands.Count == 3 && fixture.CompletionRequests == 3 && freshAlerts.Titles.Count == 0,
+                    "Opening the reconstructed page dispatched work, reused a control or requested fresh consent.");
+                await clickAsync(status);
+                await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(timeout);
+                var reads = commands.Skip(3).ToArray();
+                string expectedRead = JsonSerializer.Serialize(retained.LastCommand with
+                    { Open = null, Round = null, ExpectedVersion = null, Quality = null }, RoundTestJson);
+                Require(reads.Length == 2 && fixture.CompletionRequests == 5
+                    && reads[0].Path == RoundRoute + "/operations/" + CompletionHostedIdentity.OperationId(retained.LastCommand)
+                    && reads[1].Path == RoundRoute + "/status"
+                    && reads.All(read => JsonSerializer.Serialize(read.Command, RoundTestJson) == expectedRead
+                        && JsonNode.DeepEquals(read.Body, JsonNode.Parse(expectedRead)))
+                    && freshAlerts.Titles.Count == 0 && alerts.Titles.Count == 1
+                    && envelopeBytes.SequenceEqual(File.ReadAllBytes(envelope))
+                    && markerBytes.SequenceEqual(File.ReadAllBytes(marker)),
+                    "Fresh-page status did not exclusively read the exact original or changed its durable custody.");
+                RequireRecovery(cold, fresh, coldService!, freshAlerts, coldOwner);
+                ui.AssertHealthy();
+                Console.WriteLine("PASS hosted cold-page " + (validUnavailable ? "valid unavailable" : "original")
+                    + " status: consented Send lost reply, page closed, runtime reconstructed, fresh page opens without dispatch; explicit exact-original reads retain unresolved custody, no resend/Review/Apply/save/revision/Created change or account/payload disclosure");
+                if (validUnavailable)
+                {
+                    // The peer processed round two before losing its reply. Restore
+                    // only its real status response; a fresh page action must read it.
+                    Button retryStatus = RequireRecovery(cold, fresh, coldService!, freshAlerts, coldOwner);
+                    Require(!ReferenceEquals(retryStatus, status) && !ReferenceEquals(retryStatus, oldStatus),
+                        "Unavailable recovery reused an earlier status control instead of offering a fresh check.");
+                    int qualityReads = peer.QualityReads, preferenceReads = fixture.StarterAiPreferenceReads;
+                    peerRestored = true;
+                    await clickAsync(retryStatus);
+                    await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(timeout);
+                    var recoveredReads = commands.Skip(5).ToArray();
+                    Require(recoveredReads.Length == 2 && fixture.CompletionRequests == 7
+                        && recoveredReads[0].Path == reads[0].Path && recoveredReads[1].Path == reads[1].Path
+                        && recoveredReads.All(read => JsonSerializer.Serialize(read.Command, RoundTestJson) == expectedRead
+                            && JsonNode.DeepEquals(read.Body, JsonNode.Parse(expectedRead)))
+                        && peer.QualityReads == qualityReads + 1 && peer.OpenCalls == 1 && peer.RoundCalls == 2
+                        && peer.Reviews == 0 && peer.QualityConfirmCalls == 0
+                        && fixture.StarterAiPreferenceReads == preferenceReads
+                        && freshAlerts.Titles.Count == 0 && alerts.Titles.Count == 1
+                        && fixture.LastWrite is null
+                        && fixture.BusinessPaths.All(path => path == "/api/v2/install-linking/continuation/workspaces/list"),
+                        "Restored status did not exclusively read the original or replayed Send, consent or a write.");
+                    var recovered = cold.CompletionCustody.ReadActiveRounds().Single();
+                    var snapshot = cold.Coordinator.CreationCompletionQualitySnapshot();
+                    if (snapshot is null || !cold.Coordinator.IsCreationCompletionQualityCurrent(snapshot.Identity))
+                    {
+                        var blockers = DraftPageField<IReadOnlyList<string>>(fresh, "_blockers");
+                        throw new InvalidOperationException("The restored request has no current Quality snapshot."
+                            + $" sourceSyncRequired={blockers.Contains("completion.android.source-sync-required")}"
+                            + $" stale={blockers.Contains("completion.ooda.stale")}"
+                            + $" checkOriginal={blockers.Contains("completion.android.original-recovery-required")}"
+                            + $" unavailable={blockers.Contains("completion.android.selection-unavailable")}");
+                    }
+                    var quality = DraftPageField<CompletionQualityChoiceDraft>(fresh, "_qualityDraft");
+                    var visible = MinimalVisible(fresh).ToArray();
+                    var state = cold.Coordinator.State;
+                    Require(recovered.SameOwner(coldOwner) && recovered.CanRead(coldOwner)
+                        && recovered.Workspace == retained.Workspace && recovered.InputsDigest == retained.InputsDigest
+                        && recovered.ScopeDigest == retained.ScopeDigest
+                        && recovered.ContentRevision == retained.ContentRevision && recovered.SavedRevision == retained.SavedRevision
+                        && JsonSerializer.Serialize(recovered.Original, RoundTestJson) == JsonSerializer.Serialize(retained.Original, RoundTestJson)
+                        && JsonSerializer.Serialize(recovered.LastCommand, RoundTestJson) == JsonSerializer.Serialize(retained.LastCommand, RoundTestJson)
+                        && CompletionHostedIdentity.OperationId(recovered.LastCommand) == CompletionHostedIdentity.OperationId(retained.LastCommand)
+                        && recovered.Quality is { Confirmed: false, PendingCommand: null }
+                        && quality.Snapshot is { PendingCommand: false, Status.State: "awaiting-confirmation", Status.Quote.CanConfirm: true }
+                        && quality.Snapshot.Identity == CharacterCreationFinalizationDigest.Compute(recovered)
+                        && cold.Coordinator.IsCreationCompletionQualityCurrent(quality.Snapshot.Identity)
+                        && quality.CanConfirm && CompletionPageControl<Button>(fresh, "completion-quality-confirm").IsEnabled
+                        && !visible.Any(control => control.AutomationId is "creation-completion-open" or "creation-completion-ai-request"
+                            or "creation-completion-ai-resume" or "creation-completion-preview" or "creation-completion-review"
+                            or "creation-completion-review-selected" or "creation-completion-review-draft"
+                            or "creation-completion-apply-draft" or "creation-completion-draft-apply"
+                            or "completion-quality-continue" or "creation-completion-cold-open" or "creation-completion-apply")
+                        && DraftPageField<object>(fresh, "_busy") is false && DraftPageField<object>(fresh, "_aiRunning") is false
+                        && DraftPageFieldOrNull<CompletionAssistantProposal>(fresh, "_proposal") is null
+                        && DraftPageFieldOrNull<CharacterCreationCompletionDraftReview>(fresh, "_draftReview") is null
+                        && DraftPageFieldOrNull<CharacterCreationCompletionApplyReview>(fresh, "_review") is null
+                        && !cold.Coordinator.TryGetPendingCreationCompletion(out _, out _, out _)
+                        && !cold.Coordinator.HasColdCompletionCustody() && fixture.Owner.Capture() == owner
+                        && state.DisplayOwnerContext == coldOwner && state.Session.OwnerContext == coldOwner
+                        && state.WorkspaceId == saved.Id && state.Session.ActiveWorkspaceId == saved.Id
+                        && state.ContentRevision == saved.ContentRevision && state.SavedRevision == saved.SavedRevision
+                        && state.Profile?.Created == false
+                        && new[] { service, coldService! }.All(observed => observed.DraftReviewCalls == 0 && observed.ReviewCalls == 0
+                            && observed.DraftApplyCalls == 0 && observed.ApplyCalls == 0 && observed.CashCalls == 0
+                            && observed.DraftLookupCalls == 0 && observed.CampaignApplyPreparations == 0)
+                        && service.CampaignDraftPreparations == originalPreparations,
+                        "Restored original status did not open its current unconfirmed Quality review without creation changes.");
+                    RequirePrivatePresentation(fresh, freshAlerts);
+                    AssertCompletionFilesUnchanged(cold, files);
+                    ui.AssertHealthy();
+                    Console.WriteLine("PASS hosted cold-page valid unavailable recovery: a fresh explicit original-status check restores the same operation's Quality review without resend, save, creation or private-message disclosure");
+                }
+            }
+            finally
+            {
+                if (fresh is not null) Depart(fresh);
+                Depart(root);
+                window.Page = null;
+                await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(timeout);
+            }
+
+            Button RequireRecovery(NativeRewardRuntime graph, CreationCompletionPage currentPage,
+                CompletionServiceProbe probe, IssuedPageAlerts currentAlerts, OwnerContextStamp expectedOwner)
+            {
+                var visible = MinimalVisible(currentPage).ToArray();
+                var status = visible.OfType<Button>().SingleOrDefault(control => control.AutomationId == "creation-completion-ai-status");
+                var state = graph.Coordinator.State;
+                Require(status is { IsEnabled: true }
+                    && status.Text == CreationCompletionPage.Copy("Ai.Status", "Check original AI request")
+                    && !visible.Any(control => control.AutomationId is "creation-completion-open" or "creation-completion-ai-request"
+                        or "creation-completion-ai-resume" or "creation-completion-preview" or "creation-completion-review"
+                        or "creation-completion-review-selected" or "creation-completion-review-draft"
+                        or "creation-completion-apply-draft" or "creation-completion-draft-apply"
+                        or "completion-quality-continue" or "creation-completion-cold-open"
+                        or "creation-completion-apply" or "completion-quality-confirm")
+                    && DraftPageField<object>(currentPage, "_busy") is false
+                    && DraftPageField<object>(currentPage, "_aiRunning") is false
+                    && DraftPageFieldOrNull<CompletionAssistantProposal>(currentPage, "_proposal") is null
+                    && DraftPageFieldOrNull<CompletionQualityChoiceDraft>(currentPage, "_qualityDraft") is null
+                    && DraftPageFieldOrNull<CharacterCreationCompletionDraftReview>(currentPage, "_draftReview") is null
+                    && DraftPageFieldOrNull<CharacterCreationCompletionApplyReview>(currentPage, "_review") is null
+                    && graph.CompletionCustody.ReadActiveRounds() is [var current]
+                    && JsonSerializer.Serialize(current, RoundTestJson) == identity
+                    && current.SameOwner(expectedOwner) && current.CanRead(expectedOwner)
+                    && !graph.Coordinator.TryGetPendingCreationCompletion(out _, out _, out _)
+                    && !graph.Coordinator.HasColdCompletionCustody()
+                    && fixture.Owner.Capture() == owner
+                    && state.DisplayOwnerContext == expectedOwner && state.Session.OwnerContext == expectedOwner
+                    && state.WorkspaceId == saved.Id && state.Session.ActiveWorkspaceId == saved.Id
+                    && state.ContentRevision == saved.ContentRevision && state.SavedRevision == saved.SavedRevision
+                    && state.Profile?.Created == false && peer.OpenCalls == 1 && peer.RoundCalls == 2
+                    && peer.Reviews == 0 && peer.QualityConfirmCalls == 0
+                    && new[] { service, probe }.All(observed => observed.DraftReviewCalls == 0 && observed.ReviewCalls == 0
+                        && observed.DraftApplyCalls == 0 && observed.ApplyCalls == 0 && observed.CashCalls == 0
+                        && observed.DraftLookupCalls == 0 && observed.CampaignApplyPreparations == 0)
+                    && service.CampaignDraftPreparations == originalPreparations
+                    && (ReferenceEquals(probe, service) || probe.CampaignDraftPreparations == 0),
+                    "Lost-reply recovery lost unresolved original-only status or admitted proposal, save or creation changes.");
+                RequirePrivatePresentation(currentPage, currentAlerts);
+                AssertCompletionFilesUnchanged(graph, files);
+                return status!;
+            }
+
+            void RequirePrivatePresentation(CreationCompletionPage currentPage, IssuedPageAlerts currentAlerts)
+            {
+                string text = MinimalVisibleText(currentPage) + string.Join("\n", currentAlerts.Titles.Concat(currentAlerts.Messages));
+                Require(!new[] { privatePayload, "cold-page-private-subject", "hosted-draft-qualities", "continuation-test-token", owner.Owner.Value,
+                        saved.Id.Value, retained.InputsDigest, retained.Original.OpenId,
+                        CompletionHostedIdentity.OperationId(retained.LastCommand), JsonSerializer.Serialize(retained.Original, RoundTestJson) }
+                    .Any(value => text.Contains(value, StringComparison.Ordinal)),
+                    "Original-request recovery disclosed account, request identity or private payload details.");
+                if (validUnavailable)
+                    Require(!text.Contains(unavailableTraceId, StringComparison.Ordinal)
+                        && !text.Contains(unavailableCode, StringComparison.Ordinal),
+                        "Unavailable recovery disclosed the private trace or transport error code.");
+                MinimalRequireNoMachineValues(currentPage);
+            }
+        }
+        finally { fixture.CompletionResponse = respond; }
+
+        static void Depart(NativePageBase current)
+        {
+            if (IssuedPageField<int>(current, "_subscribed") == 1) IssuedPageLifecycle(current, "OnDisappearing");
+        }
     }
 
     private static async Task CheckHostedAttachedProposalValidationRecoveryAsync(IssuedPageUiContext ui,

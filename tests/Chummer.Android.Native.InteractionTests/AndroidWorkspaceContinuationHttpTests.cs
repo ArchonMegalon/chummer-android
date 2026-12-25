@@ -1154,6 +1154,7 @@ internal static partial class AfterRunAuthorityHarness
     private sealed class ContinuationAccountFixture : IDisposable
     {
         private readonly IDisposable _http;
+        private readonly Func<AndroidAccountLinkService> _createAccount;
         internal readonly ContinuationMetadata Metadata = new();
         internal readonly ContinuationKeys Keys = new();
         internal readonly AccountClock Clock = new();
@@ -1194,17 +1195,27 @@ internal static partial class AfterRunAuthorityHarness
             bool productionDeadlines = false)
         {
             var keyAuthority = new AndroidAccountLinkKeyAuthority(Keys, Metadata);
+            var store = new AccountSystem();
             Type httpType = typeof(AndroidAccountLinkService).Assembly.GetType(
                 "Chummer.Android.Platform.AndroidAccountLinkHttpTransport", throwOnError: true)!;
             object http = Activator.CreateInstance(httpType, BindingFlags.Instance | BindingFlags.NonPublic, null,
                 new object?[] { new AccountHandler(RespondAsync), productionDeadlines ? null : TimeSpan.FromSeconds(10) }, null)!;
             _http = (IDisposable)http;
-            Account = (AndroidAccountLinkService)Activator.CreateInstance(typeof(AndroidAccountLinkService),
-                BindingFlags.Instance | BindingFlags.NonPublic, null, new object?[] { http, new AccountSystem(),
+            _createAccount = () => (AndroidAccountLinkService)Activator.CreateInstance(typeof(AndroidAccountLinkService),
+                BindingFlags.Instance | BindingFlags.NonPublic, null, new object?[] { http, store,
                     keyAuthority, Metadata, (Func<string>)(() => "continuation-test"),
                     (Func<string>)(() => "test-only"), (Func<string>)(() => "x64"), Clock,
                 nativeCampaignTransportFactory ?? (static () => new AndroidNativeCampaignHttpTransport(new Native577NoNetworkHandler())) }, null)!;
+            Account = _createAccount();
             Owner = new(Account);
+        }
+
+        internal async Task<(AndroidAccountLinkService Account, AndroidAccountOwnerContextAccessor Owner)> CreateFreshAccountAsync()
+        {
+            var account = _createAccount();
+            await account.InitializeAsync(default);
+            Require(account.Snapshot.IsLinked, "Fresh continuation fixture account did not restore its retained link.");
+            return (account, new AndroidAccountOwnerContextAccessor(account));
         }
 
         internal async Task LinkAsync(string subject, string grant)

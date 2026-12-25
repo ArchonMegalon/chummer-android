@@ -1259,7 +1259,8 @@ public sealed partial class CreationCompletionPage : NativePageBase
                     _proposalNeedingStatus = proposal;
                     _blockers = [.. _blockers, .. draft.Blockers];
                     // The original-account authority refusal also ends cash review.
-                    if (draft.Blockers.Contains(CharacterCreationCampaignExecutionContext.Blocker, StringComparer.Ordinal)) return;
+                    if (draft.Blockers.Contains(CharacterCreationCampaignExecutionContext.Blocker, StringComparer.Ordinal)
+                        || draft.Blockers.Contains("completion.android.campaign-expired", StringComparer.Ordinal)) return;
                 }
                 // A suggested home is not saved yet. Read its genuine source
                 // terms through the admitted proposal, never use the original
@@ -1913,7 +1914,8 @@ public sealed partial class CreationCompletionPage : NativePageBase
             _blockers = _draftReview is null ? result.Blockers
                 : excludedGroups == StarterGroup.None ? RequiredProposalBlockers(proposal, proposal.Evaluation.Blockers) : [];
             if (excludedGroups == StarterGroup.None && !TryReuseDraftStartingCash(candidateCashSources)
-                && !result.Blockers.Contains(CharacterCreationCampaignExecutionContext.Blocker, StringComparer.Ordinal))
+                && !result.Blockers.Contains(CharacterCreationCampaignExecutionContext.Blocker, StringComparer.Ordinal)
+                && !result.Blockers.Contains("completion.android.campaign-expired", StringComparer.Ordinal))
             {
                 var cash = await Coordinator.LoadCreationCompletionStartingCashAsync(proposal, token);
                 token.ThrowIfCancellationRequested();

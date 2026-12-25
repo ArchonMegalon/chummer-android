@@ -412,7 +412,7 @@ public sealed partial class RunnerSessionCoordinator
         // These fresh admissions never reuse the old live campaign/source context.
         if (!Current()) return AiBlocked("completion.ooda.stale");
         var preparation = await PrepareNativeCompletionCampaignAsync(account, owner, open.Selection,
-            continuation, inputs, intent, Current, ct, retainedRequestSemantics: retainedSemantics).ConfigureAwait(false);
+            continuation, inputs, intent, Current, ct, recovery: (retainedSemantics, loaded)).ConfigureAwait(false);
         if (!Current()) return AiBlocked("completion.ooda.stale");
         if (preparation.Value is not { } prepared)
             return new(preparation.Outcome, null, preparation.Blockers);
