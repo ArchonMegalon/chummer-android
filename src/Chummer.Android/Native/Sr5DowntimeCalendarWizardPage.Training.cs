@@ -13,6 +13,10 @@ public partial class Sr5DowntimeCalendarWizardPage
     private Border _trainingCard = null!;
     private VerticalStackLayout _trainingForm = null!;
     private VerticalStackLayout _trainingCompletions = null!;
+    private Sr5DowntimeTrainingPlan[] _trainingCompletionInputs = [];
+    private Sr5CareerWizardBinding? _trainingCompletionBinding;
+    private CultureInfo? _trainingCompletionCulture;
+    private long _trainingCompletionAppearance;
     private Picker _trainingSubject = null!;
     private Entry _trainingGoal = null!, _trainingStart = null!, _trainingEnd = null!, _trainingAuthority = null!;
     private Label _trainingSummary = null!, _trainingPreview = null!, _trainingStatus = null!;
@@ -468,9 +472,55 @@ public partial class Sr5DowntimeCalendarWizardPage
         _trainingSummary.Text = !current ? string.Empty : !_trainingLoaded ? Text("Saved training plans have not been loaded.") : _trainingPlans.Any(p => p.Phase == Sr5TrainingPlanPhase.Planned)
             ? string.Join("\n\n", _trainingPlans.Where(p => p.Phase == Sr5TrainingPlanPhase.Planned)
                 .OrderBy(p => p.StartsOn).Select(TrainingText)) : Text("No saved training plans for this runner on this device.");
-        _trainingCompletions.Clear();
+        RefreshTrainingCompletions(current, canAct);
+        if (_trainingReading && entry) _trainingStatus.Text = Text("Loading training plans…");
+        else if (_trainingError is not null) _trainingStatus.Text = _trainingError;
+        else if (review && _trainingReview!.Binding != _load?.Binding)
+            _trainingStatus.Text = Text("The saved runner changed. Cancel this review and review a new plan.");
+    }
+
+    protected override void OnDisappearing()
+    {
+        base.OnDisappearing();
+        ClearTrainingCompletions();
+    }
+
+    private void ClearTrainingCompletions()
+    {
+        _trainingCompletions?.Clear();
+        _trainingCompletionInputs = [];
+        _trainingCompletionBinding = null;
+        _trainingCompletionCulture = null;
+        _trainingCompletionAppearance = 0;
+    }
+
+    private void RefreshTrainingCompletions(bool current, bool canAct)
+    {
         long appearance = CaptureAppearanceGeneration();
-        foreach (var plan in _trainingPlans.Where(p => current && _trainingLoaded && p.Phase == Sr5TrainingPlanPhase.Planned))
+        if (!current || !_trainingLoaded || !_trainingCard.IsVisible
+            || (appearance != 0 && !IsCurrentAppearanceGeneration(appearance)))
+        {
+            ClearTrainingCompletions();
+            return;
+        }
+
+        var binding = _load!.Binding;
+        var culture = CultureInfo.CurrentUICulture;
+        var plans = _trainingPlans.Where(p => p.Phase == Sr5TrainingPlanPhase.Planned);
+        // Reuse only this appearance's exact immutable planned inputs. Do not retain
+        // reviews or reuse handlers after a new read, binding or language selection.
+        if (_trainingCompletionAppearance == appearance
+            && ReferenceEquals(_trainingCompletionBinding, binding)
+            && ReferenceEquals(_trainingCompletionCulture, culture)
+            && _trainingCompletionInputs.SequenceEqual<Sr5DowntimeTrainingPlan>(plans, ReferenceEqualityComparer.Instance))
+        {
+            foreach (var button in _trainingCompletions.Children.OfType<Button>()) button.IsEnabled = canAct;
+            return;
+        }
+
+        ClearTrainingCompletions();
+        var inputs = plans.ToArray();
+        foreach (var plan in inputs)
         {
             if (plan.Subject == Sr5TrainingSubject.Other)
             {
@@ -492,9 +542,9 @@ public partial class Sr5DowntimeCalendarWizardPage
             button.IsEnabled = canAct;
             _trainingCompletions.Add(button);
         }
-        if (_trainingReading && entry) _trainingStatus.Text = Text("Loading training plans…");
-        else if (_trainingError is not null) _trainingStatus.Text = _trainingError;
-        else if (review && _trainingReview!.Binding != _load?.Binding)
-            _trainingStatus.Text = Text("The saved runner changed. Cancel this review and review a new plan.");
+        _trainingCompletionInputs = inputs;
+        _trainingCompletionBinding = binding;
+        _trainingCompletionCulture = culture;
+        _trainingCompletionAppearance = appearance;
     }
 }

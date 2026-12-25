@@ -234,7 +234,7 @@ internal static partial class AfterRunAuthorityHarness
             var window = (Window)((Microsoft.Maui.IApplication)app).CreateWindow(null!);
             try
             {
-                foreach (string transition in new[] { "save", "failure", "lost-response", "owner", "owner-aba", "activation", "runner", "departure" })
+                foreach (string transition in new[] { "save", "failure", "lost-response", "training-buttons", "owner", "owner-aba", "activation", "runner", "departure" })
                 {
                     var owners = new ControlledLinkedOwner();
                     await using var runtime = new NativeRewardRuntime(contentRoot, linkedOwners: owners);
@@ -251,7 +251,7 @@ internal static partial class AfterRunAuthorityHarness
                     var trainingStore = new Sr5DowntimeTrainingStore(trainingBackend);
                     string owner = owners.Capture().Owner.NormalizedValue;
                     var start = new DateOnly(2080, 1, 1);
-                    trainingStore.Confirm(trainingStore.Review(owner, binding, Sr5TrainingSubject.Attribute,
+                    var trainingPlan = trainingStore.Confirm(trainingStore.Review(owner, binding, Sr5TrainingSubject.Attribute,
                         "Body practice", start, start.AddDays(7), "GM agreed"), owner, binding);
                     trainingBackend.FailReads = transition == "failure";
                     var page = new Sr5DowntimeCalendarWizardPage(runtime.Coordinator, authority, journalStore);
@@ -271,6 +271,10 @@ internal static partial class AfterRunAuthorityHarness
                     var status = Find<Label>("sr5-downtime-calendar-status");
                     var preview = Find<Label>("sr5-downtime-calendar-preview");
                     var trainingGoal = Find<Entry>("sr5-training-goal");
+                    string completionId = "sr5-training-complete-" + trainingPlan.OperationId.ToString("D");
+                    string completionLabel = Sr5CareerFlowStrings.Format("Choose an attribute for {0}", trainingPlan.Goal);
+                    var loadedPlans = CalendarField<IReadOnlyList<Sr5DowntimeTrainingPlan>>(page, "_trainingPlans");
+                    var completion = transition == "training-buttons" ? Find<Button>(completionId) : null;
                     year.Text = "2078"; week.Text = "12";
                     trainingGoal.Text = "Keep this training draft";
                     int trainingWrites = trainingBackend.Writes;
@@ -286,6 +290,26 @@ internal static partial class AfterRunAuthorityHarness
                         await ui.BeginAsyncVoid(() => ((IButtonController)button).SendClicked());
                         await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(TimeSpan.FromSeconds(45));
                     }
+                    void RequireCompletion(Button expected, bool enabled)
+                    {
+                        var active = Find<Button>(completionId);
+                        Require(ReferenceEquals(active, expected) && active.IsVisible && active.IsEnabled == enabled
+                            && active.Text == completionLabel,
+                            "Training completion identity, enablement or label changed unexpectedly: " + transition);
+                    }
+                    async Task RequireStaleCompletionAsync(Button stale, string invalidation)
+                    {
+                        Require(!IssuedElements(page).OfType<Button>().Any(x => ReferenceEquals(x, stale)),
+                            "An invalidated training completion remains active after " + invalidation);
+                        int pages = page.Navigation.NavigationStack.Count;
+                        // Dispatch the retained control directly, even though it has left the page.
+                        await ui.BeginAsyncVoid(() => ((IButtonController)stale).SendClicked()).WaitAsync(TimeSpan.FromSeconds(45));
+                        await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(TimeSpan.FromSeconds(45));
+                        Require(page.Navigation.NavigationStack.Count == pages
+                            && ReferenceEquals(page.Navigation.NavigationStack.LastOrDefault(), page)
+                            && trainingBackend.Writes == trainingWrites,
+                            "A stale training completion navigated or wrote storage after " + invalidation);
+                    }
                     void RequireCheckpointLocked()
                     {
                         Require(progress.IsVisible && progress.IsRunning
@@ -300,6 +324,12 @@ internal static partial class AfterRunAuthorityHarness
                             && !Find<Button>("sr5-downtime-lifestyles").IsEnabled
                             && !Find<Border>("sr5-downtime-training-card").IsEnabled,
                             "A delayed review checkpoint still accepts calendar edits or another Downtime action.");
+                        if (completion is not null)
+                        {
+                            Require(ReferenceEquals(loadedPlans, CalendarField<IReadOnlyList<Sr5DowntimeTrainingPlan>>(page, "_trainingPlans")),
+                                "Enablement-only refresh replaced the loaded training plans.");
+                            RequireCompletion(completion, enabled: false);
+                        }
                     }
                     progress.PropertyChanged += (_, args) =>
                     {
@@ -320,7 +350,13 @@ internal static partial class AfterRunAuthorityHarness
                             await trainingBackend.ReadStarted.Task.WaitAsync(TimeSpan.FromSeconds(15));
                             Require(review.IsEnabled, "Reading training plans disabled the calendar.");
                         }
-                        backend.FailWrite = transition == "failure";
+                        if (completion is not null)
+                        {
+                            RequireCompletion(completion, enabled: true);
+                            RefreshCalendar(page);
+                            RequireCompletion(completion, enabled: true);
+                        }
+                        backend.FailWrite = transition is "failure" or "training-buttons";
                         backend.LoseWriteResponse = transition == "lost-response";
                         backend.PauseNextWrite();
                         if (checkpoint is null)
@@ -364,7 +400,7 @@ internal static partial class AfterRunAuthorityHarness
                         Require((transition == "departure" || !progress.IsRunning) && backend.UiIo == 0,
                             "Review storage blocked the UI or left visible progress running.");
                         RequireSameRewardDocument(original, workspaceStore.Get(original.Id).Value!);
-                        if (transition is "failure" or "lost-response")
+                        if (transition is "failure" or "lost-response" or "training-buttons")
                         {
                             Require(year.IsEnabled && week.IsEnabled && year.Text == "2078" && week.Text == "12"
                                 && trainingGoal.Text == "Keep this training draft"
@@ -376,6 +412,65 @@ internal static partial class AfterRunAuthorityHarness
                                 await ClickAsync(review);
                                 Require(backend.Writes == 1 && backend.Payload == retained,
                                     "A lost checkpoint response replaced the possibly stored review.");
+                            }
+                            else if (completion is not null)
+                            {
+                                Require(ReferenceEquals(loadedPlans, CalendarField<IReadOnlyList<Sr5DowntimeTrainingPlan>>(page, "_trainingPlans")),
+                                    "Finishing a failed calendar checkpoint replaced the training plans.");
+                                RequireCompletion(completion, enabled: true);
+                                RefreshCalendar(page);
+                                RequireCompletion(completion, enabled: true);
+
+                                const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+                                await ((Task)typeof(Sr5DowntimeCalendarWizardPage).GetMethod("LoadTrainingPlansAsync", flags)!
+                                    .Invoke(page, new object[] { CancellationToken.None })!).WaitAsync(TimeSpan.FromSeconds(45));
+                                RefreshCalendar(page);
+                                var reloadedPlans = CalendarField<IReadOnlyList<Sr5DowntimeTrainingPlan>>(page, "_trainingPlans");
+                                var replacement = Find<Button>(completionId);
+                                Require(reloadedPlans.Single() == loadedPlans.Single()
+                                    && !ReferenceEquals(reloadedPlans.Single(), loadedPlans.Single())
+                                    && !ReferenceEquals(replacement, completion),
+                                    "Freshly read plan references reused the previous completion button.");
+                                RequireCompletion(replacement, enabled: true);
+                                await RequireStaleCompletionAsync(completion, "training reload");
+
+                                IssuedPageLifecycle(page, "OnDisappearing");
+                                RefreshCalendar(page);
+                                Require(!IssuedElements(page).OfType<Button>().Any(x => x.AutomationId == completionId),
+                                    "Departure retained a training completion button.");
+                                await RequireStaleCompletionAsync(replacement, "departure");
+                                await ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")).WaitAsync(TimeSpan.FromSeconds(45));
+                                await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(TimeSpan.FromSeconds(45));
+                                var returned = Find<Button>(completionId);
+                                Require(!ReferenceEquals(returned, replacement) && !ReferenceEquals(returned, completion),
+                                    "Re-entry reused a completion from the departed appearance.");
+                                RequireCompletion(returned, enabled: true);
+                                await RequireStaleCompletionAsync(replacement, "re-entry");
+
+                                RequireSameRewardDocument(original, workspaceStore.Get(original.Id).Value!);
+                                var reward = await runtime.PrepareRewardAsync();
+                                await reward.ConfirmAsync();
+                                var rewarded = workspaceStore.Get(original.Id).Value!;
+                                await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(TimeSpan.FromSeconds(45));
+                                RefreshCalendar(page);
+                                Require(runtime.Id == original.Id && rewarded.ContentRevision == original.ContentRevision + 1
+                                    && runtime.Coordinator.State.DisplayOwnerContext!.Value.Owner.NormalizedValue == owner
+                                    && !IssuedElements(page).OfType<Button>().Any(x => x.AutomationId == completionId)
+                                    && !MinimalVisible(page).OfType<Label>().Any(x => x.Text?.Contains(trainingPlan.Goal, StringComparison.Ordinal) == true),
+                                    "An invalid saved-revision binding retained the old completion or training label.");
+                                await RequireStaleCompletionAsync(returned, "saved runner binding change");
+                                await ClickAsync(Find<Button>("sr5-training-retry-read"));
+                                var rebound = Find<Button>(completionId);
+                                Require(!ReferenceEquals(rebound, returned) && !ReferenceEquals(rebound, replacement)
+                                    && !ReferenceEquals(rebound, completion),
+                                    "Reloading a valid binding reused an invalidated completion.");
+                                RequireCompletion(rebound, enabled: true);
+                                await RequireStaleCompletionAsync(returned, "binding reload");
+                                Require(trainingBackend.Writes == trainingWrites
+                                    && trainingStore.Read(owner, original.Id.Value).Single() == trainingPlan,
+                                    "Completion refresh or invalidation changed the saved training plan.");
+                                RequireSameRewardDocument(rewarded, workspaceStore.Get(original.Id).Value!);
+                                Console.WriteLine("PASS training completion buttons: same control and label through disabled/enabled refresh; fresh plan references rebuild; reload, departure, re-entry and invalid binding reject stale controls without navigation or writes.");
                             }
                         }
                         else if (transition is "owner" or "owner-aba" or "activation" or "runner")
