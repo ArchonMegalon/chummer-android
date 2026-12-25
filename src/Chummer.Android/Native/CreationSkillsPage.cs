@@ -394,11 +394,18 @@ public sealed class CreationSkillsPage : CreationAutosavePage
                     ? CreationAllocationStrings.Get("Skills.RemoveNative", "Remove native")
                     : CreationAllocationStrings.Get("Skills.NativeAction", "Native"));
                 native.IsEnabled = !state.IsAugmentationContextLocked;
-                native.Clicked += async (_, _) => await PreviewAsync(state,
-                    selected?.IsNativeLanguage == true
-                        ? _draft.Skills.Where(item => item.SourceSkillId != source.SourceSkillId).ToArray()
-                        : _draft.WithSkill(source, 0, native: true),
-                    _draft.Groups);
+                long renderGeneration = _renderGeneration;
+                long appearanceGeneration = CaptureAppearanceGeneration();
+                native.Clicked += async (_, _) =>
+                {
+                    if (renderGeneration != _renderGeneration
+                        || !IsCurrentAppearanceGeneration(appearanceGeneration)) return;
+                    await PreviewAsync(state,
+                        selected?.IsNativeLanguage == true
+                            ? _draft.Skills.Where(item => item.SourceSkillId != source.SourceSkillId).ToArray()
+                            : _draft.WithSkill(source, 0, native: true),
+                        _draft.Groups);
+                };
                 card.Add(native);
             }
             string skillName = SkillCatalogStrings.SkillName(source.Kind, source.SourceSkillId, source.Name);

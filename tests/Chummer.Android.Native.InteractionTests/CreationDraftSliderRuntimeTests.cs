@@ -94,6 +94,7 @@ internal static partial class AfterRunAuthorityHarness
                 Console.WriteLine("PASS slider lifecycle: retired callbacks stop projection; live snapping and scale refresh remain valid");
             });
         await VerifySkillRatingCacheAsync(contentRoot);
+        await VerifySkillNativeButtonLifetimeAsync(contentRoot);
         await VerifySavedAttributeChoiceIntentAsync(contentRoot);
         using var ui = new IssuedPageUiContext();
         await ui.RunAsync(async () =>
@@ -487,6 +488,124 @@ internal static partial class AfterRunAuthorityHarness
                 RequireSameRewardDocument(before, new FileWorkspaceStore(runtime.StateDirectory).Get(runtime.Id).Value!);
                 probe.BeforePreview = null;
             }
+        });
+    }
+
+    private static async Task VerifySkillNativeButtonLifetimeAsync(string contentRoot)
+    {
+        using var ui = new IssuedPageUiContext();
+        await ui.RunAsync(async () =>
+        {
+            var owners = new ControlledLinkedOwner();
+            SkillsRatingProbe? probe = null;
+            await using var runtime = new NativeRewardRuntime(contentRoot, linkedOwners: owners,
+                creationFinalization: true, creationAttributes: true, creationSkills: true,
+                productionCreationOverview: true, skillsDecorator: actual => probe = new(actual));
+            var before = PrepareActualFinalizationReadyContext(runtime, stopBeforeQualities: true);
+            await HydrateFinalizationOwnerAsync(runtime, owners, before);
+            var coordinator = runtime.Coordinator;
+            var state = coordinator.LoadCreationSkills().Value!;
+            var page = new CreationSkillsPage(coordinator, state);
+            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+            var draft = (CreationSkillsPhoneDraft)typeof(CreationSkillsPage)
+                .GetField("_draft", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page)!;
+            var selected = draft.Skills.Single(x => x.IsNativeLanguage);
+            var source = state.Authority.KnowledgeSkills.Single(x =>
+                x.Kind == selected.Kind && x.SourceSkillId == selected.SourceSkillId);
+            string token = new(source.SourceSkillId.ToLowerInvariant()
+                .Select(c => char.IsLetterOrDigit(c) ? c : '-').ToArray());
+            string rowId = "creation-skill-" + token;
+            T Control<T>(string id) where T : VisualElement
+                => MinimalVisible(page).OfType<T>().Single(x => x.AutomationId == id);
+            Button NativeButton() => ((VerticalStackLayout)Control<Border>(rowId).Content!)
+                .Children.OfType<Button>().Single();
+            var search = Control<SearchBar>("creation-skills-search");
+            async Task FilterAsync(string query)
+            {
+                search.Text = query;
+                await page.SearchRefresh.WaitAsync(TimeSpan.FromSeconds(5));
+            }
+            async Task ClickAsync(Button button)
+            {
+                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)button).SendClicked()));
+                await ui.DrainDispatchedAsyncVoidAsync();
+            }
+            async Task RejectDetachedAsync(Button button, string transition)
+            {
+                Require(!MinimalVisible(page).Contains(button), "SETUP: native row button is still attached.");
+                Require(coordinator.IsCreationSkillsDraftDisplayCurrent(state) && draft.HasPreparedState(state),
+                    "SETUP: detached native row lost its current owner-bound draft admission.");
+                string skills = JsonSerializer.Serialize(draft.Skills);
+                string groups = JsonSerializer.Serialize(draft.Groups);
+                var preview = draft.Preview;
+                var nativeCard = Control<Border>("creation-skills-native-language");
+                await ClickAsync(button);
+                Require(JsonSerializer.Serialize(draft.Skills) == skills
+                    && JsonSerializer.Serialize(draft.Groups) == groups && ReferenceEquals(preview, draft.Preview)
+                    && ReferenceEquals(nativeCard, Control<Border>("creation-skills-native-language")),
+                    $"A detached native row button changed the draft or rebuilt the catalog after {transition}.");
+            }
+            int reads = probe!.LoadCalls + probe.PreviewCalls;
+            await FilterAsync(source.Name);
+            var filteredButton = NativeButton();
+            await FilterAsync("no-such-native-row-1199");
+            await RejectDetachedAsync(filteredButton, "filtering");
+
+            await FilterAsync(string.Empty);
+            for (int visits = 0; !MinimalVisible(page).Any(x => x.AutomationId == rowId); visits++)
+            {
+                var next = Control<Button>("creation-skills-knowledge-catalog-next");
+                Require(visits < state.Authority.KnowledgeSkills.Count && next.IsEnabled,
+                    "SETUP: saved native language is missing from the paged catalog.");
+                await ClickAsync(next);
+            }
+            var pagedButton = NativeButton();
+            var pager = Control<Button>("creation-skills-knowledge-catalog-next");
+            if (!pager.IsEnabled) pager = Control<Button>("creation-skills-knowledge-catalog-previous");
+            Require(pager.IsEnabled, "SETUP: native language catalog must have another page.");
+            await ClickAsync(pager);
+            await RejectDetachedAsync(pagedButton, "paging");
+
+            await FilterAsync(source.Name);
+            var departedButton = NativeButton();
+            IssuedPageLifecycle(page, "OnDisappearing");
+            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+            Require(coordinator.IsCreationSkillsDraftDisplayCurrent(state) && draft.HasPreparedState(state),
+                "SETUP: re-entry did not preserve the current owner-bound draft admission.");
+            await RejectDetachedAsync(departedButton, "reappearance");
+
+            // Hold a real slider gesture so the live button checks stay local;
+            // the owner change below retires the draft before departure flushes it.
+            await FilterAsync(string.Empty);
+            var gesture = MinimalVisible(page).OfType<CreationIntegerSlider>().First(x => x.IsEnabled
+                && x.AutomationId.StartsWith("creation-skills-slider-group-", StringComparison.Ordinal));
+            ((ISliderController)gesture).SendDragStarted();
+            string budgets = JsonSerializer.Serialize(new[]
+                { state.ActiveSkillPointBudget, state.SkillGroupPointBudget, state.KnowledgeSkillPointBudget });
+            await FilterAsync(source.Name);
+            await ClickAsync(NativeButton());
+            Require(draft.PointSelection(source) is null, "The live row button did not remove the native language.");
+            var retiredAddButton = NativeButton();
+            await FilterAsync("no-such-native-row-1199");
+            await RejectDetachedAsync(retiredAddButton, "filtering the add action");
+            await FilterAsync(source.Name);
+            await ClickAsync(NativeButton());
+            Require(draft.PointSelection(source) is { IsNativeLanguage: true }
+                && draft.Preview is { } restored && budgets == JsonSerializer.Serialize(new[]
+                    { restored.ActiveSkillPointBudget, restored.SkillGroupPointBudget, restored.KnowledgeSkillPointBudget })
+                && probe.LoadCalls + probe.PreviewCalls == reads && probe.ConfirmCalls == 0,
+                "Live native editing failed, changed point budgets or performed Core I/O or a save.");
+            var owner = owners.Current;
+            owners.Set(ContactsOwnerB);
+            owners.Set(owner);
+            IssuedPageLifecycle(page, "OnDisappearing");
+            await page.FlushAutosaveAsync();
+            await Task.WhenAll(MinimalVisible(page).OfType<CreationIntegerSlider>().Select(x => x.ScalePreparation));
+            await ui.DrainDispatchedAsyncVoidAsync();
+            Require(probe.LoadCalls + probe.PreviewCalls == reads && probe.ConfirmCalls == 0,
+                "Retiring native editing replayed Core I/O or saved the draft.");
+            RequireSameRewardDocument(before, new FileWorkspaceStore(runtime.StateDirectory).Get(runtime.Id).Value!);
+            Console.WriteLine("PASS native row buttons: detached filter/page/appearance callbacks rejected; live remove/add, zero Core I/O");
         });
     }
 
