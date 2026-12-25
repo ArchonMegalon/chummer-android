@@ -1,9 +1,14 @@
 using System.Globalization;
+using System.Text.Json;
+using System.Xml.Linq;
 using Chummer.Android.Native;
 using Chummer.Application.Characters;
+using Chummer.Application.Owners;
 using Chummer.Contracts.Owners;
 using Chummer.Contracts.Characters;
 using Chummer.Contracts.Workspaces;
+using Chummer.Infrastructure.Workspaces;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Maui.Controls;
 
 internal static partial class AfterRunAuthorityHarness
@@ -260,12 +265,224 @@ internal static partial class AfterRunAuthorityHarness
                     window.Page = null;
                 }
             });
+            await ui.RunAsync(() => CustomDosePurchaseLostReceiptRecoveryAsync(contentRoot, ui));
             Console.WriteLine("PASS custom dose purchase quantity, review cancellation, contextual reload, runner retirement and pending recovery.");
         }
         finally
         {
             CultureInfo.CurrentCulture = priorCulture;
             CultureInfo.CurrentUICulture = priorUiCulture;
+        }
+    }
+
+    private static async Task CustomDosePurchaseLostReceiptRecoveryAsync(string contentRoot, IssuedPageUiContext ui)
+    {
+        const string prefix = "sr5-career-custom-drug-purchase-";
+        const decimal additional = 2.50m;
+        string xml = await CreateRunContactImportAsync(contentRoot, Guid.NewGuid(), Guid.NewGuid());
+        string directory = Directory.CreateTempSubdirectory("chummer-custom-dose-lost-reply-").FullName;
+        var preferences = new RuntimePreferences();
+        preferences.Set("sr5.career.owner.v1", OwnerId.ToString("D"));
+        var first = new DosePurchaseLostReply { LoseReplies = true };
+        var target = Guid.NewGuid();
+        XElement Drug(XElement root) => root.Element("drugs")!.Elements("drug")
+            .Single(x => Guid.Parse(x.Element("guid")!.Value) == target);
+        T Find<T>(Sr5CareerCustomDrugPurchasePage page, string id) where T : View =>
+            ((VerticalStackLayout)((ScrollView)page.Content!).Content!).Children.OfType<T>()
+                .Single(x => x.AutomationId == prefix + id);
+        bool Has(Sr5CareerCustomDrugPurchasePage page, string id) =>
+            ((VerticalStackLayout)((ScrollView)page.Content!).Content!).Children.OfType<View>()
+                .Any(x => x.AutomationId == prefix + id);
+        async Task Click(Button button)
+        {
+            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)button).SendClicked()));
+            await ui.DrainDispatchedAsyncVoidAsync();
+        }
+        async Task<(Sr5CareerCustomDrugPurchasePage Page, Window Window)> Open(NativeRewardRuntime runtime, CareerSocialEntry entry)
+        {
+            var page = new Sr5CareerCustomDrugPurchasePage(runtime.Coordinator, entry);
+            var navigation = new NavigationPage(new ContentPage());
+            await navigation.PushAsync(page, false);
+            var window = new Window(navigation);
+            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+            await page.CompleteInitialNavigationAsync();
+            await ui.DrainDispatchedAsyncVoidAsync();
+            return (page, window);
+        }
+
+        try
+        {
+            CareerCustomDrugPurchasePending pending;
+            CharacterCareerCustomDrugPurchaseReceipt receipt;
+            string savedContent, savedAuxiliary;
+            long savedRevision;
+            Button originalConfirm;
+            await using (var runtime = new NativeRewardRuntime(contentRoot, retainedRuleSources: true,
+                retainedStateDirectory: directory, preferenceStore: preferences, dosePurchases: first))
+            {
+                first.Attach(runtime);
+                await runtime.Coordinator.InitializeAsync();
+                await AccountStartupTask(runtime.Coordinator).WaitAsync(TimeSpan.FromSeconds(10));
+                // Reuse the production Standard/Tank recipe fixture; Core owns the price and quantity policy.
+                var authority = runtime.Services.GetRequiredService<ICharacterCustomDrugAuthority>();
+                var prepared = authority.Prepare(xml, 1, CharacterCustomDrugContext.Career);
+                var selection = new CharacterCustomDrugSelection("Windows Tank recipe",
+                    new(Guid.Parse("b00a075a-2c2c-4816-bb4a-0d0a33d06370")), 1, false, false, 0,
+                    [new(new(Guid.Parse("33ae6b1c-62f6-4824-967d-0e2b37c7d1b9")), 0)]);
+                var quote = authority.Quote(prepared, selection);
+                Require(prepared.Exact && quote.Exact, "SETUP: real dose recipe sources and quote are required.");
+                var acquired = authority.Commit(xml, 1, CharacterCustomDrugContext.Career,
+                    new(prepared.ContentRevision, prepared.CharacterDigest, prepared.CatalogDigest,
+                        prepared.RulesDigest, quote.QuoteDigest, "native-purchase-recovery-recipe", selection,
+                        new(target), [Guid.NewGuid()]));
+                Require(acquired.Committed, "SETUP: real dose recipe was not authored: " + acquired.BlockReason);
+                await runtime.LoadRunnerAsync(acquired.CharacterXml);
+                await runtime.Coordinator.SwitchWorkspaceAsync(runtime.Coordinator.State.OpenWorkspaces.Single(x => x.Id == runtime.Id));
+                var entry = runtime.Coordinator.CaptureCareerSocialEntry()
+                    ?? throw new InvalidOperationException("SETUP: saved recipe runner is unavailable.");
+                var original = ReadRunContactFixture(runtime);
+                var before = XElement.Parse(original.Document.Content);
+                var flow = await Open(runtime, entry);
+                try
+                {
+                    await Click(Find<Button>(flow.Page, "select-" + target.ToString("N")));
+                    Find<Entry>(flow.Page, "quantity").Text = additional.ToString(CultureInfo.CurrentCulture);
+                    await Click(Find<Button>(flow.Page, "preview"));
+                    var preview = first.Previewed
+                        ?? throw new InvalidOperationException("SETUP: real sources must authorize the existing 2.50-dose purchase fixture.");
+                    Require(preview.Command.Request.TargetDrugId == target && preview.Command.Request.AdditionalQuantity == additional
+                        && preview.Quote.QuantityBefore == 1m && preview.Quote.QuantityAfter == 1m + additional
+                        && preview.Quote.Price.ChargedCost == preview.Quote.Price.UnitCost * additional
+                        && Find<Label>(flow.Page, "doses-additional").Text == Sr5CareerFlowStrings.Format("Additional doses: {0}", additional.ToString(CultureInfo.CurrentCulture))
+                        && Find<Label>(flow.Page, "cost").Text == Sr5CareerFlowStrings.Format("Purchase cost: {0} Nuyen", preview.Quote.Price.ChargedCost.ToString(CultureInfo.CurrentCulture)),
+                        "The real multi-dose review must retain the recipe, dose units and Core-authorized charge.");
+                    originalConfirm = Find<Button>(flow.Page, "confirm");
+                    await Click(originalConfirm);
+                    pending = new CareerCustomDrugPurchaseJournal(Path.Combine(directory, "career-custom-drug-purchase"))
+                        .Read(entry.Owner, runtime.Id) ?? throw new InvalidOperationException("Lost reply erased the pending purchase.");
+                    receipt = first.Committed!.Receipt ?? throw new InvalidOperationException("Core did not save a purchase receipt.");
+                    Require(first.Committed.Outcome == CharacterCareerCustomDrugPurchaseOutcome.Applied
+                        && CharacterCareerCustomDrugPurchaseTransaction.IsCoherent(receipt)
+                        && receipt.Command == pending.Command && receipt.CommandDigest == pending.CommandDigest
+                        && first.Commits == 1 && first.Lookups == 1 && Has(flow.Page, "recover")
+                        && !Has(flow.Page, "confirm") && !Has(flow.Page, "quantity"),
+                        "Losing the real commit and lookup replies must leave only the original purchase pending.");
+                    var saved = ReadRunContactFixture(runtime);
+                    var after = XElement.Parse(saved.Document.Content);
+                    Require(saved.ContentRevision == original.ContentRevision + 1 && saved.SavedRevision == saved.ContentRevision
+                        && decimal.Parse(Drug(after).Element("quantity")!.Value, CultureInfo.InvariantCulture) == 1m + additional
+                        && decimal.Parse(before.Element("nuyen")!.Value, CultureInfo.InvariantCulture)
+                            - decimal.Parse(after.Element("nuyen")!.Value, CultureInfo.InvariantCulture) == preview.Quote.Price.ChargedCost
+                        && after.Element("expenses")!.Elements().Count() == before.Element("expenses")!.Elements().Count() + 1,
+                        "One purchase must add the reviewed doses and charge once in one saved revision and expense.");
+                    // Everything besides stock, balance and the new expense must retain its authored identity and XML.
+                    foreach (var root in new[] { before, after })
+                    {
+                        Drug(root).Element("quantity")!.Remove();
+                        root.Element("nuyen")!.Remove();
+                        root.Element("expenses")!.Remove();
+                    }
+                    Require(XNode.DeepEquals(before, after), "Buying doses must preserve the recipe GUID, components and unrelated runner XML.");
+                    savedContent = saved.Document.Content;
+                    savedAuxiliary = JsonSerializer.Serialize(saved.Document.AuxiliaryState);
+                    savedRevision = saved.SavedRevision;
+                }
+                finally
+                {
+                    IssuedPageLifecycle(flow.Page, "OnDisappearing");
+                    flow.Window.Page = null;
+                    await ui.DrainDispatchedAsyncVoidAsync();
+                }
+            }
+
+            var recovered = new DosePurchaseLostReply();
+            await using var reopened = new NativeRewardRuntime(contentRoot, retainedRuleSources: true,
+                retainedStateDirectory: directory, preferenceStore: preferences, dosePurchases: recovered);
+            recovered.Attach(reopened);
+            await reopened.Coordinator.InitializeAsync();
+            await AccountStartupTask(reopened.Coordinator).WaitAsync(TimeSpan.FromSeconds(10));
+            reopened.Id = pending.Command.Request.WorkspaceId;
+            await reopened.Presenter.LoadAsync(reopened.Id, default);
+            await reopened.Coordinator.SwitchWorkspaceAsync(reopened.Coordinator.State.OpenWorkspaces.Single(x => x.Id == reopened.Id));
+            var freshEntry = reopened.Coordinator.CaptureCareerSocialEntry()
+                ?? throw new InvalidOperationException("SETUP: cold saved recipe runner is unavailable.");
+            var cold = await Open(reopened, freshEntry);
+            try
+            {
+                var journal = new CareerCustomDrugPurchaseJournal(Path.Combine(directory, "career-custom-drug-purchase"));
+                Require(journal.Read(freshEntry.Owner, reopened.Id) == pending && Has(cold.Page, "recover")
+                    && !Has(cold.Page, "quantity") && !Has(cold.Page, "confirm") && !Has(cold.Page, "reload")
+                    && recovered.Catalogs == 0 && recovered.Previews == 0 && recovered.Commits == 0 && recovered.Lookups == 0,
+                    "A fresh runtime and page must retain the exact pending recipe/quantity without a catalog read or new purchase.");
+                var recovery = Find<Button>(cold.Page, "recover");
+                await Click(recovery);
+                Require(recovered.LookedUp?.Receipt is { } found && found.Command == pending.Command
+                    && found.CommandDigest == receipt.CommandDigest && found.CommittedWorkspaceRevision == receipt.CommittedWorkspaceRevision
+                    && found.CharacterPayloadDigestAfter == receipt.CharacterPayloadDigestAfter
+                    && recovered.LookupIdentity == (freshEntry.Owner.Owner, reopened.Id, pending.Command.Request.OperationId, pending.CommandDigest)
+                    && journal.Read(freshEntry.Owner, reopened.Id) is null && !Has(cold.Page, "recover")
+                    && Find<Label>(cold.Page, "notice").Text == Sr5CareerFlowStrings.Text("Dose purchase saved."),
+                    "Cold recovery must authenticate the original saved receipt and clear only its resolved journal record.");
+                await Click(originalConfirm);
+                await Click(recovery);
+                var unchanged = ReadRunContactFixture(reopened);
+                Require(first.Commits == 1 && recovered.Commits == 0 && recovered.Previews == 0 && recovered.Lookups == 1
+                    && unchanged.ContentRevision == savedRevision && unchanged.SavedRevision == savedRevision
+                    && unchanged.Document.Content == savedContent && JsonSerializer.Serialize(unchanged.Document.AuxiliaryState) == savedAuxiliary,
+                    "Receipt recovery and detached controls must not dispatch another purchase, charge or mutate saved receipt history.");
+            }
+            finally
+            {
+                IssuedPageLifecycle(cold.Page, "OnDisappearing");
+                cold.Window.Page = null;
+                await ui.DrainDispatchedAsyncVoidAsync();
+            }
+            Console.WriteLine("PASS real multi-dose purchase lost-reply recovery on a fresh runtime/page preserves recipe, units, charge and one commit.");
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    private sealed class DosePurchaseLostReply : ICharacterCareerCustomDrugPurchaseService
+    {
+        private WorkspaceCharacterCareerCustomDrugPurchaseService _inner = null!;
+        private IOwnerContextLeaseAccessor _owners = null!;
+        internal bool LoseReplies;
+        internal int Catalogs, Previews, Commits, Lookups;
+        internal CharacterCareerCustomDrugPurchasePreview? Previewed;
+        internal CharacterCareerCustomDrugPurchaseResult? Committed, LookedUp;
+        internal (OwnerScope Owner, CharacterWorkspaceId Workspace, Guid Operation, string Digest) LookupIdentity;
+        internal void Attach(NativeRewardRuntime runtime)
+        {
+            _inner = (WorkspaceCharacterCareerCustomDrugPurchaseService)runtime.Services.GetRequiredService<ICharacterCareerCustomDrugPurchaseService>();
+            _owners = (IOwnerContextLeaseAccessor)runtime.Services.GetRequiredService<IOwnerContextAccessor>();
+        }
+        private T WithOwner<T>(OwnerScope owner, Func<ICharacterCareerCustomDrugPurchaseService, T> action)
+        {
+            var stamp = _owners.Capture();
+            Require(stamp.Owner == owner, "The reply-loss probe must retain the live purchase owner.");
+            return _inner.RunWithOwnerLease(_owners, stamp, action);
+        }
+        public CharacterCareerCustomDrugPurchaseCatalogResult QueryCatalog(OwnerScope owner, CharacterCareerCustomDrugPurchaseCatalogQuery query)
+        { ++Catalogs; return WithOwner(owner, service => service.QueryCatalog(owner, query)); }
+        public CharacterCareerCustomDrugPurchasePreviewResult Preview(OwnerScope owner, CharacterCareerCustomDrugPurchaseRequest request,
+            CharacterCareerCustomDrugPurchaseCatalogSelection selection)
+        { ++Previews; var result = WithOwner(owner, service => service.Preview(owner, request, selection)); Previewed = result.Preview; return result; }
+        public CharacterCareerCustomDrugPurchaseResult Commit(OwnerScope owner, CharacterCareerCustomDrugPurchaseCommand command,
+            CancellationToken cancellationToken = default)
+        {
+            ++Commits;
+            Committed = WithOwner(owner, service => service.Commit(owner, command, cancellationToken));
+            if (LoseReplies) throw new IOException("Injected loss of the saved dose purchase response.");
+            return Committed;
+        }
+        public CharacterCareerCustomDrugPurchaseResult Lookup(OwnerScope owner, CharacterWorkspaceId workspaceId,
+            Guid operationId, string commandDigest)
+        {
+            ++Lookups;
+            LookupIdentity = (owner, workspaceId, operationId, commandDigest);
+            LookedUp = WithOwner(owner, service => service.Lookup(owner, workspaceId, operationId, commandDigest));
+            if (LoseReplies) throw new IOException("Injected loss of the dose purchase lookup response.");
+            return LookedUp;
         }
     }
 
