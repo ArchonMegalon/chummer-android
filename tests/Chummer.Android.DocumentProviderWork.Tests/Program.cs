@@ -201,7 +201,11 @@ internal static class Program
             intent,
             DocumentIntentBroker.OpenRequestCode,
             firstCancellation.Token);
-        DocumentIntentBroker.Complete(firstActivity, DocumentIntentBroker.OpenRequestCode, null);
+        DocumentIntentBroker.Complete(
+            firstActivity,
+            DocumentIntentBroker.OpenRequestCode,
+            Android.App.Result.Canceled,
+            null);
 
         Task<Android.Net.Uri?> second = DocumentIntentBroker.LaunchAsync(
             secondActivity,
@@ -214,7 +218,18 @@ internal static class Program
         Require(!second.IsCompleted, "A stale picker cancellation consumed the newer activity's request.");
 
         var selected = new Android.Net.Uri();
-        DocumentIntentBroker.Complete(secondActivity, DocumentIntentBroker.OpenRequestCode, selected);
+        var retiredSelection = new Android.Net.Uri();
+        DocumentIntentBroker.Complete(
+            firstActivity,
+            DocumentIntentBroker.OpenRequestCode,
+            Android.App.Result.Ok,
+            retiredSelection);
+        Require(!second.IsCompleted, "A late selection from the prior activity completed the newer activity's request.");
+        DocumentIntentBroker.Complete(
+            secondActivity,
+            DocumentIntentBroker.OpenRequestCode,
+            Android.App.Result.Ok,
+            selected);
         Require(await first is null, "The completed first picker did not retain its cancellation result.");
         Require(ReferenceEquals(await second, selected), "The active picker lost its selected document URI.");
 
@@ -232,11 +247,12 @@ internal static class Program
             DocumentIntentBroker.OpenRequestCode,
             CancellationToken.None));
 
-        var retiredSelection = new Android.Net.Uri();
         DocumentIntentBroker.Complete(
             firstActivity,
             DocumentIntentBroker.OpenRequestCode,
+            Android.App.Result.Ok,
             retiredSelection);
+        Require(await retired is null, "A late selection changed the canceled picker's result.");
         Task<Android.Net.Uri?> successor = DocumentIntentBroker.LaunchAsync(
             firstActivity,
             intent,
@@ -245,11 +261,19 @@ internal static class Program
         DocumentIntentBroker.Complete(
             firstActivity,
             DocumentIntentBroker.OpenRequestCode,
+            Android.App.Result.Ok,
             retiredSelection);
         Require(!successor.IsCompleted, "A callback with the retired request code completed its successor.");
         DocumentIntentBroker.Complete(
             firstActivity,
+            DocumentIntentBroker.OpenRequestCode,
+            Android.App.Result.Canceled,
+            null);
+        Require(!successor.IsCompleted, "A cancellation callback with the retired request code completed its successor.");
+        DocumentIntentBroker.Complete(
+            firstActivity,
             DocumentIntentBroker.CreateRequestCode,
+            Android.App.Result.Ok,
             selected);
         Require(ReferenceEquals(await successor, selected), "The exact successor callback was not retained.");
     }
