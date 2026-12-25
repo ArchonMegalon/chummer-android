@@ -32,6 +32,35 @@ internal static partial class AfterRunAuthorityHarness
             ("creation-completion-review-authority-unavailable", "Ai.ReviewAuthorityUnavailable"),
             ("creation-complete-campaign-authority-unavailable", "Ai.CampaignAuthorityUnavailable")
         ];
+        const string preparationFailure = "completion-ui-request-preparation-failed";
+        const string unrelatedBlocker = "creation-sourcebooks-authority-unavailable";
+        const string qualityReviewRequired = "completion.quality-bundle.review-required";
+        string[] unresolvedResultCodes = ["completion-ui-request-result-unavailable", "completion-ui-load-failed"];
+        Require(!CreationCompletionPage.HasUnresolvedHostedResult([]),
+            "An empty blocker list must not imply an unresolved hosted result.");
+        Require(!CreationCompletionPage.HasUnresolvedHostedResult([unrelatedBlocker]),
+            "Unrelated blockers must not imply an unresolved hosted result.");
+        Require(!CreationCompletionPage.HasUnresolvedHostedResult([preparationFailure]),
+            "A known pre-dispatch preparation failure must not imply an unresolved hosted result.");
+        Require(CreationCompletionPage.HasUnresolvedHostedResult(unresolvedResultCodes),
+            "Both exact unresolved-result codes must be recognized together.");
+        foreach (string code in unresolvedResultCodes)
+        {
+            foreach (string[] blockers in new string[][]
+            {
+                [code],
+                [code, preparationFailure, unrelatedBlocker],
+                [preparationFailure, code, unrelatedBlocker],
+                [unrelatedBlocker, preparationFailure, code],
+                [preparationFailure, code, code, unrelatedBlocker]
+            })
+                Require(CreationCompletionPage.HasUnresolvedHostedResult(blockers),
+                    "An exact unresolved-result code must be recognized anywhere, including mixed or duplicate lists.");
+            foreach (string diagnostic in new[] { code + ": private diagnostic", code + ".private-detail",
+                code.ToUpperInvariant(), " " + code, code + " " })
+                Require(!CreationCompletionPage.HasUnresolvedHostedResult([preparationFailure, diagnostic]),
+                    "Decorated diagnostics must not imply an unresolved hosted result.");
+        }
         var previousCulture = CultureInfo.CurrentUICulture;
         try
         {
@@ -42,18 +71,27 @@ internal static partial class AfterRunAuthorityHarness
                     OpenFailed: "Starter suggestions could not be displayed. Return to creation and continue editing manually.",
                     InputsUnverified: "The app could not verify the character and rules needed for suggestions. Review your saved creation choices and enabled rules, or continue editing manually.",
                     ValidationFailed: "The app could not finish validating these suggestions. Review your choices manually in creation. If an original AI request is retained, check its status.",
+                    PreparationFailed: "The app could not finish preparing this request. Return to creation and review your choices manually. No suggestion request was sent.",
+                    ResultUnavailable: "The app could not finish loading the result of this request. Return to creation and continue editing manually. Keep your app data and do not send another request while its outcome is unknown.",
+                    RecoveryRequired: "Check the original AI request or stop AI to verify cancellation. Reopening this page will not repeat the request.",
                     Sourcebooks: "The app could not verify the enabled sourcebooks for suggestions. You can continue editing manually."),
                 (Name: "de-AT", Manual: "Du kannst manuell weiterarbeiten.",
                     Initiative: "Die App konnte die körperliche Initiative dieses Metatyps für Vorschläge nicht überprüfen. Du kannst manuell weiterarbeiten.",
                     OpenFailed: "Startervorschläge konnten nicht angezeigt werden. Kehre zur Charaktererschaffung zurück und bearbeite die Figur manuell weiter.",
                     InputsUnverified: "Die App konnte die für Vorschläge nötige Figur und ihre Regeln nicht überprüfen. Prüfe deine gespeicherten Erschaffungsentscheidungen und aktivierten Regeln oder bearbeite manuell weiter.",
                     ValidationFailed: "Die Prüfung dieser Vorschläge konnte nicht abgeschlossen werden. Prüfe deine Auswahl manuell in der Charaktererschaffung. Ist ein ursprünglicher KI-Auftrag vermerkt, prüfe seinen Status.",
+                    PreparationFailed: "Die App konnte die Vorbereitung dieser Anfrage nicht abschließen. Kehre zur Charaktererschaffung zurück und prüfe deine Auswahl manuell. Es wurde keine Anfrage nach Vorschlägen gesendet.",
+                    ResultUnavailable: "Die App konnte das Ergebnis dieser Anfrage nicht vollständig laden. Kehre zur Charaktererschaffung zurück und bearbeite die Figur manuell weiter. Behalte deine App-Daten und sende keine weitere Anfrage, solange der Ausgang unklar ist.",
+                    RecoveryRequired: "Prüfe den ursprünglichen KI-Auftrag oder stoppe die KI, um den Abbruch zu prüfen. Erneutes Öffnen dieser Seite wiederholt den Auftrag nicht.",
                     Sourcebooks: "Die App konnte die für Vorschläge aktivierten Quellenbücher nicht überprüfen. Du kannst manuell weiterarbeiten."),
                 (Name: "es-ES", Manual: "Puedes seguir editando manualmente.",
                     Initiative: "La aplicación no pudo verificar la iniciativa física de este metatipo para las sugerencias. Puedes seguir editando manualmente.",
                     OpenFailed: "No se pudieron mostrar las sugerencias iniciales. Vuelve a la creación y sigue editando manualmente.",
                     InputsUnverified: "La aplicación no pudo verificar el personaje y las reglas necesarios para las sugerencias. Revisa tus elecciones de creación guardadas y las reglas activadas, o sigue editando manualmente.",
                     ValidationFailed: "No se pudo terminar de validar estas sugerencias. Revisa tus elecciones manualmente en la creación. Si hay una solicitud de IA original conservada, comprueba su estado.",
+                    PreparationFailed: "La aplicación no pudo terminar de preparar esta solicitud. Vuelve a la creación y revisa tus elecciones manualmente. No se envió ninguna solicitud de sugerencias.",
+                    ResultUnavailable: "La aplicación no pudo terminar de cargar el resultado de esta solicitud. Vuelve a la creación y sigue editando manualmente. Conserva los datos de la aplicación y no envíes otra solicitud mientras se desconozca el resultado.",
+                    RecoveryRequired: "Comprueba la solicitud original de IA o detén la IA para verificar la cancelación. Reabrir esta página no repetirá la solicitud.",
                     Sourcebooks: "La aplicación no pudo verificar los libros de reglas activados para las sugerencias. Puedes seguir editando manualmente.")
             })
             {
@@ -80,7 +118,8 @@ internal static partial class AfterRunAuthorityHarness
                     (Code: "completion-ui-open-failed", Key: "Recovery.OpenFailed", Text: culture.OpenFailed),
                     (Code: "completion-ui-inputs-unverified", Key: "Recovery.InputsUnverified", Text: culture.InputsUnverified),
                     (Code: "completion.android.execution-identity-invalid", Key: "Recovery.InputsUnverified", Text: culture.InputsUnverified),
-                    (Code: "completion-ui-validation-failed", Key: "Recovery.ValidationFailed", Text: culture.ValidationFailed)
+                    (Code: "completion-ui-validation-failed", Key: "Recovery.ValidationFailed", Text: culture.ValidationFailed),
+                    (Code: "completion-ui-request-preparation-failed", Key: "Ai.RequestPreparationFailed", Text: culture.PreparationFailed)
                 };
                 foreach (var mapping in recoveryMappings)
                 {
@@ -90,19 +129,65 @@ internal static partial class AfterRunAuthorityHarness
                     AssertMessages([mapping.Code, mapping.Code], mapping.Text);
                 }
                 AssertMessages(recoveryMappings.Select(mapping => mapping.Code).ToArray(),
-                    culture.OpenFailed, culture.InputsUnverified, culture.ValidationFailed);
+                    culture.OpenFailed, culture.InputsUnverified, culture.ValidationFailed, culture.PreparationFailed);
                 AssertMessages(["creation-sourcebooks-authority-invalid", "creation-sourcebooks-authority-unavailable"],
                     culture.Sourcebooks);
 
+                string[] missingResultCodes = ["completion-ui-request-result-unavailable", "completion-ui-load-failed"];
+                Require(Guidance("Ai.RequestResultUnavailable") == culture.ResultUnavailable
+                    && culture.ResultUnavailable != fallback && culture.ResultUnavailable != culture.PreparationFailed
+                    && Guidance("Ai.RecoveryRequired") == culture.RecoveryRequired
+                    && culture.ResultUnavailable != culture.RecoveryRequired,
+                    "Missing results must distinguish unknown custody from preparation and retained-original recovery in "
+                        + culture.Name);
+                foreach (string code in missingResultCodes)
+                {
+                    AssertMessages([code], culture.ResultUnavailable);
+                    AssertMessages([code, code], culture.ResultUnavailable);
+                }
+                AssertMessages(missingResultCodes, culture.ResultUnavailable);
+                AssertMessages(["completion-ui-request-preparation-failed", .. missingResultCodes],
+                    culture.PreparationFailed, culture.ResultUnavailable);
+                AssertMessages([.. missingResultCodes, "completion-ui-request-preparation-failed"],
+                    culture.ResultUnavailable, culture.PreparationFailed);
+
+                // An old availability flag without a current custody observation cannot confirm a retained original.
+                var unconfirmedRecovery = new CreationCompletionPage(coordinator);
+                typeof(CreationCompletionPage).GetField("_aiRecoveryAvailable", BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .SetValue(unconfirmedRecovery, true);
+                AssertPageMessages(unconfirmedRecovery, missingResultCodes, culture.ResultUnavailable);
+                AssertPageMessages(unconfirmedRecovery, ["completion-ui-request-preparation-failed"], culture.PreparationFailed);
+
+                // A retained quality review that cannot be presented still needs specific guidance, without a new request.
+                string[] qualityReviewMessages = RenderPageMessages(new CreationCompletionPage(coordinator), [qualityReviewRequired]);
+                Require(qualityReviewMessages.Length == 1 && !string.IsNullOrWhiteSpace(qualityReviewMessages[0])
+                    && qualityReviewMessages[0] != fallback
+                    && qualityReviewMessages[0] == Guidance("Quality.ReviewUnavailable")
+                    && !qualityReviewMessages[0].Contains(qualityReviewRequired, StringComparison.Ordinal),
+                    "An unavailable retained quality review must render specific localized guidance in " + culture.Name);
+                string qualityReviewGuidance = qualityReviewMessages[0];
+                AssertMessages(["unmapped-quality-review"], fallback);
+                AssertMessages([qualityReviewRequired, qualityReviewRequired], qualityReviewGuidance);
+                AssertMessages([qualityReviewRequired, unrelatedBlocker, "completion.android.original-recovery-required",
+                    "unmapped-quality-review"],
+                    new[] { qualityReviewGuidance, culture.Sourcebooks, culture.RecoveryRequired, fallback }
+                        .Distinct(StringComparer.Ordinal).ToArray());
+                AssertMessages(["unmapped-quality-review", "completion.android.original-recovery-required", unrelatedBlocker,
+                    qualityReviewRequired],
+                    new[] { fallback, culture.RecoveryRequired, culture.Sourcebooks, qualityReviewGuidance }
+                        .Distinct(StringComparer.Ordinal).ToArray());
+
                 // Only exact public codes may select specific guidance; decorated diagnostics remain private.
-                foreach (string code in mappings.Select(mapping => mapping.Code).Concat(recoveryMappings.Select(mapping => mapping.Code)))
+                foreach (string code in mappings.Select(mapping => mapping.Code)
+                    .Concat(recoveryMappings.Select(mapping => mapping.Code)).Concat(missingResultCodes).Append(qualityReviewRequired))
                     foreach (string unknown in new[] { code + ": private diagnostic", code + ".private-detail",
                         code.ToUpperInvariant(), " " + code, code + " " })
                         AssertMessages([unknown], fallback);
 
                 // Empty successful blocker lists stay silent; failed reads without a code use the load sentinel.
                 AssertMessages([]);
-                AssertMessages(["completion-ui-load-failed"], fallback);
+                AssertPageMessages(unconfirmedRecovery, []);
+                AssertMessages(["completion-ui-load-failed"], culture.ResultUnavailable);
                 foreach (var (code, key) in new[]
                 {
                     ("completion.android.preference-unavailable", "Ai.PreferenceUnavailable"),
@@ -167,8 +252,16 @@ internal static partial class AfterRunAuthorityHarness
         }
 
         void AssertMessages(string[] codes, params string[] expected)
+            => AssertPageMessages(new CreationCompletionPage(coordinator), codes, expected);
+
+        void AssertPageMessages(CreationCompletionPage page, string[] codes, params string[] expected)
         {
-            var page = new CreationCompletionPage(coordinator);
+            Require(RenderPageMessages(page, codes).SequenceEqual(expected),
+                "Completion blockers must render only the expected localized guidance in " + CultureInfo.CurrentUICulture.Name);
+        }
+
+        string[] RenderPageMessages(CreationCompletionPage page, string[] codes)
+        {
             var body = (VerticalStackLayout)typeof(CreationCompletionPage)
                 .GetField("_body", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page)!;
             var footer = (VerticalStackLayout)typeof(CreationCompletionPage)
@@ -176,10 +269,11 @@ internal static partial class AfterRunAuthorityHarness
             body.Clear();
             typeof(CreationCompletionPage).GetMethod("AddBlockers", BindingFlags.Instance | BindingFlags.NonPublic)!
                 .Invoke(page, [codes]);
-            Require(body.Children.Count == expected.Length && footer.Children.Count == 0
-                && body.Children.OfType<Label>().Select(label => label.Text).SequenceEqual(expected),
-                "Completion blockers must render only the expected localized guidance, without raw data or new actions, in "
+            string[] messages = body.Children.OfType<Label>().Select(label => label.Text).ToArray();
+            Require(body.Children.Count == messages.Length && footer.Children.Count == 0,
+                "Completion blockers must render only guidance labels without new actions in "
                     + CultureInfo.CurrentUICulture.Name);
+            return messages;
         }
     }
 

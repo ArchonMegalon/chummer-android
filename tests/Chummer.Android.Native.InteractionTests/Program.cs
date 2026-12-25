@@ -529,6 +529,12 @@ if (args.Length == 3 && args[0] == "--before-run-contacts-cloned-local")
             await AfterRunAuthorityHarness.RunHostedCampaignRefusalAsync(args[1]);
             return;
         }
+        if (args is ["--verify-ownership-cold", var coldOwnerRoot])
+        {
+            await AfterRunAuthorityHarness.RunHostedColdPageOwnerChangeAsync(coldOwnerRoot);
+            return;
+        }
+
         if (args.Length == 2 && args[0] == "--creation-completion-hosted-draft-content-root")
         {
             await AfterRunAuthorityHarness.RunCreationCompletionHostedDraftReopenAsync(args[1]);

@@ -9,6 +9,8 @@ namespace Chummer.Android.Native;
 
 public sealed partial class RunnerSessionCoordinator
 {
+    internal const string CompletionRoundCapacity = "completion-round-capacity";
+
     internal string? StarterLanguages => _account is AndroidAccountLinkService service && Account.IsLinked
         ? service.StarterLanguages : null;
 
@@ -77,7 +79,10 @@ public sealed partial class RunnerSessionCoordinator
                 _ = await RecoverColdCompletionAsync(ct).ConfigureAwait(false);
                 return AiBlocked("completion.android.original-recovery-required");
             }
-            if (await HasCreationCompletionAiCustodyAsync(ct).ConfigureAwait(false))
+            var custodyState = await ReadCreationCompletionAiCustodyAsync(ct).ConfigureAwait(false);
+            // Full storage alone names no recoverable original. Recheck under
+            // the workspace gate after giving pending Apply custody priority.
+            if (custodyState is not (CompletionAiCustodyState.Empty or CompletionAiCustodyState.Capacity))
             {
                 await RecoverCreationCompletionAiAsync(cancel: false, ct, recoveryCurrent: isCurrentPage).ConfigureAwait(false);
                 return AiBlocked("completion.android.original-recovery-required");
@@ -102,6 +107,7 @@ public sealed partial class RunnerSessionCoordinator
                 && State.Session.ActiveWorkspaceId == display.WorkspaceId
                 && inputs.SnapshotDigest == issued.SnapshotDigest;
             if (!DisplayCurrent()) return AiBlocked("completion.ooda.stale");
+            string failureCode = "completion.android.original-recovery-required";
             try
             {
                 if (_completionCustody is null) return AiBlocked("completion.android.storage-unavailable");
@@ -109,9 +115,13 @@ public sealed partial class RunnerSessionCoordinator
                 // permission while their existing exact receipt/recovery lane is pending.
                 if (await ReadNativePendingCompletionAsync(owner, ct).ConfigureAwait(false))
                     return AiBlocked("completion.android.original-recovery-required");
-                if (_completionCustody.ReadActiveRounds().Any(row => row.SameOwner(owner)
+                var history = _completionCustody.ReadRoundsWithCapacity();
+                if (history.Rounds.Any(row => row.Retirement is null && row.SameOwner(owner)
                     && row.Workspace == display.WorkspaceId!.Value.Value))
                     return AiBlocked("completion.android.original-recovery-required");
+                if (history.AtCapacity) return AiBlocked(CompletionRoundCapacity);
+                // Both prior-custody reads succeeded; no new journal write has begun.
+                failureCode = "completion.android.selection-unavailable";
                 if (_completionContinuationExporter is null)
                     return AiBlocked("completion.android.selection-unavailable");
 
@@ -157,6 +167,7 @@ public sealed partial class RunnerSessionCoordinator
                     PreferredStream = wireIntent.PreferredStream,
                     StartingLifestyleId = wireIntent.StartingLifestyleId
                 };
+                failureCode = "completion.android.execution-identity-invalid";
                 var prepared = await PrepareNativeCompletionCampaignAsync(account, owner, selection,
                     exported.Value!, inputs, intent, Current, ct, serverIntent).ConfigureAwait(false);
                 if (prepared.Value is not { } local)
@@ -192,10 +203,12 @@ public sealed partial class RunnerSessionCoordinator
                 var custody = new CompletionRoundCustody(owner.Owner.Value, owner.AuthorityInstanceId, owner.TransitionRevision,
                     display.WorkspaceId!.Value.Value, display.ContentRevision, display.SavedRevision, inputs.SnapshotDigest,
                     digest, operation, operation) { RequestSemantics = local.RequestSemantics };
-                if (!_completionCustody.BeginRound(custody))
+                // BeginRound may retain custody before throwing; never classify that as pre-custody.
+                failureCode = "completion.android.original-recovery-required";
+                if (!_completionCustody.BeginRound(custody, out bool atCapacity))
                 {
                     active.Retire();
-                    return AiBlocked("completion.android.original-recovery-required");
+                    return AiBlocked(atCapacity ? CompletionRoundCapacity : "completion.android.original-recovery-required");
                 }
 
                 long sequence = 0;
@@ -287,7 +300,7 @@ public sealed partial class RunnerSessionCoordinator
             catch (Exception error) when (error is not OutOfMemoryException)
             {
                 RetireCreationCompletionAdvice();
-                return AiBlocked("completion.android.original-recovery-required");
+                return AiBlocked(failureCode);
             }
         }, ct).ConfigureAwait(false);
         }, ct);
@@ -322,7 +335,7 @@ public sealed partial class RunnerSessionCoordinator
             : account.RunCompletionRoundAsync(owner, command, consent, ct);
     }
 
-    internal enum CompletionAiCustodyState { Unavailable, Empty, Retained }
+    internal enum CompletionAiCustodyState { Unavailable, Empty, Retained, Capacity }
 
     // Send stays fenced when local history cannot be read. Presentation must
     // distinguish that failure from a positively observed retained request.
@@ -339,9 +352,12 @@ public sealed partial class RunnerSessionCoordinator
                 var display = State;
                 if (display.DisplayOwnerContext is not { } owner || _completionCustody is null)
                     return CompletionAiCustodyState.Unavailable;
-                return _completionCustody.ReadActiveRounds().Any(row => row.SameOwner(owner)
+                var history = _completionCustody.ReadRoundsWithCapacity();
+                // A real original always wins over fullness; never hide Check/Stop.
+                return history.Rounds.Any(row => row.Retirement is null && row.SameOwner(owner)
                     && row.Workspace == display.WorkspaceId?.Value)
-                    ? CompletionAiCustodyState.Retained : CompletionAiCustodyState.Empty;
+                    ? CompletionAiCustodyState.Retained
+                    : history.AtCapacity ? CompletionAiCustodyState.Capacity : CompletionAiCustodyState.Empty;
             }
             catch (Exception error) when (error is not OutOfMemoryException) { return CompletionAiCustodyState.Unavailable; }
         }, ct);

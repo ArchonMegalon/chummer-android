@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Xml.Linq;
@@ -14,6 +16,7 @@ using Chummer.Infrastructure.Xml;
 using Chummer.Presentation.Creation;
 using Chummer.Run.Contracts.Completion;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Maui.Controls;
 
 internal static partial class AfterRunAuthorityHarness
 {
@@ -347,7 +350,7 @@ internal static partial class AfterRunAuthorityHarness
     [
         "discard", "draft", "career", "deny-review", "deny-final", "wrong-digest", "wrong-version",
         "cancel", "unknown-paid", "owner-aba", "grant-replaced", "stale-selection", "stale-revision",
-        "lost-draft-result", "history588", "preparation-failures"
+        "lost-draft-result", "history588", "preparation-failures", "round-capacity"
     ];
 
     internal static async Task RunNativeCompletionCase577Async(string contentRoot, string disposition)
@@ -894,6 +897,14 @@ internal static partial class AfterRunAuthorityHarness
             return confirmed;
         }
 
+        if (disposition == "round-capacity")
+        {
+            await Native577RoundCapacityAsync(runtime, fixture, inputs, intent);
+            Require(open is null && paid == 0 && statusCalls == 0 && progress.Count == 0,
+                "A full history opened, dispatched or recovered a request for the new runner.");
+            AssertCompletionFilesUnchanged(runtime, files);
+            return;
+        }
         CharacterCreationFoundationResult<CompletionAssistantProposal> built;
         var intentPreparationClock1612 = System.Diagnostics.Stopwatch.StartNew();
         NativePreparationReturn1621? preparationTrace1621 = null;
@@ -1202,6 +1213,115 @@ internal static partial class AfterRunAuthorityHarness
         }
         Require(runtime.CompletionCustody.ReadActiveRounds().Length == 0 && paid == 2,
             "Settled apply failed to retire its original paid round.");
+    }
+
+    private static async Task Native577RoundCapacityAsync(NativeRewardRuntime runtime,
+        ContinuationAccountFixture fixture, CharacterCreationCompletionReviewInputs inputs,
+        CompletionAssistantIntent intent)
+    {
+        const string blocker = "completion-round-capacity";
+        var journal = runtime.CompletionCustody;
+        var owner = fixture.Owner.Capture();
+        Require(RunnerSessionCoordinator.PendingCreationCompletionCapacity == 8
+            && journal.Read().Length == 0 && journal.ReadRounds().Length == 0,
+            "SETUP: capacity regression requires an empty, eight-operation journal.");
+        for (int i = 0; i < RunnerSessionCoordinator.PendingCreationCompletionCapacity; i++)
+        {
+            var template = RoundCustody();
+            var original = template.Original with
+            {
+                Open = template.Original.Open! with
+                {
+                    Selection = template.Original.Open.Selection with { WorkspaceId = "private-capacity-runner-" + i }
+                }
+            };
+            var retained = template with
+            {
+                Owner = owner.Owner.Value, Authority = owner.AuthorityInstanceId, Transition = owner.TransitionRevision,
+                Workspace = original.Open!.Selection.WorkspaceId, Original = original, LastCommand = original
+            };
+            Require(journal.BeginRound(retained), "SETUP: historical operation admission failed.");
+            var dispatched = RoundDispatch(journal, retained);
+            var settled = CompletionRoundSettlement.Observe(dispatched, owner, RoundSettled(dispatched));
+            Require(settled is not null && journal.RetireRound(settled, owner, CompletionRoundDisposition.Discarded),
+                "SETUP: historical operation did not settle and retire through the journal.");
+        }
+        var history = journal.ReadRounds();
+        Require(journal.IsAvailable && history.Length == 8 && journal.ReadActiveRounds().Length == 0
+            && history.All(row => row.Retirement?.Disposition == CompletionRoundDisposition.Discarded
+                && row.Workspace != runtime.Id.Value)
+            && journal.Read().Length == 0
+            && runtime.Coordinator.ReadColdCompletionCustodyState() == RunnerSessionCoordinator.CompletionColdCustodyState.Empty
+            && await runtime.Coordinator.ReadCreationCompletionAiCustodyAsync()
+                == RunnerSessionCoordinator.CompletionAiCustodyState.Capacity
+            && !runtime.Coordinator.TryGetPendingCreationCompletion(out _, out _, out _),
+            "SETUP: the new runner must have no original request or pending save to recover.");
+        string path = Path.Combine(runtime.StateDirectory, "completion-private", CreationCompletionCustodyJournal.FileName);
+        byte[] before = File.ReadAllBytes(path);
+        var result = await runtime.Coordinator.BuildCreationCompletionAiProposalAsync(inputs, intent, true, () => true);
+        Require(result.Value is null && result.Blockers.SequenceEqual([blocker])
+            && fixture.CompletionRequests == 0 && fixture.ContinuationRequests == 0,
+            "Full history must report only completion-round-capacity without sending a provider request: "
+                + string.Join(",", result.Blockers));
+        Require(await runtime.Coordinator.ReadCreationCompletionAiCustodyAsync()
+                == RunnerSessionCoordinator.CompletionAiCustodyState.Capacity
+            && !runtime.Coordinator.CanResumeCreationCompletionAi()
+            && !runtime.Coordinator.CanDiscardRecoveredCreationCompletionAi()
+            && runtime.Coordinator.CreationCompletionQualitySnapshot() is null
+            && !runtime.Coordinator.TryGetPendingCreationCompletion(out _, out _, out _)
+            && runtime.Coordinator.State.Profile?.Created == false,
+            "Capacity refusal invented recovery, review or completed creation for the new runner.");
+
+        // Use the established blocker renderer; no private page/request state is fabricated.
+        // This checks guidance and controls, not a device navigation/consent journey.
+        var previousCulture = CultureInfo.CurrentUICulture;
+        try
+        {
+            foreach (var culture in new[]
+            {
+                (Name: "en-GB", Manual: "manually", Capacity: new[] { "full", "capacity", "limit" }),
+                (Name: "de-AT", Manual: "manuell", Capacity: new[] { "voll", "kapazität", "grenze" }),
+                (Name: "es-ES", Manual: "manualmente", Capacity: new[] { "lleno", "capacidad", "límite" })
+            })
+            {
+                CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(culture.Name);
+                var page = new CreationCompletionPage(runtime.Coordinator);
+                var body = IssuedPageField<VerticalStackLayout>(page, "_body");
+                var footer = IssuedPageField<VerticalStackLayout>(page, "_footer");
+                body.Clear();
+                typeof(CreationCompletionPage).GetMethod("AddBlockers", BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .Invoke(page, [new[] { blocker, blocker }]);
+                string[] messages = body.Children.OfType<Label>().Select(label => label.Text ?? string.Empty).ToArray();
+                Require(messages.Length == 1 && body.Children.Count == 1 && footer.Children.Count == 0,
+                    "Capacity guidance offered recovery/request/Apply controls or repeated the explanation.");
+                string message = messages[0];
+                Require(message.Contains(culture.Manual, StringComparison.OrdinalIgnoreCase)
+                    && culture.Capacity.Any(word => message.Contains(word, StringComparison.OrdinalIgnoreCase))
+                    && message != CreationCompletionPage.Copy("Blocked", string.Empty)
+                    && message != CreationCompletionPage.Copy("Ai.StorageUnavailable", string.Empty)
+                    && message != CreationCompletionPage.Copy("Ai.RecoveryRequired", string.Empty)
+                    && !message.Contains(blocker, StringComparison.OrdinalIgnoreCase)
+                    && !message.Contains("completion.", StringComparison.OrdinalIgnoreCase)
+                    && !message.Contains("Synthetic journal test", StringComparison.OrdinalIgnoreCase)
+                    && !history.SelectMany(row => new[]
+                        { row.Owner, row.Authority, row.Workspace, row.Original.OpenId, row.InputsDigest, row.ScopeDigest })
+                        .Any(value => message.Contains(value, StringComparison.OrdinalIgnoreCase))
+                    && !new[] { "Ai.Status", "Ai.Cancel", "Ai.ResumeOriginal", "Ai.DiscardSettled" }
+                        .Select(key => CreationCompletionPage.Copy(key, string.Empty))
+                        .Any(action => !string.IsNullOrWhiteSpace(action)
+                            && message.Contains(action, StringComparison.OrdinalIgnoreCase)),
+                    "Capacity guidance must explain manual editing without private history or nonexistent recovery in " + culture.Name);
+            }
+        }
+        finally { CultureInfo.CurrentUICulture = previousCulture; }
+        var cold = CreationCompletionCustodyJournal.CreateForPrivateDirectory(
+            () => Path.Combine(runtime.StateDirectory, "completion-private"));
+        Require(journal.IsAvailable && before.SequenceEqual(File.ReadAllBytes(path))
+            && cold.IsAvailable && cold.Read().Length == 0 && cold.ReadActiveRounds().Length == 0
+            && JsonSerializer.Serialize(cold.ReadRounds()) == JsonSerializer.Serialize(history)
+            && fixture.CompletionRequests == 0 && fixture.ContinuationRequests == 0,
+            "Capacity refusal or guidance changed, evicted or replayed retained operations across restart.");
+        Console.WriteLine("PASS eight-round history: empty new-runner custody, dedicated manual guidance, no recovery/disclosure/eviction/send");
     }
 
     // AUTHORED, UNRUN. The selected books and house profile are fixed before

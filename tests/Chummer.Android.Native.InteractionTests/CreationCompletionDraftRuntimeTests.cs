@@ -1,6 +1,7 @@
 using Chummer.Android.Platform;
 using System.Globalization;
 using System.Reflection;
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Chummer.Android.Native;
@@ -11,6 +12,7 @@ using Chummer.Application.Workspaces;
 using Chummer.Contracts.Owners;
 using Chummer.Contracts.Workspaces;
 using Chummer.Desktop.Runtime;
+using Chummer.Infrastructure.Files;
 using Chummer.Infrastructure.Workspaces;
 using Chummer.Infrastructure.Xml;
 using Chummer.Presentation.Creation;
@@ -21,6 +23,9 @@ using Microsoft.Maui.Controls;
 
 internal static partial class AfterRunAuthorityHarness
 {
+    private const string HostedColdPageReplacementSubject = "cold-page-other-private-subject";
+    private const string HostedColdPageReplacementGrant = "cold-page-other-private-grant";
+
     private sealed record HostedDraftPageObservation(
         int PreferenceReads, int OpenCalls, int RoundCalls, int QualityReviewCalls, int QualityConfirmCalls,
         int DraftReviewCalls, int DraftApplyCalls, int CareerApplyCalls, int CashCalls,
@@ -68,6 +73,11 @@ internal static partial class AfterRunAuthorityHarness
         => RunCreationCompletionHostedDraftSelectionAsync(contentRoot, deselectOptionalQuality: false,
             checkColdPageRestart: true, checkColdPageUnavailable: true);
 
+    // Opt-in: keep the costly account-transition case independent of valid-outage recovery.
+    internal static Task RunHostedColdPageOwnerChangeAsync(string contentRoot)
+        => RunCreationCompletionHostedDraftSelectionAsync(contentRoot, deselectOptionalQuality: false,
+            checkColdPageRestart: true, checkColdPageUnavailable: true, checkColdPageOwnerChange: true);
+
     internal static async Task RunPreviewCustodyRecoveryAsync(string contentRoot)
     {
         await RunAttachedProposalStatusRecoveryAsync(contentRoot);
@@ -99,7 +109,7 @@ internal static partial class AfterRunAuthorityHarness
         bool reviewCashAfterCampaignRefusal = false, bool checkPreviewCustodyRecovery = false,
         HostedPreviewStopCleanupCase? stopCleanupCase = null, bool checkAttachedProposalValidationRecovery = false,
         bool checkSelectedDraftReviewRejection = false, bool expireCampaignReviewAdmission = false,
-        bool checkColdPageRestart = false, bool checkColdPageUnavailable = false)
+        bool checkColdPageRestart = false, bool checkColdPageUnavailable = false, bool checkColdPageOwnerChange = false)
     {
         using var ui = new IssuedPageUiContext();
 
@@ -195,6 +205,8 @@ internal static partial class AfterRunAuthorityHarness
                 // first page appearance reloads the presenter during this journey.
                 await runtime.Coordinator.InitializeAsync();
                 await AccountStartupTask(runtime.Coordinator).WaitAsync(TimeSpan.FromSeconds(10));
+                if (checkColdPageOwnerChange)
+                    await PreconditionHostedColdPageOwnerSettingsAsync(runtime, fixture);
                 var ready = PrepareActualFinalizationReadyContext(runtime, stopBeforeAttributes: false);
                 CloneFinalizationRecordFixture(runtime, fixture.Owner.Capture().Owner, ready);
                 await runtime.Shell.InitializeAsync(default);
@@ -282,7 +294,8 @@ internal static partial class AfterRunAuthorityHarness
                         if (checkColdPageRestart)
                             await CheckHostedColdPageRestartAsync(contentRoot, ui, runtime, fixture, peer, service!, root, page,
                                 request, alerts, before, files, loaded.Value!.SnapshotDigest, window,
-                                JoinAppearanceAsync, ClickHostedAsync, checkColdPageUnavailable);
+                                JoinAppearanceAsync, ClickHostedAsync, () => campaignReads,
+                                checkColdPageUnavailable, checkColdPageOwnerChange);
                         else if (checkSelectedDraftReviewRejection)
                         {
                             var rejectionService = service!;
@@ -919,11 +932,116 @@ internal static partial class AfterRunAuthorityHarness
         });
     }
 
+    private static async Task PreconditionHostedColdPageOwnerSettingsAsync(
+        NativeRewardRuntime runtime, ContinuationAccountFixture fixture)
+    {
+        // First initialization creates each owner's settings through the real
+        // Shell/presenter path. Visit B and return to A before seeding any runner,
+        // installing the suggestion peer or capturing the unchanged-file baseline.
+        // Validate B's only new file independently before admitting its settings
+        // to the baseline covered by every later byte comparison.
+        var timeout = TimeSpan.FromSeconds(CompletionRoundLimits.MaximumCompleteSeconds);
+        var originalOwner = fixture.Owner.Capture();
+        Require(originalOwner.IsValid && !originalOwner.Owner.IsLocalSingleUser,
+            "SETUP: settings preconditioning requires the original linked owner.");
+        await JoinEmptyOwnerAsync(originalOwner);
+        string? emptyActiveTabId = runtime.Shell.State.ActiveTabId;
+        Require(emptyActiveTabId == "tab-info",
+            "SETUP: the validated empty shell must select the default Info tab.");
+        var expectedEmptySettings = new JsonObject { ["activeTabId"] = emptyActiveTabId };
+        var filesBeforeReplacement = CapturePreconditionFiles();
+        await fixture.LinkAsync(HostedColdPageReplacementSubject, HostedColdPageReplacementGrant).WaitAsync(timeout);
+        var replacementOwner = fixture.Owner.Capture();
+        Require(replacementOwner.IsValid && !replacementOwner.Owner.IsLocalSingleUser
+            && replacementOwner.Owner != originalOwner.Owner
+            && replacementOwner.AuthorityInstanceId == originalOwner.AuthorityInstanceId
+            && replacementOwner.TransitionRevision > originalOwner.TransitionRevision,
+            "SETUP: settings preconditioning did not enter the replacement owner.");
+        await JoinEmptyOwnerAsync(replacementOwner);
+        // Settings use ResolveOwnerDirectory, not the hashed workspace partition.
+        string replacementOwnerDirectory = (string)typeof(FileSettingsStore).Assembly
+            .GetType("Chummer.Infrastructure.Files.OwnerScopedStatePath", throwOnError: true)!
+            .GetMethod("ResolveOwnerDirectory", BindingFlags.Public | BindingFlags.Static)!
+            .Invoke(null, [runtime.StateDirectory, replacementOwner.Owner])!;
+        string replacementSettingsPath = Path.GetRelativePath(runtime.StateDirectory,
+            Path.Combine(replacementOwnerDirectory, "settings", "global-settings.json"));
+        var filesWithReplacementSettings = CapturePreconditionFiles();
+        Require(!filesBeforeReplacement.ContainsKey(replacementSettingsPath)
+            && filesWithReplacementSettings.Count == filesBeforeReplacement.Count + 1
+            && filesWithReplacementSettings.ContainsKey(replacementSettingsPath)
+            && filesBeforeReplacement.All(pair => filesWithReplacementSettings.TryGetValue(pair.Key, out string? digest)
+                && digest == pair.Value),
+            "SETUP: entering the replacement empty owner must only add its own global settings file.");
+        JsonNode? replacementSettings;
+        try
+        {
+            replacementSettings = JsonNode.Parse(File.ReadAllText(Path.Combine(runtime.StateDirectory, replacementSettingsPath)));
+        }
+        catch (JsonException)
+        {
+            throw new InvalidOperationException("SETUP: replacement empty-owner settings must be valid JSON.");
+        }
+        Require(runtime.Shell.State.ActiveTabId == emptyActiveTabId
+            && JsonNode.DeepEquals(replacementSettings, expectedEmptySettings),
+            "SETUP: replacement settings must contain only the empty shell's active tab, with no runner, tab map, preferences or foreign fields.");
+        await fixture.LinkAsync("cold-page-private-subject", "hosted-draft-qualities").WaitAsync(timeout);
+        var returnedOwner = fixture.Owner.Capture();
+        Require(returnedOwner.IsValid && returnedOwner.Owner == originalOwner.Owner
+            && returnedOwner.AuthorityInstanceId == originalOwner.AuthorityInstanceId
+            && returnedOwner.TransitionRevision > replacementOwner.TransitionRevision,
+            "SETUP: settings preconditioning did not restore the original owner in a fresh epoch.");
+        await JoinEmptyOwnerAsync(returnedOwner);
+        var returnedFiles = CapturePreconditionFiles();
+        Require(returnedFiles.Count == filesWithReplacementSettings.Count
+            && filesWithReplacementSettings.All(pair => returnedFiles.TryGetValue(pair.Key, out string? digest)
+                && digest == pair.Value),
+            "SETUP: returning to the original empty owner must preserve every preconditioned file.");
+
+        Dictionary<string, string> CapturePreconditionFiles()
+            // No custody or lock-file exclusions during this request-free setup.
+            => Directory.EnumerateFiles(runtime.StateDirectory, "*", SearchOption.AllDirectories)
+                .ToDictionary(path => Path.GetRelativePath(runtime.StateDirectory, path),
+                    path => Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path))), StringComparer.Ordinal);
+
+        async Task JoinEmptyOwnerAsync(OwnerContextStamp expectedOwner)
+        {
+            using var deadline = new CancellationTokenSource(timeout);
+            while (NativeAccountInitializationField<int>(runtime, "_workspaceOwnerInitializationScheduled") != 0
+                || NativeAccountInitializationField<int>(runtime, "_workspaceOwnerInitializationRequested") != 0)
+                await Task.Delay(TimeSpan.FromMilliseconds(10), deadline.Token);
+
+            // Completion of the background task alone can hide a startup failure.
+            // Both the raw presenter and public display must be healthy empty Home.
+            var shell = runtime.Shell.State;
+            var presenter = runtime.Presenter.State;
+            var display = runtime.Coordinator.State;
+            var route = runtime.Coordinator.CaptureInitialPhoneRouteReadiness();
+            Require(fixture.Owner.Capture() == expectedOwner
+                && route.Kind == PhoneInitialRouteReadinessKind.Ready && route.Owner == expectedOwner
+                && route.WorkspaceId is null && !route.HasProfile
+                && !NativeAccountInitializationField<bool>(runtime, "_workspaceOwnerInitializationPending")
+                && shell.OwnerContext == expectedOwner && shell.ActiveWorkspaceId is null
+                && presenter.Session.OwnerContext == expectedOwner && presenter.Session.ActiveWorkspaceId is null
+                && display.Session.OwnerContext == expectedOwner && display.Session.ActiveWorkspaceId is null
+                && presenter.DisplayOwnerContext is null && display.DisplayOwnerContext is null
+                && presenter.WorkspaceId is null && presenter.Profile is null
+                && display.WorkspaceId is null && display.Profile is null
+                && shell.OpenWorkspaces.Count == 0 && presenter.OpenWorkspaces.Count == 0
+                && display.OpenWorkspaces.Count == 0 && runtime.Coordinator.OnlineCharacters.Count == 0
+                && shell.Error is null && presenter.Error is null
+                && fixture.ListRows.Count == 0 && fixture.ListResponse is null && fixture.LastWrite is null
+                && fixture.CompletionRequests == 0 && runtime.CompletionCustody.ReadActiveRounds().Length == 0
+                && !runtime.Coordinator.TryGetPendingCreationCompletion(out _, out _, out _),
+                "SETUP: owner settings preconditioning must finish with empty rosters and no runner, write or completion request.");
+        }
+    }
+
     private static async Task CheckHostedColdPageRestartAsync(string contentRoot, IssuedPageUiContext ui,
         NativeRewardRuntime runtime, ContinuationAccountFixture fixture, NativeQualityPeerCounters peer,
         CompletionServiceProbe service, BuildPage oldRoot, CreationCompletionPage page, Button request, IssuedPageAlerts alerts,
         WorkspaceStoredDocument saved, IReadOnlyDictionary<string, string> files, string expectedInputsDigest, Window window,
-        Func<NativePageBase, long, Task> joinAppearanceAsync, Func<Button, Task> clickAsync, bool validUnavailable)
+        Func<NativePageBase, long, Task> joinAppearanceAsync, Func<Button, Task> clickAsync, Func<int> campaignReads,
+        bool validUnavailable, bool changeOwnerDuringRecovery)
     {
         var owner = fixture.Owner.Capture();
         var timeout = TimeSpan.FromSeconds(CompletionRoundLimits.MaximumCompleteSeconds);
@@ -1076,7 +1194,333 @@ internal static partial class AfterRunAuthorityHarness
                 ui.AssertHealthy();
                 Console.WriteLine("PASS hosted cold-page " + (validUnavailable ? "valid unavailable" : "original")
                     + " status: consented Send lost reply, page closed, runtime reconstructed, fresh page opens without dispatch; explicit exact-original reads retain unresolved custody, no resend/Review/Apply/save/revision/Created change or account/payload disclosure");
-                if (validUnavailable)
+                if (changeOwnerDuringRecovery)
+                {
+                    Button retryStatus = RequireRecovery(cold, fresh, coldService!, freshAlerts, coldOwner);
+                    Require(!ReferenceEquals(retryStatus, status) && !ReferenceEquals(retryStatus, oldStatus),
+                        "SETUP: delayed recovery needs a fresh original-status control.");
+                    var statusHeld = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    var releaseStatus = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    var statusResponse = fixture.CompletionResponse!;
+                    var recoveryDisplay = DraftPageField<CharacterOverviewState>(fresh, "_aiRecoveryDisplay");
+                    var recoveryMessages = freshAlerts.Messages.ToArray();
+                    long appearance = IssuedPageField<long>(fresh, "_appearanceGeneration");
+                    int qualityReads = peer.QualityReads, preferenceReads = fixture.StarterAiPreferenceReads;
+                    int heldResponses = 0;
+                    CompletionRoundResponse? lateResponse = null;
+                    Task? pendingStatus = null;
+                    var originalOwnerRows = fixture.ListRows;
+                    Require(originalOwnerRows.Count == 1 && fixture.ListResponse is null,
+                        "SETUP: the original account must own the single fixture roster row.");
+                    const string otherSubject = HostedColdPageReplacementSubject;
+                    const string otherGrant = HostedColdPageReplacementGrant;
+                    peerRestored = true;
+                    fixture.CompletionResponse = (path, body) =>
+                    {
+                        System.Net.Http.HttpResponseMessage? response = null;
+                        try
+                        {
+                            // Authorization runs in the fixture before this hook. The
+                            // status peer then performs the real, potentially costly quote.
+                            bool isStatus = path == RoundRoute + "/status";
+                            response = statusResponse(path, body);
+                            if (isStatus)
+                            {
+                                string json = response.Content.ReadAsStringAsync().GetAwaiter().GetResult();
+                                lateResponse = JsonSerializer.Deserialize<CompletionRoundResponse>(json, RoundTestJson);
+                                Require(response.StatusCode == System.Net.HttpStatusCode.OK
+                                    && lateResponse is { QualityBundle.State: "awaiting-confirmation", QualityBundle.Quote.CanConfirm: true }
+                                    && AndroidAccountLinkService.ValidCompletionQualityObservation(lateResponse, retained.LastCommand)
+                                    && ++heldResponses == 1,
+                                    "SETUP: hold exactly one valid, confirmable original Quality response from the existing peer.");
+                                response.Content.Dispose();
+                                response.Content = new RunnerGrantsWaitContent(async () =>
+                                {
+                                    statusHeld.TrySetResult();
+                                    await releaseStatus.Task.WaitAsync(timeout);
+                                }, json);
+                            }
+                            return response;
+                        }
+                        catch (Exception error)
+                        {
+                            // Recovery deliberately converts transport/setup exceptions
+                            // to blockers. Preserve the test failure before that boundary.
+                            statusHeld.TrySetException(error);
+                            response?.Dispose();
+                            throw;
+                        }
+                    };
+                    OwnerContextStamp replacementOwner;
+                    int campaignReadsAtRelease;
+                    Exception? setupFailure = null;
+                    Grid? checkingProgress = null;
+                    ActivityIndicator? checkingSpinner = null;
+                    try
+                    {
+                        pendingStatus = ui.BeginAsyncVoid(() => ((IButtonController)retryStatus).SendClicked());
+                        await Task.WhenAny(statusHeld.Task, pendingStatus).WaitAsync(timeout);
+                        // Observe hook failures first, even if recovery has already
+                        // swallowed them and completed the page callback successfully.
+                        if (statusHeld.Task.IsCompleted) await statusHeld.Task;
+                        if (pendingStatus.IsCompleted)
+                        {
+                            await pendingStatus;
+                            throw new InvalidOperationException("SETUP: original-status callback completed before its response could remain held.");
+                        }
+                        Require(statusHeld.Task.IsCompletedSuccessfully,
+                            "SETUP: original-status response was not held.");
+                        Require(!pendingStatus.IsCompleted && DraftPageField<object>(fresh, "_aiRecovering") is true
+                            && commands.Count == 7 && fixture.CompletionRequests == 7 && peer.QualityReads == qualityReads + 1
+                            && coldOwners.Capture() == coldOwner && lateResponse is not null,
+                            "SETUP: the original status request must already be in flight before changing accounts.");
+                        checkingProgress = CompletionPageControl<Grid>(fresh, "creation-completion-read-busy");
+                        checkingSpinner = CompletionPageControl<ActivityIndicator>(fresh, "creation-completion-read-progress");
+                        var checkingStatus = CompletionPageControl<Label>(fresh, "creation-completion-read-status");
+                        var checkingCount = checkingProgress.Children.OfType<Label>()
+                            .Single(control => control.AutomationId == "creation-completion-stage-count");
+                        var checkingBar = checkingProgress.Children.OfType<ProgressBar>()
+                            .Single(control => control.AutomationId == "creation-completion-stage-progress");
+                        Require(checkingSpinner.IsRunning
+                            && checkingStatus.Text == CreationCompletionPage.Copy("Ai.CheckingOriginal",
+                                "Checking the original request and reviewing its suggestions. This may take a while…"),
+                            "The held original check must visibly spin and explain the pending original request.");
+                        Require(!checkingCount.IsVisible && string.IsNullOrEmpty(checkingCount.Text) && !checkingBar.IsVisible
+                            && !MinimalVisible(fresh).Any(control => control.AutomationId is
+                                "creation-completion-stage-count" or "creation-completion-stage-progress"),
+                            "The held original check exposed round counts or determinate progress.");
+                        RequireNoCompetingRecoveryUi();
+                        campaignReadsAtRelease = campaignReads();
+
+                        // Both account services share only the synthetic retained credential
+                        // stores. Rehydrate the cold service through its real account boundary
+                        // while the response body (and workspace activation gate) remain held.
+                        // LinkAsync changes the account but does not partition ListRows.
+                        // Replace the synthetic server roster before either runtime can read as B.
+                        fixture.ListRows = new JsonArray();
+                        await fixture.LinkAsync(otherSubject, otherGrant).WaitAsync(timeout);
+                        await JoinOwnerDisplayAsync(runtime, fixture.Owner.Capture(), "replacement-original-display", statusMustRemainHeld: true);
+                        await coldAccount.InitializeAsync().WaitAsync(timeout);
+                        replacementOwner = coldOwners.Capture();
+                        var hiddenDisplay = cold.Coordinator.State;
+                        Require(replacementOwner.IsValid && !replacementOwner.Owner.IsLocalSingleUser
+                            && replacementOwner.Owner != coldOwner.Owner && replacementOwner != coldOwner
+                            && replacementOwner.AuthorityInstanceId == coldOwner.AuthorityInstanceId
+                            && replacementOwner.TransitionRevision > coldOwner.TransitionRevision
+                            && fixture.Owner.Capture().Owner == replacementOwner.Owner
+                            && !pendingStatus.IsCompleted && !releaseStatus.Task.IsCompleted
+                            // The presenter retains the old display while recovery owns
+                            // the activation gate; the public coordinator must hide it.
+                            && cold.Presenter.State.DisplayOwnerContext == coldOwner
+                            && cold.Presenter.State.Session.OwnerContext == coldOwner
+                            && hiddenDisplay.DisplayOwnerContext != coldOwner && hiddenDisplay.Session.OwnerContext != coldOwner
+                            && hiddenDisplay.WorkspaceId is null && hiddenDisplay.Profile is null
+                            && !cold.Coordinator.IsCreationCompletionRecoveryOwnerCurrent(recoveryDisplay)
+                            && IssuedPageField<long>(fresh, "_appearanceGeneration") == appearance
+                            && ReferenceEquals(Shell.Current?.CurrentPage, fresh),
+                            "SETUP: replacement account authority must precede the late response, with the old page still present.");
+                    }
+                    catch (Exception error)
+                    {
+                        setupFailure = error;
+                        throw;
+                    }
+                    finally
+                    {
+                        releaseStatus.TrySetResult();
+                        try
+                        {
+                            if (pendingStatus is not null)
+                                await pendingStatus.WaitAsync(timeout);
+                        }
+                        catch (Exception error) when (setupFailure is not null)
+                        {
+                            throw new AggregateException("Cold-page owner setup and callback cleanup both failed.", setupFailure, error);
+                        }
+                        finally { fixture.CompletionResponse = statusResponse; }
+                    }
+                    await JoinOwnerDisplayAsync(cold, replacementOwner, "replacement-cold-display");
+                    await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(timeout);
+                    // An empty Home has no runner to authorize a read. Send must
+                    // remain fenced even though B has no access to A's request.
+                    var replacementCustody = await cold.Coordinator.ReadCreationCompletionAiCustodyAsync().WaitAsync(timeout);
+                    bool sendBlocked = await cold.Coordinator.HasCreationCompletionAiCustodyAsync().WaitAsync(timeout);
+                    Require(coldOwners.Capture() == replacementOwner
+                        && cold.Coordinator.State.Session.OwnerContext == replacementOwner
+                        && cold.Coordinator.State.DisplayOwnerContext is null
+                        && cold.Coordinator.State.WorkspaceId is null && cold.Coordinator.State.Profile is null
+                        && replacementCustody == RunnerSessionCoordinator.CompletionAiCustodyState.Unavailable
+                        && sendBlocked, "An empty replacement Home did not keep Send blocked.");
+                    Require(!retained.SameOwner(replacementOwner) && !retained.CanRead(replacementOwner),
+                        "The replacement account could read the original account's private request.");
+                    RequireLateRecoveryRejected();
+                    await ClickStaleControlsAsync();
+
+                    // Returning to A must not revive the late response or any old approval.
+                    fixture.ListRows = originalOwnerRows;
+                    await fixture.LinkAsync("cold-page-private-subject", "hosted-draft-qualities").WaitAsync(timeout);
+                    await JoinOwnerDisplayAsync(runtime, fixture.Owner.Capture(), "return-original-display");
+                    await coldAccount.InitializeAsync().WaitAsync(timeout);
+                    var returnedOwner = coldOwners.Capture();
+                    await JoinOwnerDisplayAsync(cold, returnedOwner, "return-cold-display");
+                    await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(timeout);
+                    Require(returnedOwner.Owner == coldOwner.Owner && returnedOwner != coldOwner
+                        && returnedOwner.AuthorityInstanceId == coldOwner.AuthorityInstanceId
+                        && returnedOwner.TransitionRevision > replacementOwner.TransitionRevision
+                        && retained.SameOwner(returnedOwner) && retained.CanRead(returnedOwner)
+                        && !cold.Coordinator.IsCreationCompletionRecoveryOwnerCurrent(recoveryDisplay),
+                        "Returning to the original account revived its obsolete page authority or lost readable original custody.");
+                    RequireLateRecoveryRejected();
+                    await ClickStaleControlsAsync();
+                    ui.AssertHealthy();
+                    Console.WriteLine("PASS hosted cold-page in-flight owner change: valid original Quality response is rejected after account replacement; returning to the original account cannot revive private Quality, approval or dispatch, and original custody remains byte-for-byte protected");
+
+                    async Task ClickStaleControlsAsync()
+                    {
+                        foreach (var control in new[] { oldStatus, status, retryStatus, request })
+                            ((IButtonController)control).SendClicked();
+                        await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(timeout);
+                        RequireLateRecoveryRejected();
+                    }
+
+                    void RequireLateRecoveryRejected()
+                    {
+                        Require(checkingProgress is { IsVisible: false } && checkingSpinner is { IsRunning: false }
+                            && !MinimalVisible(fresh).Any(control => control.AutomationId is
+                                "creation-completion-read-busy" or "creation-completion-read-progress" or "creation-completion-read-status"
+                                or "creation-completion-stage-count" or "creation-completion-stage-progress"),
+                            "The retired original check left its spinner running or progress visible.");
+                        RequireNoCompetingRecoveryUi();
+                        var recoveredReads = commands.Skip(5).ToArray();
+                        Require(heldResponses == 1 && recoveredReads.Length == 2 && fixture.CompletionRequests == 7
+                            && recoveredReads[0].Path == reads[0].Path && recoveredReads[1].Path == reads[1].Path
+                            && recoveredReads.All(read => JsonSerializer.Serialize(read.Command, RoundTestJson) == expectedRead
+                                && JsonNode.DeepEquals(read.Body, JsonNode.Parse(expectedRead)))
+                            && peer.OpenCalls == 1 && peer.RoundCalls == 2 && peer.QualityReads == qualityReads + 1
+                            && peer.Reviews == 0 && peer.QualityConfirmCalls == 0 && peer.ConfirmedQualityReads == 0
+                            && peer.ConfirmedQualityOptionIds.Count == 0 && fixture.StarterAiPreferenceReads == preferenceReads
+                            && campaignReads() == campaignReadsAtRelease
+                            && freshAlerts.Titles.Count == 0 && freshAlerts.Messages.SequenceEqual(recoveryMessages) && alerts.Titles.Count == 1
+                            && fixture.LastWrite is null
+                            && fixture.BusinessPaths.All(path => path == "/api/v2/install-linking/continuation/workspaces/list")
+                            && new[] { service, coldService! }.All(observed => observed.DraftReviewCalls == 0 && observed.ReviewCalls == 0
+                                && observed.DraftApplyCalls == 0 && observed.ApplyCalls == 0 && observed.CashCalls == 0
+                                && observed.DraftLookupCalls == 0 && observed.CampaignApplyPreparations == 0)
+                            && service.CampaignDraftPreparations == originalPreparations && coldService!.CampaignDraftPreparations == 0,
+                            "Late original recovery or stale callbacks requested consent, approved Quality, dispatched more work or wrote for either account.");
+                        Require(cold.Coordinator.CreationCompletionQualitySnapshot() is null
+                            && !cold.Coordinator.IsCreationCompletionQualityCurrent(CharacterCreationFinalizationDigest.Compute(retained))
+                            && !cold.Coordinator.TryGetPendingCreationCompletion(out _, out _, out _)
+                            && !cold.Coordinator.HasColdCompletionCustody()
+                            && DraftPageField<object>(fresh, "_busy") is false
+                            && DraftPageField<object>(fresh, "_aiRunning") is false
+                            && DraftPageField<object>(fresh, "_aiRecovering") is false
+                            && DraftPageFieldOrNull<CompletionQualityChoiceDraft>(fresh, "_qualityDraft") is null
+                            && DraftPageFieldOrNull<CompletionAssistantProposal>(fresh, "_proposal") is null
+                            && DraftPageFieldOrNull<CharacterCreationCompletionDraftReview>(fresh, "_draftReview") is null
+                            && DraftPageFieldOrNull<CharacterCreationCompletionApplyReview>(fresh, "_review") is null
+                            && !MinimalVisible(fresh).Any(control => control.AutomationId?.StartsWith("completion-quality-", StringComparison.Ordinal) == true
+                                || control.AutomationId is "creation-completion-open" or "creation-completion-ai-request"
+                                    or "creation-completion-ai-status" or "creation-completion-ai-resume" or "creation-completion-preview"
+                                    or "creation-completion-review" or "creation-completion-review-selected" or "creation-completion-review-draft"
+                                    or "creation-completion-apply-draft" or "creation-completion-draft-apply"
+                                    or "creation-completion-cold-open" or "creation-completion-apply"),
+                            "A late response exposed private Quality or an incomplete-creation/new-request action after the account change.");
+                        Require(cold.CompletionCustody.ReadActiveRounds() is [var current]
+                            && JsonSerializer.Serialize(current, RoundTestJson) == identity
+                            && envelopeBytes.SequenceEqual(File.ReadAllBytes(envelope))
+                            && markerBytes.SequenceEqual(File.ReadAllBytes(marker)),
+                            "An account change or late response modified, retired or replaced the protected original request.");
+                        RequirePrivatePresentation(fresh, freshAlerts);
+                        string text = MinimalVisibleText(fresh) + string.Join("\n", freshAlerts.Titles.Concat(freshAlerts.Messages));
+                        Require(!new[] { otherSubject, otherGrant, replacementOwner.Owner.Value }
+                                .Concat(lateResponse!.QualityBundle!.Selection!.SelectedOptionIds)
+                                .Any(value => text.Contains(value, StringComparison.Ordinal)),
+                            "Late original recovery disclosed replacement-account or private Quality identifiers.");
+                        AssertCompletionFilesUnchanged(cold, files);
+                    }
+
+                    void RequireNoCompetingRecoveryUi()
+                    {
+                        var visible = MinimalVisible(fresh).ToArray();
+                        Require(!visible.Any(control => control.AutomationId?.StartsWith("completion-quality-", StringComparison.Ordinal) == true
+                                || control.AutomationId is "creation-completion-ai-request" or "creation-completion-ai-status"
+                                    or "creation-completion-ai-resume" or "creation-completion-ai-cancel"
+                                    or "creation-completion-ai-discard-settled" or "creation-completion-cold-open")
+                            && !visible.OfType<Label>().Any(label => label.Text == CreationCompletionPage.Copy("Quality.Title", "Review qualities")
+                                || label.Text == CreationCompletionPage.Copy("Quality.Pending",
+                                    "Your last choice is awaiting confirmation. Check its status before making another choice.")
+                                || label.Text == CreationCompletionPage.Copy("Quality.Expired",
+                                    "This quality review has expired. Check the original request before making another choice. Your character has not changed.")),
+                            "The original check exposed obsolete Quality prompts or a competing recovery/new-request action.");
+                    }
+
+                    async Task JoinOwnerDisplayAsync(NativeRewardRuntime graph, OwnerContextStamp expectedOwner, string stage,
+                        bool statusMustRemainHeld = false)
+                    {
+                        using var deadline = new CancellationTokenSource(timeout);
+                        try
+                        {
+                            // Changed precedes worker completion and can omit failure.
+                            // Join coalesced initialization, as the account runtime tests
+                            // do, without reading owner-bound State inside a notification.
+                            while (NativeAccountInitializationField<int>(graph, "_workspaceOwnerInitializationScheduled") != 0
+                                || NativeAccountInitializationField<int>(graph, "_workspaceOwnerInitializationRequested") != 0)
+                            {
+                                if (statusMustRemainHeld && pendingStatus!.IsCompleted)
+                                {
+                                    await pendingStatus;
+                                    throw new InvalidOperationException("SETUP: original status completed while the replacement display was still pending.");
+                                }
+                                await Task.Delay(TimeSpan.FromMilliseconds(10), deadline.Token);
+                            }
+                        }
+                        catch (OperationCanceledException error) when (deadline.IsCancellationRequested)
+                        {
+                            throw new TimeoutException("Cold-page owner display initialization did not finish: " + stage, error);
+                        }
+                        // Worker completion can hide an initialization failure. Compare
+                        // the raw presenter with the owner-filtered public display using
+                        // booleans only; never log owner stamps, payloads or error text.
+                        var shellState = graph.Shell.State;
+                        var presenterState = graph.Presenter.State;
+                        var displayState = graph.Coordinator.State;
+                        var route = graph.Coordinator.CaptureInitialPhoneRouteReadiness();
+                        bool ready = route.Kind == PhoneInitialRouteReadinessKind.Ready && route.Owner == expectedOwner;
+                        // The replacement account has no runner. Home can omit the display
+                        // stamp only when no workspace or profile survives in either view.
+                        bool emptyHome = stage is ("replacement-original-display" or "replacement-cold-display")
+                            && route.WorkspaceId is null && !route.HasProfile
+                            && shellState.ActiveWorkspaceId is null
+                            && presenterState.WorkspaceId is null && presenterState.Profile is null
+                            && presenterState.Session.ActiveWorkspaceId is null
+                            && presenterState.DisplayOwnerContext is null
+                            && displayState.WorkspaceId is null && displayState.Profile is null
+                            && displayState.Session.ActiveWorkspaceId is null
+                            && displayState.DisplayOwnerContext is null;
+                        bool loaded = route.WorkspaceId is not null && route.HasProfile
+                            && shellState.ActiveWorkspaceId == route.WorkspaceId
+                            && presenterState.WorkspaceId == route.WorkspaceId && presenterState.Profile is not null
+                            && presenterState.Session.ActiveWorkspaceId == route.WorkspaceId
+                            && presenterState.DisplayOwnerContext == expectedOwner
+                            && displayState.WorkspaceId == route.WorkspaceId && displayState.Profile is not null
+                            && displayState.Session.ActiveWorkspaceId == route.WorkspaceId
+                            && displayState.DisplayOwnerContext == expectedOwner;
+                        if (stage is "replacement-original-display" or "replacement-cold-display")
+                            Require(fixture.ListRows.Count == 0 && emptyHome
+                                && shellState.OpenWorkspaces.Count == 0 && presenterState.OpenWorkspaces.Count == 0
+                                && displayState.OpenWorkspaces.Count == 0 && graph.Coordinator.OnlineCharacters.Count == 0,
+                                "The replacement account must have an empty fixture, local and online roster, with no original-owner runner displayed.");
+                        Require(ready && (emptyHome || loaded)
+                            && shellState.OwnerContext == expectedOwner && presenterState.Session.OwnerContext == expectedOwner
+                            && displayState.Session.OwnerContext == expectedOwner
+                            && (!statusMustRemainHeld || (pendingStatus is { IsCompleted: false } && !releaseStatus.Task.IsCompleted))
+                            && !NativeAccountInitializationField<bool>(graph, "_workspaceOwnerInitializationPending")
+                            && graph.Presenter.State.Error is null && graph.Shell.State.Error is null,
+                            "Owner initialization settled without the expected healthy display: " + stage);
+                    }
+                }
+                else if (validUnavailable)
                 {
                     // The peer processed round two before losing its reply. Restore
                     // only its real status response; a fresh page action must read it.
