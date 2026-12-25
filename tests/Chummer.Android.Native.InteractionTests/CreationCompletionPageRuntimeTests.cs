@@ -628,7 +628,7 @@ internal static partial class AfterRunAuthorityHarness
                                 attributeTalent: distinctTalent == CharacterCreationMagicResonanceKinds.MysticAdept
                                     ? "Mystic Adept" : distinctTalent, attributeTalentRank: "C")
                         : PrepareActualFinalizationReadyContext(runtime, stopBeforeAttributes: scenario != "cancel");
-                    if (scenario == "progress-guards" || IsInitialCompletionRefreshScenario(scenario))
+                    if (scenario is "progress-guards" or "prerequisite" || IsInitialCompletionRefreshScenario(scenario))
                     {
                         // A linked account needs a matching non-local persistence owner
                         // before the first appearance can read completion custody.
@@ -638,6 +638,8 @@ internal static partial class AfterRunAuthorityHarness
                     await HydrateFinalizationOwnerAsync(runtime, owners, before, contentFreeFailure: scenario == ExactPartialManualScenario);
                     if (scenario == "prerequisite")
                     {
+                        Require(runtime.Coordinator.IsCreationCompletionRecoveryOwnerCurrent(runtime.Coordinator.State),
+                            "SETUP: linked Priority requires a current owner for Starter recovery.");
                         var prerequisite = await runtime.Coordinator.LoadCreationPrerequisiteAsync();
                         Require(prerequisite is { Outcome: CharacterCreationFoundationOutcomes.Success,
                                 Value: { CanEnterAttributes: false, PendingDraft: null } }
