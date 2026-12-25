@@ -5,7 +5,11 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <ChummerPresentationRoot Condition="'$(ChummerPresentationRoot)' == ''">../../../chummer-presentation</ChummerPresentationRoot>
   </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="$(ChummerPresentationRoot)/Chummer.Presentation/Chummer.Presentation.csproj" />
+  </ItemGroup>
   <ItemGroup>
     <Compile Include="../../src/Chummer.Android/Platform/IAndroidDocumentService.cs"
              Link="Platform/IAndroidDocumentService.cs" />

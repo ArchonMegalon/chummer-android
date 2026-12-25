@@ -212,7 +212,10 @@ proof_capture_tests_binary="${interaction_tests_path%/*}/bin/Debug/net10.0/Chumm
   --project "$document_provider_work_tests_path" \
   --configuration Debug \
   --no-restore \
-  --disable-build-servers
+  --disable-build-servers \
+  -p:ChummerDesktopRuntimeIdentifiers= \
+  -p:ChummerUseLocalCompatibilityTree=true \
+  "${local_tree_args[@]}"
 
 "$dotnet_command" run \
   --project "$play_review_tests_path" \

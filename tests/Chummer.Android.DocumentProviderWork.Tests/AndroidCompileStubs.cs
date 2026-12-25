@@ -1,5 +1,11 @@
 namespace Android.App
 {
+    public enum Result
+    {
+        Ok = -1,
+        Canceled = 0
+    }
+
     public class Activity
     {
         public Android.Content.ContentResolver? ContentResolver { get; init; }
