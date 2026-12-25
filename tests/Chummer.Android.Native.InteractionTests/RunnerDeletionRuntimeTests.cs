@@ -137,6 +137,7 @@ internal static partial class AfterRunAuthorityHarness
         await ui.RunAsync(async () =>
         {
             await RunBusyRunnerDeletionAsync(contentRoot);
+            await RunUnopenedRunnerDeletionAsync(contentRoot, ui);
             foreach (string decision in new[] { "cancel", "confirm", "departure" })
             {
                 using var account = new ActualAccountFixture();
@@ -342,6 +343,152 @@ internal static partial class AfterRunAuthorityHarness
         }
     }
 
+    private static async Task RunUnopenedRunnerDeletionAsync(string contentRoot, IssuedPageUiContext ui)
+    {
+        foreach (string scenario in new[] { "replaced", "busy-idle", "replaced-revision", "busy-idle-revision", "updated-time-revision" })
+        {
+            using var account = new ActualAccountFixture();
+            await account.Owner.InitializeAsync();
+            await using var runtime = new NativeRewardRuntime(contentRoot, linkedOwners: account.Owner,
+                accountService: account.Account, localRosterMetadata: true);
+            var imported = await runtime.Client.ImportAsync(new WorkspaceImportDocument(ContactsCreationXml
+                .Replace("<created>False</created>", "<created>True</created>", StringComparison.Ordinal)
+                .Replace("Contacts owner fixture", "Unopened deletion runner", StringComparison.Ordinal), "sr5"), default);
+            var target = imported.Id;
+            Require((await runtime.Client.SaveAsync(target, default)).Success, "Unopened deletion fixture did not save.");
+            var coordinator = runtime.Coordinator;
+            var page = new RunnersPage(coordinator);
+            var window = new Window(page);
+            try { await ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")).WaitAsync(TimeSpan.FromSeconds(20)); }
+            finally { IssuedPageLifecycle(page, "OnDisappearing"); }
+            var original = coordinator.State;
+            var row = original.Session.FindWorkspace(target)!;
+            var stored = ReadPersistencePartition(new FileWorkspaceStore(runtime.StateDirectory), OwnerScope.LocalSingleUser, target).Value!;
+            long revision = stored.ContentRevision;
+            Require(original.Profile is null && original.WorkspaceId is null && !original.IsBusy
+                && row.ContentRevision == 0 && row.SavedRevision == 0 && revision > 0,
+                "Deletion fixture must be an unopened metadata summary backed by a positive stored revision.");
+
+            var presenter = DispatchProxy.Create<IRunnerDeletionPresenterProbe, RunnerDeletionPresenterProbe>();
+            var probe = (RunnerDeletionPresenterProbe)presenter;
+            probe.Inner = runtime.Presenter;
+            probe.UiContext = SynchronizationContext.Current
+                ?? throw new InvalidOperationException("Unopened deletion test requires the UI context.");
+            probe.ClearPublishedOnRefresh = true;
+            var presenterField = typeof(RunnerSessionCoordinator).GetField("_presenter",
+                BindingFlags.Instance | BindingFlags.NonPublic)!;
+            presenterField.SetValue(coordinator, presenter);
+            var clock = new RunnerDeletionClock();
+            coordinator.RunnerDeletionTimeProvider = clock;
+            using var cancellation = new CancellationTokenSource();
+            bool busy = scenario.StartsWith("busy-", StringComparison.Ordinal);
+            bool changedRevision = scenario.EndsWith("-revision", StringComparison.Ordinal);
+            bool updatedTime = scenario == "updated-time-revision";
+            var expected = PersistencePartitionSnapshots(new FileWorkspaceStore(runtime.StateDirectory), target);
+            int prompts = 0;
+            Task<bool>? pending = null;
+            void ChangeStoredRevision()
+            {
+                // The summary gets LastOpenedUtc from the record's file time. Exercise
+                // both a visible change and two revisions sharing one filesystem tick.
+                string path = Path.Combine(runtime.StateDirectory, "workspaces", target.Value + ".json");
+                DateTime displayed = File.GetLastWriteTimeUtc(path);
+                Require(displayed == row.LastOpenedUtc.UtcDateTime,
+                    "The unopened summary did not reflect the original store timestamp.");
+                var store = new FileWorkspaceStore(runtime.StateDirectory);
+                Require(store.ReplaceWorkspaceDocument(target, revision, stored.Document).Success,
+                    "Could not advance the unopened runner's stored revision.");
+                File.SetLastWriteTimeUtc(path, updatedTime ? displayed.AddSeconds(2) : displayed);
+                var cold = new FileWorkspaceStore(runtime.StateDirectory);
+                Require(ReadPersistencePartition(cold, OwnerScope.LocalSingleUser, target).Value?.ContentRevision == revision + 1,
+                    "The revision control did not change the stored runner.");
+                expected = PersistencePartitionSnapshots(cold, target);
+            }
+            bool Current()
+            {
+                Require(ReferenceEquals(SynchronizationContext.Current, probe.UiContext),
+                    "Unopened deletion page-lifetime check left the UI context.");
+                return true;
+            }
+            Task<bool> ConfirmAsync()
+            {
+                prompts++;
+                Require(prompts == 1 && ReferenceEquals(coordinator.State.Session.FindWorkspace(target), row)
+                    && row.ContentRevision == 0 && probe.Refreshes == 0 && probe.Deletions == 0,
+                    "Unopened deletion refreshed, dispatched or repeated consent before pinning the stored revision.");
+                // Preparation has already pinned R before asking for consent.
+                if (!busy && changedRevision) ChangeStoredRevision();
+                var replacement = row with { };
+                OpenWorkspaceState[] rows = [replacement];
+                probe.Publish(busy ? original with { IsBusy = true } : original with
+                {
+                    OpenWorkspaces = rows,
+                    Session = original.Session with { OpenWorkspaces = rows }
+                });
+                return Task.FromResult(true);
+            }
+            try
+            {
+                var gesture = coordinator.CaptureRunnerDeletionRequest(row)
+                    ?? throw new InvalidOperationException("Missing unopened runner deletion gesture.");
+                Require(gesture.ExpectedRevision == 0, "The unopened gesture invented a displayed revision.");
+                pending = coordinator.DeleteRunnerFromListAsync(gesture, ConfirmAsync, Current, cancellation.Token);
+                if (busy)
+                {
+                    // Reading the stored revision before consent can yield.
+                    using var ready = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+                    while (!pending.IsCompleted && probe.Subscriptions == 0)
+                        await Task.Delay(10, ready.Token);
+                    Require(!pending.IsCompleted && prompts == 1 && probe.Subscriptions == 1 && clock.ActiveTimers == 1
+                        && probe.Refreshes == 0 && probe.Deletions == 0,
+                        "A pinned unopened summary did not wait for idle before its stale retry: " + scenario);
+                    if (changedRevision) ChangeStoredRevision();
+                    probe.Publish(null);
+                }
+                bool deleted = false;
+                Exception? failure = null;
+                try { deleted = await pending.WaitAsync(TimeSpan.FromSeconds(20)); }
+                catch (InvalidOperationException error) { failure = error; }
+                bool shouldDelete = !changedRevision;
+                Require(deleted == shouldDelete && (shouldDelete ? failure is null : failure is InvalidOperationException)
+                    && prompts == 1 && probe.Refreshes == 1 && probe.Deletions == (shouldDelete ? 1 : 0)
+                    && (shouldDelete ? probe.DeletionRevisions.SequenceEqual(new[] { revision }) : probe.DeletionRevisions.Count == 0),
+                    "Unopened deletion failed to preserve the pinned revision, single refresh, consent or dispatch: " + scenario);
+                var after = PersistencePartitionSnapshots(new FileWorkspaceStore(runtime.StateDirectory), target);
+                Require(expected.All(pair => pair.Key == OwnerScope.LocalSingleUser && shouldDelete
+                        ? pair.Value != after[pair.Key] : pair.Value == after[pair.Key])
+                    && ReadPersistencePartition(new FileWorkspaceStore(runtime.StateDirectory), OwnerScope.LocalSingleUser, target).Success == !shouldDelete,
+                    "Unopened deletion removed a changed revision or changed another owner: " + scenario);
+                if (changedRevision)
+                {
+                    var refreshed = coordinator.State.Session.FindWorkspace(target)!;
+                    Require(refreshed.Name == row.Name && refreshed.Alias == row.Alias
+                        && refreshed.ConflictState == row.ConflictState
+                        && refreshed.LastOpenedUtc == (updatedTime ? row.LastOpenedUtc.AddSeconds(2) : row.LastOpenedUtc),
+                        "Revision control changed the unopened runner's displayed identity unexpectedly: " + scenario);
+                }
+                Require(probe.Subscriptions == 0 && clock.ActiveTimers == 0,
+                    "Unopened deletion leaked its busy wait subscription or timeout.");
+                var gate = (SemaphoreSlim)typeof(RunnerSessionCoordinator).GetField("_workspaceActivationGate",
+                    BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(coordinator)!;
+                Require(gate.Wait(0), "Unopened deletion leaked the activation gate.");
+                gate.Release();
+                Require(!await coordinator.DeleteRunnerAsync(gesture, true)
+                    && probe.Deletions == (shouldDelete ? 1 : 0) && prompts == 1,
+                    "Unopened deletion replayed a retained gesture or consent.");
+                Console.WriteLine("PASS unopened runner deletion refresh: " + scenario);
+            }
+            finally
+            {
+                cancellation.Cancel();
+                if (pending is not null)
+                    try { await pending.WaitAsync(TimeSpan.FromSeconds(20)); }
+                    catch (Exception error) when (error is InvalidOperationException or OperationCanceledException or IOException) { }
+                presenterField.SetValue(coordinator, runtime.Presenter);
+            }
+        }
+    }
+
     private sealed class RunnerDeletionClock : TimeProvider
     {
         private readonly List<Timer> _timers = [];
@@ -375,6 +522,8 @@ public class RunnerDeletionPresenterProbe : DispatchProxy
     internal ICharacterOverviewPresenter Inner = null!;
     internal SynchronizationContext UiContext = null!;
     internal bool LoseReceipt;
+    internal bool ClearPublishedOnRefresh;
+    internal readonly List<long> DeletionRevisions = [];
     internal int Refreshes, Deletions, Subscriptions;
     private CharacterOverviewState? _published;
     private event EventHandler? Changed;
@@ -395,11 +544,16 @@ public class RunnerDeletionPresenterProbe : DispatchProxy
                 Inner.StateChanged -= (EventHandler)args[0]!;
                 Subscriptions--;
                 return null;
+            // The metadata-only roster has no active document. Refresh takes
+            // the InitializeAsync branch until the first runner is opened.
+            case "InitializeAsync" when ClearPublishedOnRefresh:
             case nameof(IOwnerBoundWorkspaceRosterRefreshPresenter.TryRefreshRosterAsync):
                 Refreshes++;
+                if (ClearPublishedOnRefresh) _published = null;
                 break;
             case nameof(IOwnerBoundWorkspaceCleanupPresenter.DeleteStoredWorkspaceAsync):
                 Deletions++;
+                DeletionRevisions.Add((long)args![2]!);
                 return DeleteAsync(method, args);
         }
         return method.Invoke(Inner, args);
