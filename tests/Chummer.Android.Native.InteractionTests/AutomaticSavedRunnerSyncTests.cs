@@ -664,7 +664,7 @@ internal static partial class AfterRunAuthorityHarness
     private static async Task RunSavedRunnerReopenProcessesAsync(string contentRoot)
     {
         bool baseline = Environment.GetEnvironmentVariable("CHUMMER_SAVED_REOPEN_BASELINE") == "1";
-        foreach (string scenario in baseline ? new[] { "offline" } : new[] { "offline", "offline-open", "retained-offline-open", "retained-offline-purchase", "received-retained-offline-purchase", "received-retained-offline-lifestyle", "retained-lost-response-newer", "clean", "imported", "owner", "unknown", "unknown-offline", "unknown-newer", "unknown-newer-offline", "coalesced", "remote-conflict", "cancel-open", "switch-inspection", "switch-open", "edit-open", "save-open", "owner-open", "owner-aba-open" })
+        foreach (string scenario in baseline ? new[] { "offline" } : new[] { "offline", "offline-open", "retained-offline-open", "retained-offline-purchase", "received-retained-offline-purchase", "received-retained-offline-lifestyle", "received-retained-offline-skill-group", "retained-lost-response-newer", "clean", "imported", "owner", "unknown", "unknown-offline", "unknown-newer", "unknown-newer-offline", "coalesced", "remote-conflict", "cancel-open", "switch-inspection", "switch-open", "edit-open", "save-open", "owner-open", "owner-aba-open" })
         {
             if (Environment.GetEnvironmentVariable("CHUMMER_SAVED_REOPEN_CASE") is { } only && !only.Split(',').Contains(scenario)) continue;
             var directory = Directory.CreateTempSubdirectory("saved-runner-cold-");
@@ -675,7 +675,7 @@ internal static partial class AfterRunAuthorityHarness
                 if (scenario is "retained-offline-open" or "retained-offline-purchase")
                     Directory.Delete(Path.Combine(directory.FullName, "amended-sources"), recursive: true);
                 await Child("reopen");
-                if (scenario is "retained-offline-purchase" or "received-retained-offline-purchase" or "received-retained-offline-lifestyle") await Child("purchase-reopen");
+                if (scenario is "retained-offline-purchase" or "received-retained-offline-purchase" or "received-retained-offline-lifestyle" or "received-retained-offline-skill-group") await Child("purchase-reopen");
                 if (scenario is "retained-offline-open" or "retained-offline-purchase" or "retained-lost-response-newer") await Child("confirm");
                 if (scenario is "offline" or "coalesced") await Child("unmodified");
                 Console.WriteLine("PASS fresh-process saved runner: " + scenario);
@@ -698,7 +698,7 @@ internal static partial class AfterRunAuthorityHarness
                 // the entire ordered rule environment in the first child.
                 // Keep the separate deadlines on actual Save and roster actions.
                 using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(
-                    scenario is "retained-offline-open" or "retained-offline-purchase" or "received-retained-offline-purchase" or "received-retained-offline-lifestyle" or "retained-lost-response-newer" ? 300 : 90));
+                    scenario is "retained-offline-open" or "retained-offline-purchase" or "received-retained-offline-purchase" or "received-retained-offline-lifestyle" or "received-retained-offline-skill-group" or "retained-lost-response-newer" ? 300 : 90));
                 try { await process.WaitForExitAsync(deadline.Token); }
                 catch (OperationCanceledException) when (deadline.IsCancellationRequested)
                 {
@@ -715,10 +715,11 @@ internal static partial class AfterRunAuthorityHarness
     private static async Task RunSavedRunnerReopenProcessAsync(string contentRoot, string packet, string phase)
     {
         string scenario = File.ReadAllText(Path.Combine(packet, "scenario"));
-        if (scenario is "received-retained-offline-purchase" or "received-retained-offline-lifestyle")
+        if (scenario is "received-retained-offline-purchase" or "received-retained-offline-lifestyle" or "received-retained-offline-skill-group")
         {
             await RunReceivedAmendedRunnerProcessAsync(contentRoot, packet, phase,
-                lifestyleScenario: scenario == "received-retained-offline-lifestyle");
+                lifestyleScenario: scenario == "received-retained-offline-lifestyle",
+                skillGroupScenario: scenario == "received-retained-offline-skill-group");
             return;
         }
         bool purchaseScenario = scenario == "retained-offline-purchase";
