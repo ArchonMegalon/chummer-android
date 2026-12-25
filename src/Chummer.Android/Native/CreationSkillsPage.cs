@@ -651,7 +651,8 @@ public sealed class CreationSkillsPage : CreationAutosavePage
                 return Task.FromResult(refresh);
             }), selectionVersion: () => _draft.Preview ?? (object)state,
             prepareSelection: target => target == current() ? () => true : _draft.PrepareSelection(state, skills(target),
-                changedGroups?.Invoke(target) ?? groups()));
+                changedGroups?.Invoke(target) ?? groups()),
+            isProjectionCurrent: () => render == _renderGeneration && IsCurrentAppearanceGeneration(appearance));
         slider.DragStarted += (_, _) => { dragging = Current(); if (dragging) BeginAllocationGesture(); };
         slider.DragCompleted += async (_, _) =>
         {

@@ -15,6 +15,7 @@ internal sealed class CreationIntegerSlider : Slider
     private readonly Func<int, bool>? _canSelect;
     private readonly Func<int, Func<bool>>? _prepareSelection;
     private readonly Func<object?>? _selectionVersion;
+    private readonly Func<bool>? _isProjectionCurrent;
     private object? _scaleVersion;
     private (int Minimum, int Maximum, bool Enabled)? _scaleRange;
     private readonly Dictionary<int, bool> _available = [];
@@ -31,7 +32,7 @@ internal sealed class CreationIntegerSlider : Slider
     public CreationIntegerSlider(string automationId, string label, Func<int> current,
         Func<(int Minimum, int Maximum, bool Enabled)> range, Func<int, Task> change,
         Func<int, bool>? canSelect = null, Func<object?>? selectionVersion = null,
-        Func<int, Func<bool>>? prepareSelection = null)
+        Func<int, Func<bool>>? prepareSelection = null, Func<bool>? isProjectionCurrent = null)
     {
         AutomationId = automationId;
         NativeTheme.BindColor(this, global::Microsoft.Maui.Controls.Slider.MinimumTrackColorProperty, NativeTheme.Success);
@@ -44,6 +45,7 @@ internal sealed class CreationIntegerSlider : Slider
         _canSelect = canSelect;
         _prepareSelection = prepareSelection;
         _selectionVersion = selectionVersion;
+        _isProjectionCurrent = isProjectionCurrent;
         RatingScale.AutomationId = automationId + "-scale";
         SemanticProperties.SetDescription(this, label);
         UpdateProjection();
@@ -72,6 +74,8 @@ internal sealed class CreationIntegerSlider : Slider
         if (!Dispatcher.Dispatch(() =>
         {
             _projectionQueued = false;
+            // A change callback can replace this control before its deferred snap.
+            if (_isProjectionCurrent?.Invoke() == false) return;
             UpdateProjection();
         })) _projectionQueued = false;
     }
