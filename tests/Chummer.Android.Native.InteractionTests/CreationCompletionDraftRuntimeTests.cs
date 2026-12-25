@@ -295,7 +295,7 @@ internal static partial class AfterRunAuthorityHarness
                             var reviewSelected = CompletionPageControl<Button>(page, "creation-completion-review-selected");
                             Require(reviewSelected.IsEnabled
                                 && reviewSelected.Text == CreationCompletionPage.Copy("Draft.ReviewSelected", "Review selected changes")
-                                && DraftPageField<StarterGroup>(page, "_excludedGroups") == StarterGroup.Qualities
+                                && DraftPageField<object>(page, "_excludedGroups") is StarterGroup.Qualities
                                 && DraftPageFieldOrNull<CharacterCreationCompletionDraftReview>(page, "_draftReview") is null
                                 && !coordinator.IsCreationCompletionDraftReviewCurrent(selectedDraft)
                                 && (Observe() with { ConfirmedQualityOptionIds = beforeEdit.ConfirmedQualityOptionIds }) == beforeEdit,
