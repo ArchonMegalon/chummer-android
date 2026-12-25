@@ -2448,8 +2448,8 @@ Status: {6}
   <data name="An earlier Play save needs checking. Choose Review or recover saved Play changes, then Check original Play save result. Read-only Play remains available." xml:space="preserve">
     <value>Ein früherer Spielstand muss geprüft werden. Wähle Gespeicherte Spieländerungen prüfen und dann Ergebnis des ursprünglichen Spielstands prüfen. Das Spiel bleibt schreibgeschützt verfügbar.</value>
   </data>
-  <data name="A natural recovery action needs checking. Choose Review or recover saved Play changes, then Check recovery result. Read-only Play remains available." xml:space="preserve">
-    <value>Eine Aktion zur natürlichen Genesung muss geprüft werden. Wähle Gespeicherte Spieländerungen prüfen und dann Genesungsergebnis prüfen. Das Spiel bleibt schreibgeschützt verfügbar.</value>
+  <data name="A natural recovery action needs checking. Choose Review or recover saved Play changes, then check the original result on the recovery page. Read-only Play remains available." xml:space="preserve">
+    <value>Eine Aktion zur natürlichen Genesung muss geprüft werden. Wähle Gespeicherte Spieländerungen prüfen und prüfe dann das ursprüngliche Ergebnis auf der Genesungsseite. Das Spiel bleibt schreibgeschützt verfügbar.</value>
   </data>
   <data name="An earlier RCC setup needs checking. Open RCC setup or recover original outcome. Read-only Play remains available." xml:space="preserve">
     <value>Eine frühere RCC-Konfiguration muss geprüft werden. Wähle RCC-Konfiguration öffnen oder ursprüngliches Ergebnis prüfen. Das Spiel bleibt schreibgeschützt verfügbar.</value>

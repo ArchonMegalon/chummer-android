@@ -19,7 +19,7 @@ public sealed partial class RunnerSessionCoordinator
     internal const string LocalPlayContextUnavailableBlock = "Open the current runner's Career screen, then reopen Local play.";
     internal const string LocalPlayRecoveryUnknownBlock = "Play changes are paused until saved actions can be checked. Reload current local play to check again. Read-only Play remains available.";
     internal const string ConditionSavePendingPlayBlock = "An earlier Play save needs checking. Choose Review or recover saved Play changes, then Check original Play save result. Read-only Play remains available.";
-    internal const string NaturalRecoveryPendingPlayBlock = "A natural recovery action needs checking. Choose Review or recover saved Play changes, then Check recovery result. Read-only Play remains available.";
+    internal const string NaturalRecoveryPendingPlayBlock = "A natural recovery action needs checking. Choose Review or recover saved Play changes, then check the original result on the recovery page. Read-only Play remains available.";
     internal const string RccSetupPendingPlayBlock = "An earlier RCC setup needs checking. Open RCC setup or recover original outcome. Read-only Play remains available.";
     internal const string PendingPlayReadOnlyNotice = "Play changes remain paused until this original action is resolved. Read-only Play remains available.";
 

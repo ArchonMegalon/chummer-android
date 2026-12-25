@@ -2587,8 +2587,8 @@ Status: {6}
   <data name="An earlier Play save needs checking. Choose Review or recover saved Play changes, then Check original Play save result. Read-only Play remains available." xml:space="preserve">
     <value>An earlier Play save needs checking. Choose Review or recover saved Play changes, then Check original Play save result. Read-only Play remains available.</value>
   </data>
-  <data name="A natural recovery action needs checking. Choose Review or recover saved Play changes, then Check recovery result. Read-only Play remains available." xml:space="preserve">
-    <value>A natural recovery action needs checking. Choose Review or recover saved Play changes, then Check recovery result. Read-only Play remains available.</value>
+  <data name="A natural recovery action needs checking. Choose Review or recover saved Play changes, then check the original result on the recovery page. Read-only Play remains available." xml:space="preserve">
+    <value>A natural recovery action needs checking. Choose Review or recover saved Play changes, then check the original result on the recovery page. Read-only Play remains available.</value>
   </data>
   <data name="An earlier RCC setup needs checking. Open RCC setup or recover original outcome. Read-only Play remains available." xml:space="preserve">
     <value>An earlier RCC setup needs checking. Open RCC setup or recover original outcome. Read-only Play remains available.</value>
