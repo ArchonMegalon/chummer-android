@@ -3967,4 +3967,5 @@ Shared funds after purchase: {1}</value></data>
   <data name="Completion.Coverage.ArmorMissing" xml:space="preserve"><value>These suggestions include no verified armor. Review your armor choice manually in creation.</value></data>
   <data name="Completion.Quality.ReviewChanged" xml:space="preserve"><value>The quality review no longer matches the current rules or choices. Continue character review to check it again.</value></data>
   <data name="Completion.Quality.NegativeConsentRequired" xml:space="preserve"><value>Review the selected negative qualities. Accept each disadvantage you want to keep, or remove that quality.</value></data>
+  <data name="Completion.Quality.StatusUnavailable" xml:space="preserve"><value>Your quality choices are confirmed. We couldn’t check the original request. Check its status again before continuing.</value></data>
 </root>

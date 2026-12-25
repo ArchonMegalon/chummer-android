@@ -2743,4 +2743,5 @@ Gemeinsames Budget nach dem Kauf: {1}</value></data>
   <data name="Completion.Coverage.ArmorMissing" xml:space="preserve"><value>Diese Vorschläge enthalten keine überprüfte Rüstung. Prüfe deine Rüstungswahl manuell in der Charaktererschaffung.</value></data>
   <data name="Completion.Quality.ReviewChanged" xml:space="preserve"><value>Die Prüfung der Vor- und Nachteile passt nicht mehr zu den aktuellen Regeln oder deiner Auswahl. Wähle „Charakter weiter prüfen“, um sie erneut zu prüfen.</value></data>
   <data name="Completion.Quality.NegativeConsentRequired" xml:space="preserve"><value>Prüfe die ausgewählten Nachteile. Akzeptiere jeden Nachteil, den du behalten möchtest, oder entferne ihn aus der Auswahl.</value></data>
+  <data name="Completion.Quality.StatusUnavailable" xml:space="preserve"><value>Deine Vor- und Nachteile sind bestätigt. Die ursprüngliche Anfrage konnte nicht geprüft werden. Prüfe ihren Status erneut, bevor du fortfährst.</value></data>
 </root>

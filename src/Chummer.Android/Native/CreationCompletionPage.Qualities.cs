@@ -47,6 +47,18 @@ public sealed partial class CreationCompletionPage
                 && x != "completion.ooda.response-invalid"));
             return;
         }
+        // A confirmed bundle is retained even when the status read fails.
+        // Keep the original status action until a fresh response is available.
+        if (_blockers.Contains("completion.android.original-recovery-required", StringComparer.Ordinal))
+        {
+            _body.Add(NativeTheme.Body(Copy("Quality.StatusUnavailable",
+                "Your quality choices are confirmed. We couldn’t check the original request. Check its status again before continuing."), NativeTheme.Muted));
+            AddAction(_footer, Copy("Ai.Status", "Check original AI request"), "creation-completion-ai-status",
+                () => RecoverAiAsync(cancel: false), appearance, render, !_busy);
+            AddBlockers(_blockers.Where(x => x != RunnerSessionCoordinator.QualityReviewRequired
+                && x != "completion.android.original-recovery-required"));
+            return;
+        }
         _body.Add(NativeTheme.Body(Copy("Quality.Confirmed",
             "Your quality choices are confirmed. Continue to a fresh review of the full character.")));
         AddAction(_footer, Copy("Quality.Continue", "Continue character review"), "completion-quality-continue",
