@@ -56,10 +56,13 @@ internal static partial class AfterRunAuthorityHarness
         AfterDelayedReadSwitchToB, AfterDelayedReadSwitchBackToA
     }
 
+    internal static Task RunAttachedProposalStatusRecoveryAsync(string contentRoot)
+        => RunCreationCompletionHostedDraftSelectionAsync(contentRoot, deselectOptionalQuality: false,
+            checkAttachedProposalValidationRecovery: true);
+
     internal static async Task RunPreviewCustodyRecoveryAsync(string contentRoot)
     {
-        await RunCreationCompletionHostedDraftSelectionAsync(contentRoot, deselectOptionalQuality: false,
-            checkAttachedProposalValidationRecovery: true);
+        await RunAttachedProposalStatusRecoveryAsync(contentRoot);
         await RunCreationCompletionHostedDraftSelectionAsync(contentRoot, deselectOptionalQuality: false,
             checkSelectedDraftReviewRejection: true);
         await RunCreationCompletionHostedDraftSelectionAsync(contentRoot, deselectOptionalQuality: false,
@@ -912,7 +915,7 @@ internal static partial class AfterRunAuthorityHarness
                 "The fixture did not throw from the first attached proposal's actual draft validation.");
             var settledCounts = Counts();
             int beforeStaleGestures = commands.Count;
-            Button status = RequireRecovery();
+            Button status = RequireRecovery("after attached-proposal validation exception");
             // Retained native controls must not reopen consent or repeat either
             // the paid Send or the already committed Quality confirmation.
             ((IButtonController)request).SendClicked();
@@ -920,7 +923,7 @@ internal static partial class AfterRunAuthorityHarness
             await ui.DrainDispatchedAsyncVoidAsync();
             Require(commands.Count == beforeStaleGestures && Counts() == settledCounts && injectedFailures == 1,
                 "Detached Send/confirmation replayed work after proposal validation failed.");
-            RequireRecovery();
+            RequireRecovery("after detached Send/Quality confirmation clicks");
 
             recoveryOnly = true;
             int beforeStatus = commands.Count;
@@ -932,7 +935,7 @@ internal static partial class AfterRunAuthorityHarness
                 && JsonSerializer.Serialize(reads[0].Command, RoundTestJson) == expectedRead
                 && Counts() == settledCounts && injectedFailures == 1,
                 "Same-page status must read only the original confirmed operation without new permission, validation or commit.");
-            RequireRecovery();
+            RequireRecovery("after original status read");
             ui.AssertHealthy();
             Console.WriteLine("PASS attached-proposal validation exception retains same-page original-only status recovery.");
         }
@@ -948,35 +951,53 @@ internal static partial class AfterRunAuthorityHarness
                 service.CampaignDraftPreparations, service.DraftReviewCalls, service.CashCalls, service.ReviewCalls,
                 service.DraftApplyCalls, service.ApplyCalls, service.DraftLookupCalls, campaignReads(), fixture.StarterAiPreferenceReads);
 
-        Button RequireRecovery()
+        Button RequireRecovery(string checkpoint)
         {
+            void Check(bool condition, string message) =>
+                Require(condition, $"Attached-proposal validation recovery ({checkpoint}): {message}");
+
             var visible = MinimalVisible(page).ToArray();
-            var status = visible.OfType<Button>().SingleOrDefault(button => button.AutomationId == "creation-completion-ai-status");
-            Require(status is { IsEnabled: true }
-                && status.Text == CreationCompletionPage.Copy("Ai.Status", "Check original AI request")
-                && ReferenceEquals(Shell.Current?.CurrentPage, page)
-                && IssuedPageField<long>(page, "_appearanceGeneration") == appearance
-                && coordinator.SaveFeedbackContext.Selection == selection && fixture.Owner.Capture() == owner
-                && coordinator.State.WorkspaceId == saved.Id && coordinator.State.Profile?.Created == false
-                && coordinator.State.ContentRevision == saved.ContentRevision && coordinator.State.SavedRevision == saved.SavedRevision
-                && DraftPageField<object>(page, "_busy") is false && DraftPageField<object>(page, "_aiRunning") is false
-                && DraftPageFieldOrNull<CharacterCreationCompletionDraftReview>(page, "_draftReview") is null
-                && DraftPageFieldOrNull<CharacterCreationCompletionApplyReview>(page, "_review") is null
-                && DraftPageField<CharacterCreationStartingNuyenSource[]>(page, "_cashSources").Length == 0
-                && DraftPageFieldOrNull<string>(page, "_cashDigest") is null
-                && !visible.Any(element => element.AutomationId is "creation-completion-ai-request"
-                    or "creation-completion-ai-resume" or "creation-completion-apply-draft"
-                    or "creation-completion-draft-apply" or "creation-completion-apply"
-                    or "completion-quality-confirm" or "completion-quality-review")
-                && alerts.Titles.Count == 1 && service.DraftApplyCalls == 0 && service.ApplyCalls == 0
-                && !coordinator.TryGetPendingCreationCompletion(out _, out _, out _) && !coordinator.HasColdCompletionCustody(),
-                "An attached-proposal validation exception lost enabled same-page status recovery or exposed new request/Apply work.");
-            Require(runtime.CompletionCustody.ReadActiveRounds() is [var current]
+            var statusButtons = visible.OfType<Button>()
+                .Where(button => button.AutomationId == "creation-completion-ai-status").ToArray();
+            Check(statusButtons.Length == 1,
+                $"Expected exactly one visible original-status button (found {statusButtons.Length}).");
+            var status = statusButtons[0];
+            Check(status.IsEnabled, "The original-status button is disabled.");
+            Check(status.Text == CreationCompletionPage.Copy("Ai.Status", "Check original AI request"),
+                "The original-status button has the wrong label.");
+            Check(ReferenceEquals(Shell.Current?.CurrentPage, page), "The original page is no longer current.");
+            Check(IssuedPageField<long>(page, "_appearanceGeneration") == appearance,
+                "The page appearance generation changed.");
+            Check(coordinator.SaveFeedbackContext.Selection == selection, "The workspace selection changed.");
+            Check(fixture.Owner.Capture() == owner, "The owner context changed.");
+            Check(coordinator.State.WorkspaceId == saved.Id, "The workspace identity changed.");
+            Check(coordinator.State.Profile?.Created == false, "The runner is no longer an unfinished creation.");
+            Check(coordinator.State.ContentRevision == saved.ContentRevision, "The content revision changed.");
+            Check(coordinator.State.SavedRevision == saved.SavedRevision, "The saved revision changed.");
+            Check(DraftPageField<object>(page, "_busy") is false, "The page is still busy.");
+            Check(DraftPageField<object>(page, "_aiRunning") is false, "The AI request is still running.");
+            Check(DraftPageFieldOrNull<CharacterCreationCompletionDraftReview>(page, "_draftReview") is null,
+                "A draft review remains available.");
+            Check(DraftPageFieldOrNull<CharacterCreationCompletionApplyReview>(page, "_review") is null,
+                "An Apply review remains available.");
+            Check(DraftPageField<CharacterCreationStartingNuyenSource[]>(page, "_cashSources").Length == 0,
+                "Starting cash sources remain available.");
+            Check(DraftPageFieldOrNull<string>(page, "_cashDigest") is null, "A starting cash digest remains available.");
+            foreach (string hiddenId in new[] { "creation-completion-ai-request", "creation-completion-ai-resume",
+                "creation-completion-apply-draft", "creation-completion-draft-apply", "creation-completion-apply",
+                "completion-quality-confirm", "completion-quality-review" })
+                Check(!visible.Any(element => element.AutomationId == hiddenId), $"A work control is visible: {hiddenId}.");
+            Check(alerts.Titles.Count == 1, "The consent alert count changed.");
+            Check(service.DraftApplyCalls == 0, "Draft Apply work was issued.");
+            Check(service.ApplyCalls == 0, "Career Apply work was issued.");
+            Check(!coordinator.TryGetPendingCreationCompletion(out _, out _, out _), "A pending completion is available.");
+            Check(!coordinator.HasColdCompletionCustody(), "Cold completion custody is available.");
+            Check(runtime.CompletionCustody.ReadActiveRounds() is [var current]
                 && JsonSerializer.Serialize(current, RoundTestJson) == identityAtFailure,
-                "Validation failure or status recovery changed the original custody.");
+                "The original custody changed.");
             AssertCompletionFilesUnchanged(runtime, files);
             MinimalRequireNoMachineValues(page);
-            return status!;
+            return status;
         }
     }
 

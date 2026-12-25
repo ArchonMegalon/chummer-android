@@ -2640,4 +2640,5 @@ Fondos compartidos tras la compra: {1}</value></data>
   <data name="Completion.Coverage.ArmorMissing" xml:space="preserve"><value>Estas sugerencias no incluyen una armadura verificada. Revisa tu elección de armadura manualmente en la creación.</value></data>
   <data name="Completion.Quality.ReviewChanged" xml:space="preserve"><value>La revisión de cualidades ya no coincide con las reglas o elecciones actuales. Continúa la revisión del personaje para comprobarlo.</value></data>
   <data name="Completion.Quality.NegativeConsentRequired" xml:space="preserve"><value>Revisa las cualidades negativas seleccionadas. Acepta cada desventaja que quieras conservar o elimínala de la selección.</value></data>
+  <data name="Completion.Quality.StatusUnavailable" xml:space="preserve"><value>Tus cualidades están confirmadas. No se pudo comprobar la solicitud original. Vuelve a consultar su estado antes de continuar.</value></data>
 </root>
