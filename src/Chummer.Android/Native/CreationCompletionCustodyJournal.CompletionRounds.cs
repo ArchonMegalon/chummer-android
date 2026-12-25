@@ -137,10 +137,20 @@ public sealed partial class CreationCompletionCustodyJournal
     }
 
     internal CompletionRoundCustody[] ReadRounds()
+        => ReadRoundsWithCapacity().Rounds;
+
+    // Observe active/history rows and shared Apply/round capacity from the same
+    // validated envelope. Callers project only the current runner's custody.
+    internal (CompletionRoundCustody[] Rounds, bool AtCapacity) ReadRoundsWithCapacity()
     {
         lock (Gate)
         {
-            try { return ReadEnvelopeLocked().Rounds ?? []; }
+            try
+            {
+                var envelope = ReadEnvelopeLocked();
+                var rounds = envelope.Rounds ?? [];
+                return (rounds, envelope.Rows.Length + rounds.Length >= RunnerSessionCoordinator.PendingCreationCompletionCapacity);
+            }
             catch { _faulted = true; throw; }
         }
     }
@@ -149,7 +159,11 @@ public sealed partial class CreationCompletionCustodyJournal
         => ReadRounds().Where(row => row.Retirement is null).ToArray();
 
     internal bool BeginRound(CompletionRoundCustody row)
+        => BeginRound(row, out _);
+
+    internal bool BeginRound(CompletionRoundCustody row, out bool atCapacity)
     {
+        atCapacity = false;
         lock (Gate)
         {
             try
@@ -158,11 +172,17 @@ public sealed partial class CreationCompletionCustodyJournal
                 ValidateRound(row);
                 var rounds = envelope.Rounds ?? [];
                 if (row.Retirement is not null || row.Quality is not null
-                    || envelope.Rows.Length + rounds.Length >= RunnerSessionCoordinator.PendingCreationCompletionCapacity
                     || rounds.Any(x => x.Original.OpenId == row.Original.OpenId)
                     || rounds.Any(x => x.Retirement is null && x.Owner == row.Owner && x.Workspace == row.Workspace)
                     || envelope.Rows.Any(x => x.Owner == row.Owner && x.Workspace == row.Workspace))
                     return false;
+                // Only a definite capacity-only refusal may use manual guidance.
+                // Conflicts and uncertain writes retain original recovery semantics.
+                if (envelope.Rows.Length + rounds.Length >= RunnerSessionCoordinator.PendingCreationCompletionCapacity)
+                {
+                    atCapacity = true;
+                    return false;
+                }
                 WriteLocked(envelope.Rows, [.. rounds, row]);
                 return true;
             }

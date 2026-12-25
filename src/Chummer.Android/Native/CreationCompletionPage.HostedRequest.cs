@@ -5,6 +5,22 @@ namespace Chummer.Android.Native;
 
 public sealed partial class CreationCompletionPage
 {
+    private const string HostedRequestPreparationFailed = "completion-ui-request-preparation-failed";
+    private const string HostedRequestResultUnavailable = "completion-ui-request-result-unavailable";
+
+    private bool AiRoundCapacityReached()
+        => AiRecoveryCurrent() && !_aiRecoveryAvailable
+           && (_aiCustodyState == RunnerSessionCoordinator.CompletionAiCustodyState.Capacity
+               || _blockers.Contains(RunnerSessionCoordinator.CompletionRoundCapacity, StringComparer.Ordinal));
+
+    private static string AiRoundCapacityText => Copy("Ai.RoundCapacity",
+        "AI request history on this device is full. A new request cannot be sent. Return to creation and continue editing manually. Keep your app data; reopening this page does not free space.");
+
+    private string HostedRequestFailureText()
+        => AiRecoveryCurrent() && _aiRecoveryAvailable
+            ? Copy("Ai.RecoveryRequired", "The original AI request needs checking. Use Check original AI request or Stop AI; reopening this page will not repeat it.")
+            : Copy("Ai.RequestResultUnavailable", "The app could not finish loading the result of this request. Return to creation and continue editing manually. Keep your app data and do not send another request while its outcome is unknown.");
+
     // Linkage permits displaying the request. The signed account, AI preference,
     // reviewed input and explicit consent are checked again before dispatch.
     private bool HostedRequestContextCurrent()
@@ -16,6 +32,8 @@ public sealed partial class CreationCompletionPage
 
     private bool CanStartHostedRequest()
         => !_busy && !_confirming && !_applyStarted && !_leaving && !_aiRunning && !_aiRecovering
+           && !HasUnresolvedHostedResult(_blockers)
+           && !AiRoundCapacityReached()
            && !_preparationDeferredForRecovery
            && AiRecoveryCurrent() && !_aiRecoveryAvailable && _proposal is null && Navigation.ModalStack.Count == 0
            && CurrentInput(CaptureAppearanceGeneration(), _inputVersion) && HostedRequestContextCurrent();
@@ -32,6 +50,8 @@ public sealed partial class CreationCompletionPage
         bool WorkerCurrent() => !token.IsCancellationRequested && Interlocked.Read(ref _inputVersion) == version
             && Coordinator.SaveFeedbackContext.Selection == selection;
         bool Current() => CurrentInput(appearance, version) && HostedRequestContextCurrent()
+            && !HasUnresolvedHostedResult(_blockers)
+            && !AiRoundCapacityReached()
             && AiRecoveryCurrent() && !_aiRecoveryAvailable
             && ReferenceEquals(_inputs, inputs)
             && Navigation.NavigationStack.SequenceEqual(stack) && Navigation.ModalStack.Count == 0;
@@ -100,8 +120,10 @@ public sealed partial class CreationCompletionPage
         catch (OperationCanceledException) { return null; }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
+            // This method only checks preferences and consent. The caller has
+            // not dispatched a suggestion request, even if Send was accepted.
             if (Current()) _blockers = [checkingPreference
-                ? "completion.android.preference-unavailable" : "completion-ui-load-failed"];
+                ? "completion.android.preference-unavailable" : HostedRequestPreparationFailed];
             return null;
         }
         finally
