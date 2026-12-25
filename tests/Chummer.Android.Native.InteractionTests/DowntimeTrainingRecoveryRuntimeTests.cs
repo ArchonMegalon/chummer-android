@@ -20,11 +20,53 @@ public class DowntimeTrainingReadProxy : DispatchProxy
     public IChummerClient Inner = null!;
     public Func<Task<bool>>? BeforeRead;
     public int Reads;
+    public int AttributeApplies, Saves, LostSaveReplies;
+    public bool LoseNextSaveReply;
+    public WorkspaceWizardRequest? AttributeRequest;
+    public WorkspaceWizardResult? AttributeApplyResult, AttributeLookupResult;
 
     protected override object? Invoke(MethodInfo? method, object?[]? args)
     {
         if (method!.Name == "GetWorkspaceAsync") return ReadAsync(method, args);
+        if (method.Name == nameof(IWorkspaceWizardMutationClient.ApplyWizardMutationAsync)
+            && args?.OfType<WorkspaceWizardRequest>().SingleOrDefault()?.Action is WorkspaceAttributeAdvance)
+            return ApplyAttributeAsync(method, args!);
+        if (method.Name == nameof(IWorkspaceWizardMutationClient.LookupWizardMutationAsync)
+            && args?.OfType<WorkspaceWizardRequest>().SingleOrDefault()?.Action is WorkspaceAttributeAdvance)
+            return LookupAttributeAsync(method, args!);
+        if (method.DeclaringType == typeof(IOwnerBoundWorkspacePersistenceClient)
+            && method.Name == nameof(IOwnerBoundWorkspacePersistenceClient.SaveAsync))
+            return SaveAsync(method, args);
         return Forward(method, args);
+    }
+
+    private async Task<WorkspaceWizardResult> ApplyAttributeAsync(MethodInfo method, object?[] args)
+    {
+        AttributeApplies++;
+        AttributeRequest = args.OfType<WorkspaceWizardRequest>().Single();
+        var result = await (Task<WorkspaceWizardResult>)Forward(method, args)!;
+        AttributeApplyResult = result;
+        return result;
+    }
+
+    private async Task<WorkspaceWizardResult> LookupAttributeAsync(MethodInfo method, object?[] args)
+    {
+        var result = await (Task<WorkspaceWizardResult>)Forward(method, args)!;
+        AttributeLookupResult = result;
+        return result;
+    }
+
+    private async Task<CommandResult<WorkspaceSaveReceipt>> SaveAsync(MethodInfo method, object?[]? args)
+    {
+        Saves++;
+        var saved = await (Task<CommandResult<WorkspaceSaveReceipt>>)Forward(method, args)!;
+        if (saved.Success && LoseNextSaveReply)
+        {
+            LoseNextSaveReply = false;
+            LostSaveReplies++;
+            throw new IOException("Simulated lost training advancement save reply.");
+        }
+        return saved;
     }
 
     private object? Forward(MethodInfo method, object?[]? args)
@@ -1081,6 +1123,416 @@ internal static partial class AfterRunAuthorityHarness
                 backend.ReleaseRead();
                 if (completion is not null) IssuedPageLifecycle(completion, "OnDisappearing");
                 IssuedPageLifecycle(page, "OnDisappearing");
+                CultureInfo.CurrentUICulture = previousCulture;
+            }
+        });
+        await CheckLegacyTrainingAttributeRecoveryAsync(contentRoot);
+    }
+
+    private static async Task CheckLegacyTrainingAttributeRecoveryAsync(string contentRoot)
+    {
+        using var ui = new IssuedPageUiContext();
+        await ui.RunAsync(async () =>
+        {
+            var previousCulture = CultureInfo.CurrentUICulture;
+            CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo("en-GB");
+            using var account = new ActualAccountFixture();
+            await account.Owner.InitializeAsync();
+            await using var runtime = new NativeRewardRuntime(contentRoot, governedConsequences: true,
+                linkedOwners: account.Owner, accountService: account.Account);
+            await runtime.Coordinator.InitializeAsync();
+            await runtime.LoadRunnerAsync("""
+                <character><name>Legacy training recovery fixture</name><gameedition>SR5</gameedition>
+                <settings>223a11ff-80e0-428b-89a9-6ef1c243b8b6</settings><metatype>Human</metatype>
+                <buildmethod>Priority</buildmethod><createdversion>5.225.0</createdversion><appversion>5.225.0</appversion>
+                <created>True</created><magenabled>False</magenabled><resenabled>False</resenabled><adept>False</adept><magician>False</magician>
+                <newskills><skills/><knoskills/></newskills>
+                <attributes><attribute><name>BOD</name><base>1</base><karma>0</karma><metatypemin>1</metatypemin>
+                <metatypemax>6</metatypemax><metatypeaugmax>9</metatypeaugmax><totalvalue>2</totalvalue></attribute></attributes>
+                <karma>30</karma><nuyen>1000</nuyen><improvements/><contacts/><expenses/></character>
+                """);
+            var owner = runtime.Coordinator.State.DisplayOwnerContext!.Value;
+            var workspaceStore = new FileWorkspaceStore(runtime.StateDirectory);
+            var original = workspaceStore.Get(runtime.Id).Value!;
+            using var backend = new TrainingRetryBackend();
+            var plans = new Sr5DowntimeTrainingStore(backend);
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            var client = DispatchProxy.Create<IDowntimeTrainingReadClient, DowntimeTrainingReadProxy>();
+            var probe = (DowntimeTrainingReadProxy)(object)client;
+            probe.Inner = runtime.Client;
+            typeof(RunnerSessionCoordinator).GetField("_client", flags)!.SetValue(runtime.Coordinator, client);
+            typeof(CharacterOverviewPresenter).GetField("_client", flags)!.SetValue(runtime.Presenter, client);
+            Sr5DowntimeCalendarWizardPage page = null!;
+            NavigationPage navigation = null!;
+            Sr5DowntimeTrainingCompletionPage? completion = null;
+
+            T Find<T>(Element root, string id) where T : Element =>
+                IssuedElements(root).OfType<T>().Single(e => e.AutomationId == id);
+            T Training<T>(string id) where T : Element => Find<T>(page, "sr5-training-" + id);
+            T Completion<T>(string id) where T : Element => Find<T>(completion!, "sr5-training-completion-" + id);
+            Sr5DowntimeTrainingPlan Read(Guid id) =>
+                plans.Read(owner.Owner.NormalizedValue, runtime.Id.Value).Single(p => p.OperationId == id);
+            Sr5CareerAttributeCheckpointStore Checkpoints() =>
+                typeof(Sr5DowntimeTrainingCompletionPage).GetField("_attributeCheckpoints", flags)
+                    ?.GetValue(completion!) as Sr5CareerAttributeCheckpointStore
+                ?? throw new InvalidOperationException("Training completion checkpoint store is missing.");
+            async Task Click(NativePageBase root, Button button)
+            {
+                Require(MinimalVisible(root).Contains(button) && button.IsEnabled,
+                    "Legacy training recovery action must be reachable and enabled: " + button.AutomationId);
+                await ui.BeginAsyncVoid(() => ((IButtonController)button).SendClicked())
+                    .WaitAsync(TimeSpan.FromSeconds(45));
+                await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(TimeSpan.FromSeconds(45));
+            }
+            async Task RetainedClick(Button button, Action requireUnchanged)
+            {
+                Require(!MinimalVisible(completion!).Contains(button) || !button.IsEnabled,
+                    "Retained Legacy training action must be disabled, hidden or detached: " + button.AutomationId);
+                if (!button.IsEnabled)
+                {
+                    int started = ui.AsyncVoidStarts;
+                    ((IButtonController)button).SendClicked();
+                    Require(ui.AsyncVoidStarts == started,
+                        "Ordinary disabled Legacy training click entered a callback: " + button.AutomationId);
+                }
+                else
+                {
+                    await ui.BeginAsyncVoid(() => ((IButtonController)button).SendClicked())
+                        .WaitAsync(TimeSpan.FromSeconds(45));
+                }
+                await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(TimeSpan.FromSeconds(45));
+                requireUnchanged();
+
+                // Deliver the registered handler even when MAUI suppresses SendClicked;
+                // retain the control state and require the page's own guards to refuse it.
+                await ui.BeginAsyncVoid(() => RewardPropagateClick(button)).WaitAsync(TimeSpan.FromSeconds(45));
+                await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(TimeSpan.FromSeconds(45));
+                requireUnchanged();
+            }
+            async Task OpenCalendar()
+            {
+                page = new Sr5DowntimeCalendarWizardPage(runtime.Coordinator);
+                typeof(Sr5DowntimeCalendarWizardPage).GetField("_trainingStore", flags)!.SetValue(page, plans);
+                navigation = new NavigationPage(page);
+                _ = new Window(navigation);
+                await ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing"))
+                    .WaitAsync(TimeSpan.FromSeconds(45));
+                await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(TimeSpan.FromSeconds(45));
+            }
+            async Task OpenCompletion(Guid id)
+            {
+                await Click(page, Training<Button>("complete-" + id.ToString("D")));
+                IssuedPageLifecycle(page, "OnDisappearing");
+                completion = navigation.CurrentPage as Sr5DowntimeTrainingCompletionPage;
+                Require(completion is not null, "Calendar must issue the actual attribute completion page.");
+                await ui.BeginAsyncVoid(() => IssuedPageLifecycle(completion!, "OnAppearing"))
+                    .WaitAsync(TimeSpan.FromSeconds(45));
+                await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(TimeSpan.FromSeconds(45));
+            }
+
+            try
+            {
+                await OpenCalendar();
+                Training<Picker>("subject").SelectedIndex = (int)Sr5TrainingSubject.Attribute;
+                Training<Entry>("goal").Text = "Recover original Body training";
+                Training<Entry>("start").Text = "2080-01-01";
+                Training<Entry>("end").Text = "2080-01-08";
+                Training<Entry>("authority").Text = "GM approved schedule";
+                await Click(page, Training<Button>("review"));
+                await Click(page, Training<Button>("save"));
+                var plan = plans.Read(owner.Owner.NormalizedValue, runtime.Id.Value).Single();
+                await OpenCompletion(plan.OperationId);
+                var picker = Completion<Picker>("attribute");
+                picker.SelectedIndex = Enumerable.Range(0, picker.Items.Count).Single(i =>
+                    picker.Items[i].Contains("BOD:", StringComparison.Ordinal));
+                Completion<Entry>("date").Text = "2080-01-08";
+                Completion<Entry>("gm").Text = "GM approved completion";
+                await Click(completion!, Completion<Button>("review"));
+                var linkedReview = Read(plan.OperationId);
+                var link = linkedReview.AttributeAdvancement!;
+                Require(link is { Receipt: null }, "The original training review must have no purchase receipt.");
+                int saves = probe.Saves;
+                probe.LoseNextSaveReply = true;
+                await Click(completion!, Completion<Button>("apply"));
+                var saved = workspaceStore.Get(runtime.Id).Value!;
+                Require(probe.AttributeApplies == 1 && probe.AttributeApplyResult is
+                        { Outcome: WorkspaceWizardOutcome.Legacy, Receipt: null }
+                    && probe.AttributeRequest?.Action is WorkspaceAttributeAdvance action
+                    && action.ExpenseId == link.Checkpoint.Draft.Plan.ExpenseId
+                    && probe.LostSaveReplies == 1 && probe.Saves == saves + 1,
+                    "This regression requires a real Legacy attribute dispatch and a lost successful save reply.");
+                Require(saved.ContentRevision == original.ContentRevision + 1 && saved.SavedRevision == saved.ContentRevision
+                    && saved.Document.AuxiliaryState.WorkspaceWizardReceipts?.Any() != true
+                    && Read(plan.OperationId).Digest == linkedReview.Digest,
+                    "The actual Legacy save must precede training receipt linking.");
+                Require(Checkpoints().TryReadForDisplay(out var applying, out _)
+                    && applying.Phase == Sr5CareerCheckpointPhase.Applying
+                    && JsonSerializer.Serialize(applying.Draft) == JsonSerializer.Serialize(link.Checkpoint.Draft),
+                    "The actual save must precede receipt linking and retain the same Applying checkpoint.");
+                string applyingPayload = JsonSerializer.Serialize(applying);
+                int writes = backend.Writes;
+
+                // Recreate pages and the training store over retained data; this is not native process-death evidence.
+                IssuedPageLifecycle(completion!, "OnDisappearing");
+                await navigation.PopAsync();
+                completion = null;
+                IssuedPageLifecycle(page, "OnDisappearing");
+                await runtime.Presenter.LoadAsync(runtime.Id, default);
+                plans = new Sr5DowntimeTrainingStore(backend);
+                await OpenCalendar();
+                Require(Training<Label>("saved").Text.Contains("Status: Review advancement")
+                    && !Training<Label>("saved").Text.Contains("Status: Advancement saved"),
+                    "A cold Calendar return must retain the unresolved original advancement.");
+                await OpenCompletion(plan.OperationId);
+                var retainedCheckpoints = Checkpoints();
+                void RequirePending()
+                {
+                    Require(Read(plan.OperationId).Digest == linkedReview.Digest && backend.Writes == writes
+                        && retainedCheckpoints.TryReadForDisplay(out var retained, out _)
+                        && JsonSerializer.Serialize(retained) == applyingPayload
+                        && !Completion<Button>("apply").IsEnabled
+                        && probe.AttributeApplies == 1 && probe.Saves == saves + 1,
+                        "Unproven recovery relinked, acknowledged, replaced or replayed the Applying purchase.");
+                    RequireSameRewardDocument(saved, workspaceStore.Get(runtime.Id).Value!);
+                }
+                RequirePending();
+
+                // Prove the saved outcome independently of the completion page and its ledger lookup.
+                var presenter = new RunnerSessionSr5CareerAttributePresenter(runtime.Coordinator);
+                var editor = (await presenter.LoadAttributesAsync(default))!;
+                var authority = new Sr5CareerAttributeLiveCheckpointAuthority(
+                    new PreferencesSr5CareerCheckpointOwnerAuthority(), editor, () => presenter.Binding, runtime.Coordinator);
+                int reads = probe.Reads;
+                var resolution = await new Sr5CareerAttributeCoordinator(presenter, authority).ResolveAsync(applying);
+                var receipt = resolution.Receipt!;
+                var draft = applying.Draft;
+                Require(probe.Reads > reads && resolution.Status == Sr5CareerAttributeRecoveryStatus.AppliedVerified
+                    && receipt is not null && Sr5CareerAttributeCoordinator.ReceiptMatchesDraft(draft, receipt)
+                    && editor.RecoverableReceipts.Count(r => r.TransactionId == draft.Plan.ExpenseId
+                        || r.ExpenseId == draft.Plan.ExpenseId) == 1
+                    && editor.Attributes.Single(q => q.Identity == draft.Quote.Identity).EffectiveValue == draft.Quote.TargetValue
+                    && editor.Attributes.Single(q => q.Identity == draft.Quote.Identity).AvailableKarma == draft.Plan.SavedCharacterKarma
+                    && System.Xml.Linq.XDocument.Parse(saved.Document.Content).Root!.Element("expenses")!.Elements("expense").Count() == 1,
+                    "Fresh Core projections must independently prove the original advancement and exactly one expense.");
+                // The imported runner has Body only. At the immediately saved revision,
+                // unrelated missing quotes must not hide this independently verified receipt.
+                Require(editor.ContentRevision == draft.ExpectedContentRevision + 1
+                    && editor.OmittedAttributeCount > 0 && editor.OmittedReceiptCount == 0,
+                    "Expected the original revision with omitted attribute quotes and a complete expense ledger.");
+                var match = typeof(Sr5DowntimeTrainingCompletionPage).GetMethod(
+                    "HasExactAttributeRecoveryExpense", BindingFlags.NonPublic | BindingFlags.Static)!;
+                bool ExactExpense(CareerAttributeAdvanceEditorState evidence)
+                    => match.Invoke(null, new object[] { evidence, draft, receipt! }) is true;
+                Require(ExactExpense(editor)
+                    && !ExactExpense(editor with { ContentRevision = editor.ContentRevision + 1 })
+                    && !ExactExpense(editor with { OmittedReceiptCount = 1 })
+                    && !ExactExpense(editor with { RecoverableReceipts = [receipt!, receipt!] }),
+                    "A partial quote list permits only the immediately saved revision with one exact receipt.");
+                RequirePending();
+
+                foreach (var evidence in new[]
+                {
+                    editor with { RecoverableReceipts = [] },
+                    editor with { RecoverableReceipts = [receipt with { ExpenseId = Guid.NewGuid() }] }
+                })
+                {
+                    var refused = Sr5CareerAttributeCoordinator.Resolve(applying, presenter.Binding, evidence);
+                    Require(refused.Status == Sr5CareerAttributeRecoveryStatus.OutcomeUnknown && refused.Receipt is null
+                        && !retainedCheckpoints.TryRecordAuthoritativeResolution(Sr5CareerAttributeCheckpointCas.From(applying),
+                            refused, out _, out _)
+                        && !plans.RetainReceipt(plan.OwnerId, () => true, applying, receipt),
+                        "Missing or mismatched saved evidence must not authorize a receipt link or checkpoint acknowledgment.");
+                    RequirePending();
+                }
+                probe.BeforeRead = () => Task.FromResult(false);
+                await Click(completion!, Completion<Button>("recover"));
+                RequirePending();
+                probe.BeforeRead = null;
+                await RetainedClick(Completion<Button>("apply"), RequirePending);
+
+                probe.AttributeLookupResult = null;
+                // Commit the receipt link, then interrupt before Applied acknowledgment.
+                backend.LoseNextWriteResponse = true;
+                reads = probe.Reads;
+                await Click(completion!, Completion<Button>("recover"));
+                var recovered = Read(plan.OperationId);
+                var acknowledgementCheckpoints = Sr5CareerAttributeCheckpointStore.CreateDefault(authority);
+                bool retainedCheckpoint = acknowledgementCheckpoints.TryReadForDisplay(out var interrupted, out var checkpointBlocker);
+                // The unavailable status also follows the intentional lost write reply.
+                // Report read-only phase/counter evidence, never provider errors or runner data.
+                string recoveryDiagnostic = $"lookup={probe.AttributeLookupResult?.Outcome.ToString() ?? "none"}; "
+                    + $"lookupReceipt={probe.AttributeLookupResult?.Receipt is not null}; freshReads={probe.Reads - reads}; "
+                    + $"linkWrites={backend.Writes - writes}; lostLinkReplyPending={backend.LoseNextWriteResponse}; "
+                    + $"originalReceipt={recovered.AttributeAdvancement?.Receipt == receipt}; "
+                    + $"checkpoint={(retainedCheckpoint ? interrupted.Phase.ToString() : "missing")}; "
+                    + $"checkpointBlocked={!string.IsNullOrWhiteSpace(checkpointBlocker)}; "
+                    + $"omittedQuotes={editor.OmittedAttributeCount}; omittedReceipts={editor.OmittedReceiptCount}; "
+                    + $"receiptOnly={typeof(Sr5DowntimeTrainingCompletionPage).GetField("_receiptOnly", flags)!.GetValue(completion)}; "
+                    + $"runnerBusy={runtime.Coordinator.State.IsBusy}; runnerDirty={runtime.Coordinator.State.IsDirty}; "
+                    + $"runnerError={runtime.Coordinator.State.Error is not null}";
+                Require(probe.AttributeLookupResult is { Outcome: WorkspaceWizardOutcome.Legacy, Receipt: null }
+                    && recovered.OperationId == plan.OperationId && recovered.AttributeAdvancement is { } recoveredLink
+                    && recoveredLink.Receipt == receipt
+                    && JsonSerializer.Serialize(recoveredLink with { Receipt = null }) == JsonSerializer.Serialize(link)
+                    && plans.HasLinkedReceipt(recovered),
+                    "Explicit Legacy purchase checking must link the independently verified original receipt: "
+                        + Completion<Label>("status").Text + " " + recoveryDiagnostic);
+
+                Require(retainedCheckpoint
+                    && !backend.LoseNextWriteResponse && backend.Writes == writes + 1
+                    && interrupted.Phase == Sr5CareerCheckpointPhase.Applied
+                    && interrupted.Version == applying.Version + 1
+                    && JsonSerializer.Serialize(interrupted.Draft) == JsonSerializer.Serialize(applying.Draft),
+                    "A lost durable link response must retain the exact Applied checkpoint before acknowledgment. "
+                        + recoveryDiagnostic);
+                string interruptedPayload = JsonSerializer.Serialize(interrupted);
+                writes = backend.Writes;
+                var departedRecover = Completion<Button>("recover");
+
+                void RequireAcknowledgementPending()
+                {
+                    Require(Read(plan.OperationId).Digest == recovered.Digest && backend.Writes == writes
+                        && acknowledgementCheckpoints.TryReadForDisplay(out var retained, out _)
+                        && JsonSerializer.Serialize(retained) == interruptedPayload
+                        && probe.AttributeApplies == 1 && probe.Saves == saves + 1,
+                        "Observation or stale proof relinked, acknowledged or replayed the saved attribute purchase.");
+                    RequireSameRewardDocument(saved, workspaceStore.Get(runtime.Id).Value!);
+                }
+                async Task ReopenRecoveredPurchase()
+                {
+                    IssuedPageLifecycle(completion!, "OnDisappearing");
+                    await navigation.PopAsync();
+                    completion = null;
+                    IssuedPageLifecycle(page, "OnDisappearing");
+                    await runtime.Presenter.LoadAsync(runtime.Id, default);
+                    plans = new Sr5DowntimeTrainingStore(backend);
+                    await OpenCalendar();
+                    Require(Training<Label>("saved").Text.Contains("Status: Advancement saved"),
+                        "Calendar observation must retain the durably linked original receipt.");
+                    RequireAcknowledgementPending();
+                    await OpenCompletion(plan.OperationId);
+                    Require(!Completion<Button>("apply").IsVisible && !Completion<Button>("apply").IsEnabled
+                        && !Completion<Button>("review").IsVisible,
+                        "A linked purchase awaiting acknowledgment must not expose another advancement.");
+                    RequireAcknowledgementPending();
+                }
+
+                // Recreate over retained synthetic training data, without claiming native process death.
+                await ReopenRecoveredPurchase();
+                reads = probe.Reads;
+                await RetainedClick(departedRecover, () =>
+                {
+                    Require(probe.Reads == reads, "A departed recovery action requested fresh purchase proof.");
+                    RequireAcknowledgementPending();
+                });
+
+                probe.BeforeRead = () => Task.FromResult(false);
+                await Click(completion!, Completion<Button>("recover"));
+                probe.BeforeRead = null;
+                RequireAcknowledgementPending();
+
+                // An in-flight read from an expired appearance cannot authorize acknowledgment.
+                reads = probe.Reads;
+                probe.BeforeRead = () =>
+                {
+                    probe.BeforeRead = null;
+                    IssuedPageLifecycle(completion!, "OnDisappearing");
+                    return Task.FromResult(true);
+                };
+                await Click(completion!, Completion<Button>("recover"));
+                Require(probe.Reads > reads, "The stale appearance control must interrupt a fresh proof read.");
+                RequireAcknowledgementPending();
+                await ReopenRecoveredPurchase();
+
+                // Let the display proof finish, then depart during the independent
+                // coordinator proof before it can acknowledge the Applied checkpoint.
+                var secondProofStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                var resumeSecondProof = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                int proofReads = 0;
+                reads = probe.Reads;
+                probe.AttributeLookupResult = null;
+                probe.BeforeRead = async () =>
+                {
+                    if (Interlocked.Increment(ref proofReads) != 2) return true;
+                    secondProofStarted.TrySetResult();
+                    return await resumeSecondProof.Task;
+                };
+                var recoveringButton = Completion<Button>("recover");
+                var departedStatus = Completion<Label>("status");
+                Require(MinimalVisible(completion!).Contains(recoveringButton) && recoveringButton.IsEnabled,
+                    "Second-proof recovery must enter through the issued enabled action.");
+                Task secondProof = ui.BeginAsyncVoid(() => ((IButtonController)recoveringButton).SendClicked());
+                string? statusAtDeparture = null;
+                try
+                {
+                    await secondProofStarted.Task.WaitAsync(TimeSpan.FromSeconds(15));
+                    Require(proofReads == 2 && probe.Reads == reads + 2
+                        && probe.AttributeLookupResult is { Outcome: WorkspaceWizardOutcome.Legacy, Receipt: null },
+                        "Departure must interrupt the second independent expense proof after the real Legacy display lookup.");
+                    RequireAcknowledgementPending();
+                    IssuedPageLifecycle(completion!, "OnDisappearing");
+                    statusAtDeparture = departedStatus.Text;
+                    RequireAcknowledgementPending();
+                }
+                finally
+                {
+                    probe.BeforeRead = null;
+                    resumeSecondProof.TrySetResult(true);
+                    await secondProof.WaitAsync(TimeSpan.FromSeconds(45));
+                    await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(TimeSpan.FromSeconds(45));
+                }
+                Require(departedStatus.Text == statusAtDeparture
+                    && !Completion<Button>("apply").IsVisible && !Completion<Button>("review").IsVisible,
+                    "The departed second proof must not publish stale recovery status or expose another advancement.");
+                RequireAcknowledgementPending();
+
+                reads = probe.Reads;
+                probe.AttributeLookupResult = null;
+                await ui.BeginAsyncVoid(() => IssuedPageLifecycle(completion!, "OnAppearing"))
+                    .WaitAsync(TimeSpan.FromSeconds(45));
+                await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(TimeSpan.FromSeconds(45));
+                Require(probe.Reads > reads
+                    && probe.AttributeLookupResult is { Outcome: WorkspaceWizardOutcome.Legacy, Receipt: null }
+                    && Completion<Label>("status").Text.Contains("This training plan matches a past purchase.")
+                    && Completion<Button>("recover").IsEnabled
+                    && !Completion<Button>("apply").IsVisible && !Completion<Button>("review").IsVisible,
+                    "The next appearance must freshly observe the original purchase and offer explicit recovery without acknowledgment.");
+                RequireAcknowledgementPending();
+
+                reads = probe.Reads;
+                probe.AttributeLookupResult = null;
+                await Click(completion!, Completion<Button>("recover"));
+                Require(probe.Reads > reads
+                    && probe.AttributeLookupResult is { Outcome: WorkspaceWizardOutcome.Legacy, Receipt: null }
+                    && Read(plan.OperationId).Digest == recovered.Digest && backend.Writes == writes
+                    && probe.AttributeApplies == 1 && probe.Saves == saves + 1,
+                    "Fresh explicit proof must resume acknowledgment without relinking, saving or applying again.");
+                Require(!Sr5CareerAttributeCheckpointStore.CreateDefault(authority).TryReadForDisplay(out _, out var blocker)
+                    && string.IsNullOrEmpty(blocker),
+                    "Only fresh explicit proof of the durable original receipt link may acknowledge the retained Applied checkpoint.");
+                writes = backend.Writes;
+                await Click(completion!, Completion<Button>("recover"));
+                Require(Read(plan.OperationId).Digest == recovered.Digest && backend.Writes == writes
+                    && probe.AttributeApplies == 1 && probe.Saves == saves + 1,
+                    "Repeated original-purchase checking relinked or replayed the saved advancement.");
+                IssuedPageLifecycle(completion!, "OnDisappearing");
+                await navigation.PopAsync();
+                completion = null;
+                await ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing"))
+                    .WaitAsync(TimeSpan.FromSeconds(45));
+                await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(TimeSpan.FromSeconds(45));
+                Require(Training<Label>("saved").Text.Contains("Status: Advancement saved")
+                    && Read(plan.OperationId).Digest == recovered.Digest && backend.Writes == writes
+                    && probe.AttributeApplies == 1 && probe.Saves == saves + 1,
+                    "Calendar return did not show the recovered original purchase without redispatch.");
+                RequireSameRewardDocument(saved, workspaceStore.Get(runtime.Id).Value!);
+                Console.WriteLine("PASS Legacy attribute training lost save and link replies: cold Calendar returns, independent saved proof, missing/mismatched evidence and stale appearance refusal, second-proof departure and fresh appearance, explicit original receipt linkage and resumed Applied acknowledgment, one expense and no replay.");
+            }
+            finally
+            {
+                probe.BeforeRead = null;
+                if (completion is not null) IssuedPageLifecycle(completion, "OnDisappearing");
+                if (page is not null) IssuedPageLifecycle(page, "OnDisappearing");
                 CultureInfo.CurrentUICulture = previousCulture;
             }
         });

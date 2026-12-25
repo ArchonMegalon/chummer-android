@@ -41,6 +41,7 @@ public sealed partial class Sr5DowntimeTrainingCompletionPage
             var request = new WorkspaceWizardRequest(original.WorkspaceId, original.ExpectedContentRevision,
                 WorkspaceWizardTransaction.OperationIdentity(original.WorkspaceId, original.ExpectedContentRevision, action), action);
             var captured = Coordinator.State;
+            long activation = Coordinator.CaptureAfterRunRewardBinding(Guid.Empty).ActivationGeneration;
             var presenter = new GuardedAttributePresenter(new RunnerSessionSr5CareerAttributePresenter(Coordinator), RequireEntry);
             CareerAttributeAdvanceEditorState? editor = null;
             WorkspaceWizardResult? lookup = null;
@@ -102,12 +103,6 @@ public sealed partial class Sr5DowntimeTrainingCompletionPage
                 : "Purchase check unavailable. Keep the original plan and check again; do not repeat the purchase.";
             string details = Format("Current saved {0}: {1}\nCurrent saved Karma: {2}",
                 current.DisplayName, current.EffectiveValue, current.AvailableKarma);
-            if (historicalMatch)
-            {
-                _status.Text = Text("This training plan matches a past purchase.") + "\n" + details
-                    + "\n" + Text("One matching saved expense verified.");
-                return;
-            }
             if (saved)
             {
                 if (NativeTheme.TechnicalDetailsEnabled)
@@ -119,6 +114,39 @@ public sealed partial class Sr5DowntimeTrainingCompletionPage
                     : "The receipt records the original purchase. Its current expense could not be verified; later changes may differ.");
             }
             _status.Text = Text(outcome) + "\n" + details;
+            // Legacy expense observation is not an acknowledgement. Only the
+            // explicit action may ask the independent coordinator for fresh proof
+            // against the retained submitted checkpoint; it must never replay it.
+            // An already linked receipt may only resume Applied acknowledgement.
+            if (recover && !_receiptOnly && (link.Receipt is null || historicalMatch)
+                && lookup is { Outcome: WorkspaceWizardOutcome.Legacy, Receipt: null }
+                && receipts.Length == 1
+                && HasExactAttributeRecoveryExpense(editor, draft, receipts[0])
+                && ReadMatchingAttribute(out var submitted, readOnly: true)
+                && (submitted.Phase == Sr5CareerCheckpointPhase.Applied
+                    || link.Receipt is null && submitted.Phase == Sr5CareerCheckpointPhase.Applying))
+            {
+                _attempted = true;
+                bool Current() => !token.IsCancellationRequested
+                    && ReferenceEquals(_attributeCheckLifetime, lifetime)
+                    && IsCurrentAppearanceGeneration(appearance) && EntryCurrent()
+                    && _localOwner.CurrentOwnerId == draft.OwnerId && activation > 0
+                    && Coordinator.IsWizardReceiptSelectionCurrent(captured, activation)
+                    && Coordinator.IsWizardRecoveryContextCurrent(captured);
+                if (Current() && await RecoverLegacyAttributeAsync(plan, submitted, receipts[0], editor, Current, token)
+                    && Current())
+                {
+                    _attributePurchaseSaved = true;
+                    _status.Text = Text("Purchase saved and linked to this training plan.") + "\n" + details;
+                }
+                return;
+            }
+            if (historicalMatch)
+            {
+                _status.Text = Text("This training plan matches a past purchase.") + "\n" + details
+                    + "\n" + Text("One matching saved expense verified.");
+                return;
+            }
             // The visible recovery action must finish the local association after a
             // process died between the atomic character save and receipt linking.
             // Require the exact authoritative lookup first; the existing recovery

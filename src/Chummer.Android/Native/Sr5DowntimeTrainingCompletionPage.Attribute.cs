@@ -241,6 +241,93 @@ public sealed partial class Sr5DowntimeTrainingCompletionPage
         }
     }
 
+    private static bool HasExactAttributeRecoveryExpense(CareerAttributeAdvanceEditorState editor,
+        Sr5CareerAttributeDraft draft, CharacterCareerAttributeAdvanceReceipt receipt)
+        => editor.WorkspaceId == draft.WorkspaceId
+            // At R+1 the coordinator proves the exact saved target and original
+            // resulting balance. Unrelated omitted quotes must not prevent that
+            // fresh proof. Later revisions still require a complete projection.
+            && (editor.OmittedAttributeCount == 0
+                || editor.OmittedAttributeCount > 0 && draft.ExpectedContentRevision < long.MaxValue
+                    && editor.ContentRevision == draft.ExpectedContentRevision + 1)
+            && editor.OmittedReceiptCount == 0
+            && editor.Attributes.Count(q => q.Identity == draft.Quote.Identity) == 1
+            && editor.RecoverableReceipts.Count(r => r.TransactionId == draft.Plan.ExpenseId
+                || r.ExpenseId == draft.Plan.ExpenseId) == 1
+            && editor.RecoverableReceipts.Contains(receipt)
+            && Sr5CareerAttributeCoordinator.ReceiptMatchesDraft(draft, receipt);
+
+    private async Task<bool> RecoverLegacyAttributeAsync(Sr5DowntimeTrainingPlan plan,
+        Sr5CareerAttributeCheckpoint checkpoint, CharacterCareerAttributeAdvanceReceipt receipt,
+        CareerAttributeAdvanceEditorState editor, Func<bool> contextCurrent, CancellationToken token)
+    {
+        if (plan.AttributeAdvancement is not { } link
+            || checkpoint.Phase is not (Sr5CareerCheckpointPhase.Applying or Sr5CareerCheckpointPhase.Applied)
+            || link.Receipt is not null
+                && (link.Receipt != receipt || checkpoint.Phase != Sr5CareerCheckpointPhase.Applied))
+            return false;
+
+        // Keep the plan CAS and the read's owner, selection, revision and appearance
+        // fences alive through proof verification, local association and acknowledgement.
+        bool Current() => contextCurrent() && _plan.Digest == plan.Digest
+            && _plans.Read(plan.OwnerId, plan.Binding.WorkspaceId)
+                .Single(p => p.OperationId == plan.OperationId).Digest == plan.Digest
+            && contextCurrent();
+        void RequireCurrent()
+        {
+            if (!Current()) throw new InvalidOperationException("The original training recovery changed.");
+        }
+        RequireCurrent();
+        var presenter = new GuardedAttributePresenter(new RunnerSessionSr5CareerAttributePresenter(Coordinator), RequireCurrent);
+        var authority = new GuardedAttributeAuthority(new Sr5CareerAttributeLiveCheckpointAuthority(
+            _localOwner, editor, () => presenter.Binding, Coordinator), Current);
+        var checkpoints = Sr5CareerAttributeCheckpointStore.CreateDefault(authority);
+        bool CheckpointCurrent(bool reconcile = false)
+        {
+            if (!Current()) return false;
+            Sr5CareerAttributeCheckpoint retained;
+            string readBlocker;
+            bool found = reconcile ? checkpoints.TryRead(out retained, out readBlocker)
+                : checkpoints.TryReadForDisplay(out retained, out readBlocker);
+            return found && string.IsNullOrWhiteSpace(readBlocker)
+                && JsonSerializer.Serialize(retained) == JsonSerializer.Serialize(checkpoint) && Current();
+        }
+        if (!CheckpointCurrent()) return false;
+        var resolution = await new Sr5CareerAttributeCoordinator(presenter, authority).ResolveAsync(checkpoint, token);
+        token.ThrowIfCancellationRequested();
+        if (!CheckpointCurrent() || presenter.LastLoaded is not { } fresh
+            || fresh.ContentRevision != editor.ContentRevision
+            || !HasExactAttributeRecoveryExpense(fresh, checkpoint.Draft, receipt)
+            || resolution.Status != Sr5CareerAttributeRecoveryStatus.AppliedVerified
+            || resolution.Receipt != receipt || resolution.WorkspaceId != checkpoint.Draft.WorkspaceId.Value
+            || resolution.OwnerId != checkpoint.Draft.OwnerId || resolution.ActionId != checkpoint.Draft.Plan.ExpenseId
+            || resolution.CheckpointVersion != checkpoint.Version
+            || !Sr5CareerAttributeRecoveryProof.Verifies(checkpoint, resolution))
+            return false;
+
+        if (checkpoint.Phase == Sr5CareerCheckpointPhase.Applying
+            && !checkpoints.TryRecordAuthoritativeResolution(Sr5CareerAttributeCheckpointCas.From(checkpoint),
+                resolution, out checkpoint, out var blocker))
+            throw new InvalidOperationException(blocker);
+        if (!CheckpointCurrent()) return false;
+        // A prior attempt may have durably linked this exact receipt before
+        // acknowledgement failed. Resume only its Applied checkpoint; do not relink.
+        if (link.Receipt is null)
+        {
+            plan = _plans.LinkAttribute(plan, plan.OwnerId, plan.Binding.WorkspaceId, link with { Receipt = receipt });
+            _plan = plan;
+        }
+        bool Linked() => Current() && _plans.HasLinkedReceipt(plan) && Current();
+        if (!Linked()) return false;
+        // Ordinary reads may reconcile a resolved mutation-owner journal. Delay
+        // that side effect until independent proof and durable receipt association.
+        if (!CheckpointCurrent(reconcile: true)) return false;
+        if (!checkpoints.TryDeleteApplied(Sr5CareerAttributeCheckpointCas.From(checkpoint), receipt,
+            out var acknowledgementBlocker, Linked))
+            throw new InvalidOperationException(acknowledgementBlocker);
+        return Linked();
+    }
+
     private void AcknowledgeAttributeReceipt(Sr5TrainingAttributeAdvancementLink link)
     {
         if (ReadMatchingAttribute(out var current) && current.Phase == Sr5CareerCheckpointPhase.Applied
@@ -321,6 +408,8 @@ public sealed partial class Sr5DowntimeTrainingCompletionPage
         public Guid CurrentOwnerId => current() ? inner.CurrentOwnerId : Guid.Empty;
         public Sr5CareerCheckpointScope? Scope => inner.Scope is { } scope
             ? scope with { IsCurrent = () => current() && scope.IsCurrent() } : null;
+        public bool OwnsAccount(Sr5CareerAttributeCheckpoint checkpoint)
+            => current() && inner.OwnsAccount(checkpoint);
         public bool MayReconcileResolved(Sr5CareerAttributeCheckpoint checkpoint)
             => current() && inner.MayReconcileResolved(checkpoint);
         public bool OwnsReviewed(Sr5CareerAttributeCheckpoint checkpoint) => current() && inner.OwnsReviewed(checkpoint);
@@ -331,9 +420,10 @@ public sealed partial class Sr5DowntimeTrainingCompletionPage
 
     private sealed class GuardedAttributePresenter(ISr5CareerAttributePresenter inner, Action require) : ISr5CareerAttributePresenter
     {
+        public CareerAttributeAdvanceEditorState? LastLoaded { get; private set; }
         public Sr5CareerRunnerBinding Binding { get { require(); return inner.Binding; } }
         public async Task<CareerAttributeAdvanceEditorState?> LoadAttributesAsync(CancellationToken token)
-        { require(); var result = await inner.LoadAttributesAsync(token); require(); return result; }
+        { require(); var result = await inner.LoadAttributesAsync(token); require(); LastLoaded = result; return result; }
         public Task<bool> ApplyAndSaveAsync(CareerAttributeAdvanceRequest request, CancellationToken token)
         { require(); return inner.ApplyAndSaveAsync(request, token); }
     }
