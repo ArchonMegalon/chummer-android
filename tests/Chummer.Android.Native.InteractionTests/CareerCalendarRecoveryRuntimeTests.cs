@@ -104,6 +104,14 @@ internal static partial class AfterRunAuthorityHarness
                 await RunCalendarStaleReviewJourneyAsync(contentRoot, ui, window);
                 await CalendarRecordedReceiptAdmissionAsync(contentRoot, ui, window);
                 await CalendarTypedLostReplyAsync(contentRoot, ui, window);
+                foreach (bool unknown in new[] { false, true })
+                {
+                    await CalendarTypedForegroundReplyAsync(contentRoot, ui, window, unknown, reappearBeforeReply: false);
+                    await CalendarTypedForegroundReplyAsync(contentRoot, ui, window, unknown, reappearBeforeReply: true);
+                }
+                foreach (string transition in new[] { "owner-aba", "activation" })
+                    await CalendarTypedForegroundReplyAsync(contentRoot, ui, window, unknown: true,
+                        reappearBeforeReply: false, transitionBeforeReply: transition);
                 await CalendarLegacySavedReplyAsync(contentRoot, ui, window, depart: false);
                 await CalendarLegacySavedReplyAsync(contentRoot, ui, window, depart: true);
                 await CalendarLegacySavedReplyAsync(contentRoot, ui, window, depart: true, reappearBeforeSavedReply: true);
@@ -451,6 +459,288 @@ internal static partial class AfterRunAuthorityHarness
         }
     }
 
+
+    private static async Task CalendarTypedForegroundReplyAsync(
+        string contentRoot, IssuedPageUiContext ui, Window window, bool unknown, bool reappearBeforeReply,
+        string? transitionBeforeReply = null)
+    {
+        Require(transitionBeforeReply is null || (unknown && !reappearBeforeReply
+                && transitionBeforeReply is "owner-aba" or "activation"),
+            "Typed Calendar selection transitions require a held Unknown reply in the same appearance.");
+        var owners = new ControlledLinkedOwner();
+        await using var runtime = new NativeRewardRuntime(
+            contentRoot, linkedOwners: owners, retainedRuleSources: true, creationFinalization: true);
+        await runtime.Coordinator.InitializeAsync();
+        await AccountStartupTask(runtime.Coordinator).WaitAsync(TimeSpan.FromSeconds(15));
+        PrepareActualFinalizationReadyContext(runtime);
+        await runtime.Shell.InitializeAsync(default);
+        await runtime.Presenter.InitializeAsync(default);
+        await runtime.Presenter.LoadAsync(runtime.Id, default);
+        var ready = runtime.Coordinator.LoadCreationFinalization().Value!;
+        var quote = await runtime.Coordinator.ReviewCreationFinalizationAsync(ready.Binding, FinalizationFixtureCash(ready));
+        Require(quote.Value is { CanConfirm: true }, "Held typed Calendar fixture finalization review failed.");
+        var final = await runtime.Coordinator.ConfirmCreationFinalizationAsync(quote.Value!, "calendar-foreground-finalization");
+        Require(final.Outcome == Chummer.Contracts.Characters.CharacterCreationFinalizationOutcomes.Applied,
+            "Held typed Calendar fixture did not enter Career.");
+        await runtime.Coordinator.SwitchWorkspaceAsync(runtime.Coordinator.State.OpenWorkspaces.Single(x => x.Id == runtime.Id));
+        await CaptureNativeRunnerRulesAsync(runtime, runtime.Id);
+        await runtime.Presenter.LoadAsync(runtime.Id, default);
+        var page = await OpenCalendarReceiptReviewAsync(runtime, ui, window, confirm: false);
+        using var alerts = new IssuedPageAlerts(page, window, args =>
+        {
+            Require(args.Title == "Confirm Calendar change" && args.Accept == "Confirm",
+                "Held typed Calendar save did not use the real confirmation.");
+            args.SetResult(true);
+        });
+        var store = (FileWorkspaceStore)runtime.Services.GetRequiredService<IWorkspaceStore>();
+        var owner = owners.Capture();
+        WorkspaceStoredDocument ReadSaved() =>
+            store.WithCurrentRuleEnvironment(owners, owner, runtime.Id, (document, _) => document);
+        var before = ReadSaved();
+        var client = DispatchProxy.Create<IAfterRunCalendarProjectionClient, CalendarSavedResponseProxy>();
+        var mutation = (CalendarSavedResponseProxy)(object)client;
+        mutation.Inner = runtime.Client;
+        mutation.PauseProjection = false;
+        mutation.HoldTypedResponse = true;
+        mutation.ReturnUnknownTypedResponse = unknown;
+        mutation.ShouldPause = () => ReadSaved() is { } saved
+            && saved.ContentRevision == before.ContentRevision + 1 && saved.SavedRevision == saved.ContentRevision;
+        var lookups = new List<WorkspaceWizardResult>();
+        mutation.AfterLookup = result =>
+        {
+            lookups.Add(result);
+            // Withhold acknowledgement only; Core has committed the real request.
+            return Task.FromResult(unknown ? new WorkspaceWizardResult(WorkspaceWizardOutcome.Unknown) : result);
+        };
+        var field = typeof(CharacterOverviewPresenter).GetField("_client", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var originalClient = field.GetValue(runtime.Presenter);
+        Task? applying = null;
+        try
+        {
+            field.SetValue(runtime.Presenter, client);
+            var save = PageButton(page, "sr5-downtime-calendar-apply");
+            var review = PageButton(page, "sr5-downtime-calendar-review");
+            var edit = PageButton(page, "sr5-downtime-calendar-edit-review");
+            var progress = CalendarField<ActivityIndicator>(page, "_loadProgress");
+            Require(save is { IsVisible: true, IsEnabled: true } && !progress.IsVisible && !progress.IsRunning,
+                "The typed Calendar review must be idle before its real save control is pressed.");
+            applying = ui.BeginAsyncVoid(() => ((IButtonController)save).SendClicked());
+            await Task.WhenAny(mutation.Saved.Task, applying).WaitAsync(TimeSpan.FromSeconds(110));
+            Require(mutation.Saved.Task.IsCompletedSuccessfully && !applying.IsCompleted
+                    && mutation.ApplyResult is { Outcome: WorkspaceWizardOutcome.Applied, Receipt: not null }
+                    && mutation.Pending is not null && mutation.PendingOwner == owner,
+                "Calendar did not hold the original typed Core response after a single durable dispatch.");
+            var receipt = mutation.ApplyResult!.Receipt!;
+            var saved = ReadSaved();
+            Require(saved.ContentRevision == before.ContentRevision + 1 && saved.SavedRevision == saved.ContentRevision
+                    && saved.Document.AuxiliaryState.WorkspaceWizardReceipts?.Count(r => r.OperationId == receipt.OperationId
+                        && r.ReceiptDigest == receipt.ReceiptDigest) == 1,
+                "The held typed response did not follow exactly one saved revision with its original receipt.");
+            var journalStore = Sr5DowntimeCalendarJournalStore.CreateDefault();
+            var admitted = CalendarField<Sr5DowntimeCalendarJournal>(page, "_journal");
+            Require(admitted is { Phase: Sr5DowntimeCalendarJournalPhase.Applying, CoreRequest: not null, CommittedReceipt: null }
+                    && admitted.IsExact() && admitted.CoreRequest == mutation.Pending
+                    && admitted.CoreRequest.OperationId == receipt.OperationId && admitted.CoreOwnerId == owner.Owner.NormalizedValue,
+                "The held typed response lost its admitted Applying identity.");
+
+            void RequireHeld(string boundary)
+            {
+                // Observe actual page feedback before the older helper refreshes it.
+                Require(!applying.IsCompleted && progress is { IsVisible: true, IsRunning: true }
+                        && SemanticProperties.GetDescription(progress) == "Saving calendar change…"
+                        && MinimalVisible(page).Contains(progress),
+                    "Typed Calendar saving progress stopped before response completion at " + boundary);
+                Require(alerts.Titles.Count == 1 && mutation.ApplyCalls == 1 && mutation.SaveCalls == 0
+                        && lookups.Count == 0 && runtime.Coordinator.WizardMutationDispatched
+                        && ((CharacterOverviewPresenter)runtime.Presenter).LastWizardMutationRequest == admitted.CoreRequest
+                        && runtime.Coordinator.LastWizardMutationResult is { Outcome: WorkspaceWizardOutcome.Unknown, Receipt: null },
+                    "The held typed response prompted, dispatched, saved, or acknowledged again at " + boundary);
+                Require(journalStore.TryReadRetained(out var retained, out _)
+                        && retained is { Phase: Sr5DowntimeCalendarJournalPhase.Applying, CommittedReceipt: null }
+                        && retained.JournalDigest == admitted.JournalDigest && retained.CoreRequest == admitted.CoreRequest
+                        && retained.ActionId == admitted.ActionId && retained.CoreOwnerId == admitted.CoreOwnerId
+                        && CalendarField<Sr5DowntimeCalendarJournal?>(page, "_journal")?.JournalDigest == admitted.JournalDigest,
+                    "The held typed response replaced its retained operation at " + boundary);
+                RequireNoEarlyCalendarReceipt(page, boundary);
+                MinimalRequireNoMachineValues(page);
+                RequireSameRewardDocument(saved, ReadSaved());
+            }
+
+            void AttemptDuplicateControls(string boundary)
+            {
+                foreach (var button in new[] { save, review, edit })
+                {
+                    Require(!button.IsEnabled, "An Applying Calendar control remained enabled: " + button.AutomationId);
+                    int starts = ui.AsyncVoidStarts;
+                    ((IButtonController)button).SendClicked();
+                    Require(ui.AsyncVoidStarts == starts,
+                        "A disabled Calendar control admitted an ordinary duplicate tap: " + button.AutomationId);
+                    // Exercise an already-propagated callback through the real control,
+                    // including the page's production action gate, without enabling it.
+                    var buttonElement = typeof(Button).Assembly.GetType("Microsoft.Maui.Controls.Internals.IButtonElement", true)!;
+                    var propagate = buttonElement.GetMethod("PropagateUpClicked")
+                        ?? throw new InvalidOperationException("The real Calendar button's Clicked propagation is unavailable.");
+                    propagate.Invoke(button, null);
+                    Require(ui.AsyncVoidStarts > starts, "The duplicate Calendar callback did not reach its real handler.");
+                    RequireHeld(boundary + ": " + button.AutomationId);
+                }
+            }
+
+            RequireHeld("foreground response held");
+            AttemptDuplicateControls("foreground duplicate controls");
+            if (reappearBeforeReply)
+            {
+                IssuedPageLifecycle(page, "OnDisappearing");
+                int starts = ui.AsyncVoidStarts;
+                // Join this appearance with the original async-void tracker after
+                // release; it must wait behind the still-admitted Calendar operation.
+                IssuedPageLifecycle(page, "OnAppearing");
+                Require(ui.AsyncVoidStarts > starts && !applying.IsCompleted,
+                    "Calendar reentry did not start while the typed response was held.");
+                RequireHeld("reentry before the typed response");
+                AttemptDuplicateControls("returning appearance duplicate controls");
+            }
+            if (transitionBeforeReply is not null)
+            {
+                // Change only selection authority after the real typed save is
+                // durable, while its acknowledgement is still held by the proxy.
+                var context = runtime.Coordinator.State;
+                var activation = runtime.Coordinator.CaptureAfterRunRewardBinding(Guid.NewGuid()).ActivationGeneration;
+                if (transitionBeforeReply == "owner-aba")
+                {
+                    owners.Set(ContactsOwnerB);
+                    owners.Set(owner.Owner);
+                    Require(owners.Capture().Owner == owner.Owner && owners.Capture() != owner,
+                        "Typed Calendar owner ABA did not restore the owner with a different stamp.");
+                }
+                else
+                {
+                    await runtime.Coordinator.SwitchWorkspaceAsync(
+                        runtime.Coordinator.State.OpenWorkspaces.Single(x => x.Id == runtime.Id));
+                    Require(runtime.Coordinator.State.WorkspaceId == runtime.Id
+                            && runtime.Coordinator.CaptureAfterRunRewardBinding(Guid.NewGuid()).ActivationGeneration != activation,
+                        "Typed Calendar same-workspace transition did not advance activation.");
+                }
+                Require(!applying.IsCompleted
+                        && !runtime.Coordinator.IsWizardReceiptSelectionCurrent(context, activation),
+                    "Typed Calendar selection did not expire before the Unknown acknowledgement.");
+            }
+            mutation.ReleaseSaved.TrySetResult();
+            await applying.WaitAsync(TimeSpan.FromSeconds(110));
+            await ui.DrainDispatchedAsyncVoidAsync();
+            // Do not call RefreshCalendar: completion itself must clear progress.
+            var completionCounts = $"alerts={alerts.Titles.Count}, apply={mutation.ApplyCalls}, save={mutation.SaveCalls}, lookups={lookups.Count}";
+            Require(!progress.IsVisible,
+                $"Typed Calendar completion left progress visible ({completionCounts}).");
+            Require(!progress.IsRunning,
+                $"Typed Calendar completion left progress running ({completionCounts}).");
+            Require(!CalendarField<bool>(page, "_calendarOperationPending"),
+                $"Typed Calendar completion left its operation pending ({completionCounts}).");
+            Require(!CalendarField<bool>(page, "_loading"),
+                $"Typed Calendar completion left loading active ({completionCounts}).");
+            Require(!CalendarField<bool>(page, "_loadFailed"),
+                $"Typed Calendar completion failed its read ({completionCounts}).");
+            Require(alerts.Titles.Count == 1,
+                $"Typed Calendar completion expected exactly one confirmation alert ({completionCounts}).");
+            Require(mutation.ApplyCalls == 1,
+                $"Typed Calendar completion expected exactly one typed dispatch ({completionCounts}).");
+            Require(mutation.SaveCalls == 0,
+                $"Typed Calendar completion expected no separate save calls ({completionCounts}).");
+            if (transitionBeforeReply is not null)
+            {
+                void RequireObsoleteReplyRefused(string boundary)
+                {
+                    Require(alerts.Titles.Count == 1 && mutation.ApplyCalls == 1 && mutation.SaveCalls == 0,
+                        "Obsolete typed Calendar reply prompted, dispatched, or saved again at " + boundary);
+                    Require(mutation.LookupCalls == 0 && lookups.Count == 0,
+                        "Obsolete typed Calendar reply attempted receipt recovery for the wrong selection at " + boundary);
+                    Require(CalendarField<Sr5DowntimeCalendarJournal?>(page, "_journal") is null
+                            && CalendarField<Sr5DowntimeCalendarDesktopSession?>(page, "_session") is null
+                            && CalendarField<WorkspaceWizardResult?>(page, "_recordedResult") is null,
+                        "Obsolete typed Calendar reply adopted a journal, edit session, or receipt at " + boundary);
+                    Require(journalStore.TryReadRetained(out var retainedApplying, out _)
+                            && retainedApplying is { Phase: Sr5DowntimeCalendarJournalPhase.Applying,
+                                CoreRequest: not null, CommittedReceipt: null }
+                            && retainedApplying.IsExact() && retainedApplying.JournalDigest == admitted.JournalDigest
+                            && retainedApplying.CoreRequest == admitted.CoreRequest
+                            && retainedApplying.ActionId == admitted.ActionId
+                            && retainedApplying.CoreOwnerId == admitted.CoreOwnerId,
+                        "Obsolete typed Calendar reply changed the exact retained Applying operation at " + boundary);
+                    RequireNoEarlyCalendarReceipt(page, boundary);
+                    MinimalRequireNoMachineValues(page);
+                    // The original captured owner stamp is intentionally stale
+                    // after ABA; inspect the saved document under the live owner.
+                    RequireSameRewardDocument(saved, store.WithCurrentRuleEnvironment(
+                        owners, owners.Capture(), runtime.Id, (document, _) => document));
+                }
+
+                RequireObsoleteReplyRefused("Unknown after " + transitionBeforeReply);
+                await InvokePageActionAsync(page, "ApplyAsync");
+                await ui.DrainDispatchedAsyncVoidAsync();
+                RequireObsoleteReplyRefused("stale Apply after " + transitionBeforeReply);
+                Console.WriteLine("PASS Calendar held typed Unknown refusal after " + transitionBeforeReply
+                    + "; one typed dispatch, no extra save or recovery, exact original Applying retained.");
+                return;
+            }
+            Require(lookups.All(r => r.Outcome == WorkspaceWizardOutcome.Replayed
+                        && r.Receipt?.OperationId == receipt.OperationId && r.Receipt.ReceiptDigest == receipt.ReceiptDigest)
+                    && (!(unknown || reappearBeforeReply) || lookups.Count > 0),
+                "Typed Calendar recovery did not read only the original committed receipt.");
+            var completed = CalendarField<Sr5DowntimeCalendarJournal>(page, "_journal");
+            Require(completed.IsExact() && completed.ActionId == admitted.ActionId
+                    && completed.CoreRequest == admitted.CoreRequest && completed.CoreOwnerId == admitted.CoreOwnerId
+                    && journalStore.TryReadRetained(out var retained, out _) && retained?.JournalDigest == completed.JournalDigest
+                    && CalendarField<Sr5DowntimeCalendarDesktopSession?>(page, "_session") is null,
+                "Typed Calendar completion replaced the operation or restored its confirmed edit session.");
+            if (unknown)
+            {
+                Require(completed is { Phase: Sr5DowntimeCalendarJournalPhase.Applying, CommittedReceipt: null }
+                        && completed.JournalDigest == admitted.JournalDigest
+                        && runtime.Coordinator.LastWizardMutationResult is { Outcome: WorkspaceWizardOutcome.Unknown, Receipt: null }
+                        && CalendarField<bool>(page, "_outcomeUnknown")
+                        && CalendarField<View>(page, "_outcomeUnknownCard").IsVisible,
+                    "Unknown without a receipt unlocked or falsely completed the typed Calendar operation.");
+                RequireNoEarlyCalendarReceipt(page, "typed Unknown without a receipt");
+            }
+            else
+            {
+                var visible = MinimalVisible(page).ToArray();
+                Require(completed.Phase == Sr5DowntimeCalendarJournalPhase.Applied
+                        && completed.CommittedReceipt?.OperationId == receipt.OperationId
+                        && completed.CommittedReceipt.ReceiptDigest == receipt.ReceiptDigest
+                        && !CalendarField<bool>(page, "_outcomeUnknown")
+                        && CalendarField<View>(page, "_receiptCard").IsVisible
+                        && visible.OfType<Label>().Count(x => x.Text == "Calendar change saved.") == 1
+                        && visible.OfType<Button>().SingleOrDefault(x => x.AutomationId == "sr5-downtime-calendar-clear-applied") is { IsEnabled: true }
+                        && !visible.Any(x => x is Entry or Microsoft.Maui.Controls.Editor or Picker)
+                        && !visible.OfType<Button>().Any(x => x.AutomationId is "sr5-downtime-calendar-review"
+                            or "sr5-downtime-calendar-edit-review" or "sr5-downtime-calendar-apply"),
+                    "The confirmed typed response lost its original receipt or exposed another Calendar request.");
+            }
+            MinimalRequireNoMachineValues(page);
+            RequireSameRewardDocument(saved, ReadSaved());
+            var editor = await runtime.Coordinator.PrepareCareerCalendarEditAsync();
+            Require(editor?.Weeks.Count == 1 && editor.Weeks[0].Year == 2078 && editor.Weeks[0].Week == 12
+                    && mutation.ApplyCalls == 1 && mutation.SaveCalls == 0,
+                "Held typed Calendar completion changed or repeated the committed week.");
+            RequireSameRewardDocument(saved, ReadSaved());
+            Console.WriteLine("PASS Calendar held typed foreground response: "
+                + (unknown ? "Unknown without a receipt" : "original confirmed receipt")
+                + (reappearBeforeReply ? "; departure/reentry before completion" : "; same appearance")
+                + "; progress clears only after completion, duplicate controls retain one operation and one saved week.");
+        }
+        finally
+        {
+            mutation.ReleaseSaved.TrySetResult();
+            try { if (applying is not null) await applying.WaitAsync(TimeSpan.FromSeconds(110)); }
+            finally
+            {
+                field.SetValue(runtime.Presenter, originalClient);
+                IssuedPageLifecycle(page, "OnDisappearing");
+                await ui.DrainDispatchedAsyncVoidAsync();
+            }
+        }
+    }
 
     private static async Task CalendarRecordedReceiptAdmissionAsync(
         string contentRoot, IssuedPageUiContext ui, Window window)
@@ -993,6 +1283,9 @@ public class CalendarReadBudgetProxy : DispatchProxy
 public class CalendarSavedResponseProxy : AfterRunCalendarProjectionProxy
 {
     internal Func<bool> ShouldPause = null!;
+    internal bool HoldTypedResponse;
+    internal bool ReturnUnknownTypedResponse;
+    internal int LookupCalls;
     internal int SaveCalls;
     internal readonly TaskCompletionSource Saved = new(TaskCreationOptions.RunContinuationsAsynchronously);
     internal readonly TaskCompletionSource ReleaseSaved = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -1000,13 +1293,32 @@ public class CalendarSavedResponseProxy : AfterRunCalendarProjectionProxy
 
     protected override object? Invoke(MethodInfo? method, object?[]? args)
     {
+        if (method!.Name == nameof(IWorkspaceWizardMutationClient.LookupWizardMutationAsync))
+            Interlocked.Increment(ref LookupCalls);
         var result = base.Invoke(method, args);
+        if (HoldTypedResponse && method!.DeclaringType == typeof(IWorkspaceWizardMutationClient)
+            && method.Name == nameof(IWorkspaceWizardMutationClient.ApplyWizardMutationAsync)
+            && result is Task<WorkspaceWizardResult> typed)
+            return HoldTypedReplyAsync(typed);
         if (method!.DeclaringType == typeof(IOwnerBoundWorkspacePersistenceClient)
             && method.Name == nameof(IOwnerBoundWorkspacePersistenceClient.SaveAsync)
             && result is Task<CommandResult<WorkspaceSaveReceipt>> save)
         {
             Interlocked.Increment(ref SaveCalls);
             return HoldSavedReplyAsync(save);
+        }
+        return result;
+    }
+
+    private async Task<WorkspaceWizardResult> HoldTypedReplyAsync(Task<WorkspaceWizardResult> response)
+    {
+        var result = await response;
+        if (result is { Outcome: WorkspaceWizardOutcome.Applied, Receipt: not null }
+            && ShouldPause() && Interlocked.CompareExchange(ref _paused, 1, 0) == 0)
+        {
+            Saved.TrySetResult();
+            await ReleaseSaved.Task;
+            return ReturnUnknownTypedResponse ? new(WorkspaceWizardOutcome.Unknown) : result;
         }
         return result;
     }

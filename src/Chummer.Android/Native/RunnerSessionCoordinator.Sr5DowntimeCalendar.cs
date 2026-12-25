@@ -6,6 +6,85 @@ namespace Chummer.Android.Native;
 
 public sealed partial class RunnerSessionCoordinator
 {
+    internal async Task ReloadUnknownSr5DowntimeCalendarAsync(Sr5DowntimeCalendarJournal applying,
+        CharacterOverviewState origin, long activation, CancellationToken token)
+    {
+        // A typed Unknown publishes an error at the reviewed revision. Reload only
+        // that original failure; ordinary receipt reads must still reject errors.
+        if (applying is not { Phase: Sr5DowntimeCalendarJournalPhase.Applying, CoreRequest: { } request,
+                CommittedReceipt: null }
+            || !applying.IsExact()
+            || request.Action is not (WorkspaceCalendarAdd or WorkspaceCalendarEdit or WorkspaceCalendarDelete)
+            || _presenter is not CharacterOverviewPresenter presenter
+            || LastWizardMutationResult is not { Outcome: WorkspaceWizardOutcome.Unknown, Receipt: null } result
+            || origin.DisplayOwnerContext is not { IsValid: true } owner
+            || origin.Session.OwnerContext != owner || applying.CoreOwnerId != owner.Owner.NormalizedValue
+            || origin.WorkspaceId != request.WorkspaceId || origin.ContentRevision != request.ExpectedContentRevision
+            || origin.SavedRevision != origin.ContentRevision || origin.IsDirty || origin.IsBusy
+            || origin.Error is not null || origin.ConflictState is not null || activation <= 0) return;
+
+        bool SameOperationAndSelection()
+        {
+            var current = State;
+            return !_disposed && WizardMutationDispatched && ReferenceEquals(result, LastWizardMutationResult)
+                && presenter.LastWizardMutationRequest == request
+                && current.WorkspaceId == request.WorkspaceId && current.DisplayOwnerContext == owner
+                && current.Session.OwnerContext == owner && IsNativePersistenceOwnerCurrent(owner)
+                && CaptureAfterRunRewardBinding(Guid.Empty).ActivationGeneration == activation
+                && current.Profile?.Created == true
+                && Sr5CareerWizardCatalog.IsSr5CareerRunner(true, current.Rules?.GameEdition);
+        }
+
+        bool CanReload()
+        {
+            var current = State;
+            return SameOperationAndSelection() && !current.IsDirty && !current.IsBusy
+                && current.ConflictState is null && current.ContentRevision == request.ExpectedContentRevision
+                && current.SavedRevision == current.ContentRevision
+                && current.Error == (result.Error ?? "Recover the exact wizard operation before retrying.");
+        }
+
+        if (!CanReload()) return;
+        await _workspaceActivationGate.WaitAsync(token);
+        try
+        {
+            token.ThrowIfCancellationRequested();
+            if (!CanReload()) return;
+            CharacterOverviewState? refreshed = null;
+            void RequireRefreshed()
+            {
+                token.ThrowIfCancellationRequested();
+                if (refreshed is null || !SameOperationAndSelection()
+                    || !IsWizardReceiptSelectionCurrent(origin, activation)
+                    || !IsWizardRecoveryContextCurrent(refreshed))
+                    throw new InvalidOperationException("The original Calendar runner changed during recovery.");
+            }
+
+            async Task<bool> RefreshAsync(CancellationToken cancellationToken)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!CanReload())
+                    throw new InvalidOperationException("The original Calendar failure changed before recovery.");
+                await RefreshAfterRunSavedWorkspaceAsync(owner, request.WorkspaceId, cancellationToken);
+                cancellationToken.ThrowIfCancellationRequested();
+                refreshed = State;
+                RequireRefreshed();
+                await SyncShellAsync(cancellationToken);
+                cancellationToken.ThrowIfCancellationRequested();
+                RequireRefreshed();
+                return true;
+            }
+
+            if (_client is IOwnerBoundWorkspaceRefreshObservationClient observations)
+                await observations.ObserveWorkspaceRefreshAsync(owner, request.WorkspaceId, RefreshAsync, token);
+            else
+                await RefreshAsync(token);
+            RequireRefreshed();
+            NotifyChanged();
+        }
+        finally { _workspaceActivationGate.Release(); }
+    }
+
     // Called only inside the authority's invocation-local display observation.
     // Read the saved bytes twice, with the shared Calendar projection between
     // them, instead of two double-read proofs around another presenter read.
