@@ -68,26 +68,35 @@ public sealed partial class RunnerSessionCoordinator
         WorkspaceContinuationExport exported, CharacterCreationCompletionReviewInputs inputs,
         CompletionAssistantIntent intent, Func<bool> current, CancellationToken ct,
         CompletionAssistantIntent? transportIntent = null,
-        CompletionOodaRequestSemantics? retainedRequestSemantics = null)
+        (CompletionOodaRequestSemantics Semantics, WorkspaceContinuationCompletionResult Observation)? recovery = null)
     {
         // Caller already recovered/refused active paid custody, matched the signed remote
         // selection to a real local export, and is off the UI thread under workspace gate.
         if (_nativeCompletionReader is null || !current()) return Unavailable();
-        // This preparation route admits Core V4/result phases. Preserve the saved
-        // V5 option set on recovery; never upgrade it to fresh request defaults.
-        if (retainedRequestSemantics is not null
-            && (retainedRequestSemantics.Schema != CompletionOodaRequestSemantics.ResultExecutionV5
-                || !retainedRequestSemantics.IsSupported)) return Unavailable();
-        // Local canonical export: use the bounded reconstruction budget without a wire round trip.
-        byte[] bytes = WorkspaceContinuationCodec.Encode(exported, WorkspaceContinuationTransport.MaximumCanonicalBytes);
+        var retainedRequestSemantics = recovery?.Semantics;
         WorkspaceContinuationCompletionResult observed;
-        try
+        if (recovery is { } retained)
         {
-            observed = _nativeCompletionReader.EvaluateCompletionInputs(owner, bytes, WorkspaceContinuationTransport.MaximumCanonicalBytes,
-                CharacterCreationCompletionReviewSchemas.RuleSourceExecutionV4,
-                static (loaded, _) => loaded, ct, sourcebookSelection: true);
+            // RestoreNativeQualityAsync just reconstructed this exact continuation on
+            // this call stack. Require identical V5 options and the same detached inputs.
+            // The fresh export and source capture below still have to match its identity.
+            if (transportIntent is not null || retained.Semantics is not
+                { Schema: CompletionOodaRequestSemantics.ResultExecutionV5, IsSupported: true }
+                || retained.Semantics.RuleSourceExecutionSchema != CharacterCreationCompletionReviewSchemas.RuleSourceExecutionV4
+                || !ReferenceEquals(retained.Observation.Inputs, inputs)) return Unavailable();
+            observed = retained.Observation;
         }
-        finally { CryptographicOperations.ZeroMemory(bytes); }
+        else
+        {
+            byte[] bytes = WorkspaceContinuationCodec.Encode(exported, WorkspaceContinuationTransport.MaximumCanonicalBytes);
+            try
+            {
+                observed = _nativeCompletionReader.EvaluateCompletionInputs(owner, bytes, WorkspaceContinuationTransport.MaximumCanonicalBytes,
+                    CharacterCreationCompletionReviewSchemas.RuleSourceExecutionV4,
+                    static (loaded, _) => loaded, ct, sourcebookSelection: true);
+            }
+            finally { CryptographicOperations.ZeroMemory(bytes); }
+        }
         if (!observed.Success || observed.Identity is not { } identity
             || observed.Inputs?.SnapshotDigest != inputs.SnapshotDigest
             || CharacterCreationCompletionReviewRules.ComputeInputsDigest(inputs) != identity.InputsDigest
@@ -381,15 +390,19 @@ public sealed partial class RunnerSessionCoordinator
 
     private async Task<AndroidAccountLinkService.NativeCampaignOperation?> AdmitNativeProposalPhaseAsync(
         CompletionProposalDisplay issued, CharacterCreationCampaignPhase phase, CancellationToken ct, Func<bool>? phaseCurrent = null)
+        => (await AdmitNativeProposalPhaseWithFailureAsync(issued, phase, ct, phaseCurrent).ConfigureAwait(false)).Operation;
+
+    private async Task<AndroidAccountLinkService.NativeCampaignAdmissionResult> AdmitNativeProposalPhaseWithFailureAsync(
+        CompletionProposalDisplay issued, CharacterCreationCampaignPhase phase, CancellationToken ct, Func<bool>? phaseCurrent = null)
     {
         if (issued.NativeExecution is not { } execution || issued.Settlement is not { } settled
             || issued.Display.DisplayOwnerContext is not { } owner
             || _account is not AndroidAccountLinkService account || !execution.Current()
             || settled.Custody.RequestSemantics != execution.RequestSemantics
             || !TrySelectNativeCompletionExecution(settled.Custody.RequestSemantics,
-                out var executionSchema, out var sourcebooks, out var nativeResultSchema)) return null;
+                out var executionSchema, out var sourcebooks, out var nativeResultSchema)) return default;
         bool Current() => execution.Current() && phaseCurrent?.Invoke() != false;
-        if (!Current() || await ReadNativePendingCompletionAsync(owner, ct).ConfigureAwait(false)) return null;
+        if (!Current() || await ReadNativePendingCompletionAsync(owner, ct).ConfigureAwait(false)) return default;
         // This is status only, never Open/Run. Existing local Apply commands take
         // their receipt-only recovery branch before reaching this method.
         // The paid round ended at AwaitingQualities. Its operation receipt
@@ -399,7 +412,7 @@ public sealed partial class RunnerSessionCoordinator
         if (settled.Custody.Original.Open?.QualityReviewSchema is not null)
         {
             if (CreationCompletionCustodyJournal.ConfirmedQualityCommand(settled.Custody) is not { } confirmed)
-                return null;
+                return default;
             status = await account.ReadCompletionQualityBundleAsync(owner, confirmed, ct).ConfigureAwait(false);
         }
         else
@@ -410,8 +423,8 @@ public sealed partial class RunnerSessionCoordinator
         var fresh = CompletionRoundSettlement.Observe(settled.Custody, owner, status);
         if (fresh is null || fresh.Version != settled.Version || fresh.NextRound != settled.NextRound
             || CharacterCreationFinalizationDigest.Compute(status.Response!.CandidateAdvice) != execution.AdviceDigest
-            || !Current()) return null;
-        return await account.AdmitNativeCampaignOperationAsync(owner, execution.Selection,
+            || !Current()) return default;
+        return await account.AdmitNativeCampaignOperationWithFailureAsync(owner, execution.Selection,
             execution.Binding.RetainedIdentity, Current, ct, admittedPhase: phase,
             purchaseExecution: executionSchema != CharacterCreationCompletionReviewSchemas.RuleSourceExecutionV1,
             sourcebookSelection: sourcebooks, nativeResultSchema: nativeResultSchema)
@@ -428,9 +441,13 @@ public sealed partial class RunnerSessionCoordinator
             return request.CampaignAuthority is null ? historical() : CompletionUnavailable<T>();
         if (request.CampaignAuthority != issued.NativeExecution.Binding
             || !issued.NativeExecution.RequestSemantics.Matches(request)) return CompletionUnavailable<T>();
-        using var operation = await AdmitNativeProposalPhaseAsync(issued, CharacterCreationCampaignPhase.Review, ct, issued.RemoteCurrent)
+        var admission = await AdmitNativeProposalPhaseWithFailureAsync(issued, CharacterCreationCampaignPhase.Review, ct, issued.RemoteCurrent)
             .ConfigureAwait(false);
-        if (operation is null) return CompletionUnavailable<T>();
+        using var operation = admission.Operation;
+        if (operation is null)
+            return admission.Failure == AndroidAccountLinkService.NativeCampaignCurrentFailure.Expired
+                && !ct.IsCancellationRequested && issued.NativeExecution.Current() && issued.RemoteCurrent?.Invoke() != false
+                ? CompletionUnavailable<T>("completion.android.campaign-expired") : CompletionUnavailable<T>();
         return await Task.Run(() =>
         {
             var live = CharacterCreationCampaignExecutionContext.Capture(operation, CharacterCreationCampaignPhase.Review, ct);

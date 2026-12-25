@@ -29,6 +29,7 @@ internal static partial class AfterRunAuthorityHarness
         await CompletionAuthorityRefusalAsync();
         await CompletionErrorEnvelopesAsync();
         await CompletionInvalidErrorEnvelopesAsync();
+        await CompletionUnavailableStatusFallbackAsync();
         await CompletionErrorRecoveryAsync();
         await CompletionOwnerAdmissionAsync();
         await CompletionSigningRaceAsync();
@@ -656,6 +657,37 @@ internal static partial class AfterRunAuthorityHarness
                 "An oversized error bypassed the shared materializer or changed recovery/owner state.");
             CompletionNoAdvice(result, "An oversized error exposed advice.");
         }
+    }
+
+    private static async Task CompletionUnavailableStatusFallbackAsync()
+    {
+        using var fixture = new ContinuationAccountFixture();
+        await fixture.LinkAsync("subject", "round-unavailable-status-fallback");
+        var owner = fixture.Owner.Capture();
+        var original = CompletionAttempt(CompletionOpen(fixture));
+        var status = original with { Open = null, Round = null, ExpectedVersion = null, Quality = null };
+        const string unavailable = """{"code":"completion.round.primary-observation-unavailable","recoverOriginalIdentity":true,"traceId":"1234567890abcdef1234567890abcdef"}""";
+        var paths = new List<string>();
+        fixture.CompletionResponse = (path, body) =>
+        {
+            paths.Add(path);
+            Require(JsonNode.DeepEquals(body, JsonSerializer.SerializeToNode(status, RoundTestJson)),
+                "Unavailable status fallback changed the original identity or replayed a payload.");
+            if (path == CompletionOperationPath(original)) return new(HttpStatusCode.NotFound);
+            Require(path == RoundRoute + "/status", "Unavailable status fallback reached a mutation or another route.");
+            return CompletionRaw(unavailable, HttpStatusCode.ServiceUnavailable);
+        };
+
+        var result = await fixture.Account.ReadCompletionRoundStatusAsync(owner, original);
+        Require(result.Outcome == AndroidCompletionRoundOutcome.Rejected
+            && result.Error == AndroidCompletionRoundError.ServerRejected
+            && result.RequiresStatusReconciliation && result.Response is null,
+            "A valid unavailable status fallback lost its rejection, reconciliation fence or null response.");
+        Require(paths.SequenceEqual(new[] { CompletionOperationPath(original), RoundRoute + "/status" })
+            && fixture.CompletionRequests == 2 && fixture.ContinuationRequests == 0
+            && fixture.Owner.Capture() == owner && fixture.Account.Snapshot.IsLinked,
+            "Unavailable status fallback must make exactly the two original status reads without replay.");
+        Console.WriteLine("PASS original status 404 fallback to valid 503: rejected, reconciliation required, no response or replay");
     }
 
     private static async Task CompletionErrorRecoveryAsync()
