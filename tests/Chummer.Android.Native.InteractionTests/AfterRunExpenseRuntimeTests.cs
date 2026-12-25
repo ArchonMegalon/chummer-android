@@ -39,7 +39,8 @@ internal static partial class AfterRunAuthorityHarness
                     var owner = owners.Capture();
                     var snapshots = new AndroidAfterRunWorkspaceSnapshotSource(saved.Store, owners);
                     Require(snapshots.TryRead(id, out var snapshot, out var blocker), blocker);
-                    var source = new Sr5AfterRunManualProposalSource(snapshots, new ManualProposalBackend());
+                    ISr5AfterRunManualProposalBackend proposalBackend = new ManualProposalBackend();
+                    var source = new Sr5AfterRunManualProposalSource(snapshots, proposalBackend);
                     var catalog = new PendingProposalCatalog(source);
                     var service = new CharacterAfterRunSettlementService(
                         new WorkspaceCharacterAfterRunSettlementWorkspace(saved.Store, source, owners));
@@ -47,12 +48,7 @@ internal static partial class AfterRunAuthorityHarness
                     var client = ResourcesDisclosureDependencyProxy.Create<IResourcesDisclosureClient>((method, _) =>
                         method == "CaptureOwnerContext" ? owner
                             : throw new InvalidOperationException("Unexpected expense-test client call: " + method));
-                    using var coordinator = new RunnerSessionCoordinator(
-                        StrictPageProxy.Create<ICharacterOverviewPresenter>(() => state), client,
-                        null!, null!, null!, null!, null!, StrictPageProxy.Create<IShellPresenter>(
-                            () => ShellState.Empty with { OwnerContext = owner, ActiveWorkspaceId = id }),
-                        null!, null!, null!, null!, null!, StrictPageProxy.Create<IAndroidAccountLinkService>(), null!, null!,
-                        afterRunProposalCatalog: catalog, afterRunSettlementService: service);
+                    using var coordinator = CreateCoordinator(catalog, service);
                     var selection = coordinator.CaptureGuidedAfterRunSelection(id, snapshot.ContentRevision)!;
                     bool refused = false;
                     try { _ = new Sr5AfterRunSavedReceiptPage(coordinator, selection, snapshot); }
@@ -149,6 +145,104 @@ internal static partial class AfterRunAuthorityHarness
                     }
                     Console.WriteLine($"PASS managed ordinary saved expenses: paid={paid}, reopen, absent receipt, owner mismatch/read race, no accounting write");
 
+                    var settledBalances = saved.Service.Read(id).Snapshot!;
+                    var laterPreview = saved.Service.Preview(new(id, Guid.NewGuid(), Guid.NewGuid(), 2, 250,
+                        new DateTime(2078, 9, 7, 18, 30, 0), "Later saved reward"));
+                    Require(laterPreview.Preview is not null, "SETUP: later reward preview missing.");
+                    var laterReward = saved.Service.Commit(laterPreview.Preview!.Command with { ExplicitlyConfirmed = true });
+                    Require(laterReward.Receipt is not null, "SETUP: later reward was not saved.");
+                    var laterSaved = saved.Store.Get(id).Value!;
+                    var laterBalances = saved.Service.Read(id).Snapshot!;
+                    Require(laterSaved.ContentRevision == original.ContentRevision + 1
+                            && laterSaved.SavedRevision == laterSaved.ContentRevision
+                            && settledBalances.AvailableKarma == result.Receipt!.KarmaAfter
+                            && laterBalances.AvailableKarma == settledBalances.AvailableKarma + 2
+                            && laterBalances.AvailableNuyen == settledBalances.AvailableNuyen + 250,
+                        "SETUP: the later clean save did not retain the settlement and add only its new reward.");
+
+                    // Reconstruct the host/source from saved proposal bytes and Core's saved workspace.
+                    coordinator.Dispose();
+                    var returnedReader = new AndroidAfterRunWorkspaceSnapshotSource(saved.Store, owners);
+                    Require(returnedReader.TryRead(id, out snapshot, out blocker), blocker);
+                    state = StateFor(snapshot);
+                    ISr5AfterRunManualProposalBackend returnedBackend = new ManualProposalBackend();
+                    returnedBackend.Write(proposalBackend.Read());
+                    var returnedSource = new Sr5AfterRunManualProposalSource(returnedReader, returnedBackend);
+                    var returnedCore = new CharacterAfterRunSettlementService(
+                        new WorkspaceCharacterAfterRunSettlementWorkspace(saved.Store, returnedSource, owners));
+                    int dispatches = 0;
+                    var observedService = ResourcesDisclosureDependencyProxy.Create<ISettlementResultCheckService>((method, args) =>
+                    {
+                        if (method == "Quote") return returnedCore.Quote((CharacterAfterRunSettlementQuoteRequest)args![0]!);
+                        if (method == "Lookup") return ((ICharacterAfterRunSettlementRecoveryService)returnedCore)
+                            .Lookup((CharacterAfterRunSettlementCommand)args![0]!);
+                        if (method == "Settle")
+                        {
+                            Interlocked.Increment(ref dispatches);
+                            return returnedCore.Settle((CharacterAfterRunSettlementCommand)args![0]!);
+                        }
+                        throw new InvalidOperationException("Unexpected cold expense-test service call: " + method);
+                    });
+                    using var returned = CreateCoordinator(new PendingProposalCatalog(returnedSource), observedService);
+                    var returnedEditor = await returned.PrepareAfterRunSettlementAsync();
+                    Require(returnedEditor.WorkspaceRevision == laterSaved.ContentRevision
+                            && returnedEditor.Status == Sr5AfterRunCatalogStatus.Missing
+                            && returnedEditor.Candidates.Count == 0,
+                        "Cold return promoted an already-settled proposal to the later saved revision.");
+                    var choose = new Sr5AfterRunSettlementWizardPage(returned, returnedEditor);
+                    var chooseNavigation = new NavigationPage(choose);
+                    var picker = IssuedElements(choose).OfType<Picker>()
+                        .Single(x => x.AutomationId == "sr5-after-run-proposal-picker");
+                    var review = PageButton(choose, "sr5-after-run-open-rewards");
+                    Require(picker.ItemsSource?.Count == 0 && picker.SelectedIndex == -1 && !review.IsEnabled,
+                        "Cold return displayed the settled expense as a current reviewable proposal.");
+                    // Disabled MAUI delivery can start no callback. Drain any queued
+                    // dispatch before observing navigation and settlement writes.
+                    ((IButtonController)review).SendClicked();
+                    await ui.DrainDispatchedAsyncVoidAsync();
+                    Require(chooseNavigation.Navigation.NavigationStack.Count == 1,
+                        "A stale proposal control opened a new settlement review after the later save.");
+                    refused = false;
+                    try { await returned.SettleAfterRunAsync(draft.ToCommand()); }
+                    catch (InvalidOperationException) { refused = true; }
+                    Require(refused && dispatches == 0,
+                        "Cold return dispatched the original settlement command against a later saved runner.");
+
+                    var returnedSaved = SavedAction(returned);
+                    await ClickSavedAsync(returnedSaved.Action);
+                    Require(returnedSaved.Navigation.CurrentPage is Sr5AfterRunSavedReceiptPage,
+                        "Cold return after a later save lost the authoritative saved settlement receipt.");
+                    var returnedReceipt = returnedSaved.Navigation.CurrentPage;
+                    string ReturnedLabel(string automationId) => IssuedElements(returnedReceipt).OfType<Label>()
+                        .Single(x => x.AutomationId == automationId).Text;
+                    var recordedExpense = Sr5AfterRunExpenseSummary.FromReceipt(result.Receipt);
+                    var recordedSettlement = snapshot.GuidedFacts!.Settlements.Single();
+                    Require(recordedSettlement.CommittedWorkspaceRevision == original.ContentRevision
+                            && recordedSettlement.Receipt.ReceiptDigest == result.Receipt!.ReceiptDigest
+                            && ReturnedLabel("sr5-after-run-receipt-transaction-id") == result.Receipt.TransactionId.ToString("D")
+                            && ReturnedLabel("sr5-after-run-receipt-digest") == result.Receipt.ReceiptDigest
+                            && ReturnedLabel("sr5-after-run-receipt-revisions") == PhoneStrings.Format("AfterRunSavedReceiptRevision",
+                                "Recorded revision: {0}. Current saved runner revision: {1}.", original.ContentRevision, laterSaved.SavedRevision)
+                            && ReturnedLabel("sr5-after-run-receipt-expense-total") == recordedExpense.Total
+                            && ReturnedLabel("sr5-after-run-receipt-expense-accounting") == recordedExpense.Accounting
+                            && (!paid || ReturnedLabel("sr5-after-run-receipt-expense-reason")
+                                .EndsWith(result.Receipt.ExpenseReason, StringComparison.Ordinal)),
+                        "Cold return replaced the recorded expense or confused its receipt with the later saved values.");
+                    returnedSaved.Action.Disappear();
+                    Require(dispatches == 0
+                            && laterSaved.Document.AuxiliaryState.CharacterAfterRunRewardReceipts?.Count == 2
+                            && laterSaved.Document.AuxiliaryState.CharacterAfterRunSettlementReceipts?.Count == 1,
+                        "Cold receipt/proposal navigation dispatched a duplicate settlement or changed the ledgers.");
+                    RequireSameRewardDocument(laterSaved, saved.Store.Get(id).Value!);
+                    Console.WriteLine($"PASS managed cold saved expenses: paid={paid}, later saved balances, historical receipt, no stale proposal or duplicate dispatch");
+
+                    RunnerSessionCoordinator CreateCoordinator(PendingProposalCatalog proposals, ICharacterAfterRunSettlementService settlements)
+                        => new(StrictPageProxy.Create<ICharacterOverviewPresenter>(() => state), client,
+                            null!, null!, null!, null!, null!, StrictPageProxy.Create<IShellPresenter>(
+                                () => ShellState.Empty with { OwnerContext = owner, ActiveWorkspaceId = id }),
+                            null!, null!, null!, null!, null!, StrictPageProxy.Create<IAndroidAccountLinkService>(), null!, null!,
+                            afterRunProposalCatalog: proposals, afterRunSettlementService: settlements);
+
                     CharacterOverviewState StateFor(Sr5AfterRunWorkspaceSnapshot value)
                     {
                         var initial = Program.NewCreationOverview(id, value.ContentRevision, value.SavedRevision);
@@ -159,10 +253,10 @@ internal static partial class AfterRunAuthorityHarness
                             Rules = new CharacterRulesSection("SR5", "", "", 0, 0, 0, 0, [])
                         };
                     }
-                    (Sr5AfterRunSavedReceiptAction Action, NavigationPage Navigation) SavedAction()
+                    (Sr5AfterRunSavedReceiptAction Action, NavigationPage Navigation) SavedAction(RunnerSessionCoordinator? runner = null)
                     {
                         NavigationPage? navigation = null;
-                        var action = new Sr5AfterRunSavedReceiptAction(coordinator, () => true,
+                        var action = new Sr5AfterRunSavedReceiptAction(runner ?? coordinator, () => true,
                             work => work(), page => navigation!.PushAsync(page));
                         navigation = new NavigationPage(new ContentPage { Content = action });
                         action.Appear();
