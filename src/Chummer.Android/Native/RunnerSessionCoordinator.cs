@@ -3609,11 +3609,15 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
     {
         var prior = request.Workspace;
         var row = state.Session.FindWorkspace(prior.Id);
+        // Preparation can bind a stored revision while the unopened summary stays
+        // at zero. Let that unchanged summary reach the single refresh, which
+        // must still verify the exact prepared revision before retrying deletion.
         return state.Session.OwnerContext == request.Owner && IsNativePersistenceOwnerCurrent(request.Owner)
             && row is not null && row.Name == prior.Name && row.Alias == prior.Alias
             && row.ConflictState == prior.ConflictState
             && (prior.ContentRevision > 0 || row.LastOpenedUtc == prior.LastOpenedUtc)
-            && (request.ExpectedRevision <= 0 || row.ContentRevision == request.ExpectedRevision)
+            && (request.ExpectedRevision <= 0 || row.ContentRevision == request.ExpectedRevision
+                || (prior.ContentRevision == 0 && row.ContentRevision == 0))
             && (RulesetDefaults.NormalizeOptional(row.RulesetId) is not { } rules
                 || RulesetDefaults.NormalizeOptional(prior.RulesetId) is not { } priorRules || rules == priorRules);
     }
