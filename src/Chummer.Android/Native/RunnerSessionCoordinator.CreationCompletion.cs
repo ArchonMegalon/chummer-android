@@ -14,7 +14,7 @@ public sealed partial class RunnerSessionCoordinator
     private readonly IOwnerBoundCharacterCreationCompletionService? _creationCompletionService;
     private const string CompletionOutcomeUnknown = "creation-completion-apply-outcome-unknown";
 
-    private sealed record CompletionInputsDisplay(CharacterOverviewState Display, string SnapshotDigest);
+    private sealed record CompletionInputsDisplay(CharacterOverviewState Display, string SnapshotDigest, long Selection);
     private enum CompletionOperationMode { None, Draft, Career, Discarded }
     private sealed record CompletionProposalDisplay(CharacterOverviewState Display, string ProposalDigest,
         CompletionOodaReviewSession? Session = null)
@@ -98,6 +98,7 @@ public sealed partial class RunnerSessionCoordinator
     private Task<CharacterCreationFoundationResult<CharacterCreationCompletionReviewInputs>>
         LoadCreationCompletionInputsAsync(CompletionInputPolicy policy, CancellationToken cancellationToken)
     {
+        long selection = SaveFeedbackContext.Selection;
         var original = State;
         return WithWorkspaceActivationGateAsync(() => Task.Run(() =>
         {
@@ -130,7 +131,7 @@ public sealed partial class RunnerSessionCoordinator
                     || loadout.Binding.ContentRevision != original.ContentRevision
                     || loadout.Binding.SavedRevision != original.SavedRevision)
                     return CompletionUnavailable<CharacterCreationCompletionReviewInputs>();
-                _completionInputs.GetValue(inputs, _ => new(original, inputs.SnapshotDigest));
+                _completionInputs.GetValue(inputs, _ => new(original, inputs.SnapshotDigest, selection));
             }
             return result;
         }, cancellationToken), cancellationToken);

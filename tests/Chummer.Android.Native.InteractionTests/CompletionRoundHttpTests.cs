@@ -23,6 +23,7 @@ internal static partial class AfterRunAuthorityHarness
         await CompletionPreferences589Async();
         await CompletionInvalidResponsesAsync();
         await CompletionTerminalFailureHandoffAsync();
+        await CompletionOriginalFailureStatusAsync();
         await CompletionBoundsAsync();
         await CompletionRedirectsAsync();
         await CompletionAuthorityRefusalAsync();
@@ -331,6 +332,94 @@ internal static partial class AfterRunAuthorityHarness
                 "completion.ooda.stale", recovery]) && fixture.CompletionRequests == requests,
             "Failure classification suppressed unrelated blockers or performed more transport work.");
         Console.WriteLine("PASS terminal failure handoff uses exact canonical metadata; malformed/guarded replies stay blocked without replay");
+    }
+
+    private static IEnumerable<(string Name, CompletionRoundResponse? Response, string? Code, bool Admitted)>
+        CompletionOriginalFailureStatusCases(CompletionRoundRequest original)
+    {
+        long fromVersion = original.ExpectedVersion ?? throw new InvalidOperationException("SETUP: original round version required.");
+        int round = original.Round ?? throw new InvalidOperationException("SETUP: original round required.");
+        var terminal = CompletionObservation(original, fromVersion + 2, round) with
+        {
+            State = nameof(CompletionOodaOutcome.Invalid), CanDispatch = false,
+            Progress = "review-ready-or-closed", PaidStatus = "Completed",
+            Failure = new("completion.round.invalid", "review-inputs-before-new-request")
+        };
+        foreach (var row in new (CompletionOodaOutcome State, string Code)[]
+        {
+            (CompletionOodaOutcome.Invalid, "completion.ooda.observation-not-admissible"),
+            (CompletionOodaOutcome.Invalid, "completion.ooda.response-invalid"),
+            (CompletionOodaOutcome.Invalid, "completion.ooda.unvalidated-selection"),
+            (CompletionOodaOutcome.Invalid, "completion.round.invalid"),
+            (CompletionOodaOutcome.Unavailable, "completion.ooda.no-candidate-proposed"),
+            (CompletionOodaOutcome.Unavailable, "completion.ooda.no-reviewable-proposal"),
+            (CompletionOodaOutcome.Unavailable, "completion.round.unavailable")
+        })
+            yield return (row.Code, terminal with
+            {
+                State = row.State.ToString(), Failure = new(row.Code, "review-inputs-before-new-request")
+            }, row.Code, true);
+
+        foreach (var row in new (string Name, CompletionRoundResponse Response, bool Admitted)[]
+        {
+            ("missing-failure", terminal with { Failure = null }, true),
+            ("raw-code", terminal with { Failure = new("private-terminal-detail", "review-inputs-before-new-request") }, true),
+            ("raw-action", terminal with { Failure = new("completion.round.invalid", "private-terminal-detail") }, true),
+            ("padded-code", terminal with { Failure = new("completion.round.invalid ", "review-inputs-before-new-request") }, true),
+            ("conflicting-reason", terminal with { State = nameof(CompletionOodaOutcome.Unavailable) }, true),
+            ("foreign-open", terminal with { OpenId = new string('f', 32) }, false),
+            ("foreign-schema", terminal with { Schema = "private-terminal-detail" }, false),
+            ("raw-state", terminal with { State = "private-terminal-detail" }, false),
+            ("stale-version", terminal with { Version = fromVersion - 1 }, false),
+            ("conflicting-dispatch", terminal with { CanDispatch = true }, false),
+            ("conflicting-cancellation", terminal with { CancellationRequested = true }, false),
+            ("conflicting-pending", terminal with { PendingRound = round }, false),
+            ("canceled", terminal with
+            {
+                State = "canceled", CancellationRequested = true, Version = fromVersion + 1,
+                Progress = "awaiting-round"
+            }, true)
+        })
+            yield return (row.Name, row.Response, null, row.Admitted);
+        yield return ("malformed-json", null, null, false);
+    }
+
+    private static async Task CompletionOriginalFailureStatusAsync()
+    {
+        using var fixture = new ContinuationAccountFixture();
+        await fixture.LinkAsync("subject", "round-original-failure-status");
+        var owner = fixture.Owner.Capture();
+        var original = CompletionAttempt(CompletionOpen(fixture));
+        var status = original with { Open = null, Round = null, ExpectedVersion = null };
+        foreach (bool operationReply in new[] { false, true })
+        foreach (var row in CompletionOriginalFailureStatusCases(original))
+        {
+            var paths = new List<string>();
+            fixture.CompletionResponse = (path, body) =>
+            {
+                paths.Add(path);
+                Require(JsonNode.DeepEquals(body, JsonSerializer.SerializeToNode(status, RoundTestJson)),
+                    "Original failure status changed the signed identity or replayed a mutation.");
+                if (path == CompletionOperationPath(original) && !operationReply) return new(HttpStatusCode.NotFound);
+                Require(path == (operationReply ? CompletionOperationPath(original) : RoundRoute + "/status"),
+                    "Original failure status reached Open/Run, cancel or another operation.");
+                return row.Response is not { } response ? CompletionRaw("{\"private-terminal-detail\":")
+                    : operationReply ? CompletedOperationReply(original, response) : CompletionReply(response);
+            };
+            int before = fixture.CompletionRequests;
+            var result = await fixture.Account.ReadCompletionRoundStatusAsync(owner, original);
+            Require(result.Outcome == (row.Admitted ? AndroidCompletionRoundOutcome.Response
+                    : AndroidCompletionRoundOutcome.InvalidResponse)
+                && (row.Admitted ? result.Response is not null
+                        && JsonSerializer.Serialize(result.Response, RoundTestJson) == JsonSerializer.Serialize(row.Response, RoundTestJson)
+                    : result.Response is null)
+                && paths.SequenceEqual(operationReply ? new[] { CompletionOperationPath(original) }
+                    : new[] { CompletionOperationPath(original), RoundRoute + "/status" })
+                && fixture.CompletionRequests == before + paths.Count && fixture.ContinuationRequests == 0
+                && fixture.Owner.Capture() == owner,
+                $"Original failure status admission/binding changed for {row.Name} (operation={operationReply}).");
+        }
+        Console.WriteLine("PASS original terminal failure status: signed lookup/fallback, canonical replies, hostile binding/shape rejection and no replay");
     }
 
     private static async Task CompletionBoundsAsync()

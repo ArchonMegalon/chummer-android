@@ -122,12 +122,14 @@ internal static partial class AfterRunAuthorityHarness
                     ("completion.ooda.response-invalid", "Ai.ResponseInvalid"),
                     ("completion.ooda.unvalidated-selection", "Ai.ResponseInvalid"),
                     ("completion.round.invalid", "Ai.ResponseInvalid"),
+                    ("completion.quality-bundle.confirmed-review-required", "Ai.RecoveryRequired"),
                     ("completion.ooda.observation-not-admissible", "Ai.ObservationInvalid"),
                     ("completion.round.unavailable", "Ai.RoundUnavailable")
                 })
                 {
                     string message = Guidance(key);
-                    Require(message != fallback, "Preview failures must select a specific localized message.");
+                    Require(message != fallback && !message.Contains(code, StringComparison.Ordinal),
+                        "Preview failures must select a specific localized message without raw internal codes.");
                     AssertMessages([code], message);
                     AssertMessages([code + ".private-detail"], fallback);
                 }
@@ -141,6 +143,10 @@ internal static partial class AfterRunAuthorityHarness
                 AssertMessages(["completion.android.pending-original"], Guidance("Ai.Pending"));
                 AssertMessages(["completion.android.missing-original"], Guidance("Ai.Missing"));
                 AssertMessages(["completion.android.original-recovery-required"], Guidance("Ai.RecoveryRequired"));
+                AssertMessages(["completion.quality-bundle.confirmed-review-required",
+                    "completion.android.original-recovery-required"], Guidance("Ai.RecoveryRequired"));
+                AssertMessages(["completion.android.original-recovery-required",
+                    "completion.quality-bundle.confirmed-review-required"], Guidance("Ai.RecoveryRequired"));
                 AssertMessages(["completion-ui-open-failed", "completion.android.pending-original",
                     "completion-ui-validation-failed", "completion.android.missing-original",
                     "completion.android.original-recovery-required", "completion.android.execution-identity-invalid",
@@ -622,8 +628,10 @@ internal static partial class AfterRunAuthorityHarness
                                 attributeTalent: distinctTalent == CharacterCreationMagicResonanceKinds.MysticAdept
                                     ? "Mystic Adept" : distinctTalent, attributeTalentRank: "C")
                         : PrepareActualFinalizationReadyContext(runtime, stopBeforeAttributes: scenario != "cancel");
-                    if (scenario == "progress-guards")
+                    if (scenario == "progress-guards" || IsInitialCompletionRefreshScenario(scenario))
                     {
+                        // A linked account needs a matching non-local persistence owner
+                        // before the first appearance can read completion custody.
                         CloneFinalizationRecordFixture(runtime, ContactsOwnerA, before);
                         owners.Set(ContactsOwnerA);
                     }
@@ -779,6 +787,7 @@ internal static partial class AfterRunAuthorityHarness
                             "Fresh Priority must show one prerequisite instruction, not an unreachable Skills instruction.");
                         Require(!MinimalVisible(page).Any(element => element.AutomationId is
                                 "creation-completion-archetype" or "creation-completion-preview"
+                                or "creation-completion-ai-request"
                                 or "creation-completion-review" or "creation-completion-apply"),
                             "Unconfirmed prerequisites exposed suggestion or mutation controls.");
                         MinimalRequireNoMachineValues(page);
@@ -1513,6 +1522,14 @@ internal static partial class AfterRunAuthorityHarness
         var retryCashStarted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         using var releaseRetryCash = new ManualResetEventSlim(false);
         bool retryCashArmed = false;
+        var entry = coordinator.State;
+        var entryOwner = owners.Capture();
+        Require(coordinator.Account.IsLinked && entryOwner.IsValid && !entryOwner.Owner.IsLocalSingleUser
+            && entry.DisplayOwnerContext == entryOwner && entry.Session.OwnerContext == entryOwner
+            && entry.WorkspaceId == saved.Id && entry.Session.ActiveWorkspaceId == saved.Id
+            && runtime.Shell.State.OwnerContext == entryOwner && runtime.Shell.State.ActiveWorkspaceId == saved.Id
+            && coordinator.IsCreationCompletionRecoveryOwnerCurrent(entry),
+            "stage=initial-refresh-entry; linked persistence owner and active runner must be current before appearance");
         var initialNavigation = root.Navigation.NavigationStack.ToArray();
         var open = CompletionPageControl<Button>(root, "creation-completion-open");
         Require(open.IsEnabled, "stage=initial-refresh-entry; unfinished Priority entry-disabled");
@@ -1536,8 +1553,10 @@ internal static partial class AfterRunAuthorityHarness
                 Unfinished = original.Profile?.Created == false,
                 Priority = original.CreationWizard?.BuildMethod == CharacterCreationBuildMethods.Priority,
                 WorkspaceMatches = original.WorkspaceId == saved.Id,
+                ActiveWorkspaceMatches = original.Session.ActiveWorkspaceId == saved.Id,
                 DisplayOwnerMatches = original.DisplayOwnerContext == originalOwner,
                 SessionOwnerMatches = original.Session.OwnerContext == originalOwner,
+                RecoveryOwnerCurrent = coordinator.IsCreationCompletionRecoveryOwnerCurrent(original),
                 ContentRevisionMatches = original.ContentRevision == saved.ContentRevision,
                 SavedRevisionMatches = original.SavedRevision == saved.SavedRevision,
                 DisplayUntouched = PageField<CharacterOverviewState?>("_display") is null,
@@ -1548,8 +1567,9 @@ internal static partial class AfterRunAuthorityHarness
             };
             string setupTrace = JsonSerializer.Serialize(setup);
             Console.WriteLine("TRACE " + scenario + "; stage=initial-refresh-setup; checks=" + setupTrace);
-            Require(setup.Unfinished && setup.Priority && setup.WorkspaceMatches && setup.DisplayOwnerMatches
-                && setup.SessionOwnerMatches && setup.ContentRevisionMatches && setup.SavedRevisionMatches,
+            Require(setup.Unfinished && setup.Priority && setup.WorkspaceMatches && setup.ActiveWorkspaceMatches
+                && setup.DisplayOwnerMatches && setup.SessionOwnerMatches && setup.RecoveryOwnerCurrent
+                && setup.ContentRevisionMatches && setup.SavedRevisionMatches,
                 "stage=initial-refresh-setup; real unfinished Priority authority mismatch; checks=" + setupTrace);
 
             // PushAsync may already have delivered a real appearance. Join it above,
@@ -1610,8 +1630,20 @@ internal static partial class AfterRunAuthorityHarness
             coordinator.Changed += changed;
             try
             {
+                var previousRead = page.LoadObservations;
                 appearance = ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing"));
                 appearanceGeneration = IssuedPageField<long>(page, "_appearanceGeneration");
+                // Custody may suspend before the new appearance reaches its input read.
+                // Yield the UI pump until that actual read checkpoint, with no delay assumption.
+                using (var readCheckpointTimeout = new CancellationTokenSource(timeout))
+                {
+                    while (!appearance.IsCompleted && (ReferenceEquals(page.LoadObservations, previousRead)
+                        || page.LoadObservations.Count == 0))
+                    {
+                        readCheckpointTimeout.Token.ThrowIfCancellationRequested();
+                        await Task.Yield();
+                    }
+                }
                 Require(!appearance.IsCompleted && reader.Calls == originalReads
                     && ReferenceEquals(PageField<CharacterOverviewState?>("_display"), original)
                     && PageField<CharacterCreationCompletionReviewInputs?>("_inputs") is null
@@ -1653,6 +1685,8 @@ internal static partial class AfterRunAuthorityHarness
                     expectedOwner = owners.Capture();
                     Require(expectedOwner.Owner == originalOwner.Owner && expectedOwner != originalOwner,
                         "stage=initial-refresh-aba; real owner transition did not advance its stamp");
+                    Require(!coordinator.IsCreationCompletionRecoveryOwnerCurrent(original),
+                        "stage=initial-refresh-aba; persistence accepted the retired owner stamp before hydration");
                     hydration = HydrateFinalizationOwnerAsync(runtime, owners, saved, contentFreeFailure: true);
                     await hydration.WaitAsync(timeout);
                     RequireSameSavedAuthority();
@@ -1759,7 +1793,8 @@ internal static partial class AfterRunAuthorityHarness
                 Require(inputs is null && reader.Calls == originalReads + expectedRetries
                     && page.LoadObservations.Count(row => row.Stage == "completion-inputs-retry" && row.Outcome is null) == expectedRetries
                     && page.LoadObservations.All(row => row.Stage != "choices-ready")
-                    && !visible.Any(x => x.AutomationId is "creation-completion-archetype" or "creation-completion-preview"),
+                    && !visible.Any(x => x.AutomationId is "creation-completion-archetype"
+                        or "creation-completion-preview" or "creation-completion-ai-request"),
                     "stage=initial-refresh-refused; invalidated appearance/authority published inputs or exceeded retry bound; native-load=" + trace);
                 if (scenario == InitialCompletionDepartureScenario)
                     Require(!PageField<bool>("_visible")
@@ -1771,6 +1806,79 @@ internal static partial class AfterRunAuthorityHarness
                         && ReferenceEquals(Shell.Current?.CurrentPage, root)
                         && !root.Navigation.NavigationStack.Any(entry => ReferenceEquals(entry, page)),
                         "stage=initial-refresh-cancel; actual cancel did not leave the completion page");
+                if (scenario == InitialCompletionOwnerAbaScenario)
+                {
+                    // Linked, empty custody reaches AddCancel, not the separate unlinked/history Return.
+                    Require(ReferenceEquals(display, original) && !coordinator.CanReturnFromCreationCompletion(original)
+                        && coordinator.Account.IsLinked
+                        && coordinator.ReadColdCompletionCustodyState() == RunnerSessionCoordinator.CompletionColdCustodyState.Empty
+                        && !PageField<bool>("_localHistoryUnavailable") && !PageField<bool>("_applyStarted")
+                        && PageField<bool>("_visible") && !PageField<bool>("_busy")
+                        && IssuedPageField<long>(page, "_appearanceGeneration") == appearanceGeneration
+                        && ReferenceEquals(root.Navigation.NavigationStack.Last(), page)
+                        && ReferenceEquals(Shell.Current?.CurrentPage, page),
+                        "stage=initial-refresh-return; actual top page did not retain the retired owner for AddCancel Return");
+                    var returnNavigation = root.Navigation.NavigationStack.ToArray();
+                    var returnFiles = ReadReturnFiles();
+                    long recoveryReads = PageField<long>("_aiRecoveryReadVersion");
+                    var staleReturn = CompletionPageControl<Button>(page, "creation-completion-return");
+                    Require(staleReturn.IsEnabled
+                        && staleReturn.Text == CreationCompletionPage.Copy("Quality.ReturnToCreation", "Return to manual Creation"),
+                        "stage=initial-refresh-return; navigation-only Return was not enabled");
+                    RequireReturnUnchanged();
+
+                    IssuedPageLifecycle(page, "Refresh");
+                    var currentReturn = CompletionPageControl<Button>(page, "creation-completion-return");
+                    Require(currentReturn.IsEnabled && !ReferenceEquals(currentReturn, staleReturn)
+                        && !MinimalVisible(page).Contains(staleReturn),
+                        "stage=initial-refresh-return; refresh did not detach the retained Return control");
+                    await ClickCompletionControlAsync(ui, staleReturn);
+                    await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(timeout);
+                    Require(root.Navigation.NavigationStack.SequenceEqual(returnNavigation)
+                        && ReferenceEquals(Shell.Current?.CurrentPage, page)
+                        && ReferenceEquals(CompletionPageControl<Button>(page, "creation-completion-return"), currentReturn),
+                        "stage=initial-refresh-return; detached Return navigated or replaced the current control");
+                    RequireReturnUnchanged();
+
+                    await ClickCompletionControlAsync(ui, currentReturn);
+                    await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(timeout);
+                    Require(root.Navigation.NavigationStack.SequenceEqual(initialNavigation)
+                        && ReferenceEquals(Shell.Current?.CurrentPage, root)
+                        && !root.Navigation.NavigationStack.Any(entry => ReferenceEquals(entry, page)),
+                        "stage=initial-refresh-return; current navigation-only Return failed to pop after owner ABA");
+                    RequireReturnUnchanged();
+
+                    Dictionary<string, byte[]> ReadReturnFiles() => Directory.EnumerateFiles(runtime.StateDirectory,
+                            "*", SearchOption.AllDirectories)
+                        .Where(path => path != Path.Combine(runtime.StateDirectory, "workspaces", runtime.Id.Value + ".json.lock"))
+                        .ToDictionary(path => path, File.ReadAllBytes, StringComparer.Ordinal);
+
+                    void RequireReturnUnchanged()
+                    {
+                        RequireSameSavedAuthority();
+                        AssertCompletionFilesUnchanged(runtime, files);
+                        RequireNoMutations();
+                        // Include private custody, which the ordinary workspace snapshot excludes.
+                        var currentFiles = ReadReturnFiles();
+                        Require(currentFiles.Count == returnFiles.Count && returnFiles.All(pair =>
+                                currentFiles.TryGetValue(pair.Key, out var bytes) && bytes.SequenceEqual(pair.Value)),
+                            "stage=initial-refresh-return; Return changed workspace or private custody files");
+                        Require(service.DraftReviewCalls == 0 && service.DraftApplyCalls == 0
+                            && reader.Calls == originalReads && PageField<long>("_aiRecoveryReadVersion") == recoveryReads
+                            && ReferenceEquals(PageField<CharacterOverviewState?>("_display"), original)
+                            && !coordinator.CanReturnFromCreationCompletion(original)
+                            && PageField<CharacterCreationCompletionReviewInputs?>("_inputs") is null
+                            && PageField<CompletionAssistantProposal?>("_proposal") is null
+                            && PageField<CharacterCreationCompletionDraftReview?>("_draftReview") is null
+                            && PageField<object?>("_aiAttempt") is null && page.PreviewObservations.Count == 0
+                            && !PageField<bool>("_discarding") && !PageField<bool>("_applyStarted")
+                            && !PageField<bool>("_aiRunning") && !PageField<bool>("_confirming")
+                            && !MinimalVisible(page).Any(control => control.AutomationId is "creation-completion-cancel"
+                                or "creation-completion-ai-request" or "creation-completion-preview" or "creation-completion-archetype")
+                            && owners.ActiveLeases == 0 && alerts.Titles.Count == 0,
+                            "stage=initial-refresh-return; Return exposed or entered discard, Apply, request or a fresh input/custody read");
+                    }
+                }
                 ui.AssertHealthy();
                 Console.WriteLine("PASS actual Core/MAUI completion page: " + scenario);
                 return;
@@ -1780,7 +1888,6 @@ internal static partial class AfterRunAuthorityHarness
                 && page.LoadObservations.Count(row => row.Stage == "completion-inputs-retry" && row.Outcome is null) == 1,
                 "stage=initial-refresh-bound; expected one rejected initial attempt and exactly one fresh read; native-load=" + trace);
             var archetype = visible.OfType<Picker>().SingleOrDefault(x => x.AutomationId == "creation-completion-archetype");
-            var preview = visible.OfType<Button>().SingleOrDefault(x => x.AutomationId == "creation-completion-preview");
             string genericFailure = CreationFlowStrings.FinalizationBlocker("completion-ui-load-failed");
             if (genericFailure == "completion-ui-load-failed")
                 genericFailure = CreationCompletionPage.Copy("Blocked",
@@ -1792,19 +1899,31 @@ internal static partial class AfterRunAuthorityHarness
                 && IssuedPageField<long>(page, "_appearanceGeneration") == appearanceGeneration
                 && ReferenceEquals(root.Navigation.NavigationStack.Last(), page)
                 && archetype is { IsEnabled: true, SelectedIndex: >= 0 } && archetype.ItemsSource.Count > 1
-                && preview is { IsEnabled: true }
                 && !visible.OfType<Label>().Any(label => label.Text == genericFailure)
                 && !visible.Any(x => x.AutomationId is "creation-completion-read-busy" or "creation-completion-read-progress")
                 && page.LoadObservations.LastOrDefault() is { Stage: "choices-ready", AppearanceCurrent: true,
                     DisplayCurrent: true, InputsCurrent: true },
                 "stage=initial-refresh-choices; same appearance did not recover fresh inputs/selectable choices; native-load=" + trace);
+            AssertHostedRequestAdmission();
 
+            string nextArchetype = PageField<string>("_archetypeId") == CompletionAssistantRules.GeneralSurvivor
+                ? CompletionAssistantRules.StreetSamurai : CompletionAssistantRules.GeneralSurvivor;
+            string nextLabel = (string)typeof(CreationCompletionPage)
+                .GetMethod("ArchetypeLabel", BindingFlags.Static | BindingFlags.NonPublic)!.Invoke(null, [nextArchetype])!;
+            int nextIndex = archetype!.ItemsSource.Cast<string>().ToList().IndexOf(nextLabel);
+            Require(nextIndex >= 0 && nextIndex != archetype.SelectedIndex
+                && CompletionRecommendationBuilder.GetRecommendationPack(nextArchetype) is not null,
+                "stage=initial-refresh-choices; recovered picker has no different supported suggestion choice");
             long version = PageField<long>("_inputVersion");
-            archetype!.SelectedIndex = (archetype.SelectedIndex + 1) % archetype.ItemsSource.Count;
-            Require(PageField<long>("_inputVersion") > version
-                && coordinator.IsCreationCompletionInputsCurrent(inputs!),
-                "stage=initial-refresh-choices; recovered picker did not accept an actual selection");
+            archetype.SelectedIndex = nextIndex;
             await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(timeout);
+            var selected = CompletionPageControl<Picker>(page, "creation-completion-archetype");
+            Require(PageField<long>("_inputVersion") > version
+                && PageField<string>("_archetypeId") == nextArchetype
+                && selected is { IsEnabled: true, SelectedIndex: >= 0 } && selected.SelectedItem is string actual && actual == nextLabel
+                && coordinator.IsCreationCompletionInputsCurrent(inputs!) && reader.Calls == originalReads + 1,
+                "stage=initial-refresh-choices; recovered picker did not retain an enabled supported selection without replaying inputs");
+            AssertHostedRequestAdmission();
             RequireSameSavedAuthority();
             AssertCompletionFilesUnchanged(runtime, files);
             RequireNoMutations();
@@ -1822,12 +1941,25 @@ internal static partial class AfterRunAuthorityHarness
         T PageField<T>(string name) => (T)typeof(CreationCompletionPage)
             .GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page)!;
 
+        void AssertHostedRequestAdmission()
+        {
+            bool admitted = (bool)typeof(CreationCompletionPage)
+                .GetMethod("CanStartHostedRequest", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(page, null)!;
+            var request = MinimalVisible(page).OfType<Button>()
+                .SingleOrDefault(control => control.AutomationId == "creation-completion-ai-request");
+            Require(admitted ? request is { IsEnabled: true } : request is null,
+                "stage=initial-refresh-request; actual request control did not match production admission; admitted=" + admitted);
+            Console.WriteLine("TRACE " + scenario + "; stage=initial-refresh-request; checks="
+                + JsonSerializer.Serialize(new { Admitted = admitted, Visible = request is not null, Enabled = request?.IsEnabled }));
+        }
+
         void RequireSameSavedAuthority()
         {
             var current = coordinator.State;
             Require(owners.Capture() == expectedOwner && current.DisplayOwnerContext == expectedOwner
                 && current.Session.OwnerContext == expectedOwner
                 && runtime.Shell.State.OwnerContext == expectedOwner
+                && coordinator.IsCreationCompletionRecoveryOwnerCurrent(current)
                 && current.WorkspaceId == original.WorkspaceId && current.Session.ActiveWorkspaceId == saved.Id
                 && current.ContentRevision == original.ContentRevision && current.SavedRevision == original.SavedRevision
                 && current.ActiveTabId == original.ActiveTabId && current.ActiveActionId == original.ActiveActionId

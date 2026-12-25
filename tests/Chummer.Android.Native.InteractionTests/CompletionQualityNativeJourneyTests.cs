@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -8,15 +9,31 @@ using Chummer.Application.Characters;
 using Chummer.Application.Owners;
 using Chummer.Application.Workspaces;
 using Chummer.Contracts.Characters;
+using Chummer.Contracts.Rulesets;
 using Chummer.Contracts.Workspaces;
 using Chummer.Desktop.Runtime;
 using Chummer.Infrastructure.Workspaces;
 using Chummer.Presentation.Creation;
 using Chummer.Run.Contracts.Completion;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Maui.Controls;
 
 internal static partial class AfterRunAuthorityHarness
 {
+    private static bool SameCompletionDisplayRecord(
+        Chummer.Presentation.Overview.CharacterOverviewState current,
+        Chummer.Presentation.Overview.CharacterOverviewState previous)
+    {
+        // Presentation deliberately keeps record identity internal. Inspect both real
+        // projections without exposing the fingerprint to the app or the test log.
+        var fingerprint = typeof(Chummer.Presentation.Overview.CharacterOverviewState)
+            .GetProperty("CurrentDisplayRecordFingerprint", BindingFlags.Instance | BindingFlags.NonPublic)
+            ?? throw new InvalidOperationException("Missing display record identity property.");
+        return fingerprint.PropertyType == typeof(string)
+            && string.Equals((string?)fingerprint.GetValue(current),
+                (string?)fingerprint.GetValue(previous), StringComparison.Ordinal);
+    }
+
     // The existing Program selector must route this flag to equippedOnly.
     internal const string CompletionQualityEquippedOnlyFlag = "--equipped-only";
 
@@ -38,7 +55,7 @@ internal static partial class AfterRunAuthorityHarness
     }
 
     private static async Task RunCompletionQualitySynchronized8539Async(string contentRoot, bool verifyDiagnostics,
-        bool profileSources, bool equipped)
+        bool profileSources, bool equipped, bool recoverDuringDraftHydration = false)
     {
         Console.WriteLine("START actual native Complete V5 Quality " + (equipped ? "equipped" : "unarmed")
             + " journey (synthetic peer/advice)");
@@ -60,6 +77,8 @@ internal static partial class AfterRunAuthorityHarness
             Console.WriteLine("INFO " + diagnostic);
             return diagnostic;
         }
+        using var recoveredDraftUi = recoverDuringDraftHydration ? new IssuedPageUiContext() : null;
+        CompletionServiceProbe? recoveredDraftService = null;
         using var fixture = new ContinuationAccountFixture(() =>
             new AndroidNativeCampaignHttpTransport(new Native1154SignedHandler(accountFixture!, (request, _) =>
             {
@@ -67,7 +86,7 @@ internal static partial class AfterRunAuthorityHarness
                 phases.Add(request.Phase);
                 campaignReads.Add((request.Phase, journeyClock.ElapsedMilliseconds));
                 return Native564Json(Native551Response(request) with { Schema = CompletionNativeCampaignProtocol.ResultSchema });
-            })), productionDeadlines: true);
+            })), productionDeadlines: true) { EnableStarterAi = recoverDuringDraftHydration };
         accountFixture = fixture;
         await fixture.LinkAsync("subject", "quality-native8539");
         WorkspaceRuleEnvironmentClient? ruleEnvironments = null;
@@ -76,6 +95,8 @@ internal static partial class AfterRunAuthorityHarness
             beforeShellWorkspaceList: () => Interlocked.Increment(ref rosterReads),
             accountService: fixture.Account, retainedRuleSources: true, creationCompletion: true, creationFinalization: true,
             productionCreationOverview: true,
+            completionServiceDecorator: recoverDuringDraftHydration
+                ? actual => recoveredDraftService = new CompletionServiceProbe(actual, recoveredDraftUi!) : null,
             ruleEnvironmentsFactory: services => ruleEnvironments = new WorkspaceRuleEnvironmentClient(
                 services.GetRequiredService<IWorkspaceStore>(), services.GetRequiredService<IOwnerContextAccessor>(),
                 services.GetRequiredService<ICharacterSourceDataResolver>(), services.GetRequiredService<ICharacterFileQueries>()));
@@ -231,6 +252,14 @@ internal static partial class AfterRunAuthorityHarness
             "Confirmation repeated paid work or left obsolete editor state.");
         AssertCompletionFilesUnchanged(runtime, files);
         var proposal = confirmed.Value!;
+        if (recoverDuringDraftHydration)
+        {
+            await AssertRecoveredQualityDraftHydrationAsync(runtime, fixture, peer, recoveredDraftService!, recoveredDraftUi!);
+            AssertCompletionFilesUnchanged(runtime, files);
+            Require(!phases.Contains(CharacterCreationCampaignPhase.Apply),
+                "Recovered Quality hydration dispatched a final Apply.");
+            return;
+        }
         var plan = proposal.Evaluation.Value!;
         Require(plan.Review.Loadout?.Lines.Any(line => line.Kind == CharacterCreationLoadoutKinds.Weapon) == true
             && plan.Review.Loadout?.Lines.Any(line => line.Kind == CharacterCreationLoadoutKinds.Armor) == true
@@ -419,7 +448,7 @@ internal static partial class AfterRunAuthorityHarness
         });
     }
 
-    private static async Task RunCompletionQualitySynchronizedColdAsync(string contentRoot)
+    internal static async Task RunCompletionQualitySynchronizedColdAsync(string contentRoot)
     {
         Console.WriteLine("START cold native Quality recovery from synchronized rules (synthetic peer/advice)");
         string directory = Directory.CreateTempSubdirectory("chummer-quality-source-cold-").FullName;
@@ -519,83 +548,605 @@ internal static partial class AfterRunAuthorityHarness
                     "Cold Quality read changed the original identity or repeated a command.");
                 return respond(path, body);
             };
-            await using var cold = CreateRuntime();
-            cold.Id = workspace;
-            await cold.Shell.InitializeAsync(default);
-            await cold.Presenter.InitializeAsync(default);
-            await cold.Presenter.LoadAsync(workspace, default);
-            var unchanged = CompletionFiles(cold);
-            string retainedDigest = CharacterCreationFinalizationDigest.Compute(retained);
-            Require(cold.Coordinator.CreationCompletionQualitySnapshot() is null
-                && CharacterCreationFinalizationDigest.Compute(cold.CompletionCustody.ReadActiveRounds().Single()) == retainedDigest,
-                "Cold coordinator reused a live editor or lost the original custody.");
-
-            void CheckColdRefusal(CharacterCreationFoundationResult<CompletionAssistantProposal> result,
-                string expected, int completed, int continued, int statusReads)
+            async Task InitializeColdRuntimeAsync(NativeRewardRuntime runtime)
             {
-                Require(result.Value is null, "A stale synchronized record yielded a proposal.");
-                Require(cold.Coordinator.CreationCompletionQualitySnapshot() is null,
-                    "A stale synchronized record restored the editor.");
-                Require(CharacterCreationFinalizationDigest.Compute(cold.CompletionCustody.ReadActiveRounds().Single()) == retainedDigest,
-                    "Refusing a stale synchronized record changed custody.");
-                Require(result.Blockers.SequenceEqual([expected]),
-                    $"Expected {expected} for the stale synchronized record, got {string.Join(",", result.Blockers)}. "
-                    + $"Status calls {fixture.CompletionRequests - completed}, roster reads {fixture.ContinuationRequests - continued}.");
-                Require(fixture.CompletionRequests == completed + 1 && peer.QualityReads == statusReads,
-                    $"Expected one status read, got {fixture.CompletionRequests - completed} requests and {peer.QualityReads} total reads.");
-                Require(fixture.ContinuationRequests == continued + 1,
-                    $"Expected one synchronized roster read, got {fixture.ContinuationRequests - continued}.");
+                runtime.Id = workspace;
+                await runtime.Coordinator.InitializeAsync(default);
+                await AccountStartupTask(runtime.Coordinator).WaitAsync(TimeSpan.FromSeconds(10));
+                await runtime.Shell.InitializeAsync(default);
+                await runtime.Presenter.InitializeAsync(default);
+                await runtime.Presenter.LoadAsync(workspace, default);
+                var coldDisplay = runtime.Coordinator.State;
+                Require(runtime.Coordinator.Account.IsLinked
+                    && coldDisplay.DisplayOwnerContext == fixture.Owner.Capture()
+                    && coldDisplay.Session.OwnerContext == coldDisplay.DisplayOwnerContext
+                    && coldDisplay.WorkspaceId == workspace
+                    && coldDisplay.Session.ActiveWorkspaceId == workspace
+                    && coldDisplay.Profile?.Created == false
+                    && RulesetDefaults.NormalizeOptional(coldDisplay.Rules?.GameEdition) == RulesetDefaults.Sr5,
+                    "SETUP cold Quality recovery requires the linked owner and intended incomplete SR5 workspace.");
             }
 
-            var staleIdentity = synchronizedRow.DeepClone().AsObject();
-            staleIdentity["serverToken"] = new string('c', 64);
-            fixture.ListRows = new JsonArray(staleIdentity);
-            int calls = fixture.CompletionRequests;
-            int continuationCalls = fixture.ContinuationRequests;
-            var refused = await cold.Coordinator.RecoverCreationCompletionAiAsync(cancel: false);
-            CheckColdRefusal(refused, "completion.android.selection-unavailable", calls, continuationCalls, 2);
-            AssertCompletionFilesUnchanged(cold, unchanged);
-            AssertReadOnlyContinuationTraffic();
+            Dictionary<string, string> unchanged;
+            string retainedDigest = CharacterCreationFinalizationDigest.Compute(retained);
+            (int Completion, int Continuations, int Reads) beforeColdPage;
+            await using (var cold = CreateRuntime())
+            {
+                await InitializeColdRuntimeAsync(cold);
+                unchanged = CompletionFiles(cold);
+                Require(cold.Coordinator.CreationCompletionQualitySnapshot() is null
+                    && CharacterCreationFinalizationDigest.Compute(cold.CompletionCustody.ReadActiveRounds().Single()) == retainedDigest,
+                    "Cold coordinator reused a live editor or lost the original custody.");
 
-            fixture.ListRows = new JsonArray(staleRow.DeepClone());
-            var coldOwner = fixture.Owner.Capture();
-            var stale = (await fixture.Transport.ListContinuationsAsync(coldOwner)).Single();
-            using (var local = await ruleEnvironments!.ExportAsync(coldOwner, workspace, default))
-                Require(stale.Continuation is null && stale.RuleEnvironment is not null
-                    && stale.RemoteRevision == retained.Original.Open!.Selection.RemoteRevision
-                    && stale.ServerToken == retained.Original.Open.Selection.ServerToken
-                    && local.Continuation.SnapshotDigest == retained.Original.Open.Selection.ContinuationDigest
-                    && !RunnerSessionCoordinator.CompletionSourceMatches(coldOwner, stale, local),
-                    "SETUP stale source must retain the original runner/roster identity and differ only in rules.");
-            calls = fixture.CompletionRequests;
-            continuationCalls = fixture.ContinuationRequests;
-            refused = await cold.Coordinator.RecoverCreationCompletionAiAsync(cancel: false);
-            CheckColdRefusal(refused, "completion.android.source-sync-required", calls, continuationCalls, 3);
-            AssertCompletionFilesUnchanged(cold, unchanged);
-            AssertReadOnlyContinuationTraffic();
+                void CheckColdRefusal(CharacterCreationFoundationResult<CompletionAssistantProposal> result,
+                    string expected, int completed, int continued, int statusReads)
+                {
+                    Require(result.Value is null, "A stale synchronized record yielded a proposal.");
+                    Require(cold.Coordinator.CreationCompletionQualitySnapshot() is null,
+                        "A stale synchronized record restored the editor.");
+                    Require(CharacterCreationFinalizationDigest.Compute(cold.CompletionCustody.ReadActiveRounds().Single()) == retainedDigest,
+                        "Refusing a stale synchronized record changed custody.");
+                    Require(result.Blockers.SequenceEqual([expected]),
+                        $"Expected {expected} for the stale synchronized record, got {string.Join(",", result.Blockers)}. "
+                        + $"Status calls {fixture.CompletionRequests - completed}, roster reads {fixture.ContinuationRequests - continued}.");
+                    Require(fixture.CompletionRequests == completed + 1 && peer.QualityReads == statusReads,
+                        $"Expected one status read, got {fixture.CompletionRequests - completed} requests and {peer.QualityReads} total reads.");
+                    Require(fixture.ContinuationRequests == continued + 1,
+                        $"Expected one synchronized roster read, got {fixture.ContinuationRequests - continued}.");
+                }
 
-            fixture.ListRows = new JsonArray(synchronizedRow.DeepClone());
-            calls = fixture.CompletionRequests;
-            continuationCalls = fixture.ContinuationRequests;
-            var recovered = await cold.Coordinator.RecoverCreationCompletionAiAsync(cancel: false);
-            var restored = cold.Coordinator.CreationCompletionQualitySnapshot();
-            Require(recovered.Value is null && recovered.Blockers.SequenceEqual([RunnerSessionCoordinator.QualityReviewRequired])
-                && restored is { PendingCommand: false } && restored.Identity == original.Identity
-                && CharacterCreationFinalizationDigest.Compute(restored.Status) == CharacterCreationFinalizationDigest.Compute(original.Status)
-                && cold.Coordinator.IsCreationCompletionQualityCurrent(restored.Identity)
-                && !cold.Coordinator.TryGetPendingCreationCompletion(out _, out _, out _)
-                && cold.Coordinator.State.Profile?.Created == false
-                && CharacterCreationFinalizationDigest.Compute(cold.CompletionCustody.ReadActiveRounds().Single()) == retainedDigest
-                && fixture.CompletionRequests == calls + 1 && peer.QualityReads == 4
-                && fixture.ContinuationRequests == continuationCalls + 1
+                var staleIdentity = synchronizedRow.DeepClone().AsObject();
+                staleIdentity["serverToken"] = new string('c', 64);
+                fixture.ListRows = new JsonArray(staleIdentity);
+                int calls = fixture.CompletionRequests;
+                int continuationCalls = fixture.ContinuationRequests;
+                var refused = await cold.Coordinator.RecoverCreationCompletionAiAsync(cancel: false);
+                CheckColdRefusal(refused, "completion.android.selection-unavailable", calls, continuationCalls, 2);
+                AssertCompletionFilesUnchanged(cold, unchanged);
+                AssertReadOnlyContinuationTraffic();
+
+                fixture.ListRows = new JsonArray(staleRow.DeepClone());
+                var coldOwner = fixture.Owner.Capture();
+                var stale = (await fixture.Transport.ListContinuationsAsync(coldOwner)).Single();
+                using (var local = await ruleEnvironments!.ExportAsync(coldOwner, workspace, default))
+                    Require(stale.Continuation is null && stale.RuleEnvironment is not null
+                        && stale.RemoteRevision == retained.Original.Open!.Selection.RemoteRevision
+                        && stale.ServerToken == retained.Original.Open.Selection.ServerToken
+                        && local.Continuation.SnapshotDigest == retained.Original.Open.Selection.ContinuationDigest
+                        && !RunnerSessionCoordinator.CompletionSourceMatches(coldOwner, stale, local),
+                        "SETUP stale source must retain the original runner/roster identity and differ only in rules.");
+                calls = fixture.CompletionRequests;
+                continuationCalls = fixture.ContinuationRequests;
+                refused = await cold.Coordinator.RecoverCreationCompletionAiAsync(cancel: false);
+                CheckColdRefusal(refused, "completion.android.source-sync-required", calls, continuationCalls, 3);
+                AssertCompletionFilesUnchanged(cold, unchanged);
+                AssertReadOnlyContinuationTraffic();
+
+                fixture.ListRows = new JsonArray(synchronizedRow.DeepClone());
+                calls = fixture.CompletionRequests;
+                continuationCalls = fixture.ContinuationRequests;
+                var recovered = await cold.Coordinator.RecoverCreationCompletionAiAsync(cancel: false);
+                var restored = cold.Coordinator.CreationCompletionQualitySnapshot();
+                Require(recovered.Value is null && recovered.Blockers.SequenceEqual([RunnerSessionCoordinator.QualityReviewRequired])
+                    && restored is { PendingCommand: false } && restored.Identity == original.Identity
+                    && CharacterCreationFinalizationDigest.Compute(restored.Status) == CharacterCreationFinalizationDigest.Compute(original.Status)
+                    && cold.Coordinator.IsCreationCompletionQualityCurrent(restored.Identity)
+                    && !cold.Coordinator.TryGetPendingCreationCompletion(out _, out _, out _)
+                    && cold.Coordinator.State.Profile?.Created == false
+                    && CharacterCreationFinalizationDigest.Compute(cold.CompletionCustody.ReadActiveRounds().Single()) == retainedDigest
+                    && fixture.CompletionRequests == calls + 1 && peer.QualityReads == 4
+                    && fixture.ContinuationRequests == continuationCalls + 1
+                    && peer.OpenCalls == 1 && peer.RoundCalls == 2 && peer.Reviews == 0 && peer.QualityConfirmCalls == 0,
+                    "Cold synchronized pointer did not restore the exact unconfirmed Quality editor without mutation/replay: "
+                        + string.Join(",", recovered.Blockers));
+                AssertCompletionFilesUnchanged(cold, unchanged);
+                AssertReadOnlyContinuationTraffic();
+                beforeColdPage = (fixture.CompletionRequests, fixture.ContinuationRequests, peer.QualityReads);
+            }
+
+            // Preserve the successful recovery above, then discard its live editor
+            // by reopening the same durable state through a fresh runtime.
+            await using var coldPage = CreateRuntime();
+            await InitializeColdRuntimeAsync(coldPage);
+            Require(coldPage.Coordinator.CreationCompletionQualitySnapshot() is null
+                && !coldPage.Coordinator.TryGetPendingCreationCompletion(out _, out _, out _)
+                && CharacterCreationFinalizationDigest.Compute(coldPage.CompletionCustody.ReadActiveRounds().Single()) == retainedDigest
+                && fixture.CompletionRequests == beforeColdPage.Completion
+                && fixture.ContinuationRequests == beforeColdPage.Continuations
+                && peer.QualityReads == beforeColdPage.Reads
                 && peer.OpenCalls == 1 && peer.RoundCalls == 2 && peer.Reviews == 0 && peer.QualityConfirmCalls == 0,
-                "Cold synchronized pointer did not restore the exact unconfirmed Quality editor without mutation/replay: "
-                    + string.Join(",", recovered.Blockers));
-            AssertCompletionFilesUnchanged(cold, unchanged);
+                "SETUP cold Quality page must reopen unchanged custody without a live editor, requests or replay.");
+            AssertCompletionFilesUnchanged(coldPage, unchanged);
+            AssertReadOnlyContinuationTraffic();
+            await AssertColdQualityRecoveryAfterHydrationAsync(coldPage, fixture, peer, original, retainedDigest);
+            AssertCompletionFilesUnchanged(coldPage, unchanged);
             AssertReadOnlyContinuationTraffic();
             Console.WriteLine("PASS cold native Quality recovery from real synchronized rules without inline continuation; stale roster/source refused; exact editor/custody retained without dispatch, retry or character writes");
         }
         finally { Directory.Delete(directory, recursive: true); }
+        await RunCompletionQualitySynchronized8539Async(contentRoot, verifyDiagnostics: false, profileSources: false,
+            equipped: true, recoverDuringDraftHydration: true);
+    }
+
+    private static async Task AssertRecoveredQualityDraftHydrationAsync(NativeRewardRuntime runtime,
+        ContinuationAccountFixture fixture, NativeQualityPeerCounters peer, CompletionServiceProbe service,
+        IssuedPageUiContext ui)
+    {
+        await ui.RunAsync(async () =>
+        {
+            var previousApp = Application.Current;
+            var app = new ReviewRouteApplication();
+            Application.Current = app;
+            var window = (Window)((Microsoft.Maui.IApplication)app).CreateWindow(null!);
+            var page = new CreationCompletionPage(runtime.Coordinator);
+            T Field<T>(string name) => (T)typeof(CreationCompletionPage)
+                .GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page)!;
+            var respond = fixture.CompletionResponse!;
+            try
+            {
+                var root = new ContentPage();
+                var shell = new Shell();
+                shell.Items.Add(new ShellContent { Content = root });
+                window.Page = shell;
+                await ui.DrainDispatchedAsyncVoidAsync();
+                var section = shell.CurrentItem?.CurrentItem
+                    ?? throw new InvalidOperationException("SETUP recovered Quality draft requires the actual Shell section.");
+                Require(ReferenceEquals(Shell.Current?.CurrentPage, root)
+                    && section.Navigation.NavigationStack.Count == 1 && section.Navigation.NavigationStack[0] is null,
+                    "SETUP recovered Quality draft requires the managed Shell root sentinel.");
+                long departedAppearance = IssuedPageField<long>(page, "_appearanceGeneration");
+                await JoinIssuedPageAsync(ui.BeginAsyncVoid(async () =>
+                    await PushCompletionProgressPageAsync(section, page, departedAppearance)));
+                await ui.DrainDispatchedAsyncVoidAsync();
+                Require(ReferenceEquals(Shell.Current, shell)
+                    && ReferenceEquals(Shell.Current?.CurrentPage, page)
+                    && ReferenceEquals(shell.CurrentItem?.CurrentItem, section)
+                    && section.Navigation.NavigationStack.Count == 2 && section.Navigation.NavigationStack[0] is null
+                    && ReferenceEquals(section.Navigation.NavigationStack.Last(), page)
+                    && page.Navigation.NavigationStack.SequenceEqual(section.Navigation.NavigationStack),
+                    "Recovered Quality draft requires the actual completion page at the top of the Shell stack.");
+                Require(Field<bool>("_aiRecoveryChecked")
+                    && Field<CharacterCreationCompletionReviewInputs?>("_inputs") is null
+                    && page.LoadObservations.Count == 0
+                    && Field<CompletionAssistantProposal?>("_proposal") is null
+                    && !MinimalVisible(page).Any(row => row.AutomationId?.StartsWith("completion-quality-", StringComparison.Ordinal) == true),
+                    "SETUP retained confirmed Quality must defer all preparation behind explicit original-request status.");
+                Require(CompletionPageControl<Button>(page, "creation-completion-ai-status").IsEnabled,
+                    "SETUP retained confirmed Quality must expose the actual status-only recovery control.");
+                var retained = runtime.CompletionCustody.ReadActiveRounds().Single();
+                string retainedDigest = CharacterCreationFinalizationDigest.Compute(retained);
+                var confirmedCommand = CreationCompletionCustodyJournal.ConfirmedQualityCommand(retained)
+                    ?? throw new InvalidOperationException("SETUP recovered draft requires its acknowledged Quality confirmation.");
+                var roundStatus = retained.LastCommand with { Open = null, Round = null, ExpectedVersion = null, Quality = null };
+                var confirmedStatus = confirmedCommand with { Open = null, Round = null, ExpectedVersion = null, Quality = null };
+                var files = CompletionFiles(runtime);
+                int calls = fixture.CompletionRequests, reads = peer.QualityReads;
+                int confirmedReads = peer.ConfirmedQualityReads;
+                int preparations = service.CampaignDraftPreparations, reviews = service.DraftReviewCalls;
+                int hydrations = 0;
+                int statusReads = 0, requestsAtHydration = -1;
+                bool hydratedSameRunner = false;
+                CompletionAssistantProposal? assignedProposal = null;
+                CharacterCreationCompletionReviewInputs? adoptedInputs = null;
+                fixture.CompletionResponse = (path, body) =>
+                {
+                    Require(path == RoundRoute + "/quality-status",
+                        "Recovered draft hydration may only read the original Quality status, never submit again.");
+                    var command = body.Deserialize<CompletionRoundRequest>(RoundTestJson);
+                    // Recover the original round, reconcile its confirmed selection,
+                    // then admit that same confirmed command for the native draft phase.
+                    int read = Interlocked.Increment(ref statusReads);
+                    var expected = read == 1 ? roundStatus : confirmedStatus;
+                    Require(read <= 3 && command is not null
+                        && JsonSerializer.Serialize(command, RoundTestJson) == JsonSerializer.Serialize(expected, RoundTestJson),
+                        "Recovered draft hydration changed the original request identity or replayed a command.");
+                    return respond(path, body);
+                };
+                service.BeforeCampaignDraftReview = () =>
+                {
+                    // This real service callback runs inside ReviewCreationCompletionDraftAsync,
+                    // after AdoptQualityProposalAsync assigns _proposal and before its await returns.
+                    service.BeforeCampaignDraftReview = null;
+                    assignedProposal = Field<CompletionAssistantProposal?>("_proposal");
+                    adoptedInputs = Field<CharacterCreationCompletionReviewInputs?>("_inputs");
+                    Require(++hydrations == 1 && Field<bool>("_aiRecovering")
+                        && assignedProposal is not null && adoptedInputs is not null
+                        && runtime.Coordinator.IsCreationCompletionProposalCurrent(assignedProposal)
+                        && runtime.Coordinator.IsCreationCompletionInputsCurrent(adoptedInputs)
+                        && Field<object?>("_draftReview") is null,
+                        "SETUP hydration must occur after recovered proposal assignment during its first draft review.");
+                    requestsAtHydration = fixture.CompletionRequests;
+                    var display = runtime.Coordinator.State;
+                    // Draft work is off the UI context; complete the actual reload here,
+                    // without a timer or a race against the page's await continuation.
+                    runtime.Presenter.LoadAsync(runtime.Id, default).GetAwaiter().GetResult();
+                    var hydrated = runtime.Coordinator.State;
+                    hydratedSameRunner = !ReferenceEquals(display.Profile, hydrated.Profile)
+                        && !ReferenceEquals(display.Session, hydrated.Session)
+                        && !hydrated.IsBusy && hydrated.Error is null
+                        && display.DisplayOwnerContext == fixture.Owner.Capture()
+                        && hydrated.DisplayOwnerContext == display.DisplayOwnerContext
+                        && hydrated.Session.OwnerContext == display.Session.OwnerContext
+                        && hydrated.WorkspaceId == display.WorkspaceId && hydrated.WorkspaceId == runtime.Id
+                        && hydrated.Session.ActiveWorkspaceId == display.Session.ActiveWorkspaceId
+                        && hydrated.Session.ActiveWorkspaceId == runtime.Id
+                        && hydrated.ContentRevision == display.ContentRevision && hydrated.SavedRevision == display.SavedRevision
+                        && SameCompletionDisplayRecord(hydrated, display)
+                        && !runtime.Coordinator.IsCreationCompletionInputsCurrent(adoptedInputs!)
+                        && !runtime.Coordinator.IsCreationCompletionProposalCurrent(assignedProposal!);
+                    Require(hydratedSameRunner,
+                        "SETUP same-runner hydration must invalidate the assigned proposal through its profile-bound inputs.");
+                };
+                var checkOriginal = CompletionPageControl<Button>(page, "creation-completion-ai-status");
+                Require(checkOriginal.IsEnabled, "SETUP confirmed Quality must expose explicit original-request recovery.");
+                await ClickCompletionControlAsync(ui, checkOriginal);
+                await ui.DrainDispatchedAsyncVoidAsync();
+
+                Require(hydrations == 1 && hydratedSameRunner && assignedProposal is not null && adoptedInputs is not null
+                    && !runtime.Coordinator.IsCreationCompletionInputsCurrent(adoptedInputs)
+                    && !runtime.Coordinator.IsCreationCompletionProposalCurrent(assignedProposal)
+                    && service.CampaignDraftPreparations == preparations + 1 && service.DraftReviewCalls == reviews,
+                    "Recovered draft review did not return across the deterministic hydration boundary.");
+                Require(CompletionPageControl<Button>(page, "creation-completion-ai-status").IsEnabled,
+                    "Hydration during recovered draft review stranded explicit original-request recovery behind a stale proposal.");
+                Require(!MinimalVisible(page).Any(row => row.AutomationId is "creation-completion-ai-request"
+                        or "creation-completion-preview" or "creation-completion-review"
+                        or "creation-completion-apply" or "creation-completion-apply-draft" or "completion-quality-confirm")
+                    && Field<object?>("_draftReview") is null && Field<object?>("_review") is null
+                    && !Field<bool>("_applyStarted") && service.DraftApplyCalls == 0 && service.CampaignApplyPreparations == 0
+                    && !runtime.Coordinator.TryGetPendingCreationCompletion(out _, out _, out _)
+                    && runtime.Coordinator.State.Profile?.Created == false,
+                    "Invalidated recovered proposal exposed a new request or unsafe Apply.");
+                Require(statusReads == 3 && requestsAtHydration == calls + 3
+                    && fixture.CompletionRequests == requestsAtHydration && peer.QualityReads == reads + 3
+                    && peer.ConfirmedQualityReads == confirmedReads + 3
+                    && peer.OpenCalls == 1 && peer.RoundCalls == 2 && peer.Reviews == 0 && peer.QualityConfirmCalls == 1
+                    && CharacterCreationFinalizationDigest.Compute(runtime.CompletionCustody.ReadActiveRounds().Single()) == retainedDigest
+                    && fixture.LastWrite is null,
+                    "Recovered draft hydration repeated Open/submit, changed confirmed custody or wrote a continuation.");
+                AssertCompletionFilesUnchanged(runtime, files);
+                Console.WriteLine("PASS recovered Quality proposal invalidated during draft review keeps explicit original recovery without replay or unsafe Apply");
+            }
+            finally
+            {
+                service.BeforeCampaignDraftReview = null;
+                fixture.CompletionResponse = respond;
+                try
+                {
+                    IssuedPageLifecycle(page, "OnDisappearing");
+                    await ui.DrainDispatchedAsyncVoidAsync();
+                }
+                finally { app.CloseWindow(window); Application.Current = previousApp!; }
+            }
+        });
+    }
+
+    private static async Task AssertColdQualityRecoveryAfterHydrationAsync(NativeRewardRuntime runtime,
+        ContinuationAccountFixture fixture, NativeQualityPeerCounters peer, NativeCompletionQualitySnapshot original,
+        string retainedDigest)
+    {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        using var ui = new IssuedPageUiContext();
+        await ui.RunAsync(async () =>
+        {
+            var previousApp = Application.Current;
+            var app = new ReviewRouteApplication();
+            Application.Current = app;
+            var window = (Window)((Microsoft.Maui.IApplication)app).CreateWindow(null!);
+            var page = new CreationCompletionPage(runtime.Coordinator);
+            T Field<T>(string name) => (T)typeof(CreationCompletionPage)
+                .GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page)!;
+            async Task StageAsync(string stage, Func<Task> action)
+            {
+                var step = System.Diagnostics.Stopwatch.StartNew();
+                void Observe(string state)
+                {
+                    // Fixed labels, counts and lifecycle flags only. Read existing page
+                    // observations on its UI pump; never dump inputs, identities or errors.
+                    var load = page.LoadObservations.LastOrDefault();
+                    Console.WriteLine("INFO cold-quality-page " + JsonSerializer.Serialize(new
+                    {
+                        stage, state, elapsed_ms = clock.ElapsedMilliseconds, step_ms = step.ElapsedMilliseconds,
+                        appearance = IssuedPageField<long>(page, "_appearanceGeneration"),
+                        async_void_starts = ui.AsyncVoidStarts,
+                        on_ui_pump = ReferenceEquals(SynchronizationContext.Current, ui),
+                        appearance_active = IssuedPageField<int>(page, "_appearanceRefreshActive") != 0,
+                        current_page = ReferenceEquals(Shell.Current?.CurrentPage, page),
+                        navigation_top_page = ReferenceEquals(page.Navigation.NavigationStack.LastOrDefault(), page),
+                        navigation_completed = Field<TaskCompletionSource<bool>?>("_appearanceNavigation")?.Task.IsCompleted == true,
+                        custody_checked = Field<bool>("_aiRecoveryChecked"),
+                        custody_available = Field<bool>("_aiRecoveryAvailable"),
+                        inputs_present = Field<CharacterCreationCompletionReviewInputs?>("_inputs") is not null,
+                        load_observations = page.LoadObservations.Count,
+                        load_stage = load?.Stage switch
+                        {
+                            null => "none",
+                            "completion-inputs" or "completion-inputs-retry" or "prerequisite-fallback"
+                                or "archetype" or "finalization-cash" or "choices-ready" => load!.Stage,
+                            _ => "other"
+                        },
+                        load_returned = load?.Outcome is not null,
+                        load_failed = load?.ExceptionType is not null,
+                        http_response_hook = fixture.BeforeHttpResponse is not null,
+                        completion_requests = fixture.CompletionRequests,
+                        continuation_requests = fixture.ContinuationRequests,
+                        quality_reads = peer.QualityReads
+                    }));
+                }
+                Observe("start");
+                try
+                {
+                    var callback = action();
+                    Observe("callback-returned");
+                    await callback;
+                    Observe("joined");
+                }
+                catch (IssuedPageUnjoinedException) { Observe("unjoined"); throw; }
+                catch { Observe("failed"); throw; }
+            }
+            bool CurrentInput() => (bool)typeof(CreationCompletionPage)
+                .GetMethod("CurrentInput", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .Invoke(page, [IssuedPageField<long>(page, "_appearanceGeneration"), Field<long>("_inputVersion")])!;
+            void RequireNoNewRequestOrApply()
+            {
+                var visible = MinimalVisible(page);
+                Require(!visible.Any(row => row.AutomationId is "creation-completion-ai-request"),
+                    "Retained Quality recovery exposed a new suggestion request.");
+                Require(!visible.Any(row => row.AutomationId is "creation-completion-preview"),
+                    "Retained Quality recovery exposed a proposal preview.");
+                Require(!visible.Any(row => row.AutomationId is "creation-completion-review"),
+                    "Retained Quality recovery exposed a proposal review.");
+                Require(!visible.Any(row => row.AutomationId is "creation-completion-apply"),
+                    "Retained Quality recovery exposed incomplete-character Apply.");
+                Require(!visible.Any(row => row.AutomationId is "creation-completion-apply-draft"),
+                    "Retained Quality recovery exposed draft Apply.");
+                Require(Field<CompletionAssistantProposal?>("_proposal") is null,
+                    "Retained Quality recovery retained an unexpected proposal.");
+                Require(Field<object?>("_draftReview") is null,
+                    "Retained Quality recovery retained an unexpected draft review.");
+                Require(Field<object?>("_review") is null,
+                    "Retained Quality recovery retained an unexpected final review.");
+                Require(!Field<bool>("_applyStarted"), "Retained Quality recovery started Apply.");
+                Require(!runtime.Coordinator.TryGetPendingCreationCompletion(out _, out _, out _),
+                    "Retained Quality recovery armed pending character completion.");
+                Require(runtime.Coordinator.State.Profile?.Created == false,
+                    "Retained Quality recovery lost the incomplete character profile.");
+            }
+            void RequireRetainedCustody(string phase)
+            {
+                var rounds = runtime.CompletionCustody.ReadActiveRounds().ToArray();
+                Require(rounds.Length == 1, phase + " must retain exactly one original custody round.");
+                Require(CharacterCreationFinalizationDigest.Compute(rounds[0]) == retainedDigest,
+                    phase + " changed the original retained custody.");
+            }
+            try
+            {
+                var files = CompletionFiles(runtime);
+                int calls = fixture.CompletionRequests, continuations = fixture.ContinuationRequests;
+                int reads = peer.QualityReads;
+                var root = new ContentPage();
+                var shell = new Shell();
+                shell.Items.Add(new ShellContent { Content = root });
+                await StageAsync("shell-mount", () =>
+                {
+                    window.Page = shell;
+                    return Task.CompletedTask;
+                });
+                await StageAsync("shell-mount-drain", ui.DrainDispatchedAsyncVoidAsync);
+                var section = shell.CurrentItem?.CurrentItem
+                    ?? throw new InvalidOperationException("SETUP cold Quality recovery requires the actual Shell section.");
+                Require(ReferenceEquals(Shell.Current?.CurrentPage, root),
+                    "SETUP cold Quality recovery requires the managed Shell root as the current page.");
+                Require(section.Navigation.NavigationStack.Count == 1,
+                    "SETUP cold Quality recovery requires a single Shell root stack entry.");
+                Require(section.Navigation.NavigationStack[0] is null,
+                    "SETUP cold Quality recovery requires the managed Shell root sentinel.");
+                // A ShellContent root has a null stack sentinel. Push the real
+                // completion page so its current-input guard sees the actual top.
+                long departedAppearance = IssuedPageField<long>(page, "_appearanceGeneration");
+                await StageAsync("appearance", () =>
+                    JoinIssuedPageAsync(ui.BeginAsyncVoid(async () =>
+                        await PushCompletionProgressPageAsync(section, page, departedAppearance))));
+                await StageAsync("appearance-drain", ui.DrainDispatchedAsyncVoidAsync);
+                void RequireActualTopPage()
+                {
+                    Require(ReferenceEquals(Shell.Current, shell),
+                        "Cold Quality recovery lost the managed Shell.");
+                    Require(ReferenceEquals(Shell.Current?.CurrentPage, page),
+                        "Cold Quality recovery requires the completion page as the current Shell page.");
+                    Require(ReferenceEquals(shell.CurrentItem?.CurrentItem, section),
+                        "Cold Quality recovery changed the actual Shell section.");
+                    Require(section.Navigation.NavigationStack.Count == 2,
+                        "Cold Quality recovery requires the root and completion page stack entries.");
+                    Require(section.Navigation.NavigationStack[0] is null,
+                        "Cold Quality recovery lost the Shell root stack sentinel.");
+                    Require(ReferenceEquals(section.Navigation.NavigationStack.Last(), page),
+                        "Cold Quality recovery requires the completion page at the top of the Shell stack.");
+                    Require(page.Navigation.NavigationStack.SequenceEqual(section.Navigation.NavigationStack),
+                        "Cold Quality recovery requires matching page and Shell navigation stacks.");
+                }
+                RequireActualTopPage();
+                Require(Field<bool>("_aiRecoveryChecked"), "Cold retained Quality did not check recovery custody.");
+                Require(Field<bool>("_aiRecoveryAvailable"), "Cold retained Quality did not expose retained recovery custody.");
+                Require(runtime.Coordinator.CreationCompletionQualitySnapshot() is null,
+                    "Cold retained Quality restored a live Quality snapshot before explicit recovery.");
+                Require(Field<CharacterCreationCompletionReviewInputs?>("_inputs") is null,
+                    "Cold retained Quality acquired speculative page inputs.");
+                Require(!CurrentInput(), "Cold retained Quality granted input authority before explicit recovery.");
+                Require(page.LoadObservations.Count == 0, "Cold retained Quality eagerly loaded completion inputs.");
+                Require(!MinimalVisible(page).Any(row => row.AutomationId?.StartsWith("completion-quality-", StringComparison.Ordinal) == true),
+                    "Cold retained Quality exposed Quality editor controls before explicit recovery.");
+                Require(fixture.CompletionRequests == calls, "Cold retained Quality eagerly sent a completion request.");
+                Require(fixture.ContinuationRequests == continuations, "Cold retained Quality eagerly read the continuation roster.");
+                Require(peer.QualityReads == reads, "Cold retained Quality eagerly read the Quality quote.");
+                Require(fixture.LastWrite is null, "Cold retained Quality wrote a continuation before explicit recovery.");
+                RequireRetainedCustody("Cold retained Quality");
+                AssertCompletionFilesUnchanged(runtime, files);
+                RequireNoNewRequestOrApply();
+                var initialStatus = CompletionPageControl<Button>(page, "creation-completion-ai-status");
+                Require(initialStatus.IsEnabled, "Cold retained Quality lost its explicit original-request status control.");
+                // Acquire inputs only through explicit recovery, then retain that
+                // authority to prove that same-runner hydration invalidates it.
+                await StageAsync("initial-original-status-recovery-click", () => ClickCompletionControlAsync(ui, initialStatus));
+                await StageAsync("initial-original-status-recovery-drain", ui.DrainDispatchedAsyncVoidAsync);
+                var inputs = Field<CharacterCreationCompletionReviewInputs?>("_inputs");
+                var initialQuality = runtime.Coordinator.CreationCompletionQualitySnapshot();
+                Require(inputs is not null, "Explicit cold recovery did not acquire page inputs.");
+                Require(runtime.Coordinator.IsCreationCompletionInputsCurrent(inputs!),
+                    "Explicit cold recovery acquired stale coordinator inputs.");
+                Require(CurrentInput(), "Explicit cold recovery did not grant current page input authority.");
+                Require(initialQuality is not null, "Explicit cold recovery did not restore a Quality snapshot.");
+                Require(initialQuality is { PendingCommand: false }, "Explicit cold recovery restored a pending Quality command.");
+                Require(initialQuality!.Identity == original.Identity, "Explicit cold recovery changed the original Quality identity.");
+                Require(runtime.Coordinator.IsCreationCompletionQualityCurrent(initialQuality!.Identity),
+                    "Explicit cold recovery restored a stale Quality identity.");
+                Require(CharacterCreationFinalizationDigest.Compute(initialQuality!.Status) == CharacterCreationFinalizationDigest.Compute(original.Status),
+                    "Explicit cold recovery changed the original Quality quote.");
+                RequireRetainedCustody("Explicit cold recovery");
+                Require(fixture.CompletionRequests == calls + 1,
+                    "Explicit cold recovery must send exactly one original-request status call.");
+                Require(peer.QualityReads == reads + 1, "Explicit cold recovery must read the original Quality quote exactly once.");
+                Require(fixture.ContinuationRequests == continuations + 1,
+                    "Explicit cold recovery must read the continuation roster exactly once.");
+                Require(peer.OpenCalls == 1, "Explicit cold recovery changed the original Open call count.");
+                Require(peer.RoundCalls == 2, "Explicit cold recovery changed the original round command count.");
+                Require(peer.Reviews == 0, "Explicit cold recovery submitted a new review.");
+                Require(peer.QualityConfirmCalls == 0, "Explicit cold recovery confirmed Quality.");
+                Require(fixture.LastWrite is null, "Explicit cold recovery wrote a continuation.");
+                var initialConfirm = CompletionPageControl<Button>(page, "completion-quality-confirm");
+                Require(initialConfirm.IsEnabled,
+                    "Explicit cold recovery exposed Quality choices without a current Confirm input guard.");
+                RequireNoNewRequestOrApply();
+                var display = runtime.Coordinator.State;
+                calls = fixture.CompletionRequests;
+                continuations = fixture.ContinuationRequests;
+                reads = peer.QualityReads;
+
+                // Reload the actual same saved runner: the profile is reprojected
+                // and the session object is renewed, without an owner/workspace switch.
+                await StageAsync("profile-hydration", () => runtime.Presenter.LoadAsync(runtime.Id, default));
+                await StageAsync("profile-hydration-drain", ui.DrainDispatchedAsyncVoidAsync);
+                var hydrated = runtime.Coordinator.State;
+                Require(!ReferenceEquals(display.Profile, hydrated.Profile),
+                    "SETUP same-runner hydration did not reproject the profile.");
+                Require(!ReferenceEquals(display.Session, hydrated.Session),
+                    "SETUP same-runner hydration did not renew the session.");
+                Require(display.DisplayOwnerContext == fixture.Owner.Capture(),
+                    "SETUP same-runner hydration lost the original linked owner.");
+                Require(hydrated.DisplayOwnerContext == display.DisplayOwnerContext,
+                    "SETUP same-runner hydration changed the display owner.");
+                Require(hydrated.Session.OwnerContext == display.Session.OwnerContext,
+                    "SETUP same-runner hydration changed the session owner.");
+                Require(hydrated.WorkspaceId == display.WorkspaceId,
+                    "SETUP same-runner hydration changed the displayed workspace.");
+                Require(hydrated.WorkspaceId == runtime.Id,
+                    "SETUP same-runner hydration selected an unexpected workspace.");
+                Require(hydrated.Session.ActiveWorkspaceId == display.Session.ActiveWorkspaceId,
+                    "SETUP same-runner hydration changed the active session workspace.");
+                Require(hydrated.Session.ActiveWorkspaceId == runtime.Id,
+                    "SETUP same-runner hydration activated an unexpected session workspace.");
+                Require(hydrated.ContentRevision == display.ContentRevision,
+                    "SETUP same-runner hydration changed the content revision.");
+                Require(hydrated.SavedRevision == display.SavedRevision,
+                    "SETUP same-runner hydration changed the saved revision.");
+                Require(SameCompletionDisplayRecord(hydrated, display),
+                    "SETUP same-runner hydration changed the character record.");
+                Require(ReferenceEquals(inputs, Field<CharacterCreationCompletionReviewInputs?>("_inputs")),
+                    "SETUP same-runner hydration replaced the original page inputs.");
+                Require(!runtime.Coordinator.IsCreationCompletionInputsCurrent(inputs!),
+                    "SETUP same-runner hydration retained stale coordinator input authority.");
+                Require(!CurrentInput(), "SETUP same-runner hydration retained stale page input authority.");
+                RequireNoNewRequestOrApply();
+                // Retain the real rendered Confirm control to exercise a queued
+                // callback even if hydration has already replaced its UI.
+                await StageAsync("stale-confirm-click", () => ClickCompletionControlAsync(ui, initialConfirm));
+                await StageAsync("stale-confirm-drain", ui.DrainDispatchedAsyncVoidAsync);
+                var afterStaleConfirm = runtime.Coordinator.State;
+                Require(!CurrentInput(), "Stale Confirm regained page input authority.");
+                Require(ReferenceEquals(inputs, Field<CharacterCreationCompletionReviewInputs?>("_inputs")),
+                    "Stale Confirm replaced the original page inputs.");
+                Require(Field<bool>("_aiRecoveryChecked"), "Stale Confirm lost the recovery custody check.");
+                Require(Field<bool>("_aiRecoveryAvailable"), "Stale Confirm lost original-request recovery availability.");
+                Require(fixture.CompletionRequests == calls, "Stale Confirm sent a completion request.");
+                Require(fixture.ContinuationRequests == continuations, "Stale Confirm read the continuation roster.");
+                Require(peer.QualityReads == reads, "Stale Confirm read the Quality quote.");
+                Require(peer.OpenCalls == 1, "Stale Confirm changed the original Open call count.");
+                Require(peer.RoundCalls == 2, "Stale Confirm changed the original round command count.");
+                Require(peer.Reviews == 0, "Stale Confirm submitted a new review.");
+                Require(peer.QualityConfirmCalls == 0, "Stale Confirm confirmed Quality.");
+                Require(fixture.LastWrite is null, "Stale Confirm wrote a continuation.");
+                RequireRetainedCustody("Stale Confirm");
+                Require(ReferenceEquals(afterStaleConfirm.Profile, hydrated.Profile),
+                    "Stale Confirm replaced the hydrated profile.");
+                Require(ReferenceEquals(afterStaleConfirm.Session, hydrated.Session),
+                    "Stale Confirm replaced the hydrated session.");
+                Require(afterStaleConfirm.ContentRevision == hydrated.ContentRevision,
+                    "Stale Confirm changed the content revision.");
+                Require(afterStaleConfirm.SavedRevision == hydrated.SavedRevision,
+                    "Stale Confirm changed the saved revision.");
+                Require(SameCompletionDisplayRecord(afterStaleConfirm, hydrated),
+                    "Stale Confirm changed the hydrated character record.");
+                AssertCompletionFilesUnchanged(runtime, files);
+                RequireNoNewRequestOrApply();
+                RequireActualTopPage();
+                var checkOriginal = MinimalVisible(page).OfType<Button>().Single(row =>
+                    row.AutomationId is "creation-completion-ai-status" or "completion-quality-status");
+                Require(checkOriginal.IsEnabled, "Same-runner session renewal stranded explicit original-request recovery.");
+                await StageAsync("original-status-recovery-click", () => ClickCompletionControlAsync(ui, checkOriginal));
+                await StageAsync("original-status-recovery-drain", ui.DrainDispatchedAsyncVoidAsync);
+
+                var refreshed = Field<CharacterCreationCompletionReviewInputs?>("_inputs");
+                var restored = runtime.Coordinator.CreationCompletionQualitySnapshot();
+                Require(refreshed is not null, "Profile-only recovery did not acquire page inputs.");
+                Require(!ReferenceEquals(inputs, refreshed), "Profile-only recovery reused the original stale page inputs.");
+                Require(runtime.Coordinator.IsCreationCompletionInputsCurrent(refreshed!),
+                    "Profile-only recovery acquired stale coordinator inputs.");
+                Require(CurrentInput(), "Profile-only recovery did not grant current page input authority.");
+                Require(!runtime.Coordinator.IsCreationCompletionInputsCurrent(inputs!),
+                    "Profile-only recovery reauthorized the original stale inputs.");
+                Require(restored is not null, "Profile-only recovery did not restore a Quality snapshot.");
+                Require(restored is { PendingCommand: false }, "Profile-only recovery restored a pending Quality command.");
+                Require(restored!.Identity == original.Identity, "Profile-only recovery changed the original Quality identity.");
+                Require(runtime.Coordinator.IsCreationCompletionQualityCurrent(restored!.Identity),
+                    "Profile-only recovery restored a stale Quality identity.");
+                Require(CharacterCreationFinalizationDigest.Compute(restored!.Status) == CharacterCreationFinalizationDigest.Compute(original.Status),
+                    "Profile-only recovery changed the original Quality quote.");
+                RequireRetainedCustody("Profile-only recovery");
+                Require(fixture.CompletionRequests == calls + 1,
+                    "Profile-only recovery must send exactly one original-request status call.");
+                Require(peer.QualityReads == reads + 1, "Profile-only recovery must read the original Quality quote exactly once.");
+                Require(fixture.ContinuationRequests == continuations + 1,
+                    "Profile-only recovery must read the continuation roster exactly once.");
+                Require(peer.OpenCalls == 1, "Profile-only recovery changed the original Open call count.");
+                Require(peer.RoundCalls == 2, "Profile-only recovery changed the original round command count.");
+                Require(peer.Reviews == 0, "Profile-only recovery submitted a new review.");
+                Require(peer.QualityConfirmCalls == 0, "Profile-only recovery confirmed Quality.");
+                Require(fixture.LastWrite is null, "Profile-only recovery wrote a continuation.");
+                // This unarmed fixture must still refuse final Apply while the
+                // freshly recovered Quality choices regain a current Confirm guard.
+                Require(CompletionPageControl<Button>(page, "completion-quality-confirm").IsEnabled,
+                    "Recovered original Quality choices lost their Confirm action after profile hydration.");
+                RequireNoNewRequestOrApply();
+                AssertCompletionFilesUnchanged(runtime, files);
+                Console.WriteLine("PASS cold Quality page recovery after same-runner profile hydration renews inputs and Confirm guard without new Open/provider work or Apply");
+            }
+            finally
+            {
+                try
+                {
+                    await StageAsync("disappearance-drain", async () =>
+                    {
+                        IssuedPageLifecycle(page, "OnDisappearing");
+                        await ui.DrainDispatchedAsyncVoidAsync();
+                    });
+                }
+                finally
+                {
+                    app.CloseWindow(window);
+                    Application.Current = previousApp!;
+                }
+            }
+        });
     }
 
     private sealed class NativeQualityPeerCounters

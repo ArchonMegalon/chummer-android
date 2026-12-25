@@ -11,12 +11,13 @@ public sealed partial class CreationCompletionPage
         => Coordinator.Account is { IsLinked: true, IsLoading: false, IsPending: false }
            && _display?.DisplayOwnerContext is { IsValid: true, Owner.IsLocalSingleUser: false } owner
            && Coordinator.State.DisplayOwnerContext == owner && Coordinator.State.Session.OwnerContext == owner
-           && ReferenceEquals(Coordinator.State.Session, _display.Session)
+           && CompletionRunnerCurrent(_display)
            && Coordinator.IsCreationFinalizationDisplayCurrent(_display) && InputsCurrent();
 
     private bool CanStartHostedRequest()
         => !_busy && !_confirming && !_applyStarted && !_leaving && !_aiRunning && !_aiRecovering
-           && !_aiRecoveryAvailable && _proposal is null && Navigation.ModalStack.Count == 0
+           && !_preparationDeferredForRecovery
+           && AiRecoveryCurrent() && !_aiRecoveryAvailable && _proposal is null && Navigation.ModalStack.Count == 0
            && CurrentInput(CaptureAppearanceGeneration(), _inputVersion) && HostedRequestContextCurrent();
 
     private async Task<CompletionAssistantIntent?> ConfirmHostedRequestAsync(CharacterCreationCompletionReviewInputs inputs,
@@ -24,11 +25,14 @@ public sealed partial class CreationCompletionPage
     {
         var stack = Navigation.NavigationStack.ToArray();
         var token = ReadToken;
+        long selection = _completionSelectionGeneration;
         // Account transport evaluates its callback off the UI thread. Owner
         // admission is supplied by the existing preference session; UI state is
         // checked here before/after the await, never from that worker callback.
-        bool WorkerCurrent() => !token.IsCancellationRequested && Interlocked.Read(ref _inputVersion) == version;
+        bool WorkerCurrent() => !token.IsCancellationRequested && Interlocked.Read(ref _inputVersion) == version
+            && Coordinator.SaveFeedbackContext.Selection == selection;
         bool Current() => CurrentInput(appearance, version) && HostedRequestContextCurrent()
+            && AiRecoveryCurrent() && !_aiRecoveryAvailable
             && ReferenceEquals(_inputs, inputs)
             && Navigation.NavigationStack.SequenceEqual(stack) && Navigation.ModalStack.Count == 0;
         if (!Current()) return null;

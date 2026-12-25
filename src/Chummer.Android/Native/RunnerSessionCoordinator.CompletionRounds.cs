@@ -30,6 +30,13 @@ public sealed partial class RunnerSessionCoordinator
     private sealed record HostedInterrupted(Chummer.Application.Owners.OwnerContextStamp Owner, CompletionRoundCustody Custody);
     private HostedInterrupted? _completionHostedInterrupted;
 
+    // Allocate before Send starts so Stop can name its original even when the
+    // first custody observation precedes BeginRound. This grants no authority.
+    internal sealed class CompletionAiAttempt
+    {
+        internal string OpenId { get; } = Guid.NewGuid().ToString("N");
+    }
+
     internal bool CanResumeCreationCompletionAi()
         => Volatile.Read(ref _completionHostedInterrupted) is { } pending
             && State.DisplayOwnerContext == pending.Owner && IsNativePersistenceOwnerCurrent(pending.Owner)
@@ -58,9 +65,11 @@ public sealed partial class RunnerSessionCoordinator
     internal Task<CharacterCreationFoundationResult<CompletionAssistantProposal>>
         BuildCreationCompletionAiProposalAsync(CharacterCreationCompletionReviewInputs inputs,
             CompletionAssistantIntent intent, bool externalProcessingConsent, Func<bool> isCurrentPage,
-            Action<CompletionRoundProgress>? progress = null, CancellationToken ct = default)
+            Action<CompletionRoundProgress>? progress = null, CancellationToken ct = default,
+            CompletionAiAttempt? attempt = null)
         => Task.Run(async () =>
         {
+            if (ct.IsCancellationRequested || !isCurrentPage()) return AiBlocked("completion.ooda.stale");
             // Receipt readback owns the workspace gate independently and must precede
             // new signing/permission admission, even when campaign access was revoked.
             if (HasColdCompletionCustody())
@@ -70,7 +79,7 @@ public sealed partial class RunnerSessionCoordinator
             }
             if (await HasCreationCompletionAiCustodyAsync(ct).ConfigureAwait(false))
             {
-                await RecoverCreationCompletionAiAsync(cancel: false, ct).ConfigureAwait(false);
+                await RecoverCreationCompletionAiAsync(cancel: false, ct, recoveryCurrent: isCurrentPage).ConfigureAwait(false);
                 return AiBlocked("completion.android.original-recovery-required");
             }
             return await WithWorkspaceActivationGateAsync(async () =>
@@ -84,8 +93,13 @@ public sealed partial class RunnerSessionCoordinator
                 || intent.OwnerContext != owner || intent.InputsSnapshotDigest != issued.SnapshotDigest
                 || !isCurrentPage()) return AiBlocked("completion.ooda.stale");
             var display = issued.Display;
+            // Profile hydration may recreate the session for the same selected
+            // runner. Switching away and back retires the issued inputs.
             bool DisplayCurrent() => !_disposed && !ct.IsCancellationRequested && isCurrentPage()
-                && CompletionDisplayCurrent(display) && ReferenceEquals(State.Session, display.Session)
+                && SaveFeedbackContext.Selection == issued.Selection
+                && CompletionDisplayCurrent(display) && IsCreationCompletionRecoveryOwnerCurrent(display)
+                && display.Session.ActiveWorkspaceId == display.WorkspaceId
+                && State.Session.ActiveWorkspaceId == display.WorkspaceId
                 && inputs.SnapshotDigest == issued.SnapshotDigest;
             if (!DisplayCurrent()) return AiBlocked("completion.ooda.stale");
             try
@@ -164,7 +178,7 @@ public sealed partial class RunnerSessionCoordinator
                     && ReferenceEquals(Volatile.Read(ref _continuationCatalog), catalog)
                     && Volatile.Read(ref _continuationCatalogGeneration) == selectionGeneration;
                 var operation = new CompletionRoundRequest(CompletionOodaAdviceReview.WireSchema, installation,
-                    Guid.NewGuid().ToString("N"), new(selection, "complete", wireIntent, new(4, 3, CompletionRoundLimits.MaximumCompleteSeconds))
+                    attempt?.OpenId ?? Guid.NewGuid().ToString("N"), new(selection, "complete", wireIntent, new(4, 3, CompletionRoundLimits.MaximumCompleteSeconds))
                         { QualityReviewSchema = CompletionQualityBundleQuote.SchemaV1 })
                     { SupportsQualityContactReviewV1 = true };
                 var active = new RemoteCompletionAdvice(Current);
@@ -308,45 +322,69 @@ public sealed partial class RunnerSessionCoordinator
             : account.RunCompletionRoundAsync(owner, command, consent, ct);
     }
 
-    internal Task<bool> HasCreationCompletionAiCustodyAsync(CancellationToken ct = default)
+    internal enum CompletionAiCustodyState { Unavailable, Empty, Retained }
+
+    // Send stays fenced when local history cannot be read. Presentation must
+    // distinguish that failure from a positively observed retained request.
+    // A journal read fault is latched for this process; missing storage also
+    // stays unavailable. Neither state offers an in-process retry in the UI.
+    internal async Task<bool> HasCreationCompletionAiCustodyAsync(CancellationToken ct = default)
+        => await ReadCreationCompletionAiCustodyAsync(ct).ConfigureAwait(false) != CompletionAiCustodyState.Empty;
+
+    internal Task<CompletionAiCustodyState> ReadCreationCompletionAiCustodyAsync(CancellationToken ct = default)
         => Task.Run(() =>
         {
             try
             {
                 var display = State;
-                return display.DisplayOwnerContext is { } owner && _completionCustody is not null
-                    && _completionCustody.ReadActiveRounds().Any(row => row.SameOwner(owner)
-                        && row.Workspace == display.WorkspaceId?.Value);
+                if (display.DisplayOwnerContext is not { } owner || _completionCustody is null)
+                    return CompletionAiCustodyState.Unavailable;
+                return _completionCustody.ReadActiveRounds().Any(row => row.SameOwner(owner)
+                    && row.Workspace == display.WorkspaceId?.Value)
+                    ? CompletionAiCustodyState.Retained : CompletionAiCustodyState.Empty;
             }
-            catch (Exception error) when (error is not OutOfMemoryException) { return true; }
+            catch (Exception error) when (error is not OutOfMemoryException) { return CompletionAiCustodyState.Unavailable; }
         }, ct);
 
     // Read status by original identity, also after cold restart. Retain installation,
     // OpenId, command/version and paid fence. Never accept advice with lost history.
     internal Task<CharacterCreationFoundationResult<CompletionAssistantProposal>> RecoverCreationCompletionAiAsync(
-        bool cancel, CancellationToken ct = default, bool resumeInterrupted = false)
+        bool cancel, CancellationToken ct = default, bool resumeInterrupted = false,
+        CompletionAiAttempt? cancelAttempt = null, Func<bool>? recoveryCurrent = null)
     {
+        // Status and Continue can queue behind a runner switch just like Stop.
+        // Reject stale callbacks before retiring anything owned by a newer page.
+        long selection = SaveFeedbackContext.Selection;
+        var display = State;
+        bool RecoveryCurrent() => !_disposed && !ct.IsCancellationRequested
+            && SaveFeedbackContext.Selection == selection && (recoveryCurrent?.Invoke() ?? true)
+            && display.WorkspaceId is not null && display.Session.ActiveWorkspaceId == display.WorkspaceId
+            && State.Session.ActiveWorkspaceId == display.WorkspaceId
+            && IsCreationCompletionRecoveryOwnerCurrent(display);
+        if (!RecoveryCurrent()) return Task.FromResult(AiBlocked("completion.ooda.stale"));
         var interrupted = Interlocked.Exchange(ref _completionHostedInterrupted, null);
         RetireCreationCompletionAdvice(); // synchronous, before any wait
         Interlocked.Exchange(ref _completionRecoveredSettlement, null);
-        var display = State;
         return Task.Run(() => WithWorkspaceActivationGateAsync(async () =>
         {
             try
             {
-                if (_completionCustody is null || display.DisplayOwnerContext is not { } owner
+                if (!RecoveryCurrent() || _completionCustody is null || display.DisplayOwnerContext is not { } owner
                     || !IsNativePersistenceOwnerCurrent(owner) || State.Session.OwnerContext != owner)
                     return AiBlocked("completion.ooda.stale");
                 var row = _completionCustody.ReadActiveRounds().SingleOrDefault(x => x.SameOwner(owner)
                     && x.Workspace == display.WorkspaceId?.Value);
                 if (row is null) return AiBlocked("completion.android.no-operation");
+                if (cancel && cancelAttempt is not null && row.Original.OpenId != cancelAttempt.OpenId)
+                    return AiBlocked("completion.ooda.stale");
                 bool originalRevision = display.ContentRevision == row.ContentRevision && display.SavedRevision == row.SavedRevision;
                 if (!row.CanRead(owner) || resumeInterrupted && !originalRevision) return AiBlocked("completion.ooda.stale");
                 bool Current() => IsNativePersistenceOwnerCurrent(owner)
                     && State.DisplayOwnerContext == owner && State.Session.OwnerContext == owner
                     && State.WorkspaceId == display.WorkspaceId && State.ContentRevision == display.ContentRevision
-                    && State.SavedRevision == display.SavedRevision;
+                    && State.SavedRevision == display.SavedRevision && RecoveryCurrent();
                 var command = row.Quality?.PendingCommand ?? row.LastCommand;
+                bool originalStatusRead = false;
                 AndroidCompletionRoundResult result;
                 if (resumeInterrupted)
                 {
@@ -366,8 +404,12 @@ public sealed partial class RunnerSessionCoordinator
                     if (!Current()) return AiBlocked("completion.ooda.stale");
                     result = await linked.ReadCompletionQualityBundleAsync(owner, command, ct).ConfigureAwait(false);
                 }
-                else result = await SendCreationCompletionCommandAsync(owner, command, cancel, !cancel,
-                    consent: false, Current, ct).ConfigureAwait(false);
+                else
+                {
+                    originalStatusRead = !cancel;
+                    result = await SendCreationCompletionCommandAsync(owner, command, cancel, !cancel,
+                        consent: false, Current, ct).ConfigureAwait(false);
+                }
                 if (!Current()) return AiBlocked("completion.ooda.stale");
                 if (result.Error == AndroidCompletionRoundError.HostedInterrupted)
                     Volatile.Write(ref _completionHostedInterrupted, new(owner, row));
@@ -400,6 +442,22 @@ public sealed partial class RunnerSessionCoordinator
                         return AiBlocked("completion.ooda.stale");
                     }
                 }
+                // The journal validates the original selection and command binding;
+                // the account transport authenticates the owner/installation and
+                // admits this exact command's status, including round/version. Only
+                // project a known failure after the original revision check above.
+                if (originalStatusRead && row.Quality is null && command == row.LastCommand
+                    && result is { Outcome: AndroidCompletionRoundOutcome.Response,
+                        Error: AndroidCompletionRoundError.None, RequiresStatusReconciliation: false }
+                    && row.Original.Open is { } original && original.Selection.WorkspaceId == row.Workspace
+                    && response.Schema == row.Original.Schema && response.OpenId == row.Original.OpenId
+                    && response.Limits == original.Limits && response.RequiresFreshApplyReview
+                    && KnownCompletionFailure(response) is { } failure)
+                {
+                    if (!Current()) return AiBlocked("completion.ooda.stale");
+                    return new(CharacterCreationFoundationOutcomes.Blocked, null,
+                        [failure.Code, "completion.android.original-recovery-required"]);
+                }
                 return AiBlocked(response.CancellationRequested ? "completion.android.canceled-remote"
                     : response.State == "not-found" ? "completion.android.missing-original"
                     : response.PendingRound is not null ? "completion.android.pending-original"
@@ -414,9 +472,20 @@ public sealed partial class RunnerSessionCoordinator
         CompletionRoundResponse response, CompletionOodaReviewResult handoff)
     {
         // Only classify after transport admission and the original advice Observe.
+        var failure = KnownCompletionFailure(response);
+        bool classified = handoff is { Outcome: CompletionOodaOutcome.Invalid, Proposal: null, Session: null,
+                UnresolvedRound: null } && failure is not null;
+        return new(CharacterCreationFoundationOutcomes.Blocked, null,
+            [.. handoff.Blockers.Select(blocker => classified
+                && blocker == "completion.quality-bundle.confirmed-review-required" ? failure!.Code : blocker),
+                "completion.android.original-recovery-required"]);
+    }
+
+    private static CompletionRoundFailure? KnownCompletionFailure(CompletionRoundResponse response)
+    {
         // Exact Describe equality rejects unknown codes and mismatched state/action;
-        // project its canonical code, never arbitrary hosted strings. This changes
-        // only the misleading Quality blocker, without settling or releasing custody.
+        // project its canonical code, never arbitrary hosted strings. This helper
+        // grants no admission, advice, settlement or release of retained custody.
         CompletionRoundFailure? failure = response.State switch
         {
             nameof(CompletionOodaOutcome.Invalid) => CompletionRoundFailure.Describe(
@@ -425,15 +494,9 @@ public sealed partial class RunnerSessionCoordinator
                 CompletionOodaOutcome.Unavailable, response.Failure?.Code),
             _ => null
         };
-        bool classified = handoff is { Outcome: CompletionOodaOutcome.Invalid, Proposal: null, Session: null,
-                UnresolvedRound: null }
-            && response is { CandidateAdvice: null, PartialCandidateAdvice: null, PendingRound: null,
+        return response is { CandidateAdvice: null, PartialCandidateAdvice: null, PendingRound: null,
                 CanDispatch: false, CancellationRequested: false, QualityBundle: null, Failure: not null }
-            && failure == response.Failure;
-        return new(CharacterCreationFoundationOutcomes.Blocked, null,
-            [.. handoff.Blockers.Select(blocker => classified
-                && blocker == "completion.quality-bundle.confirmed-review-required" ? failure!.Code : blocker),
-                "completion.android.original-recovery-required"]);
+            && failure == response.Failure ? failure : null;
     }
 
     internal static CharacterCreationFoundationResult<CompletionAssistantProposal> AiTransportBlocked(AndroidCompletionRoundResult result)
