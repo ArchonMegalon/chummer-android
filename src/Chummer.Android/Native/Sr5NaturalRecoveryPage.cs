@@ -578,12 +578,23 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
         finally { if (Current(generation)) { _busy = false; Refresh(); } }
     }
     private bool CanOpenPrerequisite(NativeRecoveryScreen screen)
+        => PrerequisiteContextCurrent(screen)
+            && _mutations.TryInspectCurrent(owner => (owner is null, string.Empty), out _);
+
+    private bool PrerequisiteContextCurrent(NativeRecoveryScreen screen)
         => !_busy && _lifetime is not null && ReferenceEquals(_screen, screen)
             && Current(_generation) && Coordinator.IsNaturalRecoveryEntryCurrent(screen.Entry)
             && screen.Entry.Runner.ContentRevision < long.MaxValue
             && screen.Pending is null && screen.TransferPending is null
-            && !screen.State.Activities.Any(a => !CharacterSr5NaturalRecoveryTransaction.Terminal(a))
-            && _mutations.TryInspectCurrent(owner => (owner is null, string.Empty), out _);
+            && !screen.State.Activities.Any(a => !CharacterSr5NaturalRecoveryTransaction.Terminal(a));
+
+    private bool InspectPrerequisite(NativeRecoveryScreen screen, out Sr5DowntimeCalendarJournal? applying)
+    {
+        applying = null;
+        return PrerequisiteContextCurrent(screen)
+            && Sr5DowntimeCalendarJournalStore.CreateDefault().TryInspectPrerequisite(
+                screen.Entry.Runner.WorkspaceId.Value, screen.Entry.Owner.Owner.NormalizedValue, out applying);
+    }
 
     private string? ConditionTab()
     {
@@ -597,7 +608,7 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
         var prerequisites = screen.State.Prerequisites;
         // One synchronous render needs one observation of the same journal.
         // Do not retain it: each navigation handler checks admission again.
-        bool canOpen = CanOpenPrerequisite(screen);
+        bool canOpen = InspectPrerequisite(screen, out var applying);
         if (prerequisites?.Condition == Sr5RecoveryPrerequisiteState.Missing)
             _body.Add(NativeTheme.Body(Text("Save this runner's Physical and Stun damage before recovering.")));
         else if (prerequisites?.Condition == Sr5RecoveryPrerequisiteState.Unavailable)
@@ -608,7 +619,7 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
             _body.Add(NativeTheme.Body(Text("Review the actual table wounds in Live / playtime. Missing saved values must be confirmed from play before recovery; opening Play does not save a healthy condition.")));
         bool weekFirst = prerequisites?.Condition == Sr5RecoveryPrerequisiteState.Available
             && screen.State.Calendar.Count == 0 && prerequisites.Calendar != Sr5RecoveryPrerequisiteState.Unavailable;
-        if (weekFirst) AddCalendarShortcut(screen, canOpen);
+        if (weekFirst) AddCalendarShortcut(screen, canOpen, applying);
         if (prerequisites?.Condition is Sr5RecoveryPrerequisiteState.Available or Sr5RecoveryPrerequisiteState.Missing)
         {
             _body.Add(NativeTheme.Body(Text("Review and save any new Play damage before planning a rest.")));
@@ -632,11 +643,26 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
         else if (screen.State.UnavailableReason is not null
             && prerequisites is { Condition: Sr5RecoveryPrerequisiteState.Available, Calendar: Sr5RecoveryPrerequisiteState.Available })
             _body.Add(NativeTheme.Body(RecoveryUnavailableNotice()));
-        if (!weekFirst) AddCalendarShortcut(screen, canOpen);
+        if (!weekFirst) AddCalendarShortcut(screen, canOpen, applying);
     }
 
-    private void AddCalendarShortcut(NativeRecoveryScreen screen, bool canOpen)
+    private void AddCalendarShortcut(NativeRecoveryScreen screen, bool canOpen, Sr5DowntimeCalendarJournal? applying)
     {
+        if (applying is not null && screen.State.Prerequisites?.Calendar != Sr5RecoveryPrerequisiteState.Unavailable)
+        {
+            string digest = applying.JournalDigest;
+            AddButton(Text("Check the original calendar save"), "sr5-healing-check-calendar", async () =>
+            {
+                if (InspectPrerequisite(screen, out var pending) || pending?.JournalDigest != digest) return;
+                var entry = screen.Entry;
+                await Navigation.PushAsync(new Sr5DowntimeCalendarWizardPage(Coordinator,
+                    new RunnerSessionSr5DowntimeCalendarAuthority(Coordinator),
+                    Sr5DowntimeCalendarJournalStore.CreateDefault(),
+                    () => Coordinator.IsNaturalRecoverySelectionCurrent(entry),
+                    calendarWeekFirst: true, checkJournalDigest: digest));
+            });
+            return;
+        }
         if (screen.State.Prerequisites?.Calendar == Sr5RecoveryPrerequisiteState.Unavailable)
             _body.Add(NativeTheme.Body(Text("The saved campaign calendar is invalid. Review the original calendar in Windows, then sync or import the runner and reload recovery.")));
         else

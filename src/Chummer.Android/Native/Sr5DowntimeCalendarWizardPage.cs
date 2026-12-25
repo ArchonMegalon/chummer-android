@@ -14,11 +14,16 @@ public partial class Sr5DowntimeCalendarWizardPage : NativePageBase
     private readonly RunnerSessionSr5DowntimeCalendarAuthority _authority;
     private readonly Sr5DowntimeCalendarJournalStore _journalStore;
     private readonly Func<bool>? _entryStillCurrent;
+    private readonly string? _checkJournalDigest;
+    private readonly CharacterOverviewState? _checkEntryContext;
+    private readonly long _checkEntryActivation;
+    private Sr5DowntimeCalendarJournal? _checkOriginal;
     private readonly Guid _ownerId = Guid.NewGuid();
     private readonly Chummer.Application.Owners.OwnerContextStamp? _entryOwner;
     private readonly string? _entryWorkspaceId;
     private readonly CareerSocialEntry? _lifestyleEntry;
     private readonly SemaphoreSlim _loadGate = new(1, 1);
+    private readonly SemaphoreSlim _calendarOperationGate = new(1, 1);
     private readonly Button _retryLoad;
     private readonly Button _leave;
     private readonly Button _lifestyles;
@@ -66,6 +71,7 @@ public partial class Sr5DowntimeCalendarWizardPage : NativePageBase
     private bool _outcomeUnknown;
     private bool _staleReview;
     private bool _reviewCheckpointing;
+    private bool _calendarOperationPending;
     private bool _returningFromDowntimeAction;
     private sealed record ReceiptScope(Sr5DowntimeCalendarJournal Applying,
         CharacterOverviewState Origin, long Activation, long Appearance);
@@ -84,18 +90,25 @@ public partial class Sr5DowntimeCalendarWizardPage : NativePageBase
         RunnerSessionCoordinator coordinator,
         RunnerSessionSr5DowntimeCalendarAuthority authority,
         Sr5DowntimeCalendarJournalStore journalStore,
-        Func<bool>? entryStillCurrent = null, bool calendarWeekFirst = false) : base(coordinator)
+        Func<bool>? entryStillCurrent = null, bool calendarWeekFirst = false,
+        string? checkJournalDigest = null) : base(coordinator)
     {
         _authority = authority ?? throw new ArgumentNullException(nameof(authority));
         _journalStore = journalStore ?? throw new ArgumentNullException(nameof(journalStore));
         _entryStillCurrent = entryStillCurrent;
+        _checkJournalDigest = checkJournalDigest;
         _entryOwner = coordinator.State.DisplayOwnerContext;
         _entryWorkspaceId = coordinator.State.WorkspaceId?.Value;
+        if (checkJournalDigest is not null)
+        {
+            _checkEntryContext = coordinator.State;
+            _checkEntryActivation = coordinator.CaptureAfterRunRewardBinding(_ownerId).ActivationGeneration;
+        }
         _lifestyleEntry = coordinator.CaptureCareerSocialEntry();
         Title = Text("Downtime calendar");
         AutomationId = "sr5-downtime-calendar-page";
         VerticalStackLayout body = new() { Padding = new Thickness(20, 18, 20, 40), Spacing = 14 };
-        body.Add(NativeTheme.Title(Text("Downtime calendar and training")));
+        body.Add(NativeTheme.Title(Text(_checkJournalDigest is null ? "Downtime calendar and training" : "Check the original calendar save")));
         _loadProgress = new ActivityIndicator { AutomationId = "sr5-downtime-calendar-loading" };
         SemanticProperties.SetDescription(_loadProgress, Text("Loading calendar…"));
         body.Add(_loadProgress);
@@ -131,7 +144,7 @@ public partial class Sr5DowntimeCalendarWizardPage : NativePageBase
         _lifestyles.AutomationId = "sr5-downtime-lifestyles";
         _lifestyles.Clicked += async (_, _) => await RunAsync(OpenLifestylesAsync);
         body.Add(_lifestyles);
-        if (!calendarWeekFirst) body.Add(CreateTrainingSection());
+        if (!calendarWeekFirst && _checkJournalDigest is null) body.Add(CreateTrainingSection());
         _operation = NativeTheme.WithColors(new Picker
         {
             AutomationId = "sr5-downtime-calendar-operation", Title = Text("Calendar action"),
@@ -223,7 +236,7 @@ public partial class Sr5DowntimeCalendarWizardPage : NativePageBase
         SemanticProperties.SetDescription(_clear, Text("Start another calendar change"));
         _clear.Clicked += async (_, _) => await RunAsync(ClearAppliedAsync);
         body.Add(_clear);
-        if (calendarWeekFirst) body.Add(CreateTrainingSection());
+        if (calendarWeekFirst && _checkJournalDigest is null) body.Add(CreateTrainingSection());
         Content = new ScrollView { Content = body };
         RefreshEnabledState();
     }
@@ -232,7 +245,7 @@ public partial class Sr5DowntimeCalendarWizardPage : NativePageBase
         => new() { Spacing = 4, Children = { NativeTheme.FieldLabel(Text(label)), input } };
 
     private bool CanOpenLifestyles()
-        => _lifestyleEntry is { } entry && EntryIsCurrent()
+        => _checkJournalDigest is null && _lifestyleEntry is { } entry && EntryIsCurrent()
             && Coordinator.IsCareerLifestylePaymentIdentityCurrent(entry)
             && CurrentBindingMatches() && !_loading && !_loadFailed && !_reviewCheckpointing
             && _load is { IsReady: true } && !_outcomeUnknown && !_retainedReadBlocked
@@ -252,8 +265,17 @@ public partial class Sr5DowntimeCalendarWizardPage : NativePageBase
     protected override async Task PrepareForAppearanceRefreshAsync(
         CancellationToken cancellationToken)
     {
+        // Do not let a returning appearance overtake an admitted Calendar operation.
+        // Take this gate before the read gate; independent training reads stay usable.
+        await _calendarOperationGate.WaitAsync(cancellationToken);
+        try { await PrepareCalendarAppearanceAsync(cancellationToken); }
+        finally { _calendarOperationGate.Release(); }
+    }
+
+    private async Task PrepareCalendarAppearanceAsync(CancellationToken cancellationToken)
+    {
         // A canceled appearance releases the gate before its successor loads.
-        // A completed failure stays on screen until an explicit read retry.
+        // An ordinary-route failure stays on screen until an explicit read retry.
         await _loadGate.WaitAsync(cancellationToken);
         try
         {
@@ -267,7 +289,8 @@ public partial class Sr5DowntimeCalendarWizardPage : NativePageBase
                     && binding.WorkspaceRevision != Coordinator.State.ContentRevision)
                     _loaded = false;
             }
-            if (!_loaded) await LoadCalendarAsync(cancellationToken, readOnly: false);
+            if (!_loaded || _checkJournalDigest is not null)
+                await LoadCalendarAsync(cancellationToken, readOnly: false);
             else if (_trainingRefreshPending && _lifestyleEntry is { } trainingEntry
                 && Coordinator.IsCareerLifestylePaymentIdentityCurrent(trainingEntry) && CurrentBindingMatches())
                 await LoadTrainingPlansAsync(cancellationToken);
@@ -342,7 +365,8 @@ public partial class Sr5DowntimeCalendarWizardPage : NativePageBase
         finally
         {
             _loading = false;
-            if (IsCurrentAppearanceGeneration(appearance)) RefreshEnabledState();
+            if (!IsCurrentAppearanceGeneration(appearance)) _loaded = false;
+            else RefreshEnabledState();
         }
     }
 
@@ -350,7 +374,7 @@ public partial class Sr5DowntimeCalendarWizardPage : NativePageBase
     {
         // TryRead also reconciles mutation ownership. This inspection must not.
         // Once retained/unknown work is observed, leave recovery to a new entry.
-        if (_reviewCheckpointing || _journal is not null || _outcomeUnknown || _retainedReadBlocked) return false;
+        if (_checkJournalDigest is not null || _reviewCheckpointing || _journal is not null || _outcomeUnknown || _retainedReadBlocked) return false;
         var retained = await RunJournalAsync(() =>
         {
             bool found = _journalStore.TryReadRetained(out _, out string blocker);
@@ -410,10 +434,12 @@ public partial class Sr5DowntimeCalendarWizardPage : NativePageBase
             return (success, saved, blocker);
         }, cancellationToken);
 
-    private async Task<bool> ReturnJournalToReviewAsync(Sr5DowntimeCalendarJournal applying)
+    private async Task<bool> ReturnJournalToReviewAsync(Sr5DowntimeCalendarJournal applying, long appearance)
     {
         var returned = await RunJournalAsync(() =>
         {
+            if (!IsCurrentAppearanceGeneration(appearance) || !CurrentBindingMatches())
+                throw new InvalidOperationException(Text("The saved runner changed. Reopen Downtime before reviewing."));
             bool success = _journalStore.TryReturnToReview(applying, out var saved, out string blocker);
             return (Success: success, Journal: saved, Blocker: blocker);
         });
@@ -446,10 +472,40 @@ public partial class Sr5DowntimeCalendarWizardPage : NativePageBase
         }
         _binding.Text = string.Empty;
         NativeTheme.BindColor(_binding, global::Microsoft.Maui.Controls.Label.TextColorProperty, NativeTheme.Text);
+        if (_checkJournalDigest is { } expected)
+        {
+            // Revalidate after navigation and projection. Never fall through to
+            // an empty form, another pending action, training or a new save.
+            string workspace = _load.Binding!.WorkspaceId;
+            if (_entryOwner is not { IsValid: true } entryOwner)
+                throw new InvalidOperationException(Text("The saved runner changed. Reopen Downtime before reviewing."));
+            string owner = entryOwner.Owner.NormalizedValue;
+            var original = await RunJournalAsync(() =>
+            {
+                _journalStore.TryInspectOriginal(workspace, owner, expected, _checkOriginal, out var pending);
+                return pending;
+            }, cancellationToken);
+            if (original is null)
+            {
+                // A rejected reread cannot retain the prior appearance's journal
+                // or receipt display. Keep the original request and digest frozen.
+                _journal = null; _session = null;
+                _receiptScope = null; _receiptContext = null;
+                _recordedResult = null; _recordedRefreshFailed = false;
+                MarkOutcomeUnknown(Text("The saved receipt could not be verified for the current owner and runner."));
+                return;
+            }
+            // Retain the exact admitted request before recovery can finish a disk
+            // fence after this appearance departs. Never infer it from another journal.
+            _checkOriginal ??= original;
+            _journal = original;
+            await RecoverJournalAsync(original, cancellationToken);
+            return;
+        }
         PopulateWeeks(_load.Editor!);
-        if (loadTrainingPlans) await LoadTrainingPlansAsync(cancellationToken);
         if (readOnly)
         {
+            if (loadTrainingPlans) await LoadTrainingPlansAsync(cancellationToken);
             // Recheck after the await: another page may have retained an action.
             // Never recover, clear, reconcile or replay it from a read retry.
             if (!await CanRetryReadAsync()) { await ShowLoadFailureAsync(); return; }
@@ -457,11 +513,30 @@ public partial class Sr5DowntimeCalendarWizardPage : NativePageBase
             _session.Bind(_load.Binding!, _load.Editor!);
             return;
         }
-        var retained = await RunJournalAsync(() =>
+        (bool Found, Sr5DowntimeCalendarJournal? Journal, string Blocker) ReadJournal()
         {
             bool found = _journalStore.TryRead(out var journal, out string blocker);
-            return (Found: found, Journal: journal, Blocker: blocker);
-        }, cancellationToken);
+            return (found, journal, blocker);
+        }
+        var retained = await RunJournalAsync(ReadJournal, cancellationToken);
+        if (loadTrainingPlans)
+        {
+            if (retained.Found
+                ? retained.Journal is { Phase: Sr5DowntimeCalendarJournalPhase.Review }
+                : string.IsNullOrWhiteSpace(retained.Blocker))
+            {
+                await LoadTrainingPlansAsync(cancellationToken);
+                // Training can yield while another page retains a Calendar action.
+                // Recheck before restoring a review or exposing a new edit session.
+                retained = await RunJournalAsync(ReadJournal, cancellationToken);
+            }
+            else
+            {
+                // Original unresolved/saved actions do not need the optional ledger.
+                // Refresh it when an Applied receipt is explicitly cleared for editing.
+                _trainingLoaded = false;
+            }
+        }
         _journal = retained.Journal;
         if (!retained.Found)
         {
@@ -486,6 +561,8 @@ public partial class Sr5DowntimeCalendarWizardPage : NativePageBase
         if (_entryOwner is not { IsValid: true } || _entryOwner != Coordinator.State.DisplayOwnerContext
             || string.IsNullOrWhiteSpace(_entryWorkspaceId)
             || _entryWorkspaceId != Coordinator.State.WorkspaceId?.Value
+            || _checkEntryContext is { } checkEntry
+                && !Coordinator.IsWizardReceiptSelectionCurrent(checkEntry, _checkEntryActivation)
             || _entryStillCurrent?.Invoke() == false)
             _entryExpired = true;
         return !_entryExpired;
@@ -522,6 +599,7 @@ public partial class Sr5DowntimeCalendarWizardPage : NativePageBase
         { MarkOutcomeUnknown(Text("The saved receipt could not be verified for the current owner and runner.")); return; }
         if (journal.Phase == Sr5DowntimeCalendarJournalPhase.Applied)
         {
+            _outcomeUnknown = false;
             _status.Text = RecoveryReceiptText(journal);
             NativeTheme.BindColor(_status, global::Microsoft.Maui.Controls.Label.TextColorProperty, NativeTheme.Success);
             _receiptStatus.Text = _status.Text;
@@ -565,6 +643,7 @@ public partial class Sr5DowntimeCalendarWizardPage : NativePageBase
                 if (completed.Success)
                 {
                     _journal = completed.Journal;
+                    _outcomeUnknown = false;
                     _status.Text = Text("Calendar change saved.");
                     _receiptStatus.Text = _status.Text;
                     NativeTheme.BindColor(_status, global::Microsoft.Maui.Controls.Label.TextColorProperty, NativeTheme.Success);
@@ -592,6 +671,7 @@ public partial class Sr5DowntimeCalendarWizardPage : NativePageBase
         {
             _journal = recovered.Journal;
             _session = null;
+            _outcomeUnknown = false;
             _status.Text = RecoveryReceiptText(recovered.Journal);
             _receiptStatus.Text = _status.Text;
             NativeTheme.BindColor(_status, global::Microsoft.Maui.Controls.Label.TextColorProperty, NativeTheme.Success);
@@ -665,11 +745,47 @@ public partial class Sr5DowntimeCalendarWizardPage : NativePageBase
         _notesColor.Text = preview.NotesColor;
     }
 
-    private async Task ReviewAsync()
+    private async Task RunCalendarOperationAsync(Func<long, Task> operation)
+    {
+        long appearance = CaptureAppearanceGeneration();
+        if (!IsCurrentAppearanceGeneration(appearance) || _calendarOperationPending) return;
+        var context = Coordinator.State;
+        long activation = Coordinator.CaptureAfterRunRewardBinding(_ownerId).ActivationGeneration;
+        var session = _session;
+        var journal = _journal;
+        _calendarOperationPending = true;
+        try
+        {
+            // An appearance may already own the gate. Retain the original entry
+            // while waiting; duplicate taps must not queue another operation.
+            await _calendarOperationGate.WaitAsync();
+            try
+            {
+                if (!IsCurrentAppearanceGeneration(appearance)
+                    || !Coordinator.IsWizardReceiptSelectionCurrent(context, activation)
+                    || !ReferenceEquals(session, _session) || !ReferenceEquals(journal, _journal)
+                    || !EntryIsCurrent()) return;
+                try { await operation(appearance); }
+                finally
+                {
+                    // Finish admitted disk fences and receipt continuations before
+                    // a successor appearance can decide whether it needs to load.
+                    if (!IsCurrentAppearanceGeneration(appearance)) _loaded = false;
+                }
+            }
+            finally { _calendarOperationGate.Release(); }
+        }
+        finally { _calendarOperationPending = false; }
+    }
+
+    private Task ReviewAsync() => RunCalendarOperationAsync(ReviewCurrentAsync);
+
+    private async Task ReviewCurrentAsync(long appearance)
     {
         // An ordinary training reload reads a separate ledger. Only a stale
         // binding can replace the calendar session during that reload.
-        if (_reviewCheckpointing || _loading || (_trainingReading && _trainingAuthorityStale)
+        if (!IsCurrentAppearanceGeneration(appearance) || !_loaded || _loadFailed || _outcomeUnknown
+            || _reviewCheckpointing || _loading || (_trainingReading && _trainingAuthorityStale)
             || _pendingTrainingButton is not null
             || _session is null || _load is not { IsReady: true }) return;
         if (!CurrentBindingMatches())
@@ -699,7 +815,6 @@ public partial class Sr5DowntimeCalendarWizardPage : NativePageBase
         var session = _session;
         var preview = session.State.Preview;
         var context = Coordinator.State;
-        long appearance = CaptureAppearanceGeneration();
         long activation = Coordinator.CaptureAfterRunRewardBinding(_ownerId).ActivationGeneration;
         string? previousStatus = _status.Text;
         string progress = Text("Preparing calendar preview…");
@@ -710,7 +825,7 @@ public partial class Sr5DowntimeCalendarWizardPage : NativePageBase
             RefreshEnabledState();
             var created = await RunJournalAsync(() =>
             {
-                if (!IsCurrentAppearanceGeneration(appearance)
+                if (!IsCurrentAppearanceGeneration(appearance) || !CurrentBindingMatches()
                     || !Coordinator.IsWizardReceiptSelectionCurrent(context, activation))
                     throw new InvalidOperationException(Text("The saved runner changed. Reopen Downtime before reviewing."));
                 bool success = _journalStore.TryWriteReview(session, _ownerId, out var journal, out string failure,
@@ -751,7 +866,8 @@ public partial class Sr5DowntimeCalendarWizardPage : NativePageBase
     {
         long appearance = CaptureAppearanceGeneration();
         var session = _session;
-        if (session?.State.Preview is not { } preview || _staleReview || _outcomeUnknown
+        if (!IsCurrentAppearanceGeneration(appearance) || !_loaded || _loading || _loadFailed
+            || session?.State.Preview is not { } preview || _staleReview || _outcomeUnknown
             || _reviewCheckpointing || _journal is not { Phase: Sr5DowntimeCalendarJournalPhase.Review } review
             || !Equals(preview, review.Review.Preview)) return false;
         RequireCurrentEntry(CancellationToken.None);
@@ -761,19 +877,22 @@ public partial class Sr5DowntimeCalendarWizardPage : NativePageBase
             PreviewText(preview),
             Text("Confirm"),
             Text("Cancel"));
-        if (!accepted) { session.TryConfirm(string.Empty); return false; }
         if (!IsCurrentAppearanceGeneration(appearance)) return false;
         RequireCurrentEntry(CancellationToken.None);
         if (!ReferenceEquals(session, _session) || !ReferenceEquals(preview, session.State.Preview)
             || !Equals(review, _journal) || !CurrentBindingMatches() || _staleReview || _outcomeUnknown)
             throw new InvalidOperationException(Text("The saved runner changed. Reopen Downtime before confirming."));
+        if (!accepted) { session.TryConfirm(string.Empty); return false; }
         return session.TryConfirm(preview.PreviewDigest);
     }
 
-    private async Task ApplyAsync()
+    private Task ApplyAsync() => RunCalendarOperationAsync(ApplyCurrentAsync);
+
+    private async Task ApplyCurrentAsync(long appearance)
     {
+        if (!IsCurrentAppearanceGeneration(appearance) || !_loaded || _loading || _loadFailed
+            || _reviewCheckpointing || _staleReview || _outcomeUnknown) return;
         RequireCurrentEntry(CancellationToken.None);
-        long appearance = CaptureAppearanceGeneration();
         if (_session is null || !_session.State.CanApply
             || _journal is not { Phase: Sr5DowntimeCalendarJournalPhase.Review } review
             || _session.State.Preview is not { } preview || !Equals(preview, review.Review.Preview))
@@ -795,6 +914,8 @@ public partial class Sr5DowntimeCalendarWizardPage : NativePageBase
             Chummer.Application.Workspaces.WorkspaceWizardTransaction.OperationIdentity(id,review.Review.WorkspaceRevision,action),action);
         var transition = await RunJournalAsync(() =>
         {
+            if (!IsCurrentAppearanceGeneration(appearance) || !CurrentBindingMatches())
+                throw new InvalidOperationException(Text("The saved runner changed before Applying. Reopen Downtime."));
             bool success = _journalStore.TryBeginApplying(review, out var saved, out string failure, request, review.CoreOwnerId);
             return (Success: success, Journal: saved, Blocker: failure);
         });
@@ -848,7 +969,8 @@ public partial class Sr5DowntimeCalendarWizardPage : NativePageBase
             if (HasRecordedChange()) { ShowRecordedRefreshFailure(); return; }
             if (!Coordinator.WizardMutationDispatched
                 && Coordinator.LastWizardMutationResult is { Outcome: WorkspaceWizardOutcome.Rejected }
-                && CurrentBindingMatches() && await ReturnJournalToReviewAsync(applying))
+                && IsCurrentAppearanceGeneration(appearance) && CurrentBindingMatches()
+                && await ReturnJournalToReviewAsync(applying, appearance))
             { _status.Text = Text("The action did not reach dispatch. Reopen the review."); _outcomeUnknown = false; return; }
             // A lost response cannot authorize a retry. Only the original Core
             // receipt may resolve a dispatched operation.
@@ -857,8 +979,8 @@ public partial class Sr5DowntimeCalendarWizardPage : NativePageBase
         finally { Coordinator.CalendarMutationResultObserved -= ObserveRecordedResult; }
         TryShowRecordedChange(applying, request, Coordinator.LastWizardMutationResult, appearance);
         if (Coordinator.LastWizardMutationResult is { Outcome: WorkspaceWizardOutcome.Rejected }
-            && CurrentBindingMatches()
-            && await ReturnJournalToReviewAsync(applying))
+            && IsCurrentAppearanceGeneration(appearance) && CurrentBindingMatches()
+            && await ReturnJournalToReviewAsync(applying, appearance))
         { _status.Text = Text("The action was rejected before saving. Reopen the review."); _outcomeUnknown = false; return; }
         _session = null;
         if (receiptScope is not null)
@@ -1033,8 +1155,13 @@ public partial class Sr5DowntimeCalendarWizardPage : NativePageBase
 
     private Task EditReviewAsync() => DiscardReviewAsync(staleOnly: false);
 
-    private async Task DiscardReviewAsync(bool staleOnly)
+    private Task DiscardReviewAsync(bool staleOnly)
+        => RunCalendarOperationAsync(appearance => DiscardReviewCurrentAsync(staleOnly, appearance));
+
+    private async Task DiscardReviewCurrentAsync(bool staleOnly, long appearance)
     {
+        if (!IsCurrentAppearanceGeneration(appearance) || !_loaded || _loading || _loadFailed
+            || _reviewCheckpointing) return;
         RequireCurrentEntry(CancellationToken.None);
         if (_load is not { IsReady: true } || !CurrentBindingMatches())
             throw new InvalidOperationException(Text("The saved runner changed. Reopen Downtime before reviewing."));
@@ -1045,6 +1172,8 @@ public partial class Sr5DowntimeCalendarWizardPage : NativePageBase
                 ? Text("Only an exact unapplied Downtime Calendar review can be discarded.") : blocker);
         var removed = await RunJournalAsync(() =>
         {
+            if (!IsCurrentAppearanceGeneration(appearance) || !CurrentBindingMatches())
+                throw new InvalidOperationException(Text("The saved runner changed. Reopen Downtime before reviewing."));
             bool success = _journalStore.TryDiscardUnappliedReview(review, out string failure);
             return (Success: success, Blocker: failure);
         });
@@ -1061,42 +1190,64 @@ public partial class Sr5DowntimeCalendarWizardPage : NativePageBase
     private async Task ClearAppliedAsync()
     {
         long appearance = CaptureAppearanceGeneration();
-        bool receiptCurrent = VerifiedReceiptIsCurrent();
-        string blocker = string.Empty;
-        if (_journal is not { Phase: Sr5DowntimeCalendarJournalPhase.Applied } applied
-            || !(receiptCurrent || CurrentBindingMatches()) || _outcomeUnknown)
-            throw new InvalidOperationException(string.IsNullOrWhiteSpace(blocker)
-                ? Text("Only an exact Applied Calendar receipt can be cleared.") : blocker);
-        (bool Success, string Blocker) Remove()
+        if (!IsCurrentAppearanceGeneration(appearance) || !_loaded || _loading || _loadFailed
+            || _reviewCheckpointing) return;
+        if (_checkJournalDigest is not null || !await _loadGate.WaitAsync(0)) return;
+        try
         {
-            bool success = _journalStore.TryClearResolved(applied, out string failure);
-            return (success, failure);
+            if (!IsCurrentAppearanceGeneration(appearance)) return;
+            bool receiptCurrent = VerifiedReceiptIsCurrent();
+            if (_journal is not { Phase: Sr5DowntimeCalendarJournalPhase.Applied } applied
+                || !(receiptCurrent || CurrentBindingMatches()) || _outcomeUnknown)
+                throw new InvalidOperationException(Text("Only an exact Applied Calendar receipt can be cleared."));
+            // Clearing and rebuilding the edit session are one load operation.
+            // A successor appearance must wait, then reload if this one departed.
+            _loaded = false;
+            _loading = true;
+            _session = null;
+            RefreshEnabledState();
+            (bool Success, string Blocker) Remove()
+            {
+                if (!IsCurrentAppearanceGeneration(appearance)
+                    || !(receiptCurrent ? VerifiedReceiptIsCurrent() : CurrentBindingMatches()))
+                    throw new InvalidOperationException(Text("Only an exact Applied Calendar receipt can be cleared."));
+                bool success = _journalStore.TryClearResolved(applied, out string failure);
+                return (success, failure);
+            }
+            var scope = _receiptScope;
+            var context = _receiptContext;
+            var removed = receiptCurrent
+                ? await RunReceiptJournalAsync(scope!, context!, Remove)
+                : await RunJournalAsync(Remove);
+            if (receiptCurrent && !ReceiptContextIsCurrent(scope!, context!)) { ClearRecoveryDisplay(); return; }
+            if (!removed.Success) throw new InvalidOperationException(removed.Blocker);
+            _journal = null;
+            _receiptScope = null; _receiptContext = null;
+            _receiptStatus.Text = string.Empty;
+            if (!EntryIsCurrent() || !IsCurrentAppearanceGeneration(appearance)) { ClearRecoveryDisplay(); return; }
+            await LoadCalendarAsync(CancellationToken.None, readOnly: true, loadTrainingPlans: !_trainingLoaded);
+            if (!IsCurrentAppearanceGeneration(appearance) || !_loaded || _loadFailed
+                || _session is null || !CurrentBindingMatches()) return;
+            _status.Text = Text("Choose your next calendar change.");
+            NativeTheme.BindColor(_status, global::Microsoft.Maui.Controls.Label.TextColorProperty, NativeTheme.Muted);
         }
-        var scope = _receiptScope;
-        var context = _receiptContext;
-        var removed = receiptCurrent
-            ? await RunReceiptJournalAsync(scope!, context!, Remove)
-            : await RunJournalAsync(Remove);
-        if (receiptCurrent && !ReceiptContextIsCurrent(scope!, context!)) { ClearRecoveryDisplay(); return; }
-        if (!removed.Success) throw new InvalidOperationException(removed.Blocker);
-        _journal = null;
-        _receiptScope = null; _receiptContext = null;
-        _receiptStatus.Text = string.Empty;
-        if (!EntryIsCurrent()) { _load = null; _session = null; return; }
-        var refreshed = await _authority.LoadAsync();
-        RequireCurrentEntry(CancellationToken.None);
-        if (!IsCurrentAppearanceGeneration(appearance)) return;
-        _load = refreshed;
-        _session = null;
-        if (_load.IsReady)
+        catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            PopulateWeeks(_load.Editor!);
-            _session = new Sr5DowntimeCalendarDesktopSession();
-            _session.Bind(_load.Binding!, _load.Editor!);
+            if (IsCurrentAppearanceGeneration(appearance))
+            {
+                _loaded = true;
+                await ShowLoadFailureAsync();
+            }
+            else ClearRecoveryDisplay();
+            throw;
         }
-        _status.Text = Text("Choose your next calendar change.");
-        NativeTheme.BindColor(_status, global::Microsoft.Maui.Controls.Label.TextColorProperty, NativeTheme.Muted);
-        _receiptStatus.Text = string.Empty;
+        finally
+        {
+            _loading = false;
+            if (!IsCurrentAppearanceGeneration(appearance)) _loaded = false;
+            _loadGate.Release();
+            if (IsCurrentAppearanceGeneration(appearance)) RefreshEnabledState();
+        }
     }
 
     private void MarkOutcomeUnknown(string message)
@@ -1121,7 +1272,10 @@ public partial class Sr5DowntimeCalendarWizardPage : NativePageBase
         bool saving = (entryCurrent || recorded) && !_loadFailed && !_outcomeUnknown
             && _journal?.Phase == Sr5DowntimeCalendarJournalPhase.Applying;
         bool checkpointing = entryCurrent && _reviewCheckpointing;
-        bool current = !_loading && !_loadFailed && entryCurrent
+        // A late read can leave a valid binding after departure. Only a live,
+        // completed appearance may offer writes; re-entry performs its own load.
+        bool current = IsCurrentAppearanceGeneration(CaptureAppearanceGeneration())
+            && _loaded && !_loading && !_loadFailed && entryCurrent
             && _load is { IsReady: true } && !_outcomeUnknown && CurrentBindingMatches();
         _retryLoad.IsVisible = _loadFailed && _canRetryRead && entryCurrent;
         _retryLoad.IsEnabled = _retryLoad.IsVisible && !_loading;
@@ -1132,17 +1286,17 @@ public partial class Sr5DowntimeCalendarWizardPage : NativePageBase
         }
         bool ready = current && !_staleReview && !_reviewCheckpointing;
         bool review = _journal?.Phase == Sr5DowntimeCalendarJournalPhase.Review;
-        _lifestyles.IsVisible = _journal is null;
+        _lifestyles.IsVisible = _checkJournalDigest is null && _journal is null;
         bool applying = _journal?.Phase == Sr5DowntimeCalendarJournalPhase.Applying;
         bool applied = (current || receiptCurrent) && _journal?.Phase == Sr5DowntimeCalendarJournalPhase.Applied;
         _leave.IsVisible = loading || _loadFailed || !entryCurrent || _outcomeUnknown
             || (applied && Navigation.NavigationStack.Count > 1);
-        bool editing = ready && !review && !applying && !applied;
+        bool editing = _checkJournalDigest is null && ready && !review && !applying && !applied;
         _bindingCard.IsVisible = entryCurrent && !loading && !_loadFailed && !string.IsNullOrWhiteSpace(_binding.Text);
         _discardReview.IsVisible = _staleReview && review && !_outcomeUnknown;
         _discardReview.IsEnabled = _discardReview.IsVisible && current && _entryStillCurrent?.Invoke() != false;
         bool targetRequired = _operation.SelectedIndex is 1 or 2;
-        _form.IsVisible = current && !review && !applying && !applied;
+        _form.IsVisible = _checkJournalDigest is null && current && !review && !applying && !applied;
         _form.IsEnabled = editing;
         _operation.IsEnabled = editing;
         _weekPicker.IsVisible = targetRequired;
@@ -1156,7 +1310,7 @@ public partial class Sr5DowntimeCalendarWizardPage : NativePageBase
         _year.IsEnabled = _week.IsEnabled = _notes.IsEnabled = _notesColor.IsEnabled = editing;
         _weekPicker.IsEnabled = editing && targetRequired;
         _review.IsVisible = _form.IsVisible;
-        _review.IsEnabled = editing && !(_trainingReading && _trainingAuthorityStale)
+        _review.IsEnabled = editing && _session is not null && !(_trainingReading && _trainingAuthorityStale)
             && _pendingTrainingButton is null && (!targetRequired || SelectedWeek() is not null);
         Sr5DowntimeCalendarPreview? preview = review ? _journal!.Review.Preview : _session?.State.Preview;
         _preview.Text = preview is null ? string.Empty : PreviewText(preview);
@@ -1170,7 +1324,7 @@ public partial class Sr5DowntimeCalendarWizardPage : NativePageBase
             : checkpointing ? "Preparing calendar preview…" : "Loading calendar…"));
         _loadProgress.IsVisible = loading || saving || checkpointing;
         _loadProgress.IsRunning = _loadProgress.IsVisible;
-        _clear.IsVisible = applied; _clear.IsEnabled = applied;
+        _clear.IsVisible = applied && _checkJournalDigest is null; _clear.IsEnabled = _clear.IsVisible;
         _outcomeUnknownStatus.IsVisible = _outcomeUnknown;
         _receiptStatus.IsVisible = applied || recorded;
         _outcomeUnknownCard.IsVisible = _outcomeUnknownStatus.IsVisible && !_loadFailed && entryCurrent;

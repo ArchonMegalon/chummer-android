@@ -377,6 +377,64 @@ internal sealed class Sr5DowntimeCalendarJournalStore
             return TryReadLocked(out journal, out blocker);
     }
 
+    // Inspect the shared mutation owner and the typed journal together. An
+    // unrelated or unreadable owner must never look like an empty journal.
+    internal bool TryInspectPrerequisite(string workspace, string coreOwner,
+        out Sr5DowntimeCalendarJournal? applying)
+    {
+        Sr5DowntimeCalendarJournal? match = null;
+        bool free = _mutationOwners.TryInspectCurrent(owner =>
+        {
+            if (owner is null) return (true, string.Empty);
+            if (owner.Domain == Sr5CareerMutationDomains.DowntimeCalendar
+                && owner.WorkspaceId == workspace && !string.IsNullOrWhiteSpace(coreOwner)
+                && TryReadRetained(out var journal, out _)
+                && journal is { Phase: Sr5DowntimeCalendarJournalPhase.Applying, CoreRequest: not null }
+                && journal.CoreOwnerId == coreOwner && Owner(journal) == owner)
+                match = journal;
+            return (false, string.Empty);
+        }, out _);
+        applying = match;
+        return free;
+    }
+
+    // Receipt-only re-entry may observe the completion of the Applying journal
+    // this page inspected. Inspect ownership without reconciling or releasing it.
+    internal bool TryInspectOriginal(string workspace, string coreOwner, string expectedDigest,
+        Sr5DowntimeCalendarJournal? original, out Sr5DowntimeCalendarJournal? retained)
+    {
+        Sr5DowntimeCalendarJournal? match = null;
+        bool found = _mutationOwners.TryInspectCurrent(owner =>
+        {
+            if (string.IsNullOrWhiteSpace(coreOwner)
+                || !TryReadRetained(out var journal, out _)
+                || journal is not { CoreRequest: not null }
+                || journal.Review.WorkspaceId != workspace || journal.CoreOwnerId != coreOwner)
+                return (false, string.Empty);
+            if (journal.Phase == Sr5DowntimeCalendarJournalPhase.Applying
+                && journal.JournalDigest == expectedDigest && Owner(journal) == owner
+                && (original is null || journal == original))
+                match = journal;
+            else if (original is { Phase: Sr5DowntimeCalendarJournalPhase.Applying, CoreRequest: not null }
+                && original.IsExact() && original.JournalDigest == expectedDigest
+                && original.Review.WorkspaceId == workspace && original.CoreOwnerId == coreOwner
+                && original.Version < long.MaxValue && journal.Version == original.Version + 1
+                && journal.Phase == Sr5DowntimeCalendarJournalPhase.Applied
+                && (owner is null || owner == Owner(original))
+                && journal == Sr5DowntimeCalendarJournal.Sign(original with
+                {
+                    Version = journal.Version,
+                    Phase = Sr5DowntimeCalendarJournalPhase.Applied,
+                    Receipt = journal.Receipt,
+                    CommittedReceipt = journal.CommittedReceipt
+                }))
+                match = journal;
+            return (match is not null, string.Empty);
+        }, out _);
+        retained = found ? match : null;
+        return retained is not null;
+    }
+
     public bool TryRead(out Sr5DowntimeCalendarJournal? journal, out string blocker)
     {
         bool found;

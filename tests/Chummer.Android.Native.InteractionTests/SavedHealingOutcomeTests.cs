@@ -1084,6 +1084,8 @@ internal static partial class AfterRunAuthorityHarness
                 var calendar = EnabledButtons().Single(x => x.AutomationId == "sr5-healing-calendar");
                 Require(Array.IndexOf(EnabledButtons(), calendar) < Array.FindIndex(EnabledButtons(),
                     x => x.AutomationId == "sr5-healing-open-live-play"), "A missing week should come before optional damage edits.");
+                Require(!IssuedElements(page).Any(x => x.AutomationId == "sr5-healing-check-calendar"),
+                    "Without a pending calendar request, the original-result check must stay hidden.");
                 string pendingMutation = JsonSerializer.Serialize(new Sr5CareerMutationOwner(1,
                     Sr5CareerMutationDomains.DowntimeCalendar, entry.Runner.WorkspaceId.Value, entry.Runner.OwnerId,
                     Guid.NewGuid(), 2, entry.Runner.ContentRevision, new string('a', 64)));
@@ -1100,10 +1102,273 @@ internal static partial class AfterRunAuthorityHarness
                     Require(!EnabledButtons().Any(x => x.AutomationId is "sr5-healing-calendar" or "sr5-healing-open-live-play"
                         || x.AutomationId?.StartsWith("sr5-healing-record-", StringComparison.Ordinal) == true),
                         "A new pending mutation must disable every prerequisite on the next render.");
+                    Require(!IssuedElements(page).Any(x => x.AutomationId == "sr5-healing-check-calendar"),
+                        "A fabricated shared owner without its exact typed Applying journal must not offer a calendar check.");
                     Require(preferences.Get(SavedHealingPreferences.MutationKey, string.Empty) == pendingMutation,
                         "Rendering and rejecting stale navigation must preserve the pending journal.");
                 }
                 finally { preferences.Remove(SavedHealingPreferences.MutationKey); }
+
+                // Retain a real, store-created Applying journal, but never dispatch its request
+                // or manufacture a receipt. The recovery screen remains a display observation.
+                var calendarLoad = await new RunnerSessionSr5DowntimeCalendarAuthority(runtime.Coordinator).LoadAsync();
+                Require(calendarLoad.IsReady, "Pending calendar fixture needs the saved calendar: " + calendarLoad.Blocker);
+                var calendarSession = new Sr5DowntimeCalendarDesktopSession();
+                calendarSession.Bind(calendarLoad.Binding!, calendarLoad.Editor!);
+                Require(calendarSession.TryPreviewAdd(Guid.NewGuid(), 2088, 1, out var calendarBlocker),
+                    "Pending calendar preview failed: " + calendarBlocker);
+                var calendarStore = Sr5DowntimeCalendarJournalStore.CreateDefault();
+                var calendarBackend = new PreferencesSr5DowntimeCalendarJournalBackend();
+                var mutationBackend = new PreferencesSr5CareerMutationOwnerBackend();
+                Require(calendarBackend.Read() == string.Empty && mutationBackend.Read() == string.Empty,
+                    "Pending calendar fixture must start without another retained journal.");
+                string coreOwner = entry.Owner.Owner.NormalizedValue;
+                try
+                {
+                    Require(calendarStore.TryWriteReview(calendarSession, entry.Runner.OwnerId, out var calendarReview,
+                        out calendarBlocker, coreOwner), "Calendar review was not retained: " + calendarBlocker);
+                    Require(calendarSession.TryConfirm(calendarSession.State.Preview!.PreviewDigest),
+                        "Calendar fixture preview was not confirmed.");
+                    var add = calendarSession.CreateAddRequest() ?? throw new Exception("Calendar add request was not created.");
+                    var action = new WorkspaceCalendarAdd(add.ExpectedCalendarRevision, add.ExpectedSourceAuthorityDigest,
+                        add.NewIdentity, add.RequestedFirstYear, add.RequestedFirstWeek);
+                    var request = new WorkspaceWizardRequest(runtime.Id, entry.Runner.ContentRevision,
+                        WorkspaceWizardTransaction.OperationIdentity(runtime.Id, entry.Runner.ContentRevision, action), action);
+                    Require(calendarStore.TryBeginApplying(calendarReview, out var applying, out calendarBlocker, request, coreOwner),
+                        "Calendar fixture did not enter Applying: " + calendarBlocker);
+                    Require(applying.IsExact() && applying.Phase == Sr5DowntimeCalendarJournalPhase.Applying
+                        && applying.Review.WorkspaceId == runtime.Id.Value && applying.CoreOwnerId == coreOwner
+                        && applying.CoreRequest == request && applying.Receipt is null && applying.CommittedReceipt is null,
+                        "The fixture must retain the exact original Core request without a receipt.");
+                    string applyingBytes = calendarBackend.Read();
+                    string ownerBytes = mutationBackend.Read();
+                    var sharedOwner = JsonSerializer.Deserialize<Sr5CareerMutationOwner>(ownerBytes)!;
+                    var ownerBackend = mutationBackend.For(sharedOwner);
+                    Require(sharedOwner.WorkspaceId == applying.Review.WorkspaceId && sharedOwner.OwnerId == applying.OwnerId
+                        && sharedOwner.ActionId == applying.ActionId && sharedOwner.ApplyingCheckpointVersion == applying.Version,
+                        "The store must retain the matching shared mutation owner.");
+
+                    void RequireEditsBlocked() => Require(!EnabledButtons().Any(x =>
+                        x.AutomationId is "sr5-healing-calendar" or "sr5-healing-open-live-play"
+                        || x.AutomationId?.StartsWith("sr5-healing-record-", StringComparison.Ordinal) == true),
+                        "Checking an original calendar save must leave every edit and condition prerequisite disabled.");
+                    void RequireNoCalendarCheck() => Require(!IssuedElements(page).Any(x =>
+                        x.AutomationId == "sr5-healing-check-calendar"),
+                        "Only the current runner's exact shared and typed Applying request may offer a calendar check.");
+                    Button MatchingCalendarCheck()
+                    {
+                        int before = preferences.MutationReads;
+                        ShowRecovery(prerequisiteState);
+                        Require(preferences.MutationReads == before + 2,
+                            "A pending calendar render must still inspect each shared mutation journal only once.");
+                        RequireEditsBlocked();
+                        return EnabledButtons().Single(x => x.AutomationId == "sr5-healing-check-calendar");
+                    }
+                    async Task RejectStaleCalendarCheckAsync(Button check, bool inspectJournal = true)
+                    {
+                        int navigations = navigation.Navigation.NavigationStack.Count;
+                        int receiptReads = probe.Reads;
+                        string retainedCalendar = calendarBackend.Read();
+                        string retainedOwner = preferences.Get(SavedHealingPreferences.MutationKey, string.Empty);
+                        string retainedPartition = preferences.Get(SavedHealingPreferences.PartitionedMutationKey, string.Empty);
+                        int before = preferences.MutationReads;
+                        await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)check).SendClicked()));
+                        await ui.DrainDispatchedAsyncVoidAsync();
+                        Require((!inspectJournal || preferences.MutationReads > before)
+                            && navigation.Navigation.NavigationStack.Count == navigations && probe.Reads == receiptReads
+                            && probe.UnexpectedCalls == 0 && calendarBackend.Read() == retainedCalendar
+                            && preferences.Get(SavedHealingPreferences.MutationKey, string.Empty) == retainedOwner
+                            && preferences.Get(SavedHealingPreferences.PartitionedMutationKey, string.Empty) == retainedPartition,
+                            "A stale calendar check must revalidate without navigation, receipt lookup, dispatch or journal changes.");
+                    }
+
+                    _ = MatchingCalendarCheck();
+                    Require(calendarBackend.Read() == applyingBytes && mutationBackend.Read() == ownerBytes,
+                        "Rendering the calendar check must preserve both original journals.");
+                    foreach (var rejected in new Sr5DowntimeCalendarJournal?[]
+                    {
+                        null,
+                        Sr5DowntimeCalendarJournal.Sign(applying with { Phase = Sr5DowntimeCalendarJournalPhase.Review }),
+                        Sr5DowntimeCalendarJournal.Sign(applying with { CoreRequest = null }),
+                        Sr5DowntimeCalendarJournal.Sign(applying with { CoreOwnerId = null }),
+                        Sr5DowntimeCalendarJournal.Sign(applying with { CoreOwnerId = coreOwner + "-other" }),
+                        Sr5DowntimeCalendarJournal.Sign(applying with
+                            { CoreRequest = request with { ExpectedContentRevision = request.ExpectedContentRevision + 1 } }),
+                        applying with { JournalDigest = "invalid" }
+                    })
+                    {
+                        var check = MatchingCalendarCheck();
+                        if (rejected is null) calendarBackend.Remove();
+                        else calendarBackend.Write(JsonSerializer.Serialize(rejected));
+                        try
+                        {
+                            await RejectStaleCalendarCheckAsync(check);
+                            ShowRecovery(prerequisiteState);
+                            RequireNoCalendarCheck();
+                            RequireEditsBlocked();
+                        }
+                        finally { calendarBackend.Write(applyingBytes); }
+                    }
+                    foreach (var rejected in new[]
+                    {
+                        sharedOwner with { Domain = Sr5CareerMutationDomains.DowntimeCalendar + "-other" },
+                        sharedOwner with { WorkspaceId = Guid.NewGuid().ToString("D") },
+                        sharedOwner with { OwnerId = Guid.NewGuid() },
+                        sharedOwner with { ActionId = Guid.NewGuid() },
+                        sharedOwner with { ApplyingCheckpointVersion = sharedOwner.ApplyingCheckpointVersion + 1 },
+                        sharedOwner with { ExpectedContentRevision = sharedOwner.ExpectedContentRevision + 1 },
+                        sharedOwner with { IdempotencyKey = new string(sharedOwner.IdempotencyKey[0] == '0' ? '1' : '0', 64) }
+                    })
+                    {
+                        var check = MatchingCalendarCheck();
+                        ownerBackend.Remove();
+                        var otherBackend = mutationBackend.For(rejected);
+                        otherBackend.Write(JsonSerializer.Serialize(rejected));
+                        try
+                        {
+                            await RejectStaleCalendarCheckAsync(check);
+                            ShowRecovery(prerequisiteState);
+                            RequireNoCalendarCheck();
+                            RequireEditsBlocked();
+                        }
+                        finally { otherBackend.Remove(); ownerBackend.Write(ownerBytes); }
+                    }
+
+                    var competingCheck = MatchingCalendarCheck();
+                    var competingOwner = sharedOwner with { WorkspaceId = Guid.NewGuid().ToString("D"), ActionId = Guid.NewGuid() };
+                    var competingBackend = mutationBackend.For(competingOwner);
+                    competingBackend.Write(JsonSerializer.Serialize(competingOwner));
+                    try
+                    {
+                        await RejectStaleCalendarCheckAsync(competingCheck);
+                        ShowRecovery(prerequisiteState);
+                        RequireNoCalendarCheck();
+                        RequireEditsBlocked();
+                    }
+                    finally { competingBackend.Remove(); }
+
+                    ShowRecovery(prerequisiteState, pending: new(command, "command", true));
+                    RequireNoCalendarCheck();
+                    ShowRecovery(prerequisiteState, transferPending: new(transfer, true));
+                    RequireNoCalendarCheck();
+                    ShowRecovery(prerequisiteState with { Activities = [saved] });
+                    RequireNoCalendarCheck();
+
+                    var staleContextCheck = MatchingCalendarCheck();
+                    var contextField = typeof(Sr5NaturalRecoveryPage).GetField("_context", BindingFlags.Instance | BindingFlags.NonPublic)!;
+                    contextField.SetValue(page, entry with { Runner = entry.Runner with { WorkspaceId = new(Guid.NewGuid().ToString("D")) } });
+                    try { await RejectStaleCalendarCheckAsync(staleContextCheck, inspectJournal: false); }
+                    finally { contextField.SetValue(page, entry); }
+
+                    var staleApplyingCheck = MatchingCalendarCheck();
+                    // This controlled fixture never dispatched: returning its exact request to
+                    // Review needs no invented save receipt. A new Applying version is distinct.
+                    Require(calendarStore.TryReturnToReview(applying, out var returnedReview, out calendarBlocker),
+                        "Unsubmitted calendar fixture did not return to Review: " + calendarBlocker);
+                    Require(calendarStore.TryBeginApplying(returnedReview, out var successor, out calendarBlocker, request, coreOwner),
+                        "Replacement Applying fixture was not retained: " + calendarBlocker);
+                    Require(successor.IsExact() && successor.JournalDigest != applying.JournalDigest,
+                        "A replacement Applying version must have its own exact journal identity.");
+                    await RejectStaleCalendarCheckAsync(staleApplyingCheck);
+                    var matchingCheck = MatchingCalendarCheck();
+                    string retainedCalendar = calendarBackend.Read();
+                    string retainedOwner = mutationBackend.Read();
+                    string retainedPartition = preferences.Get(SavedHealingPreferences.PartitionedMutationKey, string.Empty);
+                    var workspaceBefore = new FileWorkspaceStore(runtime.StateDirectory).Get(runtime.Id).Value!;
+                    int navigations = navigation.Navigation.NavigationStack.Count;
+                    int receiptReads = probe.Reads;
+                    await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)matchingCheck).SendClicked()));
+                    await JoinIssuedPageAsync(ui.DrainDispatchedAsyncVoidAsync());
+                    Require(navigation.Navigation.NavigationStack.Count == navigations + 1,
+                        "A matching original calendar check must navigate exactly once.");
+                    var calendarPage = navigation.Navigation.NavigationStack.LastOrDefault() as Sr5DowntimeCalendarWizardPage
+                        ?? throw new Exception("The original calendar check did not open the real Calendar destination.");
+                    try
+                    {
+                        await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(calendarPage, "OnAppearing")));
+                        await JoinIssuedPageAsync(ui.DrainDispatchedAsyncVoidAsync());
+                        void RequireOriginalCalendarCheck()
+                        {
+                            var original = CalendarField<Sr5DowntimeCalendarJournal>(calendarPage, "_journal");
+                            var visible = MinimalVisible(calendarPage).ToArray();
+                            Require(CalendarField<string>(calendarPage, "_checkJournalDigest") == successor.JournalDigest
+                                && original.IsExact() && original.JournalDigest == successor.JournalDigest
+                                && original.Phase == Sr5DowntimeCalendarJournalPhase.Applying && original.CoreRequest == request
+                                && original.Receipt is null && original.CommittedReceipt is null
+                                && CalendarField<WorkspaceWizardResult?>(calendarPage, "_recordedResult") is null
+                                && CalendarField<bool>(calendarPage, "_outcomeUnknown")
+                                && visible.OfType<Label>().Any(x => x.AutomationId == "sr5-downtime-calendar-outcome-unknown"
+                                    && x.Text.Contains("The save is unresolved.", StringComparison.Ordinal))
+                                && !visible.Any(x => x.AutomationId == "sr5-downtime-calendar-receipt"),
+                                "Checking the exact unsubmitted original must show an unresolved save without inventing a receipt.");
+                        }
+                        void RequireReadOnlyCalendarCheck()
+                        {
+                            var visible = MinimalVisible(calendarPage).ToArray();
+                            Require(!visible.Any(x => x is Entry or Microsoft.Maui.Controls.Editor or Picker or CheckBox
+                                || x.AutomationId is "sr5-downtime-calendar-review" or "sr5-downtime-calendar-apply"
+                                    or "sr5-downtime-calendar-edit-review" or "sr5-downtime-calendar-discard-review"
+                                    or "sr5-downtime-calendar-clear-applied" or "sr5-downtime-lifestyles"
+                                    or "sr5-downtime-training" or "sr5-downtime-training-card"
+                                || x.AutomationId?.StartsWith("sr5-training-", StringComparison.Ordinal) == true),
+                                "The original calendar check must hide save, edit, training and discard controls.");
+                            Require(calendarBackend.Read() == retainedCalendar && mutationBackend.Read() == retainedOwner
+                                && preferences.Get(SavedHealingPreferences.PartitionedMutationKey, string.Empty) == retainedPartition
+                                && probe.Reads == receiptReads && probe.UnexpectedCalls == 0,
+                                "Checking the original calendar save must preserve both retained journals without recovery writes.");
+                            var workspaceAfter = new FileWorkspaceStore(runtime.StateDirectory).Get(runtime.Id).Value!;
+                            RequireSameRewardDocument(workspaceBefore, workspaceAfter);
+                            Require(workspaceBefore.LastUpdatedUtc == workspaceAfter.LastUpdatedUtc
+                                && runtime.Coordinator.State.WorkspaceId == runtime.Id
+                                && runtime.Coordinator.State.ContentRevision == entry.Runner.ContentRevision
+                                && runtime.Coordinator.State.SavedRevision == entry.Runner.SavedRevision,
+                                "Checking the original calendar save must leave the saved workspace and selected revision unchanged.");
+                        }
+                        RequireOriginalCalendarCheck();
+                        RequireReadOnlyCalendarCheck();
+
+                        IssuedPageLifecycle(calendarPage, "OnDisappearing");
+                        Require(CalendarField<string>(calendarPage, "_checkJournalDigest") == successor.JournalDigest,
+                            "Leaving the original calendar check must retain its exact request identity for re-entry.");
+                        await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(calendarPage, "OnAppearing")));
+                        await JoinIssuedPageAsync(ui.DrainDispatchedAsyncVoidAsync());
+                        RequireOriginalCalendarCheck();
+                        RequireReadOnlyCalendarCheck();
+
+                        IssuedPageLifecycle(calendarPage, "OnDisappearing");
+                        // The fixture remains unsubmitted; replace it through the real store while the page is away.
+                        Require(calendarStore.TryReturnToReview(successor, out var reentryReview, out calendarBlocker),
+                            "Unsubmitted re-entry fixture did not return to Review: " + calendarBlocker);
+                        Require(calendarStore.TryBeginApplying(reentryReview, out var replacement, out calendarBlocker, request, coreOwner),
+                            "Replacement re-entry fixture was not retained: " + calendarBlocker);
+                        Require(replacement.IsExact() && replacement.JournalDigest != successor.JournalDigest,
+                            "The replacement must be a distinct exact Applying journal.");
+                        retainedCalendar = calendarBackend.Read();
+                        retainedOwner = mutationBackend.Read();
+                        retainedPartition = preferences.Get(SavedHealingPreferences.PartitionedMutationKey, string.Empty);
+                        await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(calendarPage, "OnAppearing")));
+                        await JoinIssuedPageAsync(ui.DrainDispatchedAsyncVoidAsync());
+                        Require(CalendarField<string>(calendarPage, "_checkJournalDigest") == successor.JournalDigest
+                            && CalendarField<Sr5DowntimeCalendarJournal?>(calendarPage, "_journal") is null
+                            && CalendarField<WorkspaceWizardResult?>(calendarPage, "_recordedResult") is null
+                            && !MinimalVisible(calendarPage).Any(x => x.AutomationId == "sr5-downtime-calendar-receipt"),
+                            "Re-entry must reject a replacement Applying journal without rebinding the original check or displaying a receipt.");
+                        RequireReadOnlyCalendarCheck();
+                    }
+                    finally
+                    {
+                        IssuedPageLifecycle(calendarPage, "OnDisappearing");
+                        await JoinIssuedPageAsync(navigation.Navigation.PopAsync(animated: false));
+                        await JoinIssuedPageAsync(ui.DrainDispatchedAsyncVoidAsync());
+                    }
+                }
+                finally
+                {
+                    // Remove only this private, unsubmitted fixture; no resolved receipt is claimed.
+                    calendarBackend.Remove();
+                    preferences.Remove(SavedHealingPreferences.MutationKey);
+                    preferences.Remove(SavedHealingPreferences.PartitionedMutationKey);
+                }
 
                 IssuedPageLifecycle(page, "OnDisappearing");
                 reads = probe.Reads;
@@ -3194,6 +3459,7 @@ internal static partial class AfterRunAuthorityHarness
     private sealed class SavedHealingPreferences : IPreferences, ISr5CareerCyberwareCheckpointKeys
     {
         internal const string MutationKey = "sr5.career.mutation-owner.v1";
+        internal const string PartitionedMutationKey = "sr5.career.mutation-owner.v2";
         private readonly RuntimePreferences _inner = new();
         internal int MutationReads { get; private set; }
         public IEnumerable<string> CyberwareCheckpointKeys() => _inner.CyberwareCheckpointKeys();
@@ -3203,7 +3469,7 @@ internal static partial class AfterRunAuthorityHarness
         public void Set<T>(string key, T value, string? sharedName = null) => _inner.Set(key, value, sharedName);
         public T Get<T>(string key, T defaultValue, string? sharedName = null)
         {
-            if (key is MutationKey or "sr5.career.mutation-owner.v2") MutationReads++;
+            if (key is MutationKey or PartitionedMutationKey) MutationReads++;
             return _inner.Get(key, defaultValue, sharedName);
         }
     }
