@@ -26,6 +26,8 @@ internal static partial class AfterRunAuthorityHarness
         await Native1494LateCallbackExpiryAsync();
         foreach (string failure in new[] { "expiry", "unknown", "selection", "cancel", "binding", "transition" })
             await Native1494FailedPhaseAsync(failure);
+        foreach (string interruption in new[] { "deadline", "body-deadline", "caller-cancel", "operation-cancel", "io-error", "unrelated-cancel" })
+            await Native1494InterruptedObservationAsync(interruption);
         await Native564FreshLeaseAsync();
         await Native564CredentialAbaAsync();
         await Native564InvalidResponsesAsync();
@@ -157,6 +159,123 @@ internal static partial class AfterRunAuthorityHarness
         catch (InvalidOperationException) { refused = true; }
         Require(refused && reads == previousReads && signatures == previousSignatures,
             "A failed/uncertain phase silently renewed or replayed: " + failure);
+    }
+
+    // The synthetic handler and body wait only for Observe's real
+    // protocol deadline. A fixed authority clock excludes the separate 60-second lifetime.
+    private static async Task Native1494InterruptedObservationAsync(string interruption)
+    {
+        ContinuationAccountFixture? captured = null;
+        int reads = 0, signatures = 0;
+        bool interrupt = true, transportCancelled = false, deadlineReached = false;
+        Native1494DeadlineContent? bufferedBody = null;
+        using var callerCancellation = new CancellationTokenSource();
+        using var operationCancellation = new CancellationTokenSource();
+        using var fixture = new ContinuationAccountFixture(() => new AndroidNativeCampaignHttpTransport(
+            new Native1154SignedHandler(captured!, (request, token) =>
+            {
+                if (!interrupt)
+                    return Native564Json(Native551Response(request) with { Schema = request.Schema });
+                if (interruption == "body-deadline")
+                    return new(System.Net.HttpStatusCode.OK)
+                    { Content = bufferedBody = new Native1494DeadlineContent(token) };
+                switch (interruption)
+                {
+                    case "deadline":
+                        deadlineReached = token.WaitHandle.WaitOne(
+                            TimeSpan.FromSeconds(CompletionNativeCampaignProtocol.MaximumSeconds + 5));
+                        break;
+                    case "caller-cancel": callerCancellation.Cancel(); break;
+                    case "operation-cancel": operationCancellation.Cancel(); break;
+                }
+                transportCancelled = token.IsCancellationRequested;
+                token.ThrowIfCancellationRequested();
+                if (interruption == "unrelated-cancel")
+                    throw new OperationCanceledException("Synthetic unrelated transport cancellation.");
+                throw new IOException("Synthetic interrupted observation.");
+            }, onSend: () => reads++)));
+        captured = fixture;
+        await fixture.LinkAsync("subject", "native1494-observe-" + interruption);
+        fixture.Keys.BeforeRelease = () => { signatures++; return Task.CompletedTask; };
+        var owner = fixture.Owner.Capture();
+        var clock = new Native1494Clock();
+        using var operation = await fixture.Account.AdmitNativeCampaignOperationAsync(owner,
+            CompletionOpen(fixture).Open!.Selection, Native551Identity(owner), static () => true,
+            ct: operationCancellation.Token, purchaseExecution: true, sourcebookSelection: true, clock: clock);
+        Require(operation is not null, "SETUP: interrupted observation admission failed: " + interruption);
+        Require(reads == 0 && signatures == AndroidAccountLinkService.NativeCampaignOperation.ObservationsPerPhase,
+            "SETUP: interrupted observation needs unused signed packets for a replay check.");
+        bool returnedUnavailable = false, callerCancelled = false;
+        try
+        {
+            var observed = await Task.Run(() => operation!.Observe(
+                CharacterCreationCampaignPhase.Preparation, callerCancellation.Token));
+            returnedUnavailable = observed.Failure == CharacterCreationCampaignFailure.Unavailable;
+        }
+        catch (OperationCanceledException) { callerCancelled = true; }
+        if (interruption == "body-deadline")
+        {
+            Require(bufferedBody is { BufferCalls: 1, UsedTransportToken: true },
+                "Observation did not buffer the body under the live transport token.");
+            transportCancelled = bufferedBody!.TransportCancelled;
+            deadlineReached = bufferedBody.DeadlineReached;
+        }
+        bool expired = interruption is "deadline" or "body-deadline";
+        Require(reads == 1 && callerCancelled == (interruption == "caller-cancel")
+            && returnedUnavailable == !callerCancelled,
+            "Interrupted observation changed refusal/caller cancellation behavior: " + interruption);
+        Require(transportCancelled == (expired || interruption is "caller-cancel" or "operation-cancel")
+            && callerCancellation.IsCancellationRequested == (interruption == "caller-cancel")
+            && operationCancellation.IsCancellationRequested == (interruption == "operation-cancel")
+            && (!expired || deadlineReached),
+            "Observation interruption did not reach its intended cancellation source: " + interruption);
+        Require(operation!.HasFailed && operation.HasExpired == expired,
+            "Only Observe's own deadline must latch expiry: " + interruption);
+        int admittedSignatures = signatures;
+        interrupt = false; // A valid response is now available, but this operation must stay failed.
+        for (int attempt = 0; attempt < 2; attempt++)
+        {
+            var repeated = await Task.Run(() => operation.Observe(CharacterCreationCampaignPhase.Preparation, default));
+            Require(repeated.Failure == CharacterCreationCampaignFailure.Unavailable
+                && operation.HasFailed && operation.HasExpired == expired,
+                "Interrupted observation recovered or lost its failure classification: " + interruption);
+            Require(reads == 1 && signatures == admittedSignatures,
+                "Interrupted observation sent another packet, replayed or renewed authority: " + interruption);
+        }
+    }
+
+    // Real HttpClient.Send buffers this unknown-length body after the fake wire
+    // returns headers. Only its supplied token can cancel the synchronous copy;
+    // the bounded wait fails the case if the production deadline never arrives.
+    private sealed class Native1494DeadlineContent : HttpContent
+    {
+        private readonly CancellationToken transportToken;
+        internal Native1494DeadlineContent(CancellationToken transportToken)
+        {
+            this.transportToken = transportToken;
+            Headers.ContentType = new("application/json");
+        }
+        internal int BufferCalls { get; private set; }
+        internal bool UsedTransportToken { get; private set; }
+        internal bool DeadlineReached { get; private set; }
+        internal bool TransportCancelled { get; private set; }
+        protected override void SerializeToStream(Stream stream, System.Net.TransportContext? context, CancellationToken ct)
+        {
+            BufferCalls++;
+            UsedTransportToken = ct.CanBeCanceled && ct == transportToken && !ct.IsCancellationRequested;
+            Require(UsedTransportToken, "Response buffering lost the live transport token.");
+            DeadlineReached = ct.WaitHandle.WaitOne(TimeSpan.FromSeconds(CompletionNativeCampaignProtocol.MaximumSeconds + 5));
+            TransportCancelled = ct.IsCancellationRequested;
+            ct.ThrowIfCancellationRequested();
+            throw new InvalidOperationException("Response buffering outlived the observation deadline.");
+        }
+        protected override Task SerializeToStreamAsync(Stream stream, System.Net.TransportContext? context)
+            => throw new InvalidOperationException("Deadline content requires synchronous response buffering.");
+        protected override bool TryComputeLength(out long length)
+        {
+            length = 0;
+            return false;
+        }
     }
 
     // AUTHORED, UNEXECUTED: an early successful check and a late expiry can
@@ -1356,11 +1475,13 @@ internal static partial class AfterRunAuthorityHarness
     // This version-specific synthetic transport verifies actual account signatures
     // without changing the historical V1/V2 handler or permitting network fallback.
     private sealed class Native1154SignedHandler(ContinuationAccountFixture fixture,
-        Func<CompletionNativeCampaignRequest, CancellationToken, HttpResponseMessage> reply) : HttpMessageHandler
+        Func<CompletionNativeCampaignRequest, CancellationToken, HttpResponseMessage> reply,
+        Action? onSend = null) : HttpMessageHandler
     {
         private readonly HashSet<string> requests = [], packets = [];
         protected override HttpResponseMessage Send(HttpRequestMessage message, CancellationToken ct)
         {
+            onSend?.Invoke(); // Count attempts before proof/replay checks can reject the packet.
             using var output = new MemoryStream();
             message.Content!.CopyTo(output, null, ct);
             byte[] body = output.ToArray();
@@ -1489,13 +1610,14 @@ internal static partial class AfterRunAuthorityHarness
         { MaximumAdditionalPurchaseSpend = 0m, MaximumAdditionalPowerPointKarmaSpend = 0 };
         var selection = new CompletionRoundSelection(runtime.Id.Value, 1, new string('b', 64), exported.SnapshotDigest);
         foreach (string failure in new[] { "expiry-signing", "expiry-admission", "expiry-capture", "expiry-return", "retained-expiry",
-            "transport-expiry", "transport-unknown", "refusal", "malformed", "identity", "transition", "binding", "stale", "stale-signing",
+            "transport-expiry", "body-deadline", "transport-unknown", "refusal", "malformed", "identity", "transition", "binding", "stale", "stale-signing",
             "cancel-signing", "cancel-expiry-signing", "cancel-callback", "core-error", "core-error-after-refusal", "invalid-intent",
             "invalid-source", "snapshot-conflict" })
         {
             var clock = new Native1494Clock();
             bool current = true, armed = failure != "transport-expiry", canceled = false;
             int reads = 0, attemptReads = 0, signatures = 0, callbacks = 0;
+            Native1494DeadlineContent? bufferedBody = null;
             var requests = new HashSet<string>();
             using var cancellation = new CancellationTokenSource();
             fixture.Keys.BeforeRelease = () =>
@@ -1509,12 +1631,15 @@ internal static partial class AfterRunAuthorityHarness
                 if (armed && (failure is "cancel-signing" or "cancel-expiry-signing")) cancellation.Cancel();
                 return Task.CompletedTask;
             };
-            respond((request, _) =>
+            respond((request, token) =>
             {
                 reads++; attemptReads++;
                 Require(requests.Add(request.RequestId), "Failed preparation replayed a signed observation.");
                 var response = Native551Response(request) with { Schema = request.Schema };
                 if (!armed) return Native564Json(response);
+                if (failure == "body-deadline")
+                    return new(System.Net.HttpStatusCode.OK)
+                    { Content = bufferedBody = new Native1494DeadlineContent(token) };
                 if (failure == "transport-unknown") throw new IOException("Synthetic uncertain preparation observation.");
                 if (failure == "expiry-admission"
                     || (failure is "expiry-capture" or "retained-expiry" or "transport-expiry") && attemptReads == 4)
@@ -1588,7 +1713,7 @@ internal static partial class AfterRunAuthorityHarness
             {
                 string expected = failure switch
                 {
-                    "expiry-signing" or "expiry-admission" or "expiry-capture" or "expiry-return" or "retained-expiry" or "transport-expiry"
+                    "expiry-signing" or "expiry-admission" or "expiry-capture" or "expiry-return" or "retained-expiry" or "transport-expiry" or "body-deadline"
                         => "completion.android.campaign-expired",
                     "stale" or "stale-signing" => "completion.ooda.stale",
                     "core-error" or "core-error-after-refusal" or "invalid-intent" => "completion-assistant-intent-invalid",
@@ -1603,6 +1728,12 @@ internal static partial class AfterRunAuthorityHarness
                     && result.Blockers.SequenceEqual([expected]), "Preparation misclassified " + failure);
             }
             Require(!fixture.Account.OwnerAuthority.IsLeaseHeldOnCurrentThread, "Failed preparation retained an owner lease.");
+            if (failure == "body-deadline")
+                Require(reads == 1 && callbacks == 0
+                    && signatures == AndroidAccountLinkService.NativeCampaignOperation.ObservationsPerPhase
+                    && bufferedBody is { BufferCalls: 1, UsedTransportToken: true, DeadlineReached: true, TransportCancelled: true }
+                    && !cancellation.IsCancellationRequested,
+                    "Preparation body deadline did not consume exactly one observation before blocking.");
             if (failure is "expiry-signing" or "cancel-expiry-signing")
                 Require(signatures == 1 && reads == 0 && callbacks == 0,
                     "Signing expiry admitted an observation, callback or additional signed packet.");
