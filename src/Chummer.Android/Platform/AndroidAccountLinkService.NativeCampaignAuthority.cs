@@ -219,6 +219,7 @@ public sealed partial class AndroidAccountLinkService
                 Interlocked.Exchange(ref failed, 1);
                 return Unavailable();
             }
+            CancellationToken observationDeadlineToken = default;
             try
             {
                 Current(ct);
@@ -238,6 +239,7 @@ public sealed partial class AndroidAccountLinkService
                 using (packet)
                 using (var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct, operationToken))
                 {
+                    observationDeadlineToken = deadline.Token;
                     deadline.CancelAfter(TimeSpan.FromSeconds(CompletionNativeCampaignProtocol.MaximumSeconds));
                     var response = transport.Observe(packet.Message, packet.Comparison, deadline.Token);
                     Current(deadline.Token);
@@ -280,6 +282,13 @@ public sealed partial class AndroidAccountLinkService
             {
                 if (error is NativeCampaignCurrentException currentError)
                     Interlocked.CompareExchange(ref currentFailure, (int)currentError.Failure + 1, 0);
+                // Only cancellation of this observation's deadline, without either
+                // parent cancelling, proves internal expiry. Keep other failures generic.
+                else if (error is OperationCanceledException cancellation
+                    && cancellation.CancellationToken == observationDeadlineToken
+                    && observationDeadlineToken.IsCancellationRequested
+                    && !ct.IsCancellationRequested && !operationToken.IsCancellationRequested)
+                    Interlocked.CompareExchange(ref currentFailure, (int)NativeCampaignCurrentFailure.Expired + 1, 0);
                 Interlocked.Exchange(ref failed, 1);
                 return Unavailable();
             }
