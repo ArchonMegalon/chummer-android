@@ -43,6 +43,55 @@ internal static partial class AfterRunAuthorityHarness
                 Require(scale.RatingScale.Children.OfType<Label>().Single(x => x.Text == "6").TextDecorations
                     == TextDecorations.Strikethrough, "Unavailable maximum is not visibly distinct.");
                 Console.WriteLine("PASS integer slider/scale: rounding, refusal, cached affordances and invalidation");
+                foreach (bool replaceRender in new[] { true, false })
+                {
+                    int rating = 0, preparations = 0, edits = 0;
+                    long render = 0, appearance = 0;
+                    long capturedRender = render, capturedAppearance = appearance;
+                    object draftVersion = new();
+                    bool retireDuringChange = false;
+                    CreationIntegerSlider? lifecycleSlider = null;
+                    lifecycleSlider = new("slider-lifecycle-test", "Rating", () => rating, () => (0, 6, true), value =>
+                    {
+                        edits++;
+                        rating = value;
+                        draftVersion = new();
+                        if (retireDuringChange)
+                        {
+                            lifecycleSlider!.RetireScale();
+                            if (replaceRender) render++;
+                            else appearance++;
+                        }
+                        lifecycleSlider!.UpdateProjection();
+                        return Task.CompletedTask;
+                    }, selectionVersion: () => draftVersion, prepareSelection: value =>
+                    {
+                        preparations++;
+                        return () => value <= 2;
+                    }, isProjectionCurrent: () => render == capturedRender && appearance == capturedAppearance);
+                    Require(preparations == 7, "The initial lifecycle scale was not prepared once.");
+                    await JoinIssuedPageAsync(inputUi.BeginAsyncVoid(() => lifecycleSlider.Value = 1.2));
+                    await inputUi.DrainDispatchedAsyncVoidAsync();
+                    await lifecycleSlider.ScalePreparation;
+                    Require(rating == 1 && lifecycleSlider.Value == 1 && edits == 1 && preparations == 14,
+                        "A live lifecycle predicate changed snapping or draft scale invalidation.");
+                    lifecycleSlider.RetireScale();
+                    draftVersion = new();
+                    lifecycleSlider.UpdateProjection();
+                    await lifecycleSlider.ScalePreparation;
+                    Require(preparations == 21 && lifecycleSlider.RatingScale.Children.OfType<Label>()
+                        .Single(x => x.Text == "6").TextDecorations == TextDecorations.Strikethrough,
+                        "Temporary scale retirement prevented a live scale refresh.");
+                    var preparationBeforeRetire = lifecycleSlider.ScalePreparation;
+                    retireDuringChange = true;
+                    await JoinIssuedPageAsync(inputUi.BeginAsyncVoid(() => lifecycleSlider.Value = 2.2));
+                    await inputUi.DrainDispatchedAsyncVoidAsync();
+                    await lifecycleSlider.ScalePreparation;
+                    Require(rating == 2 && edits == 2 && preparations == 21
+                        && ReferenceEquals(preparationBeforeRetire, lifecycleSlider.ScalePreparation),
+                        $"A callback that retired its {(replaceRender ? "render" : "appearance")} restarted obsolete scale preparation.");
+                }
+                Console.WriteLine("PASS slider lifecycle: retired callbacks stop projection; live snapping and scale refresh remain valid");
             });
         await VerifySkillRatingCacheAsync(contentRoot);
         await VerifySavedAttributeChoiceIntentAsync(contentRoot);
