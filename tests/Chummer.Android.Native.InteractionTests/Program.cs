@@ -518,6 +518,12 @@ if (args.Length == 3 && args[0] == "--before-run-contacts-cloned-local")
             return;
         }
         if (args.Length == 3 && args[0] == "--creation-completion-hosted-draft-content-root"
+            && args[2] == "--preview-custody-only")
+        {
+            await AfterRunAuthorityHarness.RunPreviewCustodyRecoveryAsync(args[1]);
+            return;
+        }
+        if (args.Length == 3 && args[0] == "--creation-completion-hosted-draft-content-root"
             && args[2] == "--campaign-refusal-only")
         {
             await AfterRunAuthorityHarness.RunHostedCampaignRefusalAsync(args[1]);

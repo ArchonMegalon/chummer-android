@@ -1,6 +1,7 @@
 using Chummer.Application.Characters;
 using Chummer.Contracts.Characters;
 using Chummer.Presentation.Creation;
+using Chummer.Presentation.Overview;
 
 namespace Chummer.Android.Native;
 
@@ -93,6 +94,16 @@ public sealed partial class CreationCompletionPage
                 () => RecoverAiAsync(false), appearance, render, !_busy);
             return true;
         }
+        if (!InputsCurrent())
+        {
+            // Deferred preparation is not a failed read. A recovery read reports
+            // its own blockers before these controls can acquire input authority.
+            AddBlockers(_blockers.Count == 0 && !_preparationDeferredForRecovery
+                ? [SuggestionInputsUnverified] : _blockers);
+            AddAction(_footer, Copy("Ai.Status", "Check original AI request"), "completion-quality-status",
+                () => RecoverAiAsync(false), appearance, render, !_busy);
+            return true;
+        }
         var search = new Entry { Text = _qualityFilter, Placeholder = Copy("Quality.Search", "Find a quality"),
             AutomationId = "completion-quality-search", MinimumHeightRequest = 48 };
         _body.Add(search);
@@ -166,7 +177,7 @@ public sealed partial class CreationCompletionPage
 
         bool CurrentEditor()
         {
-            if (_busy || !IsCurrentPage(appearance) || render != _render
+            if (_busy || !IsCurrentPage(appearance) || render != _render || !InputsCurrent()
                 || !ReferenceEquals(_qualityDraft, draft)
                 || !Coordinator.IsCreationCompletionQualityCurrent(snapshot.Identity)) return false;
             if (draft.CanEdit) return true;
@@ -241,8 +252,15 @@ public sealed partial class CreationCompletionPage
         }
         long appearance = CaptureAppearanceGeneration(), version = _inputVersion;
         bool Current() => CurrentInput(appearance, version);
+        if (!Current() || !Coordinator.IsCreationCompletionQualityCurrent(draft.Snapshot.Identity))
+        {
+            Refresh();
+            return;
+        }
         var token = ReadToken;
-        bool WorkerCurrent() => !token.IsCancellationRequested && Interlocked.Read(ref _inputVersion) == version;
+        long selection = _completionSelectionGeneration;
+        bool WorkerCurrent() => !token.IsCancellationRequested && Interlocked.Read(ref _inputVersion) == version
+            && Coordinator.SaveFeedbackContext.Selection == selection;
         _busy = true;
         // Quality submission has no provider round; active round phases require one.
         var progress = BeginRoundAnalysis(new(CompletionRoundPhase.Waiting, 0, 0), Current, ReadToken);
@@ -254,45 +272,108 @@ public sealed partial class CreationCompletionPage
             if (!Current()) return;
             _blockers = result.Blockers;
             if (result.Value is { } proposal) await AdoptQualityProposalAsync(proposal, Current, ReadToken);
-            _aiRecoveryAvailable = await Coordinator.HasCreationCompletionAiCustodyAsync(ReadToken);
         }
         catch (OperationCanceledException) { }
         catch (Exception error) when (error is not OutOfMemoryException)
         { if (Current()) _blockers = ["completion.android.original-recovery-required"]; }
         finally
         {
+            // Hydration can retire input authority during review without
+            // retiring the original request's owner/selection custody.
+            if (version == _inputVersion && _display is { } display)
+                await RefreshAiRecoveryAsync(display, appearance, token);
             EndReadAnalysis(progress);
             if (IsCurrentAppearanceGeneration(appearance)) { _busy = false; Refresh(); }
         }
     }
 
+    private async Task<bool> RefreshRecoveredInputsAsync(CharacterOverviewState original,
+        Func<bool> current, CancellationToken ct)
+    {
+        if (!current()) return false;
+        _inputs = null;
+        _savedDraftInputs = null;
+        var display = Coordinator.State;
+        bool CurrentRead() => current() && !ct.IsCancellationRequested
+            && CompletionRunnerCurrent(original) && !display.IsBusy && display.Error is null
+            && display.ConflictState is null && Supports(display)
+            && display.ContentRevision == original.ContentRevision && display.SavedRevision == original.SavedRevision
+            && display.CreationWizard?.BuildMethod == original.CreationWizard?.BuildMethod
+            && display.ActiveTabId == original.ActiveTabId && display.ActiveActionId == original.ActiveActionId
+            && display.ActiveSectionId == original.ActiveSectionId
+            && Coordinator.IsCreationFinalizationDisplayCurrent(display);
+        if (!CurrentRead()) return false;
+        try
+        {
+            // This read supplies current display authority only. Recovery retains
+            // its original request semantics and separately proves the signed
+            // quote/proposal; never replace those with a new request or old inputs.
+            var loaded = await Coordinator.LoadCreationCompletionDisplayInputsAsync(ct);
+            if (!CurrentRead()) return false;
+            if (loaded is { Outcome: CharacterCreationFoundationOutcomes.Success, Value: { } inputs, Blockers.Count: 0 }
+                && Coordinator.IsCreationCompletionInputsCurrent(inputs))
+            {
+                _inputs = inputs;
+                _missingPrerequisite = null;
+                return true;
+            }
+            _blockers = [.. _blockers, .. loaded.Blockers, SuggestionInputsUnverified];
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            if (CurrentRead()) _blockers = [.. _blockers, SuggestionInputsUnverified];
+        }
+        return false;
+    }
+
     private async Task AdoptQualityProposalAsync(CompletionAssistantProposal proposal, Func<bool> current, CancellationToken ct)
     {
-        if (!current()) return;
+        if (!current() || !InputsCurrent() || !Coordinator.IsCreationCompletionProposalCurrent(proposal)) return;
         _proposal = proposal; _qualityDraft = null; _review = null; _draftReview = null;
+        _proposalNeedingStatus = null;
         _roll = string.Empty; _cashSources = []; _cashDigest = null;
         _blockers = RequiredProposalBlockers(proposal, _blockers);
-        var draft = await Coordinator.ReviewCreationCompletionDraftAsync(proposal, ct);
-        if (!current() || !ReferenceEquals(_proposal, proposal)) return;
-        _draftReview = draft is { Outcome: CharacterCreationFoundationOutcomes.Success, Value: { } review, Blockers.Count: 0 }
-            && Coordinator.IsCreationCompletionDraftReviewCurrent(review) ? review : null;
-        if (_draftReview is null)
+        try
         {
-            _blockers = [.. _blockers, .. draft.Blockers];
-            // A failed original-account authority decision ends this Continue.
-            // Do not admit another expensive cash review after that failure.
-            // Keep the proposal and confirmed choices for explicit recovery.
-            if (draft.Blockers.Contains(CharacterCreationCampaignExecutionContext.Blocker, StringComparer.Ordinal)) return;
+            var draft = await Coordinator.ReviewCreationCompletionDraftAsync(proposal, ct);
+            if (!current() || !ProposalCurrent(proposal)) return;
+            _draftReview = draft is { Outcome: CharacterCreationFoundationOutcomes.Success, Value: { } review, Blockers.Count: 0 }
+                && Coordinator.IsCreationCompletionDraftReviewCurrent(review) ? review : null;
+            if (_draftReview is null)
+            {
+                _proposalNeedingStatus = proposal;
+                _blockers = [.. _blockers, .. draft.Blockers];
+                // A failed original-account authority decision ends this Continue.
+                // Do not admit another expensive cash review after that failure.
+                // Keep the proposal and confirmed choices for explicit recovery.
+                if (draft.Blockers.Contains(CharacterCreationCampaignExecutionContext.Blocker, StringComparer.Ordinal)) return;
+            }
+            if (_draftReview is { } currentDraft && Coordinator.GetCreationCompletionDraftStartingCash(currentDraft) is { } computedCash)
+            {
+                _cashSources = [computedCash]; _cashDigest = computedCash.AuthorityDigest;
+                return;
+            }
+            var cash = await Coordinator.LoadCreationCompletionStartingCashAsync(proposal, ct);
+            if (!current() || !ProposalCurrent(proposal)) return;
+            if (cash is { Outcome: CharacterCreationFoundationOutcomes.Success, Value: { } source, Blockers.Count: 0 })
+            {
+                _cashSources = [source]; _cashDigest = source.AuthorityDigest;
+            }
+            else
+            {
+                _proposalNeedingStatus = proposal;
+                _blockers = [.. _blockers, .. cash.Blockers];
+            }
         }
-        if (_draftReview is { } currentDraft && Coordinator.GetCreationCompletionDraftStartingCash(currentDraft) is { } computedCash)
+        catch (OperationCanceledException) { throw; }
+        catch (Exception error) when (error is not OutOfMemoryException)
         {
-            _cashSources = [computedCash]; _cashDigest = computedCash.AuthorityDigest;
-            return;
+            if (current() && ProposalCurrent(proposal))
+            {
+                _proposalNeedingStatus = proposal;
+                _blockers = [.. _blockers, SuggestionValidationFailed];
+            }
         }
-        var cash = await Coordinator.LoadCreationCompletionStartingCashAsync(proposal, ct);
-        if (!current() || !ReferenceEquals(_proposal, proposal)) return;
-        if (cash is { Outcome: CharacterCreationFoundationOutcomes.Success, Value: { } source, Blockers.Count: 0 })
-        { _cashSources = [source]; _cashDigest = source.AuthorityDigest; }
-        else _blockers = [.. _blockers, .. cash.Blockers];
     }
 }

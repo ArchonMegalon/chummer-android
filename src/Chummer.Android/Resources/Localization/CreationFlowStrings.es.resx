@@ -18,7 +18,7 @@
   <data name="Completion.Title" xml:space="preserve"><value>Sugerencias iniciales</value></data>
   <data name="Completion.Entry" xml:space="preserve"><value>Ayuda opcional con puntos sin usar y elecciones iniciales. Revisa antes de aplicar o continúa manualmente.</value></data>
   <data name="Completion.Unsupported" xml:space="preserve"><value>Las sugerencias iniciales admiten Prioridad y Suma de diez de SR5. Continúa con los pasos normales de este método.</value></data>
-  <data name="Completion.Scope" xml:space="preserve"><value>Reparte los puntos libres y recibe sugerencias de contactos, estilo de vida, equipo básico, un arma y armadura. Algunas opciones de equipo y magia aún requieren revisión. Nada cambia hasta aplicar.</value></data>
+  <data name="Completion.Scope" xml:space="preserve"><value>Las sugerencias iniciales pueden ayudarte a gastar puntos sin usar y elegir contactos, un estilo de vida, equipo básico, un arma y armadura. Pueden quedar puntos o dinero sin gastar, y algunas opciones de equipo y magia requieren revisión manual. Solo Aplicar cambia tu personaje.</value></data>
   <data name="Completion.ContactAddition" xml:space="preserve"><value>{0} · Conexión {1}, Lealtad {2}</value></data>
   <data name="Completion.NoLoss" xml:space="preserve"><value>No se perderán puntos libres ni fondos sobrantes.</value></data>
   <data name="Completion.LoadBlocked" xml:space="preserve"><value>Completa primero el método de creación y vuelve a abrir las sugerencias. Tus elecciones no cambian.</value></data>
@@ -2471,6 +2471,7 @@
   <data name="Completion.Ai.Retained" xml:space="preserve"><value>Una solicitud anterior de IA sigue registrada. Comprueba su estado; no se enviará una nueva.</value></data>
   <data name="Completion.Ai.SelectionUnavailable" xml:space="preserve"><value>No se pudo verificar el personaje en línea actual. Comprueba la conexión y actualiza los personajes en línea. Si falta su copia en línea o es anterior, guarda y sincroniza este personaje. No se ha cambiado nada.</value></data>
   <data name="Completion.Ai.Status" xml:space="preserve"><value>Comprobar solicitud original de IA</value></data>
+  <data name="Completion.Ai.LocalHistoryUnavailable" xml:space="preserve"><value>El historial local de finalización no está disponible. Prueba a reiniciar la aplicación una vez. Si el problema continúa, vuelve a la creación manual. Conserva los datos de la aplicación y no envíes otra solicitud.</value></data>
   <data name="Completion.Ai.StorageUnavailable" xml:space="preserve"><value>El almacenamiento para recuperar solicitudes de IA no está disponible. Conserva los datos de la aplicación y vuelve a abrirla antes de reintentar.</value></data>
   <data name="Dashboard.RetrySlow" xml:space="preserve"><value>Tus opciones de creación siguen cargándose. Puedes salir de esta página; tus elecciones guardadas no cambian.</value></data>
   <data name="Dashboard.MethodReadOnlyTitle" xml:space="preserve"><value>Método · {0} · solo lectura</value></data>
@@ -2634,4 +2635,9 @@ Fondos compartidos tras la compra: {1}</value></data>
   <data name="Completion.Ai.ObservationInvalid" xml:space="preserve"><value>El servicio no pudo verificar los datos del personaje necesarios para esta ronda. No se aplicó ningún cambio.</value></data>
   <data name="Completion.Ai.RoundUnavailable" xml:space="preserve"><value>El servicio no pudo completar esta ronda. No se aplicó ninguna sugerencia.</value></data>
   <data name="Completion.Ai.RequestMismatch" xml:space="preserve"><value>La aplicación no pudo verificar la solicitud original. No se aplicó ninguna sugerencia.</value></data>
+  <data name="Completion.Ai.HistoryConflict" xml:space="preserve"><value>La aplicación no pudo vincular el historial de sugerencias con la solicitud original. Comprueba la solicitud original de IA o sigue editando manualmente.</value></data>
+  <data name="Completion.Ai.AdviceInvalid" xml:space="preserve"><value>La aplicación no pudo verificar las opciones sugeridas. Comprueba la solicitud original de IA o revisa tus elecciones manualmente en la creación.</value></data>
+  <data name="Completion.Coverage.ArmorMissing" xml:space="preserve"><value>Estas sugerencias no incluyen una armadura verificada. Revisa tu elección de armadura manualmente en la creación.</value></data>
+  <data name="Completion.Quality.ReviewChanged" xml:space="preserve"><value>La revisión de cualidades ya no coincide con las reglas o elecciones actuales. Continúa la revisión del personaje para comprobarlo.</value></data>
+  <data name="Completion.Quality.NegativeConsentRequired" xml:space="preserve"><value>Revisa las cualidades negativas seleccionadas. Acepta cada desventaja que quieras conservar o elimínala de la selección.</value></data>
 </root>

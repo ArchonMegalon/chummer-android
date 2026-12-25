@@ -1268,14 +1268,31 @@ public sealed class BuildPage : NativePageBase
             };
             _body.Add(recovery);
         }
-        else if (Coordinator.State.Profile is not null && Coordinator.HasColdCompletionCustody())
+        else if (Coordinator.State.Profile is not null)
         {
-            _body.Add(NativeTheme.Body(CreationCompletionPage.Copy("SaveStatus.Help",
-                "Check whether your last changes were saved, then reopen your saved runner or draft."), NativeTheme.Muted));
-            var recovery = NativeTheme.PrimaryButton(CreationCompletionPage.Copy("CheckResult", "Check save status"));
-            recovery.AutomationId = "creation-completion-cold-open";
-            recovery.Clicked += async (_, _) => await Navigation.PushAsync(new CreationCompletionRecoveryPage(Coordinator));
-            _body.Add(recovery);
+            var coldCustody = Coordinator.ReadColdCompletionCustodyState();
+            if (coldCustody == RunnerSessionCoordinator.CompletionColdCustodyState.Retained)
+            {
+                _body.Add(NativeTheme.Body(CreationCompletionPage.Copy("SaveStatus.Help",
+                    "Check whether your last changes were saved, then reopen your saved runner or draft."), NativeTheme.Muted));
+                long saveGeneration = _dossierRenderGeneration;
+                var recovery = NativeTheme.PrimaryButton(CreationCompletionPage.Copy("CheckResult", "Check save status"));
+                recovery.AutomationId = "creation-completion-cold-open";
+                recovery.Clicked += async (_, _) =>
+                {
+                    if (saveGeneration != _dossierRenderGeneration || !ReferenceEquals(Shell.Current?.CurrentPage, this)) return;
+                    if (Coordinator.ReadColdCompletionCustodyState() == RunnerSessionCoordinator.CompletionColdCustodyState.Retained)
+                        await Navigation.PushAsync(new CreationCompletionRecoveryPage(Coordinator));
+                    else Refresh();
+                };
+                _body.Add(recovery);
+            }
+            else if (coldCustody == RunnerSessionCoordinator.CompletionColdCustodyState.Unavailable)
+            {
+                var status = NativeTheme.Body(CreationCompletionPage.LocalHistoryUnavailableText, NativeTheme.Muted);
+                status.AutomationId = "creation-completion-local-history-unavailable";
+                _body.Add(status);
+            }
         }
         if (Coordinator.State.Profile is null)
         {

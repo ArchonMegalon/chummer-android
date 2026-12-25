@@ -27,6 +27,7 @@ public sealed partial class CreationCompletionPage : NativePageBase
     private CharacterCreationStartingNuyenSource[] _cashSources = [];
     private CompletionArchetypeSuggestion? _archetype;
     private CompletionAssistantProposal? _proposal;
+    private CompletionAssistantProposal? _proposalNeedingStatus;
     private CharacterCreationCompletionApplyReview? _review;
     private CharacterCreationCompletionDraftReview? _draftReview;
     private CharacterCreationFoundationResult<CharacterCreationCompletionDraftReceipt>? _draftCompletion;
@@ -36,7 +37,16 @@ public sealed partial class CreationCompletionPage : NativePageBase
     private Label? _draftOpenStatus;
     private CharacterCreationFoundationResult<CharacterCreationFinalizationReceipt>? _completion;
     private CancellationTokenSource? _reads, _aiReads;
+    private RunnerSessionCoordinator.CompletionAiAttempt? _aiAttempt;
+    private TaskCompletionSource<bool>? _appearanceNavigation;
     private bool _aiRunning, _aiRecoveryAvailable, _aiRecovering, _discarding;
+    private bool _aiRecoveryChecked;
+    private bool _preparationDeferredForRecovery;
+    private bool _localHistoryUnavailable;
+    private RunnerSessionCoordinator.CompletionAiCustodyState _aiCustodyState;
+    private CharacterOverviewState? _aiRecoveryDisplay;
+    private long _aiRecoveryAppearance, _aiRecoveryReadVersion;
+    private long _completionSelectionGeneration;
     private bool _confirmedQualityRecoveryAvailable;
     private string _archetypeId = string.Empty, _roll = string.Empty;
     private string? _cashDigest, _nativeLanguageId, _idempotencyKey;
@@ -92,13 +102,22 @@ public sealed partial class CreationCompletionPage : NativePageBase
         _visible = true;
         _leaving = false;
         _reads = new CancellationTokenSource();
+        _appearanceNavigation = new(TaskCreationOptions.RunContinuationsAsynchronously);
         base.OnAppearing();
+    }
+
+    protected override void OnNavigatedTo(NavigatedToEventArgs args)
+    {
+        var navigation = _appearanceNavigation;
+        base.OnNavigatedTo(args);
+        navigation?.TrySetResult(true);
     }
 
     protected override void OnDisappearing()
     {
         RetireAiRead(requestRemoteCancel: false);
-        if (!_applyStarted && _proposal is { } proposal) Coordinator.DiscardCreationCompletion(proposal);
+        if (!_applyStarted && !_localHistoryUnavailable && _proposal is { } proposal)
+            Coordinator.DiscardCreationCompletion(proposal);
         _visible = false;
         _careerSaveConfirmedCurrent = null;
         _draftOpenLifetime?.Cancel();
@@ -139,13 +158,15 @@ public sealed partial class CreationCompletionPage : NativePageBase
             else _completion = Coordinator.RetainedCareerCompletion(career!) ?? new("outcome-unknown", null, []);
             return;
         }
-        if (Coordinator.HasColdCompletionCustody())
+        if (Coordinator.ReadColdCompletionCustodyState() != RunnerSessionCoordinator.CompletionColdCustodyState.Empty)
         {
             _display = Coordinator.State;
+            _busy = false;
             return;
         }
         if (!Coordinator.Account.IsLinked) { _busy = false; return; }
         long appearance = CaptureAppearanceGeneration();
+        _completionSelectionGeneration = Coordinator.SaveFeedbackContext.Selection;
         var original = Coordinator.State;
         var display = original;
         bool keepSourceChoices = IsSourceRecoveryRunner(display);
@@ -164,22 +185,33 @@ public sealed partial class CreationCompletionPage : NativePageBase
         if (_proposal is { } previous) Coordinator.DiscardCreationCompletion(previous);
         _groupProposal = null;
         _excludedGroups = StarterGroup.None;
-        _proposal = null;
+        _proposal = _proposalNeedingStatus = null;
         _review = null;
         _draftReview = null;
         _cashSources = [];
         _blockers = [];
         _aiRecoveryAvailable = false;
+        _aiRecoveryChecked = false;
         _confirmedQualityRecoveryAvailable = false;
-        bool recoveryAvailable = await Coordinator.HasCreationCompletionAiCustodyAsync(cancellationToken);
-        bool confirmedQualityAvailable = recoveryAvailable
-            && await Coordinator.HasConfirmedCreationCompletionQualityAsync(cancellationToken);
-        if (!IsCurrentPage(appearance) || cancellationToken.IsCancellationRequested
-            || !ReferenceEquals(_display, original)) return;
-        if (Coordinator.IsCreationFinalizationDisplayCurrent(original))
+        _preparationDeferredForRecovery = false;
+        if (!AiRecoveryReadScopeCurrent(original, appearance) || cancellationToken.IsCancellationRequested) return;
+        // The first appearance may precede navigation-stack publication. Await
+        // that lifecycle event once, before any read, regardless of read timing.
+        if (!IsCurrentPage(appearance))
         {
-            _aiRecoveryAvailable = recoveryAvailable;
-            _confirmedQualityRecoveryAvailable = confirmedQualityAvailable;
+            if (_appearanceNavigation is not { } navigation) return;
+            await navigation.Task.WaitAsync(cancellationToken);
+        }
+        if (!await RefreshAiRecoveryAsync(original, appearance, cancellationToken)) return;
+        if (!AiRecoveryScopeCurrent(original, appearance) || cancellationToken.IsCancellationRequested) return;
+        if (AiRecoveryUnavailable()) { _busy = false; return; }
+        if (_aiRecoveryAvailable)
+        {
+            // Positively observed custody needs only the original-request actions.
+            // Acquire inputs on explicit recovery; do not prepare a new preview here.
+            _preparationDeferredForRecovery = true;
+            _busy = false;
+            return;
         }
         _busy = true;
         if (!Supports(original)) { _busy = false; return; }
@@ -200,6 +232,9 @@ public sealed partial class CreationCompletionPage : NativePageBase
                 // Acquire fresh inputs once; never rebind the discarded inputs.
                 display = replacement;
                 _display = display;
+                if (!await RefreshAiRecoveryAsync(display, appearance, cancellationToken)) return;
+                if (!CurrentLoad() || AiRecoveryUnavailable()) return;
+                if (_aiRecoveryAvailable) { _preparationDeferredForRecovery = true; return; }
                 observedInputs = null;
                 stage = "completion-inputs-retry";
                 Observe();
@@ -243,6 +278,29 @@ public sealed partial class CreationCompletionPage : NativePageBase
                 inputs, cancellationToken: cancellationToken), cancellationToken);
             Observe(suggestion.Outcome, suggestion.Blockers);
             if (!CurrentLoad() || !Coordinator.IsCreationCompletionInputsCurrent(inputs)) return;
+            stage = "finalization-cash";
+            analysis.Report(new(CompletionAnalysisStage.StartingCash, 2, 3));
+            CharacterCreationStartingNuyenSource[] cashSources = [];
+            // Cash is only Career setup; its failure must not suppress editable drafts.
+            try
+            {
+                Observe();
+                var cash = await Task.Run(() => Coordinator.LoadCreationFinalizationInBackground(
+                    display, cancellationToken), cancellationToken);
+                Observe(cash.Outcome, cash.Blockers);
+                if (cash.Value is { } authority)
+                    cashSources = authority.StartingCashSources?.ToArray()
+                        ?? (authority.StartingCashSource is { } source ? [source] : []);
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception error) when (error is not OutOfMemoryException)
+            {
+                Observe(error: error);
+                cashSources = [];
+            }
+            // Cash can yield through another hydration or fail. Publish choices only
+            // after both display and input authority are still current in either case.
+            if (!CurrentLoad() || !Coordinator.IsCreationCompletionInputsCurrent(inputs)) return;
             _inputs = inputs;
             // A picker preference can survive leaving and reopening this page. A reviewed
             // proposal and its approval are always discarded on a fresh load.
@@ -263,27 +321,7 @@ public sealed partial class CreationCompletionPage : NativePageBase
             if (!keepLinkChoices)
                 _archetypeId = suggestion.Value?.ArchetypeId ?? CompletionAssistantRules.GeneralSurvivor;
             _blockers = suggestion.Blockers;
-            stage = "finalization-cash";
-            analysis.Report(new(CompletionAnalysisStage.StartingCash, 2, 3));
-            // Cash is only Career setup; its failure must not suppress editable drafts.
-            try
-            {
-                Observe();
-                var cash = await Task.Run(() => Coordinator.LoadCreationFinalizationInBackground(
-                    display, cancellationToken), cancellationToken);
-                Observe(cash.Outcome, cash.Blockers);
-                if (!CurrentLoad() || !Coordinator.IsCreationCompletionInputsCurrent(inputs)) return;
-                if (cash.Value is { } authority)
-                    _cashSources = authority.StartingCashSources?.ToArray()
-                        ?? (authority.StartingCashSource is { } source ? [source] : []);
-            }
-            catch (OperationCanceledException) { throw; }
-            catch (Exception error) when (error is not OutOfMemoryException)
-            {
-                Observe(error: error);
-                if (!CurrentLoad()) return;
-                _cashSources = [];
-            }
+            _cashSources = cashSources;
             if (!keepLinkChoices || !_cashSources.Any(source => source.AuthorityDigest == _cashDigest))
             {
                 _cashDigest = _cashSources.FirstOrDefault()?.AuthorityDigest;
@@ -315,6 +353,7 @@ public sealed partial class CreationCompletionPage : NativePageBase
             && !cancellationToken.IsCancellationRequested && !ReadToken.IsCancellationRequested;
         bool CurrentLoad() => PageLoadCurrent() && !Coordinator.State.IsBusy
             && Coordinator.State.ConflictState is null
+            && CompletionRunnerCurrent(display)
             && Coordinator.State.Session.ActiveWorkspaceId == original.Session.ActiveWorkspaceId
             && Supports(Coordinator.State)
             && Coordinator.State.CreationWizard?.BuildMethod == original.CreationWizard?.BuildMethod
@@ -326,6 +365,7 @@ public sealed partial class CreationCompletionPage : NativePageBase
                && original.DisplayOwnerContext is { IsValid: true }
                && candidate.DisplayOwnerContext == original.DisplayOwnerContext
                && candidate.Session.OwnerContext == original.Session.OwnerContext
+               && CompletionRunnerCurrent(original)
                && candidate.WorkspaceId is not null && candidate.WorkspaceId == original.WorkspaceId
                && candidate.Session.ActiveWorkspaceId == original.Session.ActiveWorkspaceId
                && candidate.Session.ActiveWorkspaceId == original.WorkspaceId
@@ -351,6 +391,12 @@ public sealed partial class CreationCompletionPage : NativePageBase
     protected override void Refresh()
     {
         long appearance = CaptureAppearanceGeneration();
+        RetireStaleProposal(appearance);
+        if (!AiRecoveryCurrent())
+        {
+            _aiRecoveryAvailable = false;
+            _confirmedQualityRecoveryAvailable = false;
+        }
         TryRefreshAccountLink(appearance);
         long render = ++_render;
         if (_vehiclePreferenceReview is { } pendingVehicle && !VehiclePreferenceCurrent(pendingVehicle))
@@ -405,26 +451,34 @@ public sealed partial class CreationCompletionPage : NativePageBase
                     () => _draftMode ? ApplyDraftAsync(recoveryOnly: true) : ApplyAsync(recoveryOnly: true), appearance, render);
             return;
         }
-        if (Coordinator.HasColdCompletionCustody())
+        var coldCustody = Coordinator.ReadColdCompletionCustodyState();
+        _localHistoryUnavailable = coldCustody == RunnerSessionCoordinator.CompletionColdCustodyState.Unavailable
+            || coldCustody == RunnerSessionCoordinator.CompletionColdCustodyState.Empty && AiRecoveryUnavailable();
+        if (_localHistoryUnavailable)
+        {
+            var status = NativeTheme.Body(LocalHistoryUnavailableText, NativeTheme.Muted);
+            status.AutomationId = "creation-completion-ai-local-history-unavailable";
+            _body.Add(status);
+            AddReturnToCreation(appearance, render);
+            return;
+        }
+        if (coldCustody == RunnerSessionCoordinator.CompletionColdCustodyState.Retained)
         {
             _body.Add(NativeTheme.Body(Copy("Unknown", "We haven’t confirmed whether your last changes were saved. Check save status to find out.")));
             AddAction(_footer, Copy("CheckResult", "Check save status"), "creation-completion-cold-open",
-                () => Navigation.PushAsync(new CreationCompletionRecoveryPage(Coordinator)), appearance, render);
+                async () =>
+                {
+                    if (Coordinator.ReadColdCompletionCustodyState() == RunnerSessionCoordinator.CompletionColdCustodyState.Retained)
+                        await Navigation.PushAsync(new CreationCompletionRecoveryPage(Coordinator));
+                    else Refresh();
+                }, appearance, render);
             return;
         }
         if (!Coordinator.Account.IsLinked)
         {
             _body.Add(NativeTheme.Body(Copy("Stale", "Your runner or account changed. Return to creation and open a fresh review.")));
             // A link can change before inputs load. Leave like system Back, without discarding or applying.
-            var back = NativeTheme.PrimaryButton(Copy("Quality.ReturnToCreation", "Return to manual Creation"));
-            back.AutomationId = "creation-completion-return";
-            back.Clicked += async (_, _) =>
-            {
-                if (!IsCurrentPage(appearance) || render != _render || _leaving || _discarding
-                    || _applyStarted || Coordinator.Account.IsLinked) return;
-                await ReturnToCreationAsync(back, appearance);
-            };
-            _footer.Add(back);
+            AddReturnToCreation(appearance, render, requireUnlinked: true);
             return;
         }
         if (_busy && _analysis is not null) AddReadProgress();
@@ -444,11 +498,13 @@ public sealed partial class CreationCompletionPage : NativePageBase
             };
             _footer.Add(stop);
         }
-        if (!_busy && !_aiRecovering && _proposal is null && !HasInvalidConfirmedQualityResponse()
+        AddAttachedProposalStatus(appearance, render);
+        if (AiRecoveryCurrent() && _aiRecoveryAvailable && !_busy && !_aiRecovering
+            && _proposal is null && !HasInvalidConfirmedQualityResponse()
             && Coordinator.CanResumeCreationCompletionAi())
             AddAction(_footer, Copy("Ai.ResumeOriginal", "Continue original request"), "creation-completion-ai-resume",
                 () => RecoverAiAsync(cancel: false, resumeInterrupted: true), appearance, render);
-        if (_proposal is null && !Coordinator.CanDiscardRecoveredCreationCompletionAi()
+        if (AiRecoveryCurrent() && _aiRecoveryAvailable && _proposal is null && !Coordinator.CanDiscardRecoveredCreationCompletionAi()
             && RenderQualityChoices(appearance, render)) return;
         if (_aiRecoveryAvailable && !_busy && _proposal is null)
         {
@@ -464,6 +520,8 @@ public sealed partial class CreationCompletionPage : NativePageBase
             if (!settled)
                 AddAction(_footer, Copy("Ai.Cancel", "Stop AI and check cancellation"), "creation-completion-ai-cancel",
                     () => RecoverAiAsync(cancel: true), appearance, render);
+            AddBlockers(_blockers);
+            return;
         }
         if (_display is null || !Supports(_display))
         {
@@ -484,6 +542,13 @@ public sealed partial class CreationCompletionPage : NativePageBase
                 _body.Add(NativeTheme.Body(Coordinator.IsCreationPrerequisiteStateCurrent(prerequisite)
                     ? Copy("LoadBlocked", "Complete Build method first, then reopen these suggestions. Your existing choices are unchanged.")
                     : Copy("Stale", "Your runner or account changed. Return to creation and open a fresh review."), NativeTheme.Muted));
+            else if (_preparationDeferredForRecovery)
+            {
+                // A retired custody observation cannot turn a deferred read into
+                // a missing-input failure or authorize preparation for another runner.
+                _body.Add(NativeTheme.Body(Copy("Stale", "Your runner or account changed. Return to creation and open a fresh review."), NativeTheme.Muted));
+                AddBlockers(_blockers);
+            }
             else AddBlockers(_blockers.Count == 0 ? [SuggestionsOpenFailed] : _blockers);
             return;
         }
@@ -499,7 +564,7 @@ public sealed partial class CreationCompletionPage : NativePageBase
             return;
         }
         if (_proposal is null) RenderSavedDraftQualities(_inputs);
-        _body.Add(NativeTheme.Body(Copy("Scope", "Fill unused points and suggest contacts, a lifestyle, basic supplies, a weapon and armor. Some equipment and magic choices still need review. Nothing changes until Apply."), NativeTheme.Muted));
+        _body.Add(NativeTheme.Body(Copy("Scope", "Starter suggestions can help you spend unused points and choose contacts, a lifestyle, basic supplies, a weapon and armor. Points or money may remain unspent, and some equipment and magic choices need manual review. Only Apply changes your character."), NativeTheme.Muted));
         if (_inputs.Magic.SelectedTalent.Kind == CharacterCreationMagicResonanceKinds.MysticAdept)
         {
             Label boundary = NativeTheme.Body(CreationAllocationStrings.Get("Completion.MysticFoundation",
@@ -839,6 +904,28 @@ public sealed partial class CreationCompletionPage : NativePageBase
             "You can change this suggestion before previewing. Saved magic choices stay unchanged."), NativeTheme.Muted));
     }
 
+    private bool ProposalCurrent(CompletionAssistantProposal proposal)
+        => ReferenceEquals(_proposal, proposal) && InputsCurrent()
+           && Coordinator.IsCreationCompletionProposalCurrent(proposal);
+
+    private void RetireStaleProposal(long appearance)
+    {
+        if (_applyStarted || !IsCurrentPage(appearance) || _proposal is not { } proposal
+            || ProposalCurrent(proposal)) return;
+        // Renewed metadata alone need not retire Core authority. When authority
+        // is stale, retire only this page's presentation; keep original custody
+        // for explicit recovery and never clear a newer, current proposal.
+        _proposal = _proposalNeedingStatus = null;
+        _groupProposal = null;
+        _excludedGroups = StarterGroup.None;
+        _review = null;
+        _draftReview = null;
+        _roll = string.Empty;
+        _cashSources = [];
+        _cashDigest = null;
+        _blockers = ["completion.android.original-recovery-required"];
+    }
+
     private void InvalidateProposal()
     {
         if (_applyStarted) return;
@@ -847,7 +934,7 @@ public sealed partial class CreationCompletionPage : NativePageBase
         _inputVersion++;
         _groupProposal = null;
         _excludedGroups = StarterGroup.None;
-        _proposal = null;
+        _proposal = _proposalNeedingStatus = null;
         _review = null;
         _draftReview = null;
         _roll = string.Empty;
@@ -911,14 +998,94 @@ public sealed partial class CreationCompletionPage : NativePageBase
         Coordinator.RetireCreationCompletionAdvice();
         _aiReads?.Cancel();
         // Historical custody alone is not a request to cancel a settled job.
-        if (requestRemoteCancel && _aiRunning)
+        if (requestRemoteCancel && _aiRunning && AiRecoveryCurrent() && _aiRecoveryAvailable)
             _ = Coordinator.RecoverCreationCompletionAiAsync(cancel: true);
+    }
+
+    // Roster refresh renews Session without changing the loaded runner. The
+    // coordinator's selection generation fences switches (including A -> B -> A)
+    // while the original owner stamp still fences account/session transitions.
+    private bool CompletionRunnerCurrent(CharacterOverviewState display)
+        => Coordinator.SaveFeedbackContext.Selection == _completionSelectionGeneration
+           && display.Session.OwnerContext == display.DisplayOwnerContext
+           && display.Session.ActiveWorkspaceId == display.WorkspaceId
+           && Coordinator.State.Session.ActiveWorkspaceId == display.WorkspaceId
+           && Coordinator.IsCreationCompletionRecoveryOwnerCurrent(display);
+
+    // Custody belongs to the original owner/session/runner, not to profile-bound
+    // proposal inputs. Hydration may retire those inputs without retiring recovery.
+    private bool AiRecoveryReadScopeCurrent(CharacterOverviewState display, long appearance)
+        => _visible && IsCurrentAppearanceGeneration(appearance)
+           && !_leaving && !_applyStarted && !ReadToken.IsCancellationRequested
+           && ReferenceEquals(_display, display) && Coordinator.Account.IsLinked
+           && CompletionRunnerCurrent(display);
+
+    private bool AiRecoveryScopeCurrent(CharacterOverviewState display, long appearance)
+        => IsCurrentPage(appearance) && AiRecoveryReadScopeCurrent(display, appearance);
+
+    private bool AiRecoveryObservationCurrent()
+        => _aiRecoveryChecked && _aiRecoveryDisplay is { } display
+           && AiRecoveryScopeCurrent(display, _aiRecoveryAppearance);
+
+    private bool AiRecoveryCurrent()
+        => AiRecoveryObservationCurrent() && _aiCustodyState != RunnerSessionCoordinator.CompletionAiCustodyState.Unavailable;
+
+    private bool AiRecoveryUnavailable()
+        => AiRecoveryObservationCurrent() && _aiCustodyState == RunnerSessionCoordinator.CompletionAiCustodyState.Unavailable;
+
+    private bool CanCheckAttachedProposalStatus(CompletionAssistantProposal proposal)
+        => ReferenceEquals(_proposal, proposal) && ReferenceEquals(_proposalNeedingStatus, proposal)
+           && !_busy && !_confirming && !_discarding && !_aiRunning && !_aiRecovering
+           && AiRecoveryCurrent() && _aiRecoveryAvailable && Navigation.ModalStack.Count == 0;
+
+    private void AddAttachedProposalStatus(long appearance, long render)
+    {
+        if (_proposal is not { } proposal || !CanCheckAttachedProposalStatus(proposal)) return;
+        // A failed review does not retire the original. Recheck this exact
+        // presentation and custody at the gesture; recovery rereads custody.
+        AddAction(_footer, Copy("Ai.Status", "Check original AI request"), "creation-completion-ai-status",
+            () => CanCheckAttachedProposalStatus(proposal) ? RecoverAiAsync(cancel: false) : Task.CompletedTask,
+            appearance, render);
+    }
+
+    private async Task<bool> RefreshAiRecoveryAsync(CharacterOverviewState display, long appearance,
+        CancellationToken cancellationToken)
+    {
+        if (!AiRecoveryScopeCurrent(display, appearance) || cancellationToken.IsCancellationRequested) return false;
+        long read = ++_aiRecoveryReadVersion;
+        _aiRecoveryChecked = false;
+        _aiRecoveryAvailable = false;
+        _confirmedQualityRecoveryAvailable = false;
+        bool Current() => read == _aiRecoveryReadVersion && !cancellationToken.IsCancellationRequested
+            && AiRecoveryScopeCurrent(display, appearance);
+        var custody = RunnerSessionCoordinator.CompletionAiCustodyState.Unavailable;
+        bool confirmed = false;
+        try
+        {
+            custody = await Coordinator.ReadCreationCompletionAiCustodyAsync(cancellationToken);
+            if (!Current()) return false;
+            confirmed = custody == RunnerSessionCoordinator.CompletionAiCustodyState.Retained
+                && await Coordinator.HasConfirmedCreationCompletionQualityAsync(cancellationToken);
+        }
+        catch (OperationCanceledException) { return false; }
+        // An unresolved local read blocks Send; it does not invent a failed request.
+        catch (Exception error) when (error is not OutOfMemoryException)
+        { custody = RunnerSessionCoordinator.CompletionAiCustodyState.Unavailable; }
+        if (!Current()) return false;
+        _aiCustodyState = custody;
+        _aiRecoveryAvailable = custody == RunnerSessionCoordinator.CompletionAiCustodyState.Retained;
+        _confirmedQualityRecoveryAvailable = _aiRecoveryAvailable && confirmed
+            && Coordinator.IsCreationFinalizationDisplayCurrent(display);
+        _aiRecoveryDisplay = display;
+        _aiRecoveryAppearance = appearance;
+        _aiRecoveryChecked = true;
+        return true;
     }
 
     private async Task DiscardRecoveredAiAsync()
     {
         long appearance = CaptureAppearanceGeneration();
-        if (!IsCurrentPage(appearance) || _applyStarted || _aiRecovering || _busy
+        if (!AiRecoveryCurrent() || !_aiRecoveryAvailable || _display is not { } display || _aiRecovering || _busy
             || !Coordinator.CanDiscardRecoveredCreationCompletionAi()) return;
         _aiRecovering = true;
         _busy = true;
@@ -927,12 +1094,16 @@ public sealed partial class CreationCompletionPage : NativePageBase
         Refresh();
         try
         {
-            bool Current() => IsCurrentPage(appearance) && !_applyStarted;
+            bool Current() => AiRecoveryScopeCurrent(display, appearance);
+            await RefreshAiRecoveryAsync(display, appearance, ReadToken);
+            if (!Current() || !AiRecoveryCurrent() || !_aiRecoveryAvailable) return;
             bool retired = await Coordinator.DiscardRecoveredCreationCompletionAiAsync(Current, ReadToken);
             if (!Current()) return;
             _blockers = retired ? [] : ["completion.android.original-recovery-required"];
             if (retired) { _confirmedQualityRecoveryAvailable = false; _qualityDraft = null; }
-            _aiRecoveryAvailable = await Coordinator.HasCreationCompletionAiCustodyAsync(ReadToken);
+            await RefreshAiRecoveryAsync(display, appearance, ReadToken);
+            if (retired && Current() && AiRecoveryCurrent() && !_aiRecoveryAvailable)
+                await PrepareForAppearanceRefreshAsync(ReadToken);
         }
         catch (OperationCanceledException) { }
         finally
@@ -944,27 +1115,61 @@ public sealed partial class CreationCompletionPage : NativePageBase
 
     private async Task RecoverAiAsync(bool cancel, bool resumeInterrupted = false)
     {
-        if (!IsCurrentPage(CaptureAppearanceGeneration()) || _applyStarted || _aiRecovering) return;
-        _aiRecovering = true;
         long appearance = CaptureAppearanceGeneration();
-        ++_inputVersion;
+        if (_display is not { } display || !AiRecoveryScopeCurrent(display, appearance) || _aiRecovering
+            || AiRecoveryUnavailable() || !AiRecoveryCurrent() && !_aiRunning) return;
+        var cancelAttempt = cancel && _aiRunning ? _aiAttempt : null;
+        _aiRecovering = true;
+        long version = ++_inputVersion;
+        long selection = _completionSelectionGeneration;
+        var token = ReadToken;
+        bool Current() => version == _inputVersion && !token.IsCancellationRequested
+            && AiRecoveryScopeCurrent(display, appearance);
+        // The coordinator evaluates this guard off the UI thread after waiting
+        // for Send's gate; never read controls or revive a switched-away runner.
+        bool RecoveryCurrent() => !token.IsCancellationRequested
+            && Interlocked.Read(ref _inputVersion) == version
+            && Coordinator.SaveFeedbackContext.Selection == selection;
         RetireAiRead(requestRemoteCancel: false);
         if (_proposal is { } proposal) Coordinator.DiscardCreationCompletion(proposal);
         _groupProposal = null;
         _excludedGroups = StarterGroup.None;
-        _proposal = null; _review = null; _draftReview = null;
+        _proposal = _proposalNeedingStatus = null; _review = null; _draftReview = null;
         _busy = true;
         var analysis = BeginRoundAnalysis(new(CompletionRoundPhase.Reconciling, 0, 0),
-            () => IsCurrentPage(appearance), ReadToken);
+            Current, ReadToken);
         Refresh();
         try
         {
-            var result = await Coordinator.RecoverCreationCompletionAiAsync(cancel, ReadToken, resumeInterrupted);
-            if (!IsCurrentPage(appearance)) return;
+            await RefreshAiRecoveryAsync(display, appearance, token);
+            // Send can publish custody after this Empty snapshot was taken. Only
+            // its explicit Stop may recheck under the gate, for that exact attempt.
+            if (!Current() || !AiRecoveryCurrent()) return;
+            if (!_aiRecoveryAvailable && cancelAttempt is null)
+            {
+                if (_preparationDeferredForRecovery) await PrepareForAppearanceRefreshAsync(token);
+                return;
+            }
+            // Recovery may hydrate the runner or replace its signed quality quote.
+            // Old page inputs cannot authorize the recovered result, even if current.
+            _preparationDeferredForRecovery = true;
+            _inputs = null;
+            _savedDraftInputs = null;
+            var result = await Coordinator.RecoverCreationCompletionAiAsync(cancel, token, resumeInterrupted,
+                cancelAttempt, RecoveryCurrent);
+            if (!Current()) return;
             _blockers = result.Blockers;
-            if (result.Value is { } recoveredProposal)
-                await AdoptQualityProposalAsync(recoveredProposal, () => IsCurrentPage(appearance), ReadToken);
-            _aiRecoveryAvailable = await Coordinator.HasCreationCompletionAiCustodyAsync(ReadToken);
+            if ((result.Value is not null || Coordinator.CreationCompletionQualitySnapshot() is not null)
+                && await RefreshRecoveredInputsAsync(display, Current, token)
+                && result.Value is { } recoveredProposal)
+                await AdoptQualityProposalAsync(recoveredProposal,
+                    () => Current() && CurrentInput(appearance, version), token);
+            if (Current())
+            {
+                await RefreshAiRecoveryAsync(display, appearance, token);
+                if (Current() && AiRecoveryCurrent() && !_aiRecoveryAvailable && _proposal is null)
+                    await PrepareForAppearanceRefreshAsync(token);
+            }
         }
         catch (OperationCanceledException) { }
         finally
@@ -979,7 +1184,7 @@ public sealed partial class CreationCompletionPage : NativePageBase
         CharacterCreationVehicleRequirements? vehicleRequirements = null)
     {
         if (!CanStartHostedRequest() || _inputs is not { } inputs
-            || _display?.DisplayOwnerContext is not { } owner) return;
+            || _display is not { } display || display.DisplayOwnerContext is not { } owner) return;
         if (!PrimarySkillPreferenceCurrent(inputs))
         {
             _blockers = ["completion.ooda.stale"];
@@ -1001,11 +1206,17 @@ public sealed partial class CreationCompletionPage : NativePageBase
         if (intent is null) return;
         _busy = true;
         _aiRunning = true;
-        _aiReads = CancellationTokenSource.CreateLinkedTokenSource(ReadToken);
-        CancellationToken readToken = _aiReads.Token;
+        var attempt = new RunnerSessionCoordinator.CompletionAiAttempt();
+        _aiAttempt = attempt;
+        _aiRecoveryChecked = false;
+        var aiReads = CancellationTokenSource.CreateLinkedTokenSource(ReadToken);
+        _aiReads = aiReads;
+        CancellationToken readToken = aiReads.Token;
+        long selection = _completionSelectionGeneration;
         // Worker guard reads only a token and an atomic generation. UI dispatch
         // separately checks appearance/controls before publishing any result.
-        bool WorkerPageCurrent() => !readToken.IsCancellationRequested && Interlocked.Read(ref _inputVersion) == version;
+        bool WorkerPageCurrent() => !readToken.IsCancellationRequested && Interlocked.Read(ref _inputVersion) == version
+            && Coordinator.SaveFeedbackContext.Selection == selection;
         var analysis = BeginRoundAnalysis(new(CompletionRoundPhase.Waiting, 0, 0),
             () => CurrentInput(appearance, version), readToken);
         Refresh();
@@ -1013,16 +1224,17 @@ public sealed partial class CreationCompletionPage : NativePageBase
         var observations = new List<PreviewObservation>();
         PreviewObservations = observations;
         bool validatingProposal = false;
+        bool previewFailed = false;
         try
         {
             Observe("proposal-start");
             var result = await Coordinator.BuildCreationCompletionAiProposalAsync(inputs, intent, true,
-                WorkerPageCurrent, analysis.ReportRound, readToken);
+                WorkerPageCurrent, analysis.ReportRound, readToken, attempt);
             Observe("proposal-returned", result.Outcome);
-            if (!CurrentInput(appearance, version)) return;
-            _aiRecoveryAvailable = await Coordinator.HasCreationCompletionAiCustodyAsync(readToken);
-            if (!CurrentInput(appearance, version)) return;
+            if (!CurrentInput(appearance, version)
+                || result.Value is { } candidate && !Coordinator.IsCreationCompletionProposalCurrent(candidate)) return;
             _proposal = result.Value;
+            _proposalNeedingStatus = null;
             _blockers = RequiredProposalBlockers(_proposal, result.Blockers);
             _roll = string.Empty;
             // Retire the previous proposal's terms before the next authority
@@ -1039,11 +1251,12 @@ public sealed partial class CreationCompletionPage : NativePageBase
                 var draft = await Coordinator.ReviewCreationCompletionDraftAsync(proposal, readToken);
                 Observe("draft-review-returned", draft.Outcome);
                 readToken.ThrowIfCancellationRequested();
-                if (!CurrentInput(appearance, version) || !ReferenceEquals(_proposal, proposal)) return;
+                if (!CurrentInput(appearance, version) || !ProposalCurrent(proposal)) return;
                 _draftReview = draft is { Outcome: CharacterCreationFoundationOutcomes.Success, Value: { } reviewedDraft, Blockers.Count: 0 }
                     && Coordinator.IsCreationCompletionDraftReviewCurrent(reviewedDraft) ? reviewedDraft : null;
                 if (_draftReview is null)
                 {
+                    _proposalNeedingStatus = proposal;
                     _blockers = [.. _blockers, .. draft.Blockers];
                     // The original-account authority refusal also ends cash review.
                     if (draft.Blockers.Contains(CharacterCreationCampaignExecutionContext.Blocker, StringComparer.Ordinal)) return;
@@ -1055,7 +1268,7 @@ public sealed partial class CreationCompletionPage : NativePageBase
                 analysis.Report(new(CompletionAnalysisStage.StartingCash,
                     CompletionAnalysisProgress.MissingOnlyStageCount, CompletionAnalysisProgress.MissingOnlyStageCount + 1));
                 readToken.ThrowIfCancellationRequested();
-                if (!CurrentInput(appearance, version) || !ReferenceEquals(_proposal, proposal)) return;
+                if (!CurrentInput(appearance, version) || !ProposalCurrent(proposal)) return;
                 if (TryReuseDraftStartingCash(candidateCashSources))
                 {
                     Observe("cash-reused", CharacterCreationFoundationOutcomes.Success);
@@ -1066,10 +1279,14 @@ public sealed partial class CreationCompletionPage : NativePageBase
                     var cash = await Coordinator.LoadCreationCompletionStartingCashAsync(proposal, readToken);
                     Observe("cash-returned", cash.Outcome);
                     readToken.ThrowIfCancellationRequested();
-                    if (!CurrentInput(appearance, version) || !ReferenceEquals(_proposal, proposal)) return;
+                    if (!CurrentInput(appearance, version) || !ProposalCurrent(proposal)) return;
                     if (cash is { Outcome: CharacterCreationFoundationOutcomes.Success, Value: { } source, Blockers.Count: 0 })
                         AdoptStartingCashSource(source, candidateCashSources);
-                    else _blockers = [.. _blockers, .. cash.Blockers];
+                    else
+                    {
+                        _proposalNeedingStatus = proposal;
+                        _blockers = [.. _blockers, .. cash.Blockers];
+                    }
                 }
             }
         }
@@ -1077,21 +1294,29 @@ public sealed partial class CreationCompletionPage : NativePageBase
         catch (Exception error) when (error is not OutOfMemoryException)
         {
             Observe("failed", error.GetType().FullName);
-            if (!CurrentInput(appearance, version)) return;
-            // A failed preview may have left an original request on this device.
-            // Check local custody even if the request token has expired. Never resend here.
-            bool retained = await Coordinator.HasCreationCompletionAiCustodyAsync();
-            if (!CurrentInput(appearance, version)) return;
-            _aiRecoveryAvailable = retained;
-            _blockers = validatingProposal ? [SuggestionValidationFailed]
-                : retained ? ["completion.android.original-recovery-required"] : [SuggestionInputsUnverified];
+            previewFailed = true;
         }
         finally
         {
+            // Stale inputs and request cancellation still leave original custody.
+            // Use this appearance's lifetime, never replay or admit the stale proposal.
+            // Explicit recovery owns its custody reads while canceling Send; cleanup
+            // must not supersede that read and prevent the requested cancellation.
+            if (!_aiRecovering) await RefreshAiRecoveryAsync(display, appearance, ReadToken);
+            if (previewFailed && CurrentInput(appearance, version))
+            {
+                if (validatingProposal) _proposalNeedingStatus = _proposal;
+                _blockers = validatingProposal ? [SuggestionValidationFailed]
+                    : _aiRecoveryAvailable ? ["completion.android.original-recovery-required"] : [SuggestionInputsUnverified];
+            }
             EndReadAnalysis(analysis);
-            _aiRunning = false;
-            _aiReads?.Dispose();
-            _aiReads = null;
+            aiReads.Dispose();
+            if (ReferenceEquals(_aiReads, aiReads))
+            {
+                _aiRunning = false;
+                _aiReads = null;
+                _aiAttempt = null;
+            }
             if (IsCurrentAppearanceGeneration(appearance))
             {
                 if (!_aiRecovering) _busy = false;
@@ -1522,12 +1747,11 @@ public sealed partial class CreationCompletionPage : NativePageBase
             || _cashSources.FirstOrDefault(row => row.AuthorityDigest == _cashDigest) is not { } source
             || !int.TryParse(_roll, NumberStyles.None, CultureInfo.InvariantCulture, out int dice)) return;
         long appearance = CaptureAppearanceGeneration(), version = _inputVersion, rollVersion = _rollVersion;
-        bool CurrentRoll() => CurrentInput(appearance, version) && rollVersion == _rollVersion;
+        bool CurrentRoll() => CurrentInput(appearance, version) && ProposalCurrent(proposal)
+            && rollVersion == _rollVersion;
         _busy = true;
         CancellationToken readToken = ReadToken;
-        var analysis = BeginReadAnalysis(new(CompletionAnalysisStage.FinalReview, 0, 1),
-            () => CurrentRoll() && ReferenceEquals(_proposal, proposal)
-                && Coordinator.IsCreationCompletionProposalCurrent(proposal), readToken);
+        var analysis = BeginReadAnalysis(new(CompletionAnalysisStage.FinalReview, 0, 1), CurrentRoll, readToken);
         Refresh();
         try
         {
@@ -1536,13 +1760,20 @@ public sealed partial class CreationCompletionPage : NativePageBase
             _blockers = result.Blockers;
             _review = result is { Outcome: CharacterCreationFoundationOutcomes.Success, Value: { } review, Blockers.Count: 0 }
                 && Coordinator.IsCreationCompletionReviewCurrent(review) ? review : null;
+            _proposalNeedingStatus = _review is null ? proposal : null;
             if (_review is not null)
+            {
                 _idempotencyKey = $"creation-completion:{_review.Projection.Binding.WorkspaceId.Value}:{_review.Projection.Binding.ContentRevision}:{_review.Projection.ProjectionDigest}";
+            }
         }
         catch (OperationCanceledException) { }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
-            if (CurrentRoll()) _blockers = [SuggestionValidationFailed];
+            if (CurrentRoll())
+            {
+                _proposalNeedingStatus = proposal;
+                _blockers = [SuggestionValidationFailed];
+            }
         }
         finally
         {
@@ -1550,7 +1781,7 @@ public sealed partial class CreationCompletionPage : NativePageBase
             if (IsCurrentAppearanceGeneration(appearance))
             {
                 _busy = false;
-                if (CurrentRoll()) Refresh();
+                Refresh();
             }
         }
     }
@@ -1660,7 +1891,7 @@ public sealed partial class CreationCompletionPage : NativePageBase
     {
         long version = _inputVersion;
         StarterGroup excludedGroups = _excludedGroups;
-        bool Current() => CurrentInput(appearance, version) && ReferenceEquals(_proposal, proposal)
+        bool Current() => CurrentInput(appearance, version) && ProposalCurrent(proposal)
             && _excludedGroups == excludedGroups;
         if (_busy || _applyStarted || !Current()) return;
         _busy = true;
@@ -1678,6 +1909,7 @@ public sealed partial class CreationCompletionPage : NativePageBase
             if (!Current()) return;
             _draftReview = result is { Outcome: CharacterCreationFoundationOutcomes.Success, Value: { } draft, Blockers.Count: 0 }
                 && Coordinator.IsCreationCompletionDraftReviewCurrent(draft) ? draft : null;
+            _proposalNeedingStatus = _draftReview is null ? proposal : null;
             _blockers = _draftReview is null ? result.Blockers
                 : excludedGroups == StarterGroup.None ? RequiredProposalBlockers(proposal, proposal.Evaluation.Blockers) : [];
             if (excludedGroups == StarterGroup.None && !TryReuseDraftStartingCash(candidateCashSources)
@@ -1688,13 +1920,21 @@ public sealed partial class CreationCompletionPage : NativePageBase
                 if (!Current()) return;
                 if (cash is { Outcome: CharacterCreationFoundationOutcomes.Success, Value: { } source, Blockers.Count: 0 })
                     AdoptStartingCashSource(source, candidateCashSources);
-                else _blockers = [.. _blockers, .. cash.Blockers];
+                else
+                {
+                    _proposalNeedingStatus = proposal;
+                    _blockers = [.. _blockers, .. cash.Blockers];
+                }
             }
         }
         catch (OperationCanceledException) { }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
-            if (Current()) _blockers = [SuggestionValidationFailed];
+            if (Current())
+            {
+                _proposalNeedingStatus = proposal;
+                _blockers = [SuggestionValidationFailed];
+            }
         }
         finally
         {
@@ -1709,8 +1949,9 @@ public sealed partial class CreationCompletionPage : NativePageBase
             || recoveryOnly != _applyStarted || _applyStarted && !_draftMode
             || !IsCurrentPage(CaptureAppearanceGeneration()) || _leaving
             || recoveryOnly && !_outcomeLookupAllowed
-            || !recoveryOnly && !Coordinator.IsCreationCompletionDraftReviewCurrent(review)) return;
+            || !recoveryOnly && (!InputsCurrent() || !Coordinator.IsCreationCompletionDraftReviewCurrent(review))) return;
         long appearance = CaptureAppearanceGeneration();
+        long selection = Coordinator.SaveFeedbackContext.Selection;
         Page[] stack = Navigation.NavigationStack.ToArray();
         if (!recoveryOnly)
             _idempotencyKey = $"creation-completion-draft:{review.Binding.WorkspaceId.Value}:{review.Binding.ContentRevision}:{review.DraftReviewDigest}";
@@ -1724,6 +1965,7 @@ public sealed partial class CreationCompletionPage : NativePageBase
         {
             _draftCompletion = await Coordinator.ApplyCreationCompletionDraftAsync(review, key, true,
                 isCurrentPage: () => IsCurrentPage(appearance) && !_leaving && _draftMode
+                    && Coordinator.SaveFeedbackContext.Selection == selection
                     && Navigation.NavigationStack.SequenceEqual(stack));
             _outcomeLookupAllowed = _draftCompletion.Outcome == "outcome-unknown";
             if (!IsCurrentPage(appearance) || !Navigation.NavigationStack.SequenceEqual(stack)) return;
@@ -1861,13 +2103,15 @@ public sealed partial class CreationCompletionPage : NativePageBase
         if (_busy || _confirming || _draftMode || _review is not { } review || _idempotencyKey is not { } key
             || recoveryOnly != _applyStarted || !IsCurrentPage(CaptureAppearanceGeneration())
             || recoveryOnly && !_outcomeLookupAllowed
-            || !recoveryOnly && !Coordinator.IsCreationCompletionReviewCurrent(review)) return;
+            || !recoveryOnly && (!InputsCurrent() || !Coordinator.IsCreationCompletionReviewCurrent(review))) return;
         long appearance = CaptureAppearanceGeneration();
+        long selection = Coordinator.SaveFeedbackContext.Selection;
         Page[] stack = Navigation.NavigationStack.ToArray();
         var display = _display;
         var appearanceToken = ReadToken;
         bool CurrentSaveOperation() => !appearanceToken.IsCancellationRequested && _busy && _applyStarted && !_draftMode && !_leaving
             && IsCurrentPage(appearance) && Navigation.NavigationStack.SequenceEqual(stack)
+            && Coordinator.SaveFeedbackContext.Selection == selection
             && ReferenceEquals(_review, review) && _idempotencyKey == key
             && display is not null && ReferenceEquals(_display, display)
             && Coordinator.CanReturnFromCreationCompletion(display)
@@ -1892,7 +2136,7 @@ public sealed partial class CreationCompletionPage : NativePageBase
                     || !ReferenceEquals(_review, review)
                     || _idempotencyKey != key || review.Projection.ProjectionDigest != projectionDigest
                     || !IsCurrentPage(appearance) || !Navigation.NavigationStack.SequenceEqual(stack)
-                    || !Coordinator.IsCreationCompletionReviewCurrent(review)) return;
+                    || !InputsCurrent() || !Coordinator.IsCreationCompletionReviewCurrent(review)) return;
             }
         }
         _applyStarted = true;
@@ -2011,42 +2255,64 @@ public sealed partial class CreationCompletionPage : NativePageBase
 
     private void AddCancel(long appearance, long render, bool afterRejection = false)
     {
-        Button cancel = !afterRejection && HasInvalidConfirmedQualityResponse()
+        bool returnWithoutDiscard = !afterRejection && !AiRecoveryCurrent();
+        Button cancel = returnWithoutDiscard || !afterRejection && HasInvalidConfirmedQualityResponse()
             ? NativeTheme.PrimaryButton(Copy("Quality.ReturnToCreation", "Return to manual Creation"))
             : NativeTheme.SecondaryButton(afterRejection
                 ? Copy("Loss.Back", "Keep editing") : Copy("Discard", "Discard suggestions"));
-        cancel.AutomationId = "creation-completion-cancel";
+        cancel.AutomationId = returnWithoutDiscard ? "creation-completion-return" : "creation-completion-cancel";
         cancel.Clicked += async (_, _) =>
         {
             if (!IsCurrentPage(appearance) || render != _render || _leaving || _discarding
                 || _applyStarted && !afterRejection) return;
+            if (returnWithoutDiscard)
+            {
+                if (AiRecoveryCurrent()) return;
+                await ReturnToCreationAsync(cancel, appearance);
+                return;
+            }
             if (_display is not { } original || !Coordinator.CanReturnFromCreationCompletion(original)) return;
+            if (!_applyStarted && !AiRecoveryCurrent())
+            {
+                // Leaving retires presentation only; unreadable custody is never discarded.
+                await ReturnToCreationAsync(cancel, appearance);
+                return;
+            }
             if (!_applyStarted && _proposal is { } proposal)
             {
+                bool discardFailed = false;
                 _discarding = true;
                 cancel.IsEnabled = false;
                 try
                 {
                     bool Current() => IsCurrentPage(appearance) && render == _render && !_applyStarted
+                        && AiRecoveryScopeCurrent(original, appearance)
                         && Coordinator.CanReturnFromCreationCompletion(original);
-                    if (!await Coordinator.DiscardCreationCompletionExplicitAsync(proposal, Current, ReadToken))
+                    await RefreshAiRecoveryAsync(original, appearance, ReadToken);
+                    if (!Current() || !AiRecoveryCurrent()) return;
+                    bool discarded = await Coordinator.DiscardCreationCompletionExplicitAsync(proposal, Current, ReadToken);
+                    if (!Current()) return;
+                    await RefreshAiRecoveryAsync(original, appearance, ReadToken);
+                    if (!Current() || !AiRecoveryCurrent()) return;
+                    if (!discarded)
                     {
-                        if (Current())
-                            _body.Add(NativeTheme.Body(Copy("Ai.DiscardFailed",
-                                "The earlier request could not be safely closed. Check its status; no new request was sent."), NativeTheme.Danger));
+                        _proposalNeedingStatus = proposal;
+                        discardFailed = true;
                         return;
                     }
-                    if (!Current()) return;
-                    bool recoveryAvailable = await Coordinator.HasCreationCompletionAiCustodyAsync(ReadToken);
-                    if (!Current()) return;
-                    _aiRecoveryAvailable = recoveryAvailable;
                 }
                 catch (OperationCanceledException) { return; }
                 finally
                 {
                     _discarding = false;
                     if (IsCurrentPage(appearance) && Coordinator.CanReturnFromCreationCompletion(original))
+                    {
                         cancel.IsEnabled = true;
+                        if (discardFailed || AiRecoveryUnavailable()) Refresh();
+                        if (discardFailed && AiRecoveryCurrent())
+                            _body.Add(NativeTheme.Body(Copy("Ai.DiscardFailed",
+                                "The earlier request could not be safely closed. Check its status; no new request was sent."), NativeTheme.Danger));
+                    }
                 }
             }
             if (!Coordinator.CanReturnFromCreationCompletion(original)) return;
@@ -2057,13 +2323,27 @@ public sealed partial class CreationCompletionPage : NativePageBase
             }
             _groupProposal = null;
             _excludedGroups = StarterGroup.None;
-            _proposal = null;
+            _proposal = _proposalNeedingStatus = null;
             _review = null;
             _draftReview = null;
             _inputVersion++;
             await ReturnToCreationAsync(cancel, appearance);
         };
         _footer.Add(cancel);
+    }
+
+    private void AddReturnToCreation(long appearance, long render, bool requireUnlinked = false)
+    {
+        var back = NativeTheme.PrimaryButton(Copy("Quality.ReturnToCreation", "Return to manual Creation"));
+        back.AutomationId = "creation-completion-return";
+        back.Clicked += async (_, _) =>
+        {
+            if (!IsCurrentPage(appearance) || render != _render || _leaving || _discarding
+                || _applyStarted || requireUnlinked && Coordinator.Account.IsLinked) return;
+            // Navigation only: unavailable local history cannot authorize discard or recovery.
+            await ReturnToCreationAsync(back, appearance);
+        };
+        _footer.Add(back);
     }
 
     private async Task ReturnToCreationAsync(Button button, long appearance)
@@ -2291,6 +2571,7 @@ public sealed partial class CreationCompletionPage : NativePageBase
             "creation-completion-review-authority-unavailable" => Copy("Ai.ReviewAuthorityUnavailable", "The app could not verify the character review needed for suggestions. You can continue editing manually."),
             "creation-complete-campaign-authority-unavailable" => Copy("Ai.CampaignAuthorityUnavailable", "The app could not verify the campaign requirements for suggestions. You can continue editing manually."),
             "completion.ooda.coverage.weapons.no-evaluated-line" => Copy("Coverage.WeaponsMissing", "These suggestions include no verified weapon. Review your weapon choice manually in creation."),
+            "completion.ooda.coverage.armor.no-evaluated-line" => Copy("Coverage.ArmorMissing", "These suggestions include no verified armor. Review your armor choice manually in creation."),
             "completion.ooda.coverage.ammunition.blocked" => Copy("Coverage.AmmunitionBlocked", "These suggestions did not pass the ammunition check. In creation, check your firearms, compatible ammunition and initial load."),
             "completion.ooda.coverage.ammunition.core-coverage-unavailable" => Copy("Coverage.AmmunitionUnavailable", "Ammunition could not be verified for these suggestions. Review ammunition manually in creation."),
             "completion.round.time-budget-unsupported" => Copy("Ai.TimeBudgetUnsupported", "This server cannot accept the requested Finish Character time budget. No new AI round was started. Update the server before starting a new Finish request."),
@@ -2306,6 +2587,10 @@ public sealed partial class CreationCompletionPage : NativePageBase
                 => Copy("Ai.SkillBaseline", "The skill list for this role could not be verified. Check your saved skills and enabled rules."),
             "completion.ooda.advice.operation-conflict"
                 => Copy("Ai.RequestMismatch", "The app could not verify the original request. No suggestions were applied."),
+            "completion.ooda.advice.history-conflict"
+                => Copy("Ai.HistoryConflict", "The app could not match the suggestion history to the original request. Check the original AI request or continue editing manually."),
+            "completion.ooda.advice.data-invalid"
+                => Copy("Ai.AdviceInvalid", "The app could not verify the suggested choices. Check the original AI request or review your choices manually in creation."),
             "completion-assistant-snapshot-conflict"
                 => Copy("Ai.SavedReview", "This preview no longer matches the saved runner. Return to creation and reopen the saved runner."),
             "completion.ooda.rule-source-execution-unavailable" or "completion.ooda.scope-invalid" or "completion.ooda.authority-invalid" or "completion.ooda.advice.capture-invalid"
@@ -2331,8 +2616,11 @@ public sealed partial class CreationCompletionPage : NativePageBase
             "completion.android.history-unavailable" => Copy("Ai.HistoryUnavailable", "The service replied, but this device cannot verify the original round history. Continue editing manually; the original request stays retained."),
             "completion.android.hosted-interrupted" => Copy("Ai.Interrupted", "The review was interrupted. Continue the original request to recover its result; no new generation will be requested."),
             "completion.android.hosted-superseded" => Copy("Ai.Superseded", "This result no longer matches the original character or permission. It cannot be used."),
-            "completion.android.original-recovery-required" => Copy("Ai.RecoveryRequired", "The original AI request needs checking. Use Check original AI request or Stop AI; reopening this page will not repeat it."),
+            "completion.android.original-recovery-required" or "completion.quality-bundle.confirmed-review-required"
+                => Copy("Ai.RecoveryRequired", "The original AI request needs checking. Use Check original AI request or Stop AI; reopening this page will not repeat it."),
             CompletionQualityFinalReview.AuthorityExpired => Copy("Ai.QualityAuthorityExpired", "The character review took too long to verify account access. Your confirmed choices are saved. Continue character review to check them again."),
+            CompletionQualityFinalReview.ReviewChanged => Copy("Quality.ReviewChanged", "The quality review no longer matches the current rules or choices. Continue character review to check it again."),
+            "completion.quality-bundle.negative-consent-required" => Copy("Quality.NegativeConsentRequired", "Review the selected negative qualities. Accept each disadvantage you want to keep, or remove that quality."),
             "completion.ooda.stale" => Copy("Stale", "Your runner or account changed. Return to creation and open a fresh review."),
             CharacterCreationFinalizationBlockers.StartingCashChoiceInvalid => CreationAllocationStrings.Get("Finalization.InvalidDiceTotal", "That total does not match these dice. Check your roll and try again."),
             _ => CreationFlowStrings.FinalizationBlocker(code) is var known && known != code ? known
@@ -2694,7 +2982,8 @@ public sealed partial class CreationCompletionPage : NativePageBase
         var option = inputs.Lifestyles.Authority.LifestyleOptions.FirstOrDefault(row => row.SourceId.ToString("D") == source?.SourceId);
         return option is null ? null : inputs.Lifestyles.Lifestyles.FirstOrDefault(row => row.BaseLifestyleOptionId == option.OptionId)?.LifestyleId;
     }
-    private bool InputsCurrent() => _inputs is not null && Coordinator.IsCreationCompletionInputsCurrent(_inputs);
+    private bool InputsCurrent() => _display is { } display && CompletionRunnerCurrent(display)
+        && _inputs is not null && Coordinator.IsCreationCompletionInputsCurrent(_inputs);
     private bool IsCurrentPage(long appearance) => _visible && IsCurrentAppearanceGeneration(appearance)
         && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this);
     private bool Current(long appearance, long render) => IsCurrentPage(appearance) && render == _render && InputsCurrent();
@@ -2702,5 +2991,8 @@ public sealed partial class CreationCompletionPage : NativePageBase
         && !ReadToken.IsCancellationRequested && version == _inputVersion && InputsCurrent();
     private CancellationToken ReadToken => _reads?.Token ?? new CancellationToken(canceled: true);
     private static string Number(decimal? value) => value?.ToString("0.##", CultureInfo.CurrentCulture) ?? "—";
+    internal static string LocalHistoryUnavailableText => Copy("Ai.LocalHistoryUnavailable",
+        "Local completion history is unavailable. Try restarting the app once. If this keeps happening, return to manual Creation. Keep your app data and don’t send another request.");
+
     internal static string Copy(string key, string fallback) => CreationFlowStrings.Get("Completion." + key, fallback);
 }

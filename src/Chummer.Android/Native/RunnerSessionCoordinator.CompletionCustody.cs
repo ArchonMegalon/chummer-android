@@ -74,6 +74,21 @@ public sealed partial class RunnerSessionCoordinator
         catch (Exception error) when (error is not OutOfMemoryException) { return true; }
     }
 
+    internal enum CompletionColdCustodyState { Unavailable, Empty, Retained }
+
+    // Presentation needs positive evidence before offering cold save recovery.
+    // Missing storage is unavailable too; HasColdCompletionCustody stays fail-closed.
+    internal CompletionColdCustodyState ReadColdCompletionCustodyState()
+    {
+        try
+        {
+            return FindColdCompletionCustody() is null
+                ? CompletionColdCustodyState.Empty : CompletionColdCustodyState.Retained;
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        { return CompletionColdCustodyState.Unavailable; }
+    }
+
     private CompletionCustody? FindColdCompletionCustody()
     {
         if (_completionCustody is null) throw new IOException("Completion custody unavailable.");

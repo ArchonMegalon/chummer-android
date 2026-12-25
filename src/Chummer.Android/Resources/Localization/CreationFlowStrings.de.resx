@@ -18,7 +18,7 @@
   <data name="Completion.Title" xml:space="preserve"><value>Startvorschläge</value></data>
   <data name="Completion.Entry" xml:space="preserve"><value>Optionale Hilfe für ungenutzte Punkte und erste Entscheidungen. Prüfe die Vorschläge vor dem Übernehmen oder fahre manuell fort.</value></data>
   <data name="Completion.Unsupported" xml:space="preserve"><value>Startvorschläge unterstützen derzeit SR5-Priorität und Sum-to-Ten. Nutze für diese Methode die normalen Erstellungsschritte.</value></data>
-  <data name="Completion.Scope" xml:space="preserve"><value>Verteile freie Punkte und erhalte Vorschläge für Kontakte, Lebensstil, Grundausstattung, eine Waffe und Rüstung. Manche Ausrüstungs- und Magieoptionen bleiben zu prüfen. Erst Übernehmen ändert deinen Charakter.</value></data>
+  <data name="Completion.Scope" xml:space="preserve"><value>Startvorschläge können dir helfen, freie Punkte zu verteilen und Kontakte, einen Lebensstil, Grundausstattung, eine Waffe und Rüstung auszuwählen. Punkte oder Geld können übrig bleiben. Manche Ausrüstungs- und Magieoptionen musst du manuell prüfen. Erst Übernehmen ändert deinen Charakter.</value></data>
   <data name="Completion.ContactAddition" xml:space="preserve"><value>{0} · Einfluss {1}, Loyalität {2}</value></data>
   <data name="Completion.NoLoss" xml:space="preserve"><value>Es verfallen keine freien Punkte oder überschüssigen Mittel.</value></data>
   <data name="Completion.LoadBlocked" xml:space="preserve"><value>Schließe zuerst die Erstellungsmethode ab und öffne die Vorschläge erneut. Deine bisherige Auswahl bleibt unverändert.</value></data>
@@ -2561,6 +2561,7 @@
   <data name="Completion.Ai.Retained" xml:space="preserve"><value>Ein früherer KI-Auftrag ist noch vermerkt. Prüfe seinen Status; kein neuer Auftrag wird gesendet.</value></data>
   <data name="Completion.Ai.SelectionUnavailable" xml:space="preserve"><value>Die aktuelle Online-Spielerfigur konnte nicht geprüft werden. Prüfe deine Verbindung und aktualisiere die Online-Spielerfiguren. Fehlt die Online-Kopie oder ist sie älter, speichere und synchronisiere diese Figur. Es wurde nichts verändert.</value></data>
   <data name="Completion.Ai.Status" xml:space="preserve"><value>Ursprünglichen KI-Auftrag prüfen</value></data>
+  <data name="Completion.Ai.LocalHistoryUnavailable" xml:space="preserve"><value>Der lokale Abschlussverlauf ist nicht verfügbar. Starte die App einmal neu. Wenn das Problem weiterhin besteht, kehre zur manuellen Erstellung zurück. Lösche keine App-Daten und sende keine weitere Anfrage.</value></data>
   <data name="Completion.Ai.StorageUnavailable" xml:space="preserve"><value>Der Speicher zur KI-Wiederaufnahme ist nicht verfügbar. Behalte die App-Daten und öffne die App erneut, bevor du es wieder versuchst.</value></data>
   <data name="Dashboard.RetrySlow" xml:space="preserve"><value>Deine Erstellungsoptionen werden noch geladen. Du kannst diese Seite verlassen; deine gespeicherten Entscheidungen bleiben unverändert.</value></data>
   <data name="Dashboard.MethodReadOnlyTitle" xml:space="preserve"><value>Methode · {0} · nur lesbar</value></data>
@@ -2737,4 +2738,9 @@ Gemeinsames Budget nach dem Kauf: {1}</value></data>
   <data name="Completion.Ai.ObservationInvalid" xml:space="preserve"><value>Der Dienst konnte die für diese Runde benötigten Charakterdaten nicht prüfen. Es wurde nichts übernommen.</value></data>
   <data name="Completion.Ai.RoundUnavailable" xml:space="preserve"><value>Der Dienst konnte diese Runde nicht abschließen. Es wurden keine Vorschläge übernommen.</value></data>
   <data name="Completion.Ai.RequestMismatch" xml:space="preserve"><value>Die App konnte die ursprüngliche Anfrage nicht prüfen. Es wurden keine Vorschläge übernommen.</value></data>
+  <data name="Completion.Ai.HistoryConflict" xml:space="preserve"><value>Die App konnte den Vorschlagsverlauf nicht der ursprünglichen Anfrage zuordnen. Prüfe die ursprüngliche KI-Anfrage oder arbeite manuell weiter.</value></data>
+  <data name="Completion.Ai.AdviceInvalid" xml:space="preserve"><value>Die App konnte die vorgeschlagene Auswahl nicht prüfen. Prüfe die ursprüngliche KI-Anfrage oder kontrolliere deine Auswahl manuell in der Charaktererschaffung.</value></data>
+  <data name="Completion.Coverage.ArmorMissing" xml:space="preserve"><value>Diese Vorschläge enthalten keine überprüfte Rüstung. Prüfe deine Rüstungswahl manuell in der Charaktererschaffung.</value></data>
+  <data name="Completion.Quality.ReviewChanged" xml:space="preserve"><value>Die Prüfung der Vor- und Nachteile passt nicht mehr zu den aktuellen Regeln oder deiner Auswahl. Wähle „Charakter weiter prüfen“, um sie erneut zu prüfen.</value></data>
+  <data name="Completion.Quality.NegativeConsentRequired" xml:space="preserve"><value>Prüfe die ausgewählten Nachteile. Akzeptiere jeden Nachteil, den du behalten möchtest, oder entferne ihn aus der Auswahl.</value></data>
 </root>

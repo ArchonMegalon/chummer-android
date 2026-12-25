@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Reflection;
 using System.Text.Json;
@@ -300,8 +301,278 @@ internal static partial class AfterRunAuthorityHarness
         AssertCompletionFilesUnchanged(runtime, files);
     }
 
-    internal static Task RunNativeCompletionAiRecoveryAsync(string contentRoot)
-        => RunNativeCompletionAiRecoveryAsync(contentRoot, null);
+    internal static async Task RunNativeCompletionAiRecoveryAsync(string contentRoot)
+    {
+        await NativeCompletionAiOriginalFailureRecoveryAsync(contentRoot);
+        await RunNativeCompletionAiRecoveryAsync(contentRoot, null);
+    }
+
+    private static void AssertNativeCompletionAiBlockerGuidance(RunnerSessionCoordinator coordinator)
+    {
+        // Use the canonical constants for the campaign/final-review paths; they
+        // must not acquire guessed aliases or depend on a particular copy key.
+        string[] known =
+        [
+            "completion.ooda.advice.history-conflict",
+            "completion.ooda.advice.data-invalid",
+            CharacterCreationCampaignExecutionContext.Blocker,
+            CompletionQualityFinalReview.ReviewChanged,
+            "completion.ooda.coverage.armor.no-evaluated-line",
+            "completion.quality-bundle.negative-consent-required"
+        ];
+        var previousCulture = CultureInfo.CurrentUICulture;
+        try
+        {
+            foreach (string language in new[] { "en-GB", "de-AT", "es-ES" })
+            {
+                CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(language);
+                string fallback = CreationCompletionPage.Copy("Blocked", string.Empty);
+                string pending = CreationCompletionPage.Copy("Ai.Pending", string.Empty);
+                string recovery = CreationCompletionPage.Copy("Ai.RecoveryRequired", string.Empty);
+                Require(new[] { fallback, pending, recovery }.All(text => !string.IsNullOrWhiteSpace(text)),
+                    "SETUP: localized recovery guidance is missing in " + language);
+                const string unknown = "completion.unknown: private diagnostic";
+                foreach (string code in known)
+                {
+                    var rendered = Render(code);
+                    Require(rendered.Length == 1 && rendered[0] != fallback,
+                        $"Known completion blocker fell back to generic guidance: {code} ({language}).");
+                    string message = rendered[0];
+                    Require(Render(code, code).SequenceEqual([message])
+                        && Render(code, unknown).SequenceEqual([message, fallback])
+                        && Render(code, "completion.android.pending-original", "completion.android.original-recovery-required")
+                            .SequenceEqual(new[] { message, pending, recovery }.Distinct(StringComparer.Ordinal)),
+                        $"Known guidance lost deduplication, unknown fallback or original-request recovery: {code} ({language}).");
+                    foreach (string unrecognized in new[]
+                    {
+                        code + ".private-detail", code + ": private diagnostic", code.ToUpperInvariant()
+                    })
+                        Require(Render(unrecognized).SequenceEqual([fallback]),
+                            "Completion guidance classified a noncanonical code in " + language);
+                }
+                foreach (string unrecognized in new[] { null!, string.Empty, " \t ", unknown })
+                    Require(Render(unrecognized).SequenceEqual([fallback]),
+                        "Unknown completion guidance must keep the generic fallback in " + language);
+                Require(Render(unknown, unknown).SequenceEqual([fallback]),
+                    "Repeated unknown blockers must not repeat generic guidance in " + language);
+
+                // Preserve the existing fallback through FinalizationBlocker,
+                // rather than requiring another completion-specific switch arm.
+                string finalization = CharacterCreationFinalizationBlockers.SkillsDraftRequired;
+                string finalizationMessage = CreationFlowStrings.FinalizationBlocker(finalization);
+                Require(finalizationMessage != finalization && finalizationMessage != fallback
+                    && Render(finalization).SequenceEqual([finalizationMessage]),
+                    "Completion guidance lost the existing finalization explanation in " + language);
+            }
+        }
+        finally { CultureInfo.CurrentUICulture = previousCulture; }
+        Console.WriteLine("PASS native blocker rendering: specific guidance, private/unknown fallback and original recovery in en/de/es");
+
+        string[] Render(params string[] codes)
+        {
+            var page = new CreationCompletionPage(coordinator);
+            var body = (VerticalStackLayout)typeof(CreationCompletionPage)
+                .GetField("_body", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page)!;
+            var footer = (VerticalStackLayout)typeof(CreationCompletionPage)
+                .GetField("_footer", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page)!;
+            body.Clear();
+            typeof(CreationCompletionPage).GetMethod("AddBlockers", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .Invoke(page, [codes]);
+            string[] messages = body.Children.OfType<Label>().Select(label => label.Text ?? string.Empty).ToArray();
+            Require(body.Children.Count == messages.Length && footer.Children.Count == 0
+                && messages.All(message => !string.IsNullOrWhiteSpace(message)
+                    && !message.Contains("completion.", StringComparison.OrdinalIgnoreCase)
+                    && !message.Contains("private diagnostic", StringComparison.OrdinalIgnoreCase)
+                    && !codes.Where(code => !string.IsNullOrWhiteSpace(code))
+                        .Any(code => message.Contains(code, StringComparison.OrdinalIgnoreCase))),
+                "Completion blockers exposed raw codes, diagnostics or request/Apply controls in " + CultureInfo.CurrentUICulture.Name);
+            return messages;
+        }
+    }
+
+    private static async Task NativeCompletionAiOriginalFailureRecoveryAsync(string contentRoot)
+    {
+        using var ui = new IssuedPageUiContext();
+        async Task JoinAppearanceAsync(NativePageBase page, long previous)
+        {
+            await JoinIssuedPageAsync(ui.DrainDispatchedAsyncVoidAsync());
+            if (IssuedPageField<long>(page, "_appearanceGeneration") == previous)
+                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+            await JoinIssuedPageAsync(ui.DrainDispatchedAsyncVoidAsync());
+            Require(ReferenceEquals(Shell.Current?.CurrentPage, page)
+                && IssuedPageField<long>(page, "_appearanceGeneration") == previous + 1
+                && IssuedPageField<int>(page, "_subscribed") == 1
+                && IssuedPageField<int>(page, "_appearanceRefreshActive") == 0,
+                "Original recovery requires one completed page appearance. "
+                + $"(completion={page is CreationCompletionPage}, current={ReferenceEquals(Shell.Current?.CurrentPage, page)}, "
+                + $"generation={IssuedPageField<long>(page, "_appearanceGeneration")}, previous={previous}, "
+                + $"subscribed={IssuedPageField<int>(page, "_subscribed")}, refreshing={IssuedPageField<int>(page, "_appearanceRefreshActive")}).");
+        }
+        await ui.RunAsync(async () =>
+        {
+            using var fixture = new ContinuationAccountFixture();
+            await fixture.LinkAsync("subject", "native-ai-original-failure");
+            await using var runtime = new NativeRewardRuntime(contentRoot,
+                linkedOwners: fixture.Owner, accountService: fixture.Account,
+                creationCompletion: true, creationFinalization: true, productionCreationOverview: true);
+            // Settle startup before seeding so the first push retains this display.
+            await runtime.Coordinator.InitializeAsync();
+            await AccountStartupTask(runtime.Coordinator).WaitAsync(TimeSpan.FromSeconds(10));
+            var before = PrepareActualFinalizationReadyContext(runtime, stopBeforeAttributes: true);
+            CloneFinalizationRecordFixture(runtime, fixture.Owner.Capture().Owner, before);
+            await runtime.Shell.InitializeAsync(default);
+            await runtime.Presenter.InitializeAsync(default);
+            await runtime.Presenter.LoadAsync(runtime.Id, default);
+            Require((await runtime.Coordinator.LoadCreationCompletionDisplayInputsAsync()).Value is not null,
+                "SETUP: original failure page requires genuine creation inputs.");
+            var owner = fixture.Owner.Capture();
+            var open = CompletionOpen(fixture);
+            open = open with { Open = open.Open! with
+                { Selection = open.Open.Selection with { WorkspaceId = runtime.Id.Value } } };
+            var retained = new CompletionRoundCustody(owner.Owner.Value, owner.AuthorityInstanceId,
+                owner.TransitionRevision, runtime.Id.Value, runtime.Coordinator.State.ContentRevision,
+                runtime.Coordinator.State.SavedRevision, CharacterCreationFinalizationDigest.Compute("inputs"),
+                CharacterCreationFinalizationDigest.Compute("scope"), open, open);
+            Require(runtime.CompletionCustody.BeginRound(retained), "SETUP: original failure custody failed.");
+            var candidate = runtime.CompletionCustody.AdvanceRound(retained, CompletionAttempt(open));
+            var dispatched = runtime.CompletionCustody.AdvanceRound(candidate,
+                open with { Open = null, Round = 2, ExpectedVersion = 3 });
+            var original = dispatched.LastCommand;
+            var status = original with { Open = null, Round = null, ExpectedVersion = null };
+            var cases = CompletionOriginalFailureStatusCases(original).ToArray();
+            var canonical = cases.Where(row => row.Code is not null).Select(row => row.Code!).ToArray();
+            string FailureMessage(string code) => CreationCompletionPage.Copy(code switch
+            {
+                "completion.ooda.observation-not-admissible" => "Ai.ObservationInvalid",
+                "completion.ooda.response-invalid" or "completion.ooda.unvalidated-selection"
+                    or "completion.round.invalid" => "Ai.ResponseInvalid",
+                "completion.ooda.no-candidate-proposed" or "completion.ooda.no-reviewable-proposal" => "Ai.NoProposal",
+                "completion.round.unavailable" => "Ai.RoundUnavailable",
+                _ => throw new InvalidOperationException("Unknown original failure fixture.")
+            }, string.Empty);
+            string[] canonicalMessages = canonical.Select(FailureMessage).Distinct().ToArray();
+            string recoveryMessage = CreationCompletionPage.Copy("Ai.RecoveryRequired", string.Empty);
+            Require(canonicalMessages.All(text => text.Length > 0) && recoveryMessage.Length > 0,
+                "SETUP: canonical original failure copy is missing.");
+            var files = CompletionFiles(runtime);
+            int requestsBeforeGuidance = fixture.CompletionRequests;
+            AssertNativeCompletionAiBlockerGuidance(runtime.Coordinator);
+            Require(fixture.CompletionRequests == requestsBeforeGuidance && fixture.ContinuationRequests == 0
+                && fixture.Owner.Capture() == owner && runtime.Coordinator.State.Profile?.Created == false
+                && runtime.CompletionCustody.ReadActiveRounds().Single() == dispatched
+                && !runtime.Coordinator.TryGetPendingCreationCompletion(out _, out _, out _),
+                "Rendering blocker guidance changed creation, original custody or dispatched new work.");
+            AssertCompletionFilesUnchanged(runtime, files);
+            var previousApp = Application.Current;
+            var app = new ReviewRouteApplication();
+            Application.Current = app;
+            var window = (Window)((Microsoft.Maui.IApplication)app).CreateWindow(null!);
+            var root = new BuildPage(runtime.Coordinator);
+            var scroll = (IScrollViewController)(ScrollView)root.Content!;
+            scroll.ScrollToRequested += (_, _) => scroll.SendScrollFinished();
+            CreationCompletionPage? page = null;
+            try
+            {
+                var shell = new Shell();
+                shell.Items.Add(new ShellContent { Content = root });
+                window.Page = shell;
+                await JoinAppearanceAsync(root, 0);
+                await ClickCompletionControlAsync(ui, CompletionPageControl<Button>(root, "creation-completion-open"));
+                page = (CreationCompletionPage)root.Navigation.NavigationStack.Last();
+                if (IssuedPageField<int>(root, "_subscribed") == 1)
+                    IssuedPageLifecycle(root, "OnDisappearing");
+                await JoinAppearanceAsync(page, 0);
+                Require(runtime.Coordinator.State.ContentRevision == dispatched.ContentRevision
+                    && runtime.Coordinator.State.SavedRevision == dispatched.SavedRevision
+                    && runtime.Coordinator.State.DisplayOwnerContext == owner
+                    && runtime.Coordinator.State.Session.OwnerContext == owner
+                    && runtime.Coordinator.State.WorkspaceId == runtime.Id
+                    && fixture.Owner.Capture() == owner
+                    && runtime.Coordinator.State.Profile?.Created == false
+                    && !runtime.Coordinator.TryGetPendingCreationCompletion(out _, out _, out _)
+                    && runtime.CompletionCustody.ReadActiveRounds().Single() == dispatched
+                    && !MinimalVisible(page).Any(control => control.AutomationId is "creation-completion-open"
+                        or "creation-completion-ai-request" or "creation-completion-preview" or "creation-completion-review"
+                        or "creation-completion-apply" or "creation-completion-apply-draft")
+                    && fixture.CompletionRequests == requestsBeforeGuidance
+                    && fixture.ContinuationRequests == 0
+                    && CompletionPageControl<Button>(page, "creation-completion-ai-status").IsEnabled,
+                    "SETUP: first push lost the exact creation display or original status access.");
+                bool reentered = false;
+                foreach (bool operationReply in new[] { false, true })
+                foreach (var row in cases)
+                {
+                    fixture.CompletionResponse = (path, body) =>
+                    {
+                        Require(JsonNode.DeepEquals(body, JsonSerializer.SerializeToNode(status, RoundTestJson)),
+                            "Check original request changed custody identity or replayed a mutation.");
+                        if (path == CompletionOperationPath(original) && !operationReply) return new(HttpStatusCode.NotFound);
+                        Require(path == (operationReply ? CompletionOperationPath(original) : RoundRoute + "/status"),
+                            "Check original request dispatched Open/Run, cancel or another operation.");
+                        return row.Response is not { } response ? CompletionRaw("{\"private-terminal-detail\":")
+                            : operationReply ? CompletedOperationReply(original, response) : CompletionReply(response);
+                    };
+                    int requests = fixture.CompletionRequests;
+                    // The first recovery must come from the first-push status control.
+                    await ClickCompletionControlAsync(ui, CompletionPageControl<Button>(page, "creation-completion-ai-status"));
+                    await ui.DrainDispatchedAsyncVoidAsync();
+                    Require(fixture.CompletionRequests == requests + (operationReply ? 1 : 2),
+                        "The status control did not read exactly the original operation/status.");
+                    string visible = MinimalVisibleText(page);
+                    var result = await runtime.Coordinator.RecoverCreationCompletionAiAsync(cancel: false);
+                    Require(result.Outcome == CharacterCreationFoundationOutcomes.Blocked && result.Value is null,
+                        $"Original failure recovery issued advice for {row.Name}.");
+                    if (row.Code is { } code)
+                        Require(result.Blockers.SequenceEqual([code, "completion.android.original-recovery-required"]),
+                            $"Original status lost its canonical failure/recovery code for {row.Name}.");
+                    else
+                        Require(!result.Blockers.Any(blocker => canonical.Any(canonicalCode => blocker.Contains(canonicalCode, StringComparison.Ordinal)))
+                            && !result.Blockers.Any(blocker => blocker.Contains("private-terminal-detail", StringComparison.Ordinal)),
+                            $"Unproven original status projected a canonical reason or raw hosted text for {row.Name}.");
+                    if (row.Name == "canceled")
+                        Require(result.Blockers.SequenceEqual(["completion.android.canceled-remote"]),
+                            "Canonical failure metadata overrode original cancellation.");
+
+                    Require(!visible.Contains("private-terminal-detail", StringComparison.Ordinal)
+                        && (row.Code is { } reason ? visible.Contains(FailureMessage(reason), StringComparison.Ordinal)
+                                && visible.Contains(recoveryMessage, StringComparison.Ordinal)
+                            : !canonicalMessages.Any(message => visible.Contains(message, StringComparison.Ordinal)))
+                        && CompletionPageControl<Button>(page, "creation-completion-ai-status").IsEnabled
+                        && !MinimalVisible(page).Any(control => control.AutomationId is "creation-completion-open"
+                            or "creation-completion-ai-request" or "creation-completion-preview" or "creation-completion-review"
+                            or "creation-completion-apply" or "creation-completion-apply-draft")
+                        && !runtime.Coordinator.TryGetPendingCreationCompletion(out _, out _, out _)
+                        && runtime.Coordinator.State.Profile?.Created == false
+                        && runtime.CompletionCustody.ReadActiveRounds().Single() == dispatched
+                        && await runtime.Coordinator.HasCreationCompletionAiCustodyAsync()
+                        && fixture.Owner.Capture() == owner && fixture.ContinuationRequests == 0
+                        && fixture.CompletionRequests == requests + (operationReply ? 2 : 4),
+                        $"Check original request lost failure/custody or exposed new work/Apply for {row.Name} (operation={operationReply}).");
+                    if (!reentered)
+                    {
+                        IssuedPageLifecycle(page, "OnDisappearing");
+                        // Departure advances the generation; reentry needs a new appearance after it.
+                        long previous = IssuedPageField<long>(page, "_appearanceGeneration");
+                        await JoinAppearanceAsync(page, previous);
+                        Require(CompletionPageControl<Button>(page, "creation-completion-ai-status").IsEnabled
+                            && fixture.CompletionRequests == requests + (operationReply ? 2 : 4),
+                            "Reentry lost original status access or dispatched another request.");
+                        reentered = true;
+                    }
+                }
+                AssertCompletionFilesUnchanged(runtime, files);
+                Console.WriteLine("PASS first push/reentry Check original request: canonical failures, hostile/canceled status, original custody and no new request/Apply");
+            }
+            finally
+            {
+                if (page is not null && IssuedPageField<int>(page, "_subscribed") == 1)
+                    IssuedPageLifecycle(page, "OnDisappearing");
+                if (IssuedPageField<int>(root, "_subscribed") == 1)
+                    IssuedPageLifecycle(root, "OnDisappearing");
+                Application.Current = previousApp;
+            }
+        });
+    }
 
     internal static async Task RunNativeCompletionAiRecoveryAsync(string contentRoot,
         CompletionOodaRequestSemantics? custodySemantics)

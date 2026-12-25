@@ -6,7 +6,7 @@
   <data name="Completion.Title" xml:space="preserve"><value>Starter suggestions</value></data>
   <data name="Completion.Entry" xml:space="preserve"><value>Optional help with unused points and starter choices. Review before applying, or continue manually.</value></data>
   <data name="Completion.Unsupported" xml:space="preserve"><value>Starter suggestions currently support SR5 Priority and Sum-to-Ten. Continue with this build method’s normal creation steps.</value></data>
-  <data name="Completion.Scope" xml:space="preserve"><value>Fill unused points and suggest contacts, a lifestyle, basic supplies, a weapon and armor. Some equipment and magic choices still need review. Nothing changes until Apply.</value></data>
+  <data name="Completion.Scope" xml:space="preserve"><value>Starter suggestions can help you spend unused points and choose contacts, a lifestyle, basic supplies, a weapon and armor. Points or money may remain unspent, and some equipment and magic choices need manual review. Only Apply changes your character.</value></data>
   <data name="Completion.ContactAddition" xml:space="preserve"><value>{0} · Connection {1}, Loyalty {2}</value></data>
   <data name="Completion.NoLoss" xml:space="preserve"><value>No unused points or excess funds will be lost.</value></data>
   <data name="Completion.LoadBlocked" xml:space="preserve"><value>Complete Build method first, then reopen these suggestions. Your existing choices are unchanged.</value></data>
@@ -3785,6 +3785,7 @@
   <data name="Completion.Ai.Retained" xml:space="preserve"><value>An earlier AI request is still on record. Check its status; no new request will be sent.</value></data>
   <data name="Completion.Ai.SelectionUnavailable" xml:space="preserve"><value>The current online runner could not be verified. Check your connection and refresh online runners. If its online copy is missing or older, save and synchronize this runner. Nothing has been changed.</value></data>
   <data name="Completion.Ai.Status" xml:space="preserve"><value>Check original AI request</value></data>
+  <data name="Completion.Ai.LocalHistoryUnavailable" xml:space="preserve"><value>Local completion history is unavailable. Try restarting the app once. If this keeps happening, return to manual Creation. Keep your app data and don’t send another request.</value></data>
   <data name="Completion.Ai.StorageUnavailable" xml:space="preserve"><value>AI recovery storage is unavailable. Keep the app's data and reopen the app before trying again.</value></data>
   <data name="Dashboard.RetrySlow" xml:space="preserve"><value>Still loading your creation choices. You can leave this page; your saved choices are unchanged.</value></data>
   <data name="Dashboard.MethodReadOnlyTitle" xml:space="preserve"><value>Build method · {0} · read-only</value></data>
@@ -3961,4 +3962,9 @@ Shared funds after purchase: {1}</value></data>
   <data name="Completion.Ai.ObservationInvalid" xml:space="preserve"><value>The service could not verify the character details needed for this round. Nothing was applied.</value></data>
   <data name="Completion.Ai.RoundUnavailable" xml:space="preserve"><value>The service could not finish this round. No suggestions were applied.</value></data>
   <data name="Completion.Ai.RequestMismatch" xml:space="preserve"><value>The app could not verify the original request. No suggestions were applied.</value></data>
+  <data name="Completion.Ai.HistoryConflict" xml:space="preserve"><value>The app could not match the suggestion history to the original request. Check the original AI request or continue editing manually.</value></data>
+  <data name="Completion.Ai.AdviceInvalid" xml:space="preserve"><value>The app could not verify the suggested choices. Check the original AI request or review your choices manually in creation.</value></data>
+  <data name="Completion.Coverage.ArmorMissing" xml:space="preserve"><value>These suggestions include no verified armor. Review your armor choice manually in creation.</value></data>
+  <data name="Completion.Quality.ReviewChanged" xml:space="preserve"><value>The quality review no longer matches the current rules or choices. Continue character review to check it again.</value></data>
+  <data name="Completion.Quality.NegativeConsentRequired" xml:space="preserve"><value>Review the selected negative qualities. Accept each disadvantage you want to keep, or remove that quality.</value></data>
 </root>

@@ -33,6 +33,42 @@ internal static partial class AfterRunAuthorityHarness
         await RunCreationCompletionHostedDraftSelectionAsync(contentRoot, deselectOptionalQuality: false);
         await RunCreationCompletionHostedDraftSelectionAsync(contentRoot, deselectOptionalQuality: true);
         await RunHostedCampaignRefusalAsync(contentRoot);
+        await RunPreviewCustodyRecoveryAsync(contentRoot);
+    }
+
+    private enum HostedPreviewStopCleanupCase { Current, Departed, EmptyBeforeDispatch }
+
+    private enum HostedPreviewFileCheckpoint
+    {
+        Recovery, DelayedReadSelectionAba, ReopenedAfterDelayedReadSelectionAba,
+        QueuedCancelSelectionAba, ReopenedAfterQueuedCancelSelectionAba, OtherWorkspace, OtherOwner
+    }
+
+    private enum HostedPreviewFileArea
+    {
+        WorkspaceALocal, WorkspaceAScoped, WorkspaceBLocal, WorkspaceBScoped,
+        WorkspaceStoreUnclassified, OriginCustody, CompletionExpectation, ContinuationRemoteSeen, Unclassified
+    }
+
+    private enum HostedPreviewJsonCheckpoint
+    {
+        BeforeIsolationShellInitialization, AfterIsolationShellInitialization,
+        AfterDelayedReadSwitchToB, AfterDelayedReadSwitchBackToA
+    }
+
+    internal static async Task RunPreviewCustodyRecoveryAsync(string contentRoot)
+    {
+        await RunCreationCompletionHostedDraftSelectionAsync(contentRoot, deselectOptionalQuality: false,
+            checkAttachedProposalValidationRecovery: true);
+        await RunCreationCompletionHostedDraftSelectionAsync(contentRoot, deselectOptionalQuality: false,
+            checkSelectedDraftReviewRejection: true);
+        await RunCreationCompletionHostedDraftSelectionAsync(contentRoot, deselectOptionalQuality: false,
+            checkPreviewCustodyRecovery: true);
+        foreach (var stopCleanupCase in new[] { HostedPreviewStopCleanupCase.Current, HostedPreviewStopCleanupCase.Departed })
+            await RunCreationCompletionHostedDraftSelectionAsync(contentRoot, deselectOptionalQuality: false,
+                checkPreviewCustodyRecovery: true, stopCleanupCase: stopCleanupCase);
+        await RunCreationCompletionHostedDraftSelectionAsync(contentRoot, deselectOptionalQuality: false,
+            checkPreviewCustodyRecovery: true, stopCleanupCase: HostedPreviewStopCleanupCase.EmptyBeforeDispatch);
     }
 
     internal static Task RunHostedCampaignRefusalAsync(string contentRoot)
@@ -42,7 +78,9 @@ internal static partial class AfterRunAuthorityHarness
     }
 
     private static async Task RunCreationCompletionHostedDraftSelectionAsync(string contentRoot, bool deselectOptionalQuality,
-        bool reviewCashAfterCampaignRefusal = false)
+        bool reviewCashAfterCampaignRefusal = false, bool checkPreviewCustodyRecovery = false,
+        HostedPreviewStopCleanupCase? stopCleanupCase = null, bool checkAttachedProposalValidationRecovery = false,
+        bool checkSelectedDraftReviewRejection = false)
     {
         using var ui = new IssuedPageUiContext();
 
@@ -103,10 +141,12 @@ internal static partial class AfterRunAuthorityHarness
                 ContinuationAccountFixture? accountFixture = null;
                 bool denyCampaign = false;
                 int deniedCampaignReads = 0;
+                int campaignReads = 0;
                 using var fixture = new ContinuationAccountFixture(() =>
                     new AndroidNativeCampaignHttpTransport(new Native1154SignedHandler(accountFixture!, (request, _) =>
                     {
                         Require(CompletionNativeCampaignProtocol.ValidResultRequest(request), "Unexpected campaign protocol.");
+                        campaignReads++;
                         if (denyCampaign)
                         {
                             deniedCampaignReads++;
@@ -197,10 +237,13 @@ internal static partial class AfterRunAuthorityHarness
                 var page = (CreationCompletionPage)root.Navigation.NavigationStack.Last();
                 Depart(root);
                 long departed = IssuedPageField<long>(root, "_appearanceGeneration");
+                CharacterOverviewState? approvedPreviewDisplay = null;
                 using var alerts = new IssuedPageAlerts(page, window, confirmation =>
                 {
                     Require(confirmation.Title == CreationCompletionPage.Copy("Ai.ConsentTitle", "Send this Finish request?"),
                         "The hosted draft regression received an unexpected confirmation.");
+                    if (checkPreviewCustodyRecovery && stopCleanupCase is null)
+                        approvedPreviewDisplay = coordinator.State;
                     confirmation.SetResult(true);
                 });
                 await alerts.PreflightAsync();
@@ -212,6 +255,131 @@ internal static partial class AfterRunAuthorityHarness
                 // work without a mandatory manual language choice.
                 var request = CompletionPageControl<Button>(page, "creation-completion-ai-request");
                 Require(request.IsEnabled, "The current hosted request is unavailable before any manual language choice.");
+                if (checkPreviewCustodyRecovery || checkAttachedProposalValidationRecovery || checkSelectedDraftReviewRejection)
+                {
+                    try
+                    {
+                        if (checkSelectedDraftReviewRejection)
+                        {
+                            var rejectionService = service!;
+                            await ClickHostedAsync(request);
+                            var quality = DraftPageField<CompletionQualityChoiceDraft>(page, "_qualityDraft");
+                            var confirm = CompletionPageControl<Button>(page, "completion-quality-confirm");
+                            Require(quality.CanConfirm && confirm.IsEnabled && peer.OpenCalls == 1 && peer.RoundCalls == 2
+                                && alerts.Titles.Count == 1,
+                                "SETUP: selected-review rejection needs one consented hosted request and a confirmable quality bundle.");
+                            await ClickHostedAsync(confirm);
+                            var selectedProposal = DraftPageField<CompletionAssistantProposal>(page, "_proposal");
+                            var selectedDraft = DraftPageField<CharacterCreationCompletionDraftReview>(page, "_draftReview");
+                            var retainedApply = CompletionPageControl<Button>(page, "creation-completion-apply-draft");
+                            var retained = runtime.CompletionCustody.ReadActiveRounds().Single();
+                            Require(coordinator.IsCreationCompletionProposalCurrent(selectedProposal)
+                                && coordinator.IsCreationCompletionDraftReviewCurrent(selectedDraft) && retainedApply.IsEnabled
+                                && peer.QualityConfirmCalls == 1 && rejectionService.DraftReviewCalls == 1
+                                && retained.SameOwner(owner) && retained.CanRead(owner) && retained.Workspace == before.Id.Value
+                                && retained.InputsDigest == loaded.Value!.SnapshotDigest && retained.LastCommand.Round == 2
+                                && retained.Quality is { PendingCommand: null },
+                                "SETUP: suggestions must first pass actual Core draft review with the settled original request retained.");
+                            string retainedIdentity = JsonSerializer.Serialize(retained, RoundTestJson);
+                            long appearance = IssuedPageField<long>(page, "_appearanceGeneration");
+                            long selection = coordinator.SaveFeedbackContext.Selection;
+                            var beforeEdit = Observe();
+                            var otherWork = (rejectionService.ReviewCalls, rejectionService.CampaignApplyPreparations,
+                                rejectionService.DraftLookupCalls);
+                            int preparations = rejectionService.CampaignDraftPreparations, returnedReviews = 0;
+                            int deniedReads = deniedCampaignReads;
+                            var includedQualities = CompletionPageControl<CheckBox>(page, "creation-completion-apply-qualities");
+                            Require(includedQualities.IsChecked && includedQualities.IsEnabled,
+                                "SETUP: the live draft must include the newly suggested Qualities group.");
+                            includedQualities.IsChecked = false;
+                            var reviewSelected = CompletionPageControl<Button>(page, "creation-completion-review-selected");
+                            Require(reviewSelected.IsEnabled
+                                && reviewSelected.Text == CreationCompletionPage.Copy("Draft.ReviewSelected", "Review selected changes")
+                                && DraftPageField<StarterGroup>(page, "_excludedGroups") == StarterGroup.Qualities
+                                && DraftPageFieldOrNull<CharacterCreationCompletionDraftReview>(page, "_draftReview") is null
+                                && !coordinator.IsCreationCompletionDraftReviewCurrent(selectedDraft)
+                                && (Observe() with { ConfirmedQualityOptionIds = beforeEdit.ConfirmedQualityOptionIds }) == beforeEdit,
+                                "Changing the included draft group must retire its review without sending or saving work.");
+                            // Return the existing real campaign rejection from Core;
+                            // do not throw or plant a failed review into the page.
+                            rejectionService.BeforeCampaignDraftReview = () => denyCampaign = true;
+                            rejectionService.AfterCampaignDraftReview = () => returnedReviews++;
+                            await ClickHostedAsync(reviewSelected);
+                            var status = CompletionPageControl<Button>(page, "creation-completion-ai-status");
+                            Require(status.IsEnabled && returnedReviews == 1 && deniedCampaignReads > deniedReads
+                                && rejectionService.CampaignDraftPreparations == preparations + 1
+                                && DraftPageField<IReadOnlyList<string>>(page, "_blockers")
+                                    .Contains(CharacterCreationCampaignExecutionContext.Blocker, StringComparer.Ordinal),
+                                "Review selected changes must return a campaign rejection and leave actual original-request status enabled.");
+                            // Gestures retained from before the group edit cannot
+                            // send again, reconfirm qualities or apply the old draft.
+                            ((IButtonController)request).SendClicked();
+                            ((IButtonController)confirm).SendClicked();
+                            ((IButtonController)retainedApply).SendClicked();
+                            await JoinHostedReviewAsync(ui.DrainDispatchedAsyncVoidAsync());
+                            var visible = MinimalVisible(page).ToArray();
+                            Require(visible.OfType<Button>().SingleOrDefault(button => button.AutomationId == "creation-completion-ai-status")
+                                    is { IsEnabled: true } currentStatus
+                                && currentStatus.Text == CreationCompletionPage.Copy("Ai.Status", "Check original AI request")
+                                && ReferenceEquals(Shell.Current?.CurrentPage, page)
+                                && IssuedPageField<long>(page, "_appearanceGeneration") == appearance
+                                && coordinator.SaveFeedbackContext.Selection == selection && owners.Capture() == owner
+                                && coordinator.State.WorkspaceId == before.Id && coordinator.State.Profile?.Created == false
+                                && coordinator.State.ContentRevision == before.ContentRevision
+                                && coordinator.State.SavedRevision == before.SavedRevision
+                                && ReferenceEquals(DraftPageFieldOrNull<CompletionAssistantProposal>(page, "_proposal"), selectedProposal)
+                                && ReferenceEquals(DraftPageFieldOrNull<CompletionAssistantProposal>(page, "_proposalNeedingStatus"), selectedProposal)
+                                && coordinator.IsCreationCompletionProposalCurrent(selectedProposal)
+                                && DraftPageFieldOrNull<CharacterCreationCompletionDraftReview>(page, "_draftReview") is null
+                                && DraftPageFieldOrNull<CharacterCreationCompletionApplyReview>(page, "_review") is null
+                                && DraftPageField<CharacterCreationStartingNuyenSource[]>(page, "_cashSources").Length == 0
+                                && DraftPageFieldOrNull<string>(page, "_cashDigest") is null
+                                && DraftPageField<object>(page, "_busy") is false
+                                && !visible.Any(control => control.AutomationId is "creation-completion-ai-request"
+                                    or "creation-completion-ai-resume" or "creation-completion-apply-draft"
+                                    or "creation-completion-draft-apply" or "creation-completion-apply"
+                                    or "completion-quality-confirm" or "completion-quality-review")
+                                && (Observe() with { ConfirmedQualityOptionIds = beforeEdit.ConfirmedQualityOptionIds }) == beforeEdit
+                                && (rejectionService.ReviewCalls, rejectionService.CampaignApplyPreparations,
+                                    rejectionService.DraftLookupCalls) == otherWork
+                                && rejectionService.CampaignDraftPreparations == preparations + 1 && returnedReviews == 1
+                                && alerts.Titles.Count == 1
+                                && !coordinator.TryGetPendingCreationCompletion(out _, out _, out _) && !coordinator.HasColdCompletionCustody()
+                                && runtime.CompletionCustody.ReadActiveRounds() is [var current]
+                                && JsonSerializer.Serialize(current, RoundTestJson) == retainedIdentity,
+                                "Returned selected-review rejection lost same-page status, exposed new Send/unsafe Apply, or replayed/mutated work.");
+                            AssertCompletionFilesUnchanged(runtime, files);
+                            MinimalRequireNoMachineValues(page);
+                            ui.AssertHealthy();
+                            Console.WriteLine("PASS selected draft review rejection retains same-page original-only status without replay or mutation.");
+                        }
+                        else if (checkAttachedProposalValidationRecovery)
+                            await CheckHostedAttachedProposalValidationRecoveryAsync(ui, runtime, fixture, peer, service!, page,
+                                request, alerts, before, files, loaded.Value!.SnapshotDigest, () => campaignReads, ClickHostedAsync);
+                        else
+                            await CheckHostedPreviewCustodyHydrationAsync(contentRoot, ui, runtime, fixture, peer, service!, page,
+                                request, alerts, before, files, loaded.Value!.SnapshotDigest, () => approvedPreviewDisplay, stopCleanupCase);
+                    }
+                    finally
+                    {
+                        if (checkSelectedDraftReviewRejection)
+                        {
+                            service!.BeforeCampaignDraftReview = null;
+                            service.AfterCampaignDraftReview = null;
+                            denyCampaign = false;
+                        }
+                        Depart(page);
+                        Depart(root);
+                        await JoinHostedReviewAsync(ui.DrainDispatchedAsyncVoidAsync());
+                        var gate = (SemaphoreSlim)typeof(RunnerSessionCoordinator)
+                            .GetField("_workspaceActivationGate", BindingFlags.Instance | BindingFlags.NonPublic)!
+                            .GetValue(coordinator)!;
+                        Require(await gate.WaitAsync(TimeSpan.FromSeconds(CompletionRoundLimits.MaximumCompleteSeconds)),
+                            "Preview custody cleanup did not join the last owner-bound read.");
+                        gate.Release();
+                    }
+                    return;
+                }
                 await ClickHostedAsync(request);
                 Require(alerts.Titles.Count == 1 && alerts.Titles[0]
                         == CreationCompletionPage.Copy("Ai.ConsentTitle", "Send this Finish request?"),
@@ -315,6 +483,30 @@ internal static partial class AfterRunAuthorityHarness
                 {
                     try
                     {
+                        void AssertScopeGuidance()
+                        {
+                            string scope = CreationCompletionPage.Copy("Scope", string.Empty);
+                            Require(scope.Contains("Points or money may remain unspent", StringComparison.Ordinal)
+                                && scope.Contains("some equipment and magic choices need manual review", StringComparison.Ordinal)
+                                && scope.Contains("Only Apply changes your character.", StringComparison.Ordinal)
+                                && MinimalVisible(page).OfType<Label>().Count(label => label.Text == scope) == 1,
+                                "The current Starter preview must explain unspent resources, manual review and Apply-only changes.");
+                        }
+
+                        void AssertCoreMetric(string key, string fallback, decimal? amount)
+                        {
+                            string caption = CreationCompletionPage.Copy(key, fallback);
+                            string expectedAmount = amount?.ToString("0.##", CultureInfo.CurrentCulture) ?? "—";
+                            var metrics = MinimalVisible(page).OfType<Grid>().Where(grid => grid.Children.OfType<Label>()
+                                .Any(label => Grid.GetColumn(label) == 0 && label.Text == caption)).ToArray();
+                            Require(metrics.Length == 1 && metrics[0].Children.OfType<Label>()
+                                    .Any(label => Grid.GetColumn(label) == 1 && label.Text == expectedAmount),
+                                $"The visible {caption} must match current Core review: {expectedAmount}.");
+                            Console.WriteLine($"Core {caption}: {expectedAmount}");
+                            if (amount is null)
+                                Console.WriteLine($"FIXTURE LIMIT: Core did not supply {caption}; only unavailable display was verified.");
+                        }
+
                         void AssertRefusedDraft(int preparations)
                         {
                             Require(service!.CampaignDraftPreparations == preparations && service.DraftReviewCalls == 0
@@ -358,6 +550,13 @@ internal static partial class AfterRunAuthorityHarness
                             && service.CampaignDraftPreparations == 3 && service.DraftReviewCalls == 1
                             && service.CashCalls == 0 && deniedCampaignReads == deniedReadsAtDraftReturn,
                             "Fresh current draft must supply cash without another direct starting-cash read.");
+                        // Compare with the independently issued Core draft, without
+                        // assuming optional Karma or cash must all be spent.
+                        var balances = freshDraft.Review.Balances;
+                        AssertScopeGuidance();
+                        AssertCoreMetric("KarmaBefore", "Creation Karma remaining", balances.RemainingCreationKarma);
+                        AssertCoreMetric("NuyenBefore", "Creation nuyen remaining", balances.RemainingNuyen);
+                        AssertCompletionFilesUnchanged(runtime, files);
                         var displayed = DraftPageField<CharacterCreationStartingNuyenSource[]>(page, "_cashSources");
                         Require(displayed.Length == 1 && DraftPageFieldOrNull<string>(page, "_cashDigest") == source.AuthorityDigest
                             && CharacterCreationFinalizationDigest.Compute(displayed[0]) == CharacterCreationFinalizationDigest.Compute(source)
@@ -395,9 +594,34 @@ internal static partial class AfterRunAuthorityHarness
                             && afterReview.RoundCalls == beforeRefresh.RoundCalls
                             && afterReview.QualityReviewCalls == beforeRefresh.QualityReviewCalls
                             && afterReview.QualityConfirmCalls == beforeRefresh.QualityConfirmCalls
+                            && afterReview.PreferenceReads == beforeRefresh.PreferenceReads && alerts.Titles.Count == 1
                             && service.ApplyCalls == 0 && service.DraftApplyCalls == 0
+                            && service.CampaignApplyPreparations == 0 && coordinator.State.Profile?.Created == false
+                            && !MinimalVisible(page).Any(control => control.AutomationId == "creation-completion-ai-request")
                             && !coordinator.TryGetPendingCreationCompletion(out _, out _, out _),
                             "Current Review controls must submit the exact issued cash source without replay or saving.");
+                        AssertScopeGuidance();
+                        var projection = reviewed.Projection;
+                        AssertCoreMetric("KarmaAfter", "Career Karma", projection.KarmaRemaining);
+                        AssertCoreMetric("NuyenAfter", "Career nuyen", projection.NuyenRemaining);
+                        // Core distinguishes money carried from Creation from the
+                        // balance after starting cash. Do not hide losses with cash.
+                        (string Id, string Key, string Fallback, decimal Amount)[] resourceLosses =
+                        [
+                            ("karma", "Loss.Karma", "Creation Karma", projection.KarmaBeforeCarryover - projection.KarmaRemaining),
+                            ("nuyen", "Loss.Nuyen", "Creation nuyen", projection.NuyenBeforeCarryover - projection.CarriedNuyen)
+                        ];
+                        foreach (var loss in resourceLosses)
+                        {
+                            var labels = MinimalVisible(page).OfType<Label>()
+                                .Where(label => label.AutomationId == "creation-completion-loss-" + loss.Id).ToArray();
+                            Require(loss.Amount > 0
+                                    ? labels.Length == 1 && labels[0].Text == CreationCompletionPage.Copy(loss.Key, loss.Fallback)
+                                        + ": " + loss.Amount.ToString("0.##", CultureInfo.CurrentCulture)
+                                    : labels.Length == 0,
+                                $"Visible {loss.Id} loss must match Core carryover, independently of starting cash.");
+                            Console.WriteLine($"Core {loss.Id} carryover loss: {loss.Amount.ToString(CultureInfo.CurrentCulture)}");
+                        }
                         AssertCompletionFilesUnchanged(runtime, files);
                         ui.AssertHealthy();
                         Console.WriteLine("PASS hosted campaign refusal stops cash; fresh draft cash reaches current Core Review without a direct cash read");
@@ -619,6 +843,1559 @@ internal static partial class AfterRunAuthorityHarness
                 CultureInfo.CurrentUICulture = previousCulture;
             }
         });
+    }
+
+    private static async Task CheckHostedAttachedProposalValidationRecoveryAsync(IssuedPageUiContext ui,
+        NativeRewardRuntime runtime, ContinuationAccountFixture fixture, NativeQualityPeerCounters peer,
+        CompletionServiceProbe service, CreationCompletionPage page, Button request, IssuedPageAlerts alerts,
+        WorkspaceStoredDocument saved, IReadOnlyDictionary<string, string> files, string expectedInputsDigest,
+        Func<int> campaignReads, Func<Button, Task> clickAsync)
+    {
+        var coordinator = runtime.Coordinator;
+        var owner = fixture.Owner.Capture();
+        long appearance = IssuedPageField<long>(page, "_appearanceGeneration");
+        long selection = coordinator.SaveFeedbackContext.Selection;
+        var respond = fixture.CompletionResponse!;
+        var commands = new List<(string Path, CompletionRoundRequest Command)>();
+        bool recoveryOnly = false;
+        int injectedFailures = 0;
+        CompletionAssistantProposal? attached = null;
+        string? identityAtFailure = null;
+        fixture.CompletionResponse = (path, body) =>
+        {
+            commands.Add((path, body.Deserialize<CompletionRoundRequest>(RoundTestJson)!));
+            if (recoveryOnly)
+                return CompletionRaw("{\"code\":\"completion.round.unavailable\"}",
+                    System.Net.HttpStatusCode.ServiceUnavailable);
+            return respond(path, body);
+        };
+        try
+        {
+            await clickAsync(request);
+            var original = runtime.CompletionCustody.ReadActiveRounds().Single();
+            string originalRequest = JsonSerializer.Serialize(original.Original, RoundTestJson);
+            string originalCommand = JsonSerializer.Serialize(original.LastCommand, RoundTestJson);
+            var quality = DraftPageField<CompletionQualityChoiceDraft>(page, "_qualityDraft");
+            var confirm = CompletionPageControl<Button>(page, "completion-quality-confirm");
+            Require(peer.OpenCalls == 1 && peer.RoundCalls == 2 && peer.QualityConfirmCalls == 0
+                && original.SameOwner(owner) && original.CanRead(owner) && original.Workspace == saved.Id.Value
+                && original.InputsDigest == expectedInputsDigest && original.LastCommand.Round == 2
+                && quality.CanConfirm && confirm.IsEnabled && alerts.Titles.Count == 1
+                && alerts.Titles[0] == CreationCompletionPage.Copy("Ai.ConsentTitle", "Send this Finish request?"),
+                "SETUP: validation recovery requires one consented Send with actual original custody and a confirmable quote.");
+            var initialReviews = (service.DraftReviewCalls, service.ReviewCalls, service.CashCalls);
+            int initialPreparations = service.CampaignDraftPreparations;
+            // This peer requires one human Quality confirmation before attaching
+            // its proposal. Fail the first real draft validation after attachment;
+            // never plant a proposal/custody field or send/confirm a second time.
+            service.BeforeCampaignDraftReview = () =>
+            {
+                attached = DraftPageFieldOrNull<CompletionAssistantProposal>(page, "_proposal");
+                var retained = runtime.CompletionCustody.ReadActiveRounds().Single();
+                Require(attached is not null && coordinator.IsCreationCompletionProposalCurrent(attached)
+                    && retained.SameOwner(owner) && retained.CanRead(owner) && retained.Workspace == saved.Id.Value
+                    && JsonSerializer.Serialize(retained.Original, RoundTestJson) == originalRequest
+                    && JsonSerializer.Serialize(retained.LastCommand, RoundTestJson) == originalCommand
+                    && retained.Quality is { PendingCommand: null },
+                    "SETUP: the injected exception must follow actual proposal attachment with the original settled command.");
+                identityAtFailure = JsonSerializer.Serialize(retained, RoundTestJson);
+                injectedFailures++;
+                throw new IOException("Synthetic attached-proposal draft validation failure.");
+            };
+            await clickAsync(confirm);
+            Require(injectedFailures == 1 && attached is not null && identityAtFailure is not null
+                && service.CampaignDraftPreparations == initialPreparations + 1
+                && (service.DraftReviewCalls, service.ReviewCalls, service.CashCalls) == initialReviews
+                && peer.QualityConfirmCalls == 1
+                && peer.ConfirmedQualityOptionIds.Order(StringComparer.Ordinal)
+                    .SequenceEqual(quality.Selection.SelectedOptionIds.Order(StringComparer.Ordinal)),
+                "The fixture did not throw from the first attached proposal's actual draft validation.");
+            var settledCounts = Counts();
+            int beforeStaleGestures = commands.Count;
+            Button status = RequireRecovery();
+            // Retained native controls must not reopen consent or repeat either
+            // the paid Send or the already committed Quality confirmation.
+            ((IButtonController)request).SendClicked();
+            ((IButtonController)confirm).SendClicked();
+            await ui.DrainDispatchedAsyncVoidAsync();
+            Require(commands.Count == beforeStaleGestures && Counts() == settledCounts && injectedFailures == 1,
+                "Detached Send/confirmation replayed work after proposal validation failed.");
+            RequireRecovery();
+
+            recoveryOnly = true;
+            int beforeStatus = commands.Count;
+            await clickAsync(status);
+            var reads = commands.Skip(beforeStatus).ToArray();
+            string expectedRead = JsonSerializer.Serialize(original.LastCommand with
+                { Open = null, Round = null, ExpectedVersion = null, Quality = null }, RoundTestJson);
+            Require(reads.Length == 1 && reads[0].Path == RoundRoute + "/quality-status"
+                && JsonSerializer.Serialize(reads[0].Command, RoundTestJson) == expectedRead
+                && Counts() == settledCounts && injectedFailures == 1,
+                "Same-page status must read only the original confirmed operation without new permission, validation or commit.");
+            RequireRecovery();
+            ui.AssertHealthy();
+            Console.WriteLine("PASS attached-proposal validation exception retains same-page original-only status recovery.");
+        }
+        finally
+        {
+            service.BeforeCampaignDraftReview = null;
+            fixture.CompletionResponse = respond;
+        }
+
+        (int Open, int Paid, int QualityReview, int QualityConfirm, int DraftPrepare, int DraftReview,
+            int Cash, int CareerReview, int DraftApply, int CareerApply, int DraftLookup, int Permission, int Preference) Counts()
+            => (peer.OpenCalls, peer.RoundCalls, peer.Reviews, peer.QualityConfirmCalls,
+                service.CampaignDraftPreparations, service.DraftReviewCalls, service.CashCalls, service.ReviewCalls,
+                service.DraftApplyCalls, service.ApplyCalls, service.DraftLookupCalls, campaignReads(), fixture.StarterAiPreferenceReads);
+
+        Button RequireRecovery()
+        {
+            var visible = MinimalVisible(page).ToArray();
+            var status = visible.OfType<Button>().SingleOrDefault(button => button.AutomationId == "creation-completion-ai-status");
+            Require(status is { IsEnabled: true }
+                && status.Text == CreationCompletionPage.Copy("Ai.Status", "Check original AI request")
+                && ReferenceEquals(Shell.Current?.CurrentPage, page)
+                && IssuedPageField<long>(page, "_appearanceGeneration") == appearance
+                && coordinator.SaveFeedbackContext.Selection == selection && fixture.Owner.Capture() == owner
+                && coordinator.State.WorkspaceId == saved.Id && coordinator.State.Profile?.Created == false
+                && coordinator.State.ContentRevision == saved.ContentRevision && coordinator.State.SavedRevision == saved.SavedRevision
+                && DraftPageField<object>(page, "_busy") is false && DraftPageField<object>(page, "_aiRunning") is false
+                && DraftPageFieldOrNull<CharacterCreationCompletionDraftReview>(page, "_draftReview") is null
+                && DraftPageFieldOrNull<CharacterCreationCompletionApplyReview>(page, "_review") is null
+                && DraftPageField<CharacterCreationStartingNuyenSource[]>(page, "_cashSources").Length == 0
+                && DraftPageFieldOrNull<string>(page, "_cashDigest") is null
+                && !visible.Any(element => element.AutomationId is "creation-completion-ai-request"
+                    or "creation-completion-ai-resume" or "creation-completion-apply-draft"
+                    or "creation-completion-draft-apply" or "creation-completion-apply"
+                    or "completion-quality-confirm" or "completion-quality-review")
+                && alerts.Titles.Count == 1 && service.DraftApplyCalls == 0 && service.ApplyCalls == 0
+                && !coordinator.TryGetPendingCreationCompletion(out _, out _, out _) && !coordinator.HasColdCompletionCustody(),
+                "An attached-proposal validation exception lost enabled same-page status recovery or exposed new request/Apply work.");
+            Require(runtime.CompletionCustody.ReadActiveRounds() is [var current]
+                && JsonSerializer.Serialize(current, RoundTestJson) == identityAtFailure,
+                "Validation failure or status recovery changed the original custody.");
+            AssertCompletionFilesUnchanged(runtime, files);
+            MinimalRequireNoMachineValues(page);
+            return status!;
+        }
+    }
+
+    private static async Task CheckHostedPreviewCustodyHydrationAsync(string contentRoot, IssuedPageUiContext ui,
+        NativeRewardRuntime runtime, ContinuationAccountFixture fixture, NativeQualityPeerCounters peer,
+        CompletionServiceProbe service, CreationCompletionPage page, Button request, IssuedPageAlerts alerts,
+        WorkspaceStoredDocument saved, IReadOnlyDictionary<string, string> files, string expectedRequestInputsDigest,
+        Func<CharacterOverviewState?> approvedPreviewDisplay,
+        HostedPreviewStopCleanupCase? stopCleanupCase = null)
+    {
+        var coordinator = runtime.Coordinator;
+        var owner = fixture.Owner.Capture();
+        var original = coordinator.State;
+        var originalInputs = DraftPageField<CharacterCreationCompletionReviewInputs>(page, "_inputs");
+        var initialReviews = (service.DraftReviewCalls, service.ReviewCalls, service.CashCalls);
+        long appearance = IssuedPageField<long>(page, "_appearanceGeneration");
+        long selection = coordinator.SaveFeedbackContext.Selection;
+        var timeout = TimeSpan.FromSeconds(CompletionRoundLimits.MaximumCompleteSeconds);
+        var replyHeld = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseReply = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var sendContext = new HostedPreviewAwaitContext(ui, hold: false);
+        var commands = new List<(string Path, CompletionRoundRequest Command)>();
+        var respond = fixture.CompletionResponse!;
+        CharacterWorkspaceId? secondFixtureWorkspace = null;
+        Task? pending = null;
+        Require(CreationCompletionPage.Supports(original) && original.Profile?.Created == false
+            && original.CreationWizard?.BuildMethod == CharacterCreationBuildMethods.Priority
+            && original.WorkspaceId == saved.Id && original.Session.ActiveWorkspaceId == saved.Id
+            && original.DisplayOwnerContext == owner && original.Session.OwnerContext == owner
+            && original.ContentRevision == saved.ContentRevision && original.SavedRevision == saved.SavedRevision
+            && (long)DraftPageField<object>(page, "_completionSelectionGeneration") == selection
+            && coordinator.IsCreationCompletionInputsCurrent(originalInputs),
+            "SETUP: Preview custody requires the actual current linked/saved unfinished Priority page.");
+
+        fixture.CompletionResponse = (path, body) =>
+        {
+            var command = body.Deserialize<CompletionRoundRequest>(RoundTestJson)!;
+            commands.Add((path, command));
+            // Deliberately uncertain, read-only recovery. An unavailable status
+            // must retain the original paid fence rather than retry Open/Run.
+            if (path.Contains("/operations/", StringComparison.Ordinal))
+                return new(System.Net.HttpStatusCode.NotFound);
+            if (path.EndsWith("/status", StringComparison.Ordinal))
+                return CompletionRaw("{\"code\":\"completion.round.unavailable\"}",
+                    System.Net.HttpStatusCode.ServiceUnavailable);
+            if (path.EndsWith("/cancel", StringComparison.Ordinal))
+                return CompletionRaw("{\"code\":\"completion.round.unavailable\"}",
+                    System.Net.HttpStatusCode.ServiceUnavailable);
+            var response = respond(path, body);
+            if (path.EndsWith("/round", StringComparison.Ordinal) && command.Round == 2)
+            {
+                string json = response.Content.ReadAsStringAsync().GetAwaiter().GetResult();
+                response.Content.Dispose();
+                response.Content = new RunnerGrantsWaitContent(async () =>
+                {
+                    replyHeld.TrySetResult();
+                    await releaseReply.Task.WaitAsync(timeout);
+                }, json);
+            }
+            return response;
+        };
+
+        try
+        {
+            if (stopCleanupCase == HostedPreviewStopCleanupCase.EmptyBeforeDispatch)
+            {
+                await CheckStopBeforeDispatchAsync();
+                return;
+            }
+            pending = ui.BeginAsyncVoid(() =>
+            {
+                var previous = SynchronizationContext.Current;
+                if (stopCleanupCase is not null) SynchronizationContext.SetSynchronizationContext(sendContext);
+                try { ((IButtonController)request).SendClicked(); }
+                finally { SynchronizationContext.SetSynchronizationContext(previous); }
+            });
+            await replyHeld.Task.WaitAsync(timeout);
+            // BuildAiAsync replaces display inputs with policy inputs before consent.
+            // Bind both the actual request and custody to the fixture's independent
+            // policy read, never to the pre-click display digest or custody itself.
+            var requestInputs = DraftPageField<CharacterCreationCompletionReviewInputs>(page, "_inputs");
+            var retained = runtime.CompletionCustody.ReadActiveRounds().Single();
+            string identity = JsonSerializer.Serialize(retained, RoundTestJson);
+            string consentTitle = CreationCompletionPage.Copy("Ai.ConsentTitle", "Send this Finish request?");
+            bool firstAlertIsConsentTitle = alerts.Titles.Count > 0 && alerts.Titles[0] == consentTitle;
+            Require(!pending.IsCompleted && peer.OpenCalls == 1 && peer.RoundCalls == 2
+                && retained.SameOwner(owner) && retained.CanRead(owner) && retained.Workspace == saved.Id.Value
+                && coordinator.IsCreationCompletionInputsCurrent(requestInputs)
+                && requestInputs.SnapshotDigest == expectedRequestInputsDigest
+                && retained.InputsDigest == expectedRequestInputsDigest && retained.LastCommand.Round == 2
+                && alerts.Titles.Count == 1
+                && alerts.Titles[0] == CreationCompletionPage.Copy("Ai.ConsentTitle", "Send this Finish request?"),
+                "SETUP: one explicitly consented original request must be durable before its held reply. "
+                + $"(pendingCompleted={pending.IsCompleted}, openCalls={peer.OpenCalls}, roundCalls={peer.RoundCalls}, "
+                + $"sameOwner={retained.SameOwner(owner)}, canRead={retained.CanRead(owner)}, "
+                + $"workspaceMatches={retained.Workspace == saved.Id.Value}, "
+                + $"inputsDigestMatches={retained.InputsDigest == expectedRequestInputsDigest}, "
+                + $"requestInputsMatch={requestInputs.SnapshotDigest == expectedRequestInputsDigest}, "
+                + $"requestInputsCurrent={coordinator.IsCreationCompletionInputsCurrent(requestInputs)}, "
+                + $"retainedRoundIsTwo={retained.LastCommand.Round == 2}, alertsCount={alerts.Titles.Count}, "
+                + $"firstAlertIsConsentTitle={firstAlertIsConsentTitle}, "
+                + $"consentTitleCount={alerts.Titles.Count(title => title == consentTitle)}).");
+            if (stopCleanupCase is { } stopCase)
+            {
+                await CheckStopCleanupAsync(stopCase);
+                return;
+            }
+            // Observe the actual consent and roster-driven session projections.
+            // Session identity may change; the approved profile authority may not.
+            var approved = approvedPreviewDisplay();
+            var dispatched = coordinator.State;
+            Require(approved is not null && !ReferenceEquals(dispatched.Session, approved.Session)
+                && ReferenceEquals(dispatched.Profile, approved.Profile)
+                && coordinator.IsCreationFinalizationDisplayCurrent(approved)
+                && coordinator.IsCreationCompletionInputsCurrent(requestInputs)
+                && fixture.Owner.Capture() == owner && coordinator.SaveFeedbackContext.Selection == selection
+                && approved.DisplayOwnerContext == owner && approved.Session.OwnerContext == owner
+                && dispatched.DisplayOwnerContext == owner && dispatched.Session.OwnerContext == owner
+                && approved.WorkspaceId == saved.Id && approved.Session.ActiveWorkspaceId == saved.Id
+                && dispatched.WorkspaceId == saved.Id && dispatched.Session.ActiveWorkspaceId == saved.Id
+                && approved.ContentRevision == saved.ContentRevision && approved.SavedRevision == saved.SavedRevision
+                && dispatched.ContentRevision == saved.ContentRevision && dispatched.SavedRevision == saved.SavedRevision
+                && approved.Profile?.Created == false && dispatched.Profile?.Created == false
+                && commands.Count == 3 && peer.OpenCalls == 1 && peer.RoundCalls == 2 && alerts.Titles.Count == 1,
+                "Same-runner session reprojection after consent lost stable profile authority or repeated the original dispatch.");
+            Console.WriteLine("PASS hosted Preview consent: reprojected same-runner session, stable profile authority, single original request");
+            await HydrateSameSavedAsync(original);
+            Require(!pending.IsCompleted
+                && IssuedPageField<long>(page, "_appearanceGeneration") == appearance
+                && !coordinator.IsCreationFinalizationDisplayCurrent(original)
+                && !coordinator.IsCreationCompletionInputsCurrent(originalInputs)
+                && !coordinator.IsCreationCompletionInputsCurrent(requestInputs),
+                "Real same-saved hydration did not retire the in-flight Preview authority in the same appearance.");
+            releaseReply.TrySetResult();
+            await JoinPendingAsync();
+            await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(timeout);
+            Button firstStatus = RequireRecovery("after held reply");
+            RequireOriginalIdentity();
+
+            // Force the custody read to suspend on its journal monitor before
+            // holding its continuation. The synchronous cold-custody read is
+            // reentrant on this UI thread; the Task.Run read cannot finish here.
+            IssuedPageLifecycle(page, "OnDisappearing");
+            await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(timeout);
+            var reopening = coordinator.State;
+            var awaitContext = new HostedPreviewAwaitContext(ui);
+            var custodyReadGate = typeof(CreationCompletionCustodyJournal)
+                .GetField("Gate", BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)!;
+            long recoveryRead = (long)DraftPageField<object>(page, "_aiRecoveryReadVersion");
+            try
+            {
+                lock (custodyReadGate)
+                {
+                    pending = ui.BeginAsyncVoid(() =>
+                    {
+                        var previous = SynchronizationContext.Current;
+                        SynchronizationContext.SetSynchronizationContext(awaitContext);
+                        try { IssuedPageLifecycle(page, "OnAppearing"); }
+                        finally { SynchronizationContext.SetSynchronizationContext(previous); }
+                    });
+                    Require(!pending.IsCompleted && !awaitContext.Posted.IsCompleted
+                        && (long)DraftPageField<object>(page, "_aiRecoveryReadVersion") == recoveryRead + 1
+                        && DraftPageField<object>(page, "_aiRecoveryChecked") is false
+                        && page.LoadObservations.Count == 0
+                        && ReferenceEquals(DraftPageField<CharacterOverviewState>(page, "_display"), reopening)
+                        && DraftPageFieldOrNull<CharacterCreationCompletionReviewInputs>(page, "_inputs") is null,
+                        "SETUP: the journal monitor must suspend the specific custody read before any continuation or input read.");
+                }
+                await awaitContext.Posted.WaitAsync(timeout);
+                Require(!pending.IsCompleted && page.LoadObservations.Count == 0
+                    && ReferenceEquals(DraftPageField<CharacterOverviewState>(page, "_display"), reopening)
+                    && DraftPageFieldOrNull<CharacterCreationCompletionReviewInputs>(page, "_inputs") is null,
+                    "SETUP: reopening must wait at the real custody await before reading replacement inputs.");
+                await HydrateSameSavedAsync(reopening);
+                Require(!pending.IsCompleted && !coordinator.IsCreationFinalizationDisplayCurrent(reopening),
+                    "Same-saved hydration did not retire the display across the reopening custody await.");
+            }
+            finally
+            {
+                awaitContext.Release();
+                await JoinPendingAsync();
+            }
+            await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(timeout);
+            Button status = RequireRecovery("after reopening hydration");
+            Require(IssuedPageField<long>(page, "_appearanceGeneration") == appearance + 2
+                && coordinator.SaveFeedbackContext.Selection == selection
+                && (long)DraftPageField<object>(page, "_completionSelectionGeneration") == selection
+                && !coordinator.IsCreationCompletionInputsCurrent(originalInputs)
+                && !ReferenceEquals(firstStatus, status),
+                "Reopening reused a departed control or revived the original Preview inputs.");
+            RequireOriginalIdentity();
+            Require(commands.Count == 3, "Hydration dispatched an unsolicited original-operation read or mutation.");
+            ((IButtonController)firstStatus).SendClicked();
+            ((IButtonController)request).SendClicked();
+            await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(timeout);
+            Require(commands.Count == 3 && alerts.Titles.Count == 1,
+                "A departed appearance's retained callback dispatched or requested fresh consent.");
+            status = await CheckQueuedStatusGuardAsync(status);
+            int beforeStatus = commands.Count;
+            pending = ui.BeginAsyncVoid(() => ((IButtonController)status).SendClicked());
+            await JoinPendingAsync();
+            await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(timeout);
+            Button retainedStatus = RequireRecovery("after unavailable original status");
+            var reads = commands.Skip(beforeStatus).ToArray();
+            string expectedRead = JsonSerializer.Serialize(retained.LastCommand with
+                { Open = null, Round = null, ExpectedVersion = null, Quality = null }, RoundTestJson);
+            Require(reads.Length == 2
+                && reads[0].Path == RoundRoute + "/operations/" + CompletionHostedIdentity.OperationId(retained.LastCommand)
+                && reads[1].Path == RoundRoute + "/status"
+                && reads.All(read => JsonSerializer.Serialize(read.Command, RoundTestJson) == expectedRead),
+                "Check original AI request changed identity, dispatched a mutation or skipped the original operation lookup.");
+            RequireOriginalIdentity();
+
+            await CheckStorageRestartAsync();
+
+            // Create a second unfinished runner through the existing real Core
+            // fixture, then use native workspace switching to replace the session.
+            var originalId = runtime.Id;
+            WorkspaceStoredDocument other;
+            try
+            {
+                other = PrepareActualFinalizationReadyContext(runtime, stopBeforeAttributes: true,
+                    fixtureAlias: "Preview custody other runner");
+                Require(other.Id != saved.Id, "SETUP: Preview custody isolation requires two distinct fixture workspaces.");
+                CloneFinalizationRecordFixture(runtime, owner.Owner, other);
+                secondFixtureWorkspace = other.Id;
+            }
+            finally { runtime.Id = originalId; }
+            var extendedFiles = CompletionFiles(runtime);
+            Require(files.All(pair => extendedFiles.TryGetValue(pair.Key, out string? digest) && digest == pair.Value),
+                "Constructing the second Core fixture changed the original saved files.");
+            files = extendedFiles;
+            var jsonBaseline = SnapshotPreviewJson();
+            ReportPreviewJson(HostedPreviewJsonCheckpoint.BeforeIsolationShellInitialization);
+            await runtime.Shell.InitializeAsync(default);
+            ReportPreviewJson(HostedPreviewJsonCheckpoint.AfterIsolationShellInitialization);
+            await runtime.Presenter.InitializeAsync(default);
+            await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(timeout);
+            retainedStatus = await ReopenOriginalRecoveryAsync("before the delayed original-request read");
+
+            // Queue a real switch while the original status body is held. The
+            // activation gate serializes that switch after the read; hold the
+            // page continuation separately so A -> B -> A precedes adoption.
+            var statusHeld = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var releaseStatus = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var statusContext = new HostedPreviewAwaitContext(ui, hold: false);
+            var statusResponse = fixture.CompletionResponse!;
+            var statusDisplay = DraftPageField<CharacterOverviewState>(page, "_display");
+            var statusBlockers = DraftPageField<IReadOnlyList<string>>(page, "_blockers");
+            var recoveryDisplay = DraftPageField<CharacterOverviewState>(page, "_aiRecoveryDisplay");
+            long statusAppearance = IssuedPageField<long>(page, "_appearanceGeneration");
+            long statusRecoveryRead;
+            int beforeAbaRead = commands.Count;
+            Task? switchAway = null;
+            Require(statusBlockers.Count == 0
+                && (long)DraftPageField<object>(page, "_completionSelectionGeneration") == selection,
+                "SETUP: a fresh original-runner appearance must clear the earlier unavailable-status blockers without changing selection.");
+            fixture.CompletionResponse = (path, body) =>
+            {
+                var response = statusResponse(path, body);
+                if (path.EndsWith("/status", StringComparison.Ordinal))
+                {
+                    string json = response.Content.ReadAsStringAsync().GetAwaiter().GetResult();
+                    response.Content.Dispose();
+                    response.Content = new RunnerGrantsWaitContent(async () =>
+                    {
+                        statusHeld.TrySetResult();
+                        await releaseStatus.Task.WaitAsync(timeout);
+                    }, json);
+                }
+                return response;
+            };
+            try
+            {
+                pending = ui.BeginAsyncVoid(() =>
+                {
+                    var previous = SynchronizationContext.Current;
+                    SynchronizationContext.SetSynchronizationContext(statusContext);
+                    try { ((IButtonController)retainedStatus).SendClicked(); }
+                    finally { SynchronizationContext.SetSynchronizationContext(previous); }
+                });
+                await statusHeld.Task.WaitAsync(timeout);
+                statusRecoveryRead = (long)DraftPageField<object>(page, "_aiRecoveryReadVersion");
+                long statusInputVersion = (long)DraftPageField<object>(page, "_inputVersion");
+                Require(!pending.IsCompleted && !statusContext.Posted.IsCompleted
+                    && DraftPageField<object>(page, "_aiRecovering") is true
+                    && commands.Count == beforeAbaRead + 2,
+                    "SETUP: the real original-operation/status read must suspend before its page continuation.");
+                switchAway = coordinator.SwitchWorkspaceAsync(coordinator.State.OpenWorkspaces.Single(row => row.Id == other.Id));
+                Require(!switchAway.IsCompleted, "SETUP: the in-flight original read must own the workspace activation gate.");
+                // Preflight custody/quality awaits must finish before holding the
+                // page continuation that follows this HTTP read.
+                statusContext.HoldNextPost();
+                releaseStatus.TrySetResult();
+                await statusContext.Posted.WaitAsync(timeout);
+                await switchAway.WaitAsync(timeout);
+                switchAway = null;
+                ReportPreviewJson(HostedPreviewJsonCheckpoint.AfterDelayedReadSwitchToB);
+                long otherSelection = coordinator.SaveFeedbackContext.Selection;
+                Require(coordinator.State.WorkspaceId == other.Id && otherSelection > selection
+                    && !await coordinator.HasCreationCompletionAiCustodyAsync(),
+                    "The actual A-to-B switch exposed A's original request to B.");
+                await coordinator.SwitchWorkspaceAsync(coordinator.State.OpenWorkspaces.Single(row => row.Id == saved.Id));
+                ReportPreviewJson(HostedPreviewJsonCheckpoint.AfterDelayedReadSwitchBackToA);
+                Require(!pending.IsCompleted && coordinator.SaveFeedbackContext.Selection > otherSelection
+                    && (long)DraftPageField<object>(page, "_completionSelectionGeneration") == selection
+                    && IssuedPageField<long>(page, "_appearanceGeneration") == statusAppearance
+                    && (long)DraftPageField<object>(page, "_inputVersion") == statusInputVersion
+                    && ReferenceEquals(DraftPageField<CharacterOverviewState>(page, "_display"), statusDisplay)
+                    && ReferenceEquals(Shell.Current?.CurrentPage, page)
+                    && !DraftPageField<CancellationTokenSource>(page, "_reads").IsCancellationRequested
+                    && DraftPageField<object>(page, "_leaving") is false
+                    && DraftPageField<object>(page, "_applyStarted") is false && coordinator.Account.IsLinked
+                    && fixture.Owner.Capture() == owner && coordinator.State.WorkspaceId == saved.Id
+                    && coordinator.State.Session.ActiveWorkspaceId == saved.Id
+                    && coordinator.State.ContentRevision == saved.ContentRevision
+                    && coordinator.State.SavedRevision == saved.SavedRevision && coordinator.State.Profile?.Created == false
+                    && coordinator.IsCreationCompletionRecoveryOwnerCurrent(statusDisplay)
+                    && await coordinator.HasCreationCompletionAiCustodyAsync(),
+                    "SETUP: A-to-B-to-A must change only selection authority for the still-pending page recovery scope.");
+            }
+            finally
+            {
+                releaseStatus.TrySetResult();
+                statusContext.Release();
+                try
+                {
+                    await JoinPendingAsync();
+                    if (switchAway is not null) await switchAway.WaitAsync(timeout);
+                }
+                finally { fixture.CompletionResponse = statusResponse; }
+            }
+            await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(timeout);
+            Require(ReferenceEquals(DraftPageField<object>(page, "_blockers"), statusBlockers)
+                && ReferenceEquals(DraftPageField<CharacterOverviewState>(page, "_aiRecoveryDisplay"), recoveryDisplay)
+                && (long)DraftPageField<object>(page, "_aiRecoveryReadVersion") == statusRecoveryRead
+                && DraftPageField<object>(page, "_busy") is false
+                && DraftPageField<object>(page, "_aiRecovering") is false
+                && DraftPageFieldOrNull<CompletionAssistantProposal>(page, "_proposal") is null
+                && DraftPageFieldOrNull<CompletionQualityChoiceDraft>(page, "_qualityDraft") is null
+                && DraftPageFieldOrNull<CharacterCreationCompletionDraftReview>(page, "_draftReview") is null
+                && DraftPageFieldOrNull<CharacterCreationCompletionApplyReview>(page, "_review") is null,
+                "A-to-B-to-A adopted stale original-read blockers, recovery authority or proposal data.");
+            RequireNoRecoveryControls();
+            int preferenceReads = fixture.StarterAiPreferenceReads;
+            ((IButtonController)retainedStatus).SendClicked();
+            ((IButtonController)request).SendClicked();
+            await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(timeout);
+            var abaReads = commands.Skip(beforeAbaRead).ToArray();
+            Require(abaReads.Length == 2
+                && abaReads[0].Path == RoundRoute + "/operations/" + CompletionHostedIdentity.OperationId(retained.LastCommand)
+                && abaReads[1].Path == RoundRoute + "/status"
+                && abaReads.All(read => JsonSerializer.Serialize(read.Command, RoundTestJson) == expectedRead)
+                && fixture.StarterAiPreferenceReads == preferenceReads && alerts.Titles.Count == 1,
+                "A-to-B-to-A replayed an original read, changed its identity or started a new Send/consent.");
+            RequireOriginalIdentity(HostedPreviewFileCheckpoint.DelayedReadSelectionAba);
+
+            // A fresh appearance may recover A's unchanged original; the stale
+            // continuation must neither retire it nor rebind the departed scope.
+            retainedStatus = await ReopenOriginalRecoveryAsync("after returning to the original runner following A-to-B-to-A");
+            Require((long)DraftPageField<object>(page, "_completionSelectionGeneration") == coordinator.SaveFeedbackContext.Selection
+                && commands.Count == beforeAbaRead + 2,
+                "Fresh original-runner recovery reused stale selection authority or sent an unsolicited request.");
+            RequireOriginalIdentity(HostedPreviewFileCheckpoint.ReopenedAfterDelayedReadSelectionAba);
+
+            await CheckQueuedCancellationSelectionAbaAsync();
+            retainedStatus = await ReopenOriginalRecoveryAsync("after queued cancellation crossed A-to-B-to-A");
+            RequireOriginalIdentity(HostedPreviewFileCheckpoint.ReopenedAfterQueuedCancelSelectionAba);
+
+            int beforeRunnerSwitch = commands.Count;
+            await coordinator.SwitchWorkspaceAsync(coordinator.State.OpenWorkspaces.Single(row => row.Id == other.Id));
+            await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(timeout);
+            Require(fixture.Owner.Capture() == owner && coordinator.State.DisplayOwnerContext == owner
+                && coordinator.State.Session.OwnerContext == owner && coordinator.State.WorkspaceId == other.Id
+                && coordinator.State.Session.ActiveWorkspaceId == other.Id
+                && !ReferenceEquals(coordinator.State.Session, original.Session)
+                && !await coordinator.HasCreationCompletionAiCustodyAsync(),
+                "The actual runner/session switch did not refuse the first runner's custody.");
+            RequireNoRecoveryControls();
+            ((IButtonController)retainedStatus).SendClicked();
+            ((IButtonController)request).SendClicked();
+            await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(timeout);
+            Require(commands.Count == beforeRunnerSwitch,
+                "An original-runner callback dispatched in the replacement session.");
+            RequireOriginalIdentity(HostedPreviewFileCheckpoint.OtherWorkspace);
+
+            // A real linked-account transition must not expose the first
+            // account's custody or let retained page callbacks query it.
+            int beforeSwitch = commands.Count;
+            await fixture.LinkAsync("preview-custody-other-subject", "preview-custody-other-grant").WaitAsync(timeout);
+            await runtime.Shell.InitializeAsync(default);
+            await runtime.Presenter.InitializeAsync(default);
+            await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(timeout);
+            Require(fixture.Owner.Capture() != owner
+                && coordinator.State.DisplayOwnerContext == fixture.Owner.Capture()
+                && coordinator.State.Session.OwnerContext == fixture.Owner.Capture()
+                && !await coordinator.HasCreationCompletionAiCustodyAsync(),
+                "The replacement account received the original account's custody.");
+            RequireNoRecoveryControls();
+            ((IButtonController)firstStatus).SendClicked();
+            ((IButtonController)status).SendClicked();
+            ((IButtonController)retainedStatus).SendClicked();
+            ((IButtonController)request).SendClicked();
+            await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(timeout);
+            Require(commands.Count == beforeSwitch,
+                "A departed or original-account callback dispatched after the real account switch.");
+            RequireOriginalIdentity(HostedPreviewFileCheckpoint.OtherOwner);
+            ui.AssertHealthy();
+            Console.WriteLine("PASS hosted Preview custody: held reply hydration, reopening hydration, sticky storage fault/restart, original-only uncertain status, delayed-read/queued-cancel selection ABA and runner/session/account refusal");
+
+            async Task<Button> CheckQueuedStatusGuardAsync(Button queuedStatus)
+            {
+                var gate = (SemaphoreSlim)typeof(RunnerSessionCoordinator)
+                    .GetField("_workspaceActivationGate", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(coordinator)!;
+                var queuedDisplay = coordinator.State;
+                long queuedSelection = coordinator.SaveFeedbackContext.Selection;
+                long queuedAppearance = IssuedPageField<long>(page, "_appearanceGeneration");
+                long queuedInputVersion = (long)DraftPageField<object>(page, "_inputVersion");
+                var readToken = DraftPageField<CancellationTokenSource>(page, "_reads").Token;
+                var blockers = DraftPageField<IReadOnlyList<string>>(page, "_blockers");
+                var recoveryDisplay = DraftPageField<CharacterOverviewState>(page, "_aiRecoveryDisplay");
+                long recoveryRead = (long)DraftPageField<object>(page, "_aiRecoveryReadVersion");
+                int beforeRead = commands.Count;
+                int preferenceReads = fixture.StarterAiPreferenceReads;
+                int guardChecks = 0;
+                Task<CharacterCreationFoundationResult<CompletionAssistantProposal>>? recovery = null;
+                bool Current()
+                {
+                    Interlocked.Increment(ref guardChecks);
+                    return !readToken.IsCancellationRequested
+                        && (long)DraftPageField<object>(page, "_inputVersion") == queuedInputVersion
+                        && coordinator.SaveFeedbackContext.Selection == queuedSelection;
+                }
+
+                Require(await gate.WaitAsync(timeout), "SETUP: queued status could not acquire the activation gate.");
+                try
+                {
+                    // Use the real page lifetime/generation guard, but leave the
+                    // coordinator token uncanceled so only that guard can refuse
+                    // this queued read after the same runner's page departs.
+                    recovery = coordinator.RecoverCreationCompletionAiAsync(cancel: false,
+                        ct: CancellationToken.None, recoveryCurrent: Current);
+                    Require(!recovery.IsCompleted && Volatile.Read(ref guardChecks) == 1
+                        && !readToken.IsCancellationRequested && commands.Count == beforeRead,
+                        "SETUP: current original status must wait behind the held gate after checking its page guard.");
+                    IssuedPageLifecycle(page, "OnDisappearing");
+                    await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(timeout);
+                    Require(!recovery.IsCompleted && Volatile.Read(ref guardChecks) == 1
+                        && readToken.IsCancellationRequested
+                        && (long)DraftPageField<object>(page, "_inputVersion") > queuedInputVersion
+                        && IssuedPageField<long>(page, "_appearanceGeneration") == queuedAppearance + 1
+                        && ReferenceEquals(coordinator.State, queuedDisplay)
+                        && coordinator.SaveFeedbackContext.Selection == queuedSelection
+                        && fixture.Owner.Capture() == owner && coordinator.Account.IsLinked
+                        && queuedDisplay.DisplayOwnerContext == owner && queuedDisplay.Session.OwnerContext == owner
+                        && queuedDisplay.WorkspaceId == saved.Id && queuedDisplay.Session.ActiveWorkspaceId == saved.Id
+                        && queuedDisplay.Profile?.Created == false
+                        && queuedDisplay.ContentRevision == saved.ContentRevision && queuedDisplay.SavedRevision == saved.SavedRevision
+                        && commands.Count == beforeRead && fixture.StarterAiPreferenceReads == preferenceReads
+                        && alerts.Titles.Count == 1,
+                        "Queued same-runner status dispatched before the gate opened, or retirement changed runner authority.");
+                    RequireUnadopted();
+                    RequireOriginalIdentity();
+                }
+                finally
+                {
+                    gate.Release();
+                    if (recovery is not null) await recovery.WaitAsync(timeout);
+                }
+                var result = await recovery!.WaitAsync(timeout);
+                Require(result.Outcome == CharacterCreationFoundationOutcomes.Blocked && result.Value is null
+                    && result.Blockers.Contains("completion.ooda.stale", StringComparer.Ordinal)
+                    && Volatile.Read(ref guardChecks) >= 2 && ReferenceEquals(coordinator.State, queuedDisplay)
+                    && coordinator.SaveFeedbackContext.Selection == queuedSelection
+                    && commands.Count == beforeRead && fixture.StarterAiPreferenceReads == preferenceReads
+                    && alerts.Titles.Count == 1,
+                    "Queued original status ignored its retired page guard after acquiring the gate.");
+                RequireUnadopted();
+                RequireOriginalIdentity();
+
+                pending = ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing"));
+                await JoinPendingAsync();
+                await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(timeout);
+                var currentStatus = RequireRecovery("after refusing queued same-runner status");
+                ((IButtonController)queuedStatus).SendClicked();
+                ((IButtonController)request).SendClicked();
+                await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(timeout);
+                Require(!ReferenceEquals(currentStatus, queuedStatus)
+                    && coordinator.SaveFeedbackContext.Selection == queuedSelection
+                    && commands.Count == beforeRead && fixture.StarterAiPreferenceReads == preferenceReads
+                    && alerts.Titles.Count == 1,
+                    "Fresh same-runner recovery replayed the retired status callback or requested new consent.");
+                RequireOriginalIdentity();
+                Console.WriteLine("PASS hosted Preview queued status: retired same-runner page guard, held-gate refusal, no dispatch or adoption");
+                return currentStatus;
+
+                void RequireUnadopted() => Require(
+                    ReferenceEquals(DraftPageField<IReadOnlyList<string>>(page, "_blockers"), blockers)
+                    && ReferenceEquals(DraftPageField<CharacterOverviewState>(page, "_aiRecoveryDisplay"), recoveryDisplay)
+                    && (long)DraftPageField<object>(page, "_aiRecoveryReadVersion") == recoveryRead
+                    && DraftPageFieldOrNull<CompletionAssistantProposal>(page, "_proposal") is null
+                    && DraftPageFieldOrNull<CompletionQualityChoiceDraft>(page, "_qualityDraft") is null
+                    && DraftPageFieldOrNull<CharacterCreationCompletionDraftReview>(page, "_draftReview") is null
+                    && DraftPageFieldOrNull<CharacterCreationCompletionApplyReview>(page, "_review") is null
+                    && !coordinator.CanDiscardRecoveredCreationCompletionAi(),
+                    "Queued stale status adopted blockers, recovery authority, proposal data or settlement.");
+            }
+
+            async Task CheckStorageRestartAsync()
+            {
+                string directory = Path.Combine(runtime.StateDirectory, "completion-private");
+                string heldDirectory = directory + ".preview-test-held";
+                string envelope = Path.Combine(directory, CreationCompletionCustodyJournal.FileName);
+                string marker = directory + CreationCompletionCustodyJournal.ExpectedSuffix;
+                byte[] originalEnvelope = File.ReadAllBytes(envelope);
+                byte[] originalMarker = File.ReadAllBytes(marker);
+                int beforeFault = commands.Count;
+                var probes = new List<CompletionServiceProbe>();
+                CreationCompletionCustodyJournal faulted;
+                RunnerSessionCoordinator failedCoordinator;
+
+                // This separate graph uses the actual retained original. Moving only
+                // temporary fixture storage makes its next read fail without editing
+                // the envelope, expectation marker or any journal/page fields.
+                await using (var failed = CreateGraph())
+                {
+                    await HydrateAsync(failed);
+                    faulted = failed.CompletionCustody;
+                    failedCoordinator = failed.Coordinator;
+                    Require(faulted.IsAvailable && ExactOriginal(faulted),
+                        "SETUP: storage-failure graph did not read the actual retained original.");
+                    Directory.Move(directory, heldDirectory);
+                    try
+                    {
+                        Require(await failed.Coordinator.ReadCreationCompletionAiCustodyAsync()
+                                == RunnerSessionCoordinator.CompletionAiCustodyState.Unavailable
+                            && !faulted.IsAvailable && !Directory.Exists(directory)
+                            && originalEnvelope.SequenceEqual(File.ReadAllBytes(
+                                Path.Combine(heldDirectory, CreationCompletionCustodyJournal.FileName)))
+                            && originalMarker.SequenceEqual(File.ReadAllBytes(marker)),
+                            "An unreadable custody directory became empty, available or changed private evidence.");
+                    }
+                    finally { Directory.Move(heldDirectory, directory); }
+
+                    // The page checks cold completion before active AI history at this
+                    // boundary. Assert conservative refusal through the real coordinator;
+                    // restoring access never repairs this failed journal instance.
+                    RequireStickyFault();
+                    Require(await failed.Coordinator.ReadCreationCompletionAiCustodyAsync()
+                            == RunnerSessionCoordinator.CompletionAiCustodyState.Unavailable
+                        && await failed.Coordinator.HasCreationCompletionAiCustodyAsync()
+                        && failed.Coordinator.HasColdCompletionCustody()
+                        && await failed.Coordinator.RecoverColdCompletionAsync() is null,
+                        "Local recheck revived failed custody or admitted an empty-history Send.");
+                    foreach (bool cancel in new[] { false, true })
+                    {
+                        var result = await failed.Coordinator.RecoverCreationCompletionAiAsync(cancel);
+                        Require(result.Outcome == CharacterCreationFoundationOutcomes.Blocked && result.Value is null,
+                            "Local recheck authorized original status/cancellation through the failed journal.");
+                    }
+                    var resumed = await failed.Coordinator.RecoverCreationCompletionAiAsync(
+                        cancel: false, resumeInterrupted: true);
+                    Require(resumed.Value is null && !failed.Coordinator.CanResumeCreationCompletionAi()
+                        && !failed.Coordinator.CanDiscardRecoveredCreationCompletionAi()
+                        && !await failed.Coordinator.DiscardRecoveredCreationCompletionAiAsync(() => true),
+                        "Failed local custody granted resume or discard authority.");
+                    await RefuseNewSendAsync(failed);
+                    RequireStickyFault();
+                    Require(commands.Count == beforeFault,
+                        "Failed custody dispatched a provider read, cancellation or new operation after local recheck.");
+                    RequireEvidence();
+                }
+
+                // Dispose the failed graph before constructing a new journal/coordinator.
+                // Only the existing bytes and linked owner's authority cross this boundary.
+                await using (var restarted = CreateGraph())
+                {
+                    await HydrateAsync(restarted);
+                    Require(!ReferenceEquals(restarted.CompletionCustody, faulted)
+                        && !ReferenceEquals(restarted.Coordinator, failedCoordinator)
+                        && restarted.CompletionCustody.IsAvailable && ExactOriginal(restarted.CompletionCustody)
+                        && retained.CanRead(fixture.Owner.Capture())
+                        && await restarted.Coordinator.ReadCreationCompletionAiCustodyAsync()
+                            == RunnerSessionCoordinator.CompletionAiCustodyState.Retained
+                        && !restarted.Coordinator.HasColdCompletionCustody()
+                        && await restarted.Coordinator.RecoverColdCompletionAsync() is null
+                        && commands.Count == beforeFault,
+                        "Fresh graph did not admit only the original linked owner's retained AI request.");
+                    int beforeRead = commands.Count;
+                    var result = await restarted.Coordinator.RecoverCreationCompletionAiAsync(cancel: false);
+                    Require(result.Outcome == CharacterCreationFoundationOutcomes.Blocked && result.Value is null,
+                        "Unavailable original status reconstructed a proposal after restart.");
+                    await RefuseNewSendAsync(restarted);
+                    var reads = commands.Skip(beforeRead).ToArray();
+                    string expectedRead = JsonSerializer.Serialize(retained.LastCommand with
+                        { Open = null, Round = null, ExpectedVersion = null, Quality = null }, RoundTestJson);
+                    Require(reads.Length == 4 && reads.Select(read => read.Path).SequenceEqual(new[]
+                        {
+                            RoundRoute + "/operations/" + CompletionHostedIdentity.OperationId(retained.LastCommand),
+                            RoundRoute + "/status",
+                            RoundRoute + "/operations/" + CompletionHostedIdentity.OperationId(retained.LastCommand),
+                            RoundRoute + "/status"
+                        })
+                        && reads.All(read => JsonSerializer.Serialize(read.Command, RoundTestJson) == expectedRead)
+                        && !restarted.Coordinator.CanDiscardRecoveredCreationCompletionAi()
+                        && !await restarted.Coordinator.DiscardRecoveredCreationCompletionAiAsync(() => true)
+                        && ExactOriginal(restarted.CompletionCustody),
+                        "Restart changed original identity, replayed provider work or released the paid fence.");
+                    RequireStickyFault();
+                    RequireEvidence();
+                }
+                Require(probes.All(probe => probe.DraftReviewCalls == 0 && probe.ReviewCalls == 0
+                        && probe.DraftApplyCalls == 0 && probe.ApplyCalls == 0 && probe.CashCalls == 0),
+                    "Storage recheck/restart obtained proposal, save or starting-cash authority.");
+                RequireOriginalIdentity();
+
+                NativeRewardRuntime CreateGraph() => new(contentRoot, linkedOwners: fixture.Owner,
+                    accountService: fixture.Account, retainedStateDirectory: runtime.StateDirectory,
+                    retainedRuleSources: true, creationCompletion: true, creationFinalization: true,
+                    productionCreationOverview: true, creationPrerequisite: true, creationAttributes: true, creationSkills: true,
+                    completionServiceDecorator: inner =>
+                    {
+                        var probe = new CompletionServiceProbe(inner, ui);
+                        probes.Add(probe);
+                        return probe;
+                    });
+
+                async Task HydrateAsync(NativeRewardRuntime graph)
+                {
+                    graph.Id = saved.Id;
+                    await graph.Coordinator.InitializeAsync();
+                    await AccountStartupTask(graph.Coordinator).WaitAsync(timeout);
+                    await graph.Shell.InitializeAsync(default);
+                    await graph.Presenter.InitializeAsync(default);
+                    await graph.Presenter.LoadAsync(saved.Id, default);
+                    var state = graph.Coordinator.State;
+                    Require(fixture.Owner.Capture() == owner && state.DisplayOwnerContext == owner
+                        && state.Session.OwnerContext == owner && graph.Shell.State.OwnerContext == owner
+                        && state.WorkspaceId == saved.Id && state.Session.ActiveWorkspaceId == saved.Id
+                        && state.Profile?.Created == false && state.ContentRevision == saved.ContentRevision
+                        && state.SavedRevision == saved.SavedRevision
+                        && !graph.Coordinator.TryGetPendingCreationCompletion(out _, out _, out _),
+                        "SETUP: custody restart did not hydrate the actual unfinished runner for its linked owner.");
+                }
+
+                async Task RefuseNewSendAsync(NativeRewardRuntime graph)
+                {
+                    var loaded = await graph.Coordinator.LoadCreationCompletionPolicyInputsAsync();
+                    Require(loaded.Value is { } && graph.Coordinator.IsCreationCompletionInputsCurrent(loaded.Value),
+                        "SETUP: storage refusal must exercise fresh real inputs, not stale-input rejection.");
+                    var result = await graph.Coordinator.BuildCreationCompletionAiProposalAsync(loaded.Value!,
+                        CompletionIntent(owner, loaded.Value!), externalProcessingConsent: true, isCurrentPage: () => true);
+                    Require(result.Outcome == CharacterCreationFoundationOutcomes.Blocked && result.Value is null
+                        && result.Blockers.Contains("completion.android.original-recovery-required")
+                        && !graph.Coordinator.TryGetPendingCreationCompletion(out _, out _, out _),
+                        "Local recheck/restart admitted a new request or proposal over uncertain original custody.");
+                }
+
+                bool ExactOriginal(CreationCompletionCustodyJournal journal)
+                    => journal.Read().Length == 0 && journal.ReadActiveRounds() is [var row]
+                        && JsonSerializer.Serialize(row, RoundTestJson) == identity;
+
+                void RequireStickyFault()
+                {
+                    bool refused = false;
+                    try { _ = faulted.ReadActiveRounds(); }
+                    catch (IOException) { refused = true; }
+                    Require(refused && !faulted.IsAvailable,
+                        "Restored storage or a fresh graph reset the failed journal's sticky fault.");
+                }
+
+                void RequireEvidence()
+                    => Require(originalEnvelope.SequenceEqual(File.ReadAllBytes(envelope))
+                        && originalMarker.SequenceEqual(File.ReadAllBytes(marker)),
+                        "Storage failure/restart changed the original custody envelope or expectation marker.");
+            }
+
+            async Task CheckQueuedCancellationSelectionAbaAsync()
+            {
+                var gate = (SemaphoreSlim)typeof(RunnerSessionCoordinator)
+                    .GetField("_workspaceActivationGate", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(coordinator)!;
+                long queuedSelection = coordinator.SaveFeedbackContext.Selection;
+                long queuedAppearance = IssuedPageField<long>(page, "_appearanceGeneration");
+                int beforeCancel = commands.Count;
+                int preferenceReadsBeforeCancel = fixture.StarterAiPreferenceReads;
+                var queuedDisplay = coordinator.State;
+                var away = coordinator.State.OpenWorkspaces.Single(row => row.Id == other.Id);
+                var back = coordinator.State.OpenWorkspaces.Single(row => row.Id == saved.Id);
+                Task? switchAway = null, switchBack = null;
+                Task<CharacterCreationFoundationResult<CompletionAssistantProposal>>? cancellation = null;
+                Require(queuedDisplay.WorkspaceId == saved.Id && queuedDisplay.Session.ActiveWorkspaceId == saved.Id
+                    && (long)DraftPageField<object>(page, "_completionSelectionGeneration") == queuedSelection,
+                    "SETUP: queued cancellation must capture the current original runner's selection.");
+                Require(await gate.WaitAsync(timeout), "SETUP: queued cancellation could not acquire the activation gate.");
+                try
+                {
+                    // Both real switches enqueue synchronously at the held gate.
+                    // Recovery captures A at entry, before its worker can acquire
+                    // the gate after those switches. No page-field rewrite or delay.
+                    switchAway = coordinator.SwitchWorkspaceAsync(away);
+                    switchBack = coordinator.SwitchWorkspaceAsync(back);
+                    cancellation = coordinator.RecoverCreationCompletionAiAsync(cancel: true);
+                    Require(!switchAway.IsCompleted && !switchBack.IsCompleted && !cancellation.IsCompleted
+                        && coordinator.SaveFeedbackContext.Selection == queuedSelection
+                        && ReferenceEquals(coordinator.State, queuedDisplay) && commands.Count == beforeCancel,
+                        "SETUP: both switches and original cancellation must wait behind the activation gate.");
+                }
+                finally
+                {
+                    gate.Release();
+                    await Task.WhenAll(new[] { switchAway, switchBack, cancellation }.OfType<Task>()).WaitAsync(timeout);
+                }
+                await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(timeout);
+                var canceled = await cancellation!.WaitAsync(timeout);
+                Require(canceled.Value is null && canceled.Blockers.Contains("completion.ooda.stale", StringComparer.Ordinal)
+                    && coordinator.SaveFeedbackContext.Selection > queuedSelection + 1
+                    && (long)DraftPageField<object>(page, "_completionSelectionGeneration") == queuedSelection
+                    && IssuedPageField<long>(page, "_appearanceGeneration") == queuedAppearance
+                    && ReferenceEquals(Shell.Current?.CurrentPage, page)
+                    && !DraftPageField<CancellationTokenSource>(page, "_reads").IsCancellationRequested
+                    && fixture.Owner.Capture() == owner && coordinator.Account.IsLinked
+                    && coordinator.State.WorkspaceId == saved.Id && coordinator.State.Session.ActiveWorkspaceId == saved.Id
+                    && coordinator.State.DisplayOwnerContext == owner && coordinator.State.Session.OwnerContext == owner
+                    && coordinator.IsCreationCompletionRecoveryOwnerCurrent(queuedDisplay)
+                    && coordinator.State.ContentRevision == saved.ContentRevision && coordinator.State.SavedRevision == saved.SavedRevision
+                    && coordinator.State.Profile?.Created == false && await coordinator.HasCreationCompletionAiCustodyAsync()
+                    && commands.Count == beforeCancel && fixture.StarterAiPreferenceReads == preferenceReadsBeforeCancel
+                    && alerts.Titles.Count == 1,
+                    "Queued A-to-B-to-A cancellation dispatched despite its retired selection, or changed original custody/creation.");
+                RequireNoRecoveryControls();
+                ((IButtonController)retainedStatus).SendClicked();
+                ((IButtonController)request).SendClicked();
+                await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(timeout);
+                Require(commands.Count == beforeCancel && fixture.StarterAiPreferenceReads == preferenceReadsBeforeCancel
+                    && alerts.Titles.Count == 1,
+                    "Queued cancellation's retired page callback replayed work or requested new consent.");
+                RequireOriginalIdentity(HostedPreviewFileCheckpoint.QueuedCancelSelectionAba);
+            }
+
+            async Task CheckStopCleanupAsync(HostedPreviewStopCleanupCase cleanupCase)
+            {
+                var stop = CompletionPageControl<Button>(page, "creation-completion-ai-cancel");
+                var stopContext = new HostedPreviewAwaitContext(ui);
+                var sendToken = DraftPageField<CancellationTokenSource>(page, "_aiReads").Token;
+                var stopCustodyReadGate = typeof(CreationCompletionCustodyJournal)
+                    .GetField("Gate", BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)!;
+                long stopRecoveryRead = (long)DraftPageField<object>(page, "_aiRecoveryReadVersion");
+                long stopInputVersion = (long)DraftPageField<object>(page, "_inputVersion");
+                int beforeStop = commands.Count;
+                int stopPreferenceReads = fixture.StarterAiPreferenceReads;
+                long cleanupRecoveryRead = 0;
+                bool cleanupChecked = true, sendCompletedBeforeStop = false;
+                Require(beforeStop == 3 && stop.IsEnabled, "SETUP: Stop needs the single original held Send.");
+                try
+                {
+                    // Stop cancels Send synchronously. Suspend its real custody read
+                    // before releasing the HTTP body, then hold only Stop's continuation.
+                    lock (stopCustodyReadGate)
+                    {
+                        var previous = SynchronizationContext.Current;
+                        SynchronizationContext.SetSynchronizationContext(stopContext);
+                        try { ((IButtonController)stop).SendClicked(); }
+                        finally { SynchronizationContext.SetSynchronizationContext(previous); }
+                        Require(pending is { IsCompleted: false } && !stopContext.Posted.IsCompleted
+                            && sendToken.IsCancellationRequested && DraftPageField<object>(page, "_aiRecovering") is true
+                            && (long)DraftPageField<object>(page, "_aiRecoveryReadVersion") == stopRecoveryRead + 1
+                            && DraftPageField<object>(page, "_aiRecoveryChecked") is false,
+                            "SETUP: explicit Stop must cancel Send and suspend at its own custody read.");
+                    }
+                    await stopContext.Posted.WaitAsync(timeout);
+                    Require(commands.Count == beforeStop && !stopContext.Completed.IsCompleted
+                        && !sendContext.Completed.IsCompleted,
+                        "Stop dispatched before its custody continuation was admitted.");
+                    ((IButtonController)stop).SendClicked();
+                    ((IButtonController)request).SendClicked();
+                    sendContext.HoldNextPost();
+                    releaseReply.TrySetResult();
+                    await sendContext.Posted.WaitAsync(timeout);
+                    bool cleanupReadStarted;
+                    lock (stopCustodyReadGate)
+                    {
+                        // Resume the page's held Send result on the UI thread. If
+                        // cleanup starts a competing read, its await must suspend here.
+                        sendContext.ResumeAndHoldNext();
+                        cleanupReadStarted = (long)DraftPageField<object>(page, "_aiRecoveryReadVersion") != stopRecoveryRead + 1;
+                    }
+                    if (cleanupReadStarted)
+                        await sendContext.Posted.WaitAsync(timeout);
+                    else
+                    {
+                        sendContext.Release();
+                        await sendContext.Completed.WaitAsync(timeout);
+                    }
+                    cleanupRecoveryRead = (long)DraftPageField<object>(page, "_aiRecoveryReadVersion");
+                    cleanupChecked = (bool)DraftPageField<object>(page, "_aiRecoveryChecked");
+                    sendCompletedBeforeStop = sendContext.Completed.IsCompleted;
+                    Require(pending is { IsCompleted: false } && !stopContext.Completed.IsCompleted
+                        && DraftPageField<object>(page, "_aiRecovering") is true
+                        && DraftPageField<object>(page, "_busy") is true
+                        && (long)DraftPageField<object>(page, "_inputVersion") == stopInputVersion + 1
+                        && IssuedPageField<long>(page, "_appearanceGeneration") == appearance
+                        && ReferenceEquals(DraftPageField<CharacterOverviewState>(page, "_display"), original)
+                        && coordinator.SaveFeedbackContext.Selection == selection && fixture.Owner.Capture() == owner
+                        && coordinator.IsCreationCompletionRecoveryOwnerCurrent(original)
+                        && commands.Count == beforeStop && alerts.Titles.Count == 1,
+                        "The held cleanup schedule retired Stop's still-current pending authority.");
+                    RequireOriginalIdentity();
+                    if (cleanupCase == HostedPreviewStopCleanupCase.Departed)
+                        IssuedPageLifecycle(page, "OnDisappearing");
+                    // A competing cleanup continuation stays held until Stop has
+                    // finished, reproducing the lost-cancellation ordering.
+                    stopContext.Release();
+                    await stopContext.Completed.WaitAsync(timeout);
+                }
+                finally
+                {
+                    releaseReply.TrySetResult();
+                    stopContext.Release();
+                    sendContext.Release();
+                    await JoinPendingAsync();
+                }
+                await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(timeout);
+                bool current = cleanupCase == HostedPreviewStopCleanupCase.Current;
+                var cancellation = commands.Skip(beforeStop).ToArray();
+                string expectedCancel = JsonSerializer.Serialize(retained.LastCommand with
+                    { Open = null, Round = null, ExpectedVersion = null, Quality = null }, RoundTestJson);
+                Require(cancellation.Length == (current ? 1 : 0)
+                    && cancellation.All(command => command.Path == RoundRoute + "/cancel"
+                        && JsonSerializer.Serialize(command.Command, RoundTestJson) == expectedCancel)
+                    && sendCompletedBeforeStop && !cleanupChecked && cleanupRecoveryRead == stopRecoveryRead + 1
+                    && (long)DraftPageField<object>(page, "_aiRecoveryReadVersion") == stopRecoveryRead + (current ? 2 : 1)
+                    && DraftPageField<object>(page, "_aiRecovering") is false
+                    && DraftPageField<object>(page, "_aiRunning") is false
+                    && DraftPageFieldOrNull<CancellationTokenSource>(page, "_aiReads") is null
+                    && DraftPageFieldOrNull<CompletionAssistantProposal>(page, "_proposal") is null
+                    && DraftPageFieldOrNull<CompletionQualityChoiceDraft>(page, "_qualityDraft") is null
+                    && DraftPageFieldOrNull<CharacterCreationCompletionDraftReview>(page, "_draftReview") is null
+                    && DraftPageFieldOrNull<CharacterCreationCompletionApplyReview>(page, "_review") is null
+                    && ReferenceEquals(DraftPageField<CharacterCreationCompletionReviewInputs>(page, "_inputs"), requestInputs)
+                    && (long)DraftPageField<object>(page, "_completionSelectionGeneration") == selection
+                    && coordinator.SaveFeedbackContext.Selection == selection && fixture.Owner.Capture() == owner
+                    && coordinator.State.Profile?.Created == false && coordinator.State.WorkspaceId == saved.Id
+                    && coordinator.State.ContentRevision == saved.ContentRevision && coordinator.State.SavedRevision == saved.SavedRevision
+                    && fixture.StarterAiPreferenceReads == stopPreferenceReads && alerts.Titles.Count == 1,
+                    "Competing Stop/cleanup lost or repeated cancellation, replayed Send, or adopted proposal/creation data.");
+                if (current)
+                {
+                    RequireRecovery("after competing Stop/Send cleanup and an unavailable cancellation reply");
+                    Require(!coordinator.CanDiscardRecoveredCreationCompletionAi()
+                        && !MinimalVisible(page).Any(element => element.AutomationId == "creation-completion-ai-discard-settled")
+                        && IssuedPageField<long>(page, "_appearanceGeneration") == appearance
+                        && (long)DraftPageField<object>(page, "_inputVersion") == stopInputVersion + 1,
+                        "An unacknowledged cancellation dismissed the unresolved original or changed page authority.");
+                }
+                else
+                    Require(IssuedPageField<long>(page, "_appearanceGeneration") == appearance + 1
+                        && (long)DraftPageField<object>(page, "_inputVersion") == stopInputVersion + 2
+                        && DraftPageField<object>(page, "_visible") is false
+                        && DraftPageFieldOrNull<CancellationTokenSource>(page, "_reads") is null,
+                        "A departed Stop continuation restored its retired page lifetime.");
+                ((IButtonController)stop).SendClicked();
+                ((IButtonController)request).SendClicked();
+                await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(timeout);
+                Require(commands.Count == beforeStop + cancellation.Length
+                    && fixture.StarterAiPreferenceReads == stopPreferenceReads && alerts.Titles.Count == 1,
+                    "A retained Stop/Send callback retried cancellation or requested another Send/consent.");
+                RequireOriginalIdentity();
+                ui.AssertHealthy();
+                Console.WriteLine($"PASS hosted Preview Stop/cleanup: {cleanupCase}, original-only conditional cancellation, no replay");
+            }
+
+            Dictionary<string, (bool MatchesExpected, JsonObject? Root)> SnapshotPreviewJson()
+            {
+                // Read only the already tracked synthetic fixture files, without taking
+                // a workspace-store lease. Never print data or exception messages.
+                var snapshot = new Dictionary<string, (bool, JsonObject?)>(StringComparer.Ordinal);
+                foreach (var file in files.Where(pair => FileCategory(pair.Key) == "json"))
+                {
+                    bool matchesExpected = false;
+                    JsonObject? root = null;
+                    try
+                    {
+                        byte[] bytes = File.ReadAllBytes(Path.Combine(runtime.StateDirectory, file.Key));
+                        matchesExpected = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)) == file.Value;
+                        root = JsonNode.Parse(bytes) as JsonObject;
+                        MaterializeJson(root);
+                    }
+                    catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or ArgumentException)
+                    {
+                        root = null;
+                    }
+                    snapshot.Add(file.Key, (matchesExpected, root));
+                }
+                return snapshot;
+            }
+
+            static void MaterializeJson(JsonNode? node)
+            {
+                // Force lazy objects/arrays now, so nested duplicate properties also
+                // become an unclassified snapshot instead of interrupting assertions.
+                if (node is JsonObject obj)
+                    foreach (var field in obj) MaterializeJson(field.Value);
+                else if (node is JsonArray array)
+                    foreach (var value in array) MaterializeJson(value);
+            }
+
+            void ReportPreviewJson(HostedPreviewJsonCheckpoint checkpoint)
+            {
+                var actual = SnapshotPreviewJson();
+                // Only these literal labels and paths may reach the diagnostic output.
+                // Missing fields are counted separately; unknown fields remain unknown.
+                (string Label, string[] Path)[] fields =
+                [
+                    ("workspaceIdentity", ["id"]), ("contentRevision", ["contentRevision"]),
+                    ("savedRevision", ["savedRevision"]), ("document", ["document"]),
+                    ("content", ["content"]), ("auxiliaryState", ["auxiliaryState"]),
+                    ("auxiliaryStateDigest", ["auxiliaryStateDigest"]),
+                    ("documentContent", ["document", "content"]),
+                    ("documentAuxiliaryState", ["document", "auxiliaryState"]),
+                    ("documentAuxiliaryStateDigest", ["document", "auxiliaryStateDigest"])
+                ];
+                foreach (var area in Enum.GetValues<HostedPreviewFileArea>())
+                {
+                    var tracked = jsonBaseline.Keys.Where(path => FileArea(path) == area).ToArray();
+                    if (tracked.Length == 0) continue;
+                    var pairs = tracked.Where(path => jsonBaseline[path].MatchesExpected
+                            && jsonBaseline[path].Root is not null && actual[path].Root is not null)
+                        .Select(path => (Before: jsonBaseline[path].Root!, After: actual[path].Root!)).ToArray();
+                    int unknownRootChanges = pairs.Sum(pair => UnclassifiedChanges(pair.Before, pair.After,
+                        fields.Select(field => field.Path[0])));
+                    var documents = pairs.Select(pair => (Before: FindField(pair.Before, ["document"]),
+                            After: FindField(pair.After, ["document"])))
+                        .Where(pair => pair.Before.Classified && pair.After.Classified
+                            && pair.Before.Value is JsonObject && pair.After.Value is JsonObject).ToArray();
+                    int unknownDocumentChanges = documents.Sum(pair => UnclassifiedChanges(
+                        (JsonObject)pair.Before.Value!, (JsonObject)pair.After.Value!,
+                        fields.Where(field => field.Path.Length == 2).Select(field => field.Path[1])));
+                    Console.WriteLine($"DIAG hosted Preview JSON fields: checkpoint={checkpoint}; area={area}; "
+                        + $"tracked={tracked.Length}; baselineMatchesExpected={tracked.Count(path => jsonBaseline[path].MatchesExpected)}; "
+                        + $"currentMatchesExpected={tracked.Count(path => actual[path].MatchesExpected)}; comparableObjects={pairs.Length}; "
+                        + $"jsonEqual={pairs.Count(pair => JsonNode.DeepEquals(pair.Before, pair.After))}; "
+                        + $"rootFieldNamesEqual={pairs.Count(pair => pair.Before.Select(field => field.Key).ToHashSet(StringComparer.Ordinal)
+                            .SetEquals(pair.After.Select(field => field.Key)))}; "
+                        + string.Join("; ", fields.Select(field => DescribeField(field.Label, field.Path)))
+                        + $"; unclassifiedRootFieldsChanged={unknownRootChanges}; comparableDocuments={documents.Length}; "
+                        + $"unclassifiedDocumentFieldsChanged={unknownDocumentChanges}");
+
+                    string DescribeField(string label, string[] path)
+                    {
+                        var values = pairs.Select(pair => (Before: FindField(pair.Before, path), After: FindField(pair.After, path)))
+                            .Where(pair => pair.Before.Classified && pair.After.Classified).ToArray();
+                        int equal = values.Count(pair => pair.Before.Present == pair.After.Present
+                            && JsonNode.DeepEquals(pair.Before.Value, pair.After.Value));
+                        return $"{label}(beforePresent={values.Count(pair => pair.Before.Present)}, "
+                            + $"afterPresent={values.Count(pair => pair.After.Present)}, equal={equal}, "
+                            + $"changed={values.Length - equal}, unclassified={tracked.Length - values.Length})";
+                    }
+                }
+            }
+
+            static (bool Classified, bool Present, JsonNode? Value) FindField(JsonObject root, string[] path)
+            {
+                JsonNode? value = root;
+                foreach (string part in path)
+                {
+                    if (value is not JsonObject node) return (false, false, null);
+                    var matches = node.Where(field => string.Equals(field.Key, part, StringComparison.OrdinalIgnoreCase)).ToArray();
+                    if (matches.Length == 0) return (true, false, null);
+                    if (matches.Length != 1) return (false, false, null);
+                    value = matches[0].Value;
+                }
+                return (true, true, value);
+            }
+
+            static int UnclassifiedChanges(JsonObject before, JsonObject after, IEnumerable<string> knownFields)
+            {
+                var known = knownFields.ToHashSet(StringComparer.OrdinalIgnoreCase);
+                // Dynamic names are used only for in-memory comparison, never output.
+                return before.Select(field => field.Key).Concat(after.Select(field => field.Key))
+                    .Distinct(StringComparer.Ordinal).Where(name => !known.Contains(name))
+                    .Count(name => !before.TryGetPropertyValue(name, out var left)
+                        || !after.TryGetPropertyValue(name, out var right) || !JsonNode.DeepEquals(left, right));
+            }
+
+            static string FileCategory(string path) => path.EndsWith(".lock", StringComparison.Ordinal) ? "lock"
+                : path.EndsWith(".json", StringComparison.Ordinal) ? "json" : "other";
+
+            HostedPreviewFileArea FileArea(string path)
+            {
+                string name = Path.GetFileName(path);
+                bool workspaceDirectory = Path.GetFileName(Path.GetDirectoryName(path)) == "workspaces";
+                bool WorkspaceArtifact(CharacterWorkspaceId id) => workspaceDirectory
+                    && (name == id.Value + ".json" || name == id.Value + ".json.lock");
+                bool local = path == Path.Combine("workspaces", name);
+                if (WorkspaceArtifact(saved.Id))
+                    return local ? HostedPreviewFileArea.WorkspaceALocal : HostedPreviewFileArea.WorkspaceAScoped;
+                if (secondFixtureWorkspace is { } second && WorkspaceArtifact(second))
+                    return local ? HostedPreviewFileArea.WorkspaceBLocal : HostedPreviewFileArea.WorkspaceBScoped;
+                if (path == "completion-private" + CreationCompletionCustodyJournal.ExpectedSuffix)
+                    return HostedPreviewFileArea.CompletionExpectation;
+                if (path.StartsWith(Path.Combine("app-no-backup", "workspace-origin-custody")
+                        + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+                    return HostedPreviewFileArea.OriginCustody;
+                if (path.StartsWith("continuation-remote-seen-v1" + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+                    return HostedPreviewFileArea.ContinuationRemoteSeen;
+                if (path.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar).Contains("workspaces"))
+                    return HostedPreviewFileArea.WorkspaceStoreUnclassified;
+                // Do not guess that an unknown JSON file is a selection pointer
+                // or registry, or that its mutation is harmless. Equality above
+                // still includes every file and every byte in these categories.
+                return HostedPreviewFileArea.Unclassified;
+            }
+
+            void RequireOriginalIdentity(HostedPreviewFileCheckpoint checkpoint = HostedPreviewFileCheckpoint.Recovery)
+            {
+                Require(runtime.CompletionCustody.ReadActiveRounds() is [var current]
+                    && JsonSerializer.Serialize(current, RoundTestJson) == identity
+                    && peer.OpenCalls == 1 && peer.RoundCalls == 2 && peer.Reviews == 0 && peer.QualityConfirmCalls == 0
+                    && (service.DraftReviewCalls, service.ReviewCalls, service.CashCalls) == initialReviews
+                    && service.DraftApplyCalls == 0 && service.ApplyCalls == 0
+                    && !coordinator.TryGetPendingCreationCompletion(out _, out _, out _)
+                    && !coordinator.HasColdCompletionCustody(),
+                    "Hydration/recovery changed the original identity, replayed work or created Apply custody.");
+                var actualFiles = CompletionFiles(runtime);
+                bool filesUnchanged = actualFiles.Count == files.Count && files.All(pair =>
+                    actualFiles.TryGetValue(pair.Key, out string? digest) && digest == pair.Value);
+                Require(filesUnchanged, filesUnchanged ? string.Empty :
+                    "Completion changed saved files during a read, rejected action or receipt-only recovery. "
+                    + $"Checkpoint={checkpoint}. SHA-256 comparison counts: "
+                    + string.Join("; ", new[] { "json", "lock", "other" }.Select(category => DescribeFileCounts(category)))
+                    + "; storage classes: " + DescribeStorageCounts());
+
+                string DescribeFileCounts(string category, HostedPreviewFileArea? area = null)
+                {
+                    // Report only fixed categories and counts from the same hashed snapshot
+                    // that failed. Never expose names, paths, digests or file contents.
+                    bool InCategory(string path) => FileCategory(path) == category
+                        && (area is null || FileArea(path) == area);
+                    var expected = files.Where(pair => InCategory(pair.Key)).ToArray();
+                    var actual = actualFiles.Where(pair => InCategory(pair.Key)).ToArray();
+                    int added = actual.Count(pair => !files.ContainsKey(pair.Key));
+                    int removed = expected.Count(pair => !actualFiles.ContainsKey(pair.Key));
+                    int changed = expected.Count(pair => actualFiles.TryGetValue(pair.Key, out string? digest)
+                        && digest != pair.Value);
+                    return (area is null ? string.Empty : $"{area}.")
+                        + $"{category}(expected={expected.Length}, actual={actual.Length}, "
+                        + $"added={added}, removed={removed}, changed={changed})";
+                }
+
+                string DescribeStorageCounts()
+                {
+                    // This is a classification of the existing snapshot, not another
+                    // store read, selection, request or permission to accept a delta.
+                    var classes = files.Keys.Concat(actualFiles.Keys)
+                        .Select(path => (Area: FileArea(path), Category: FileCategory(path)))
+                        .Distinct().OrderBy(value => value.Area).ThenBy(value => value.Category, StringComparer.Ordinal);
+                    return string.Join("; ", classes.Select(value => DescribeFileCounts(value.Category, value.Area)));
+                }
+            }
+        }
+        finally
+        {
+            releaseReply.TrySetResult();
+            try { await JoinPendingAsync(); }
+            finally { fixture.CompletionResponse = respond; }
+        }
+
+        async Task JoinPendingAsync()
+        {
+            if (pending is null) return;
+            await pending.WaitAsync(timeout);
+            pending = null;
+        }
+
+        async Task CheckStopBeforeDispatchAsync()
+        {
+            var custodyReadGate = typeof(CreationCompletionCustodyJournal)
+                .GetField("Gate", BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)!;
+            var rosterHeld = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var releaseRoster = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var listResponse = fixture.ListResponse;
+            var stopContext = new HostedPreviewAwaitContext(ui);
+            Button? stop = null;
+            CharacterCreationCompletionReviewInputs? earlyRequestInputs = null;
+            RunnerSessionCoordinator.CompletionAiAttempt? stoppedAttempt = null;
+            int preferenceReadsAtStop = 0;
+            // Policy loading needs the workspace gate before consent or _aiRunning.
+            // Hold the real roster response instead: Send reaches it after consent,
+            // under the gate, but before BeginRound or any completion command.
+            // Stop sees Empty while that original Send is still running. It does not
+            // force the final-current-check -> BeginRound race: that synchronous
+            // interval has no controllable await in the real journal/coordinator.
+            try
+            {
+                fixture.ListResponse = () =>
+                {
+                    var response = listResponse?.Invoke() ?? ContinuationJsonResponse(new JsonObject
+                        { ["snapshots"] = fixture.ListRows.DeepClone() });
+                    string json = response.Content.ReadAsStringAsync().GetAwaiter().GetResult();
+                    response.Content.Dispose();
+                    response.Content = new RunnerGrantsWaitContent(async () =>
+                    {
+                        rosterHeld.TrySetResult();
+                        await releaseRoster.Task.WaitAsync(timeout);
+                    }, json);
+                    return response;
+                };
+                pending = ui.BeginAsyncVoid(() =>
+                {
+                    var previous = SynchronizationContext.Current;
+                    SynchronizationContext.SetSynchronizationContext(sendContext);
+                    try { ((IButtonController)request).SendClicked(); }
+                    finally { SynchronizationContext.SetSynchronizationContext(previous); }
+                });
+                await rosterHeld.Task.WaitAsync(timeout);
+                earlyRequestInputs = DraftPageField<CharacterCreationCompletionReviewInputs>(page, "_inputs");
+                stoppedAttempt = DraftPageField<RunnerSessionCoordinator.CompletionAiAttempt>(page, "_aiAttempt");
+                stop = CompletionPageControl<Button>(page, "creation-completion-ai-cancel");
+                var sendToken = DraftPageField<CancellationTokenSource>(page, "_aiReads").Token;
+                long recoveryRead = (long)DraftPageField<object>(page, "_aiRecoveryReadVersion");
+                preferenceReadsAtStop = fixture.StarterAiPreferenceReads;
+                Require(!pending.IsCompleted && stop.IsEnabled && !sendToken.IsCancellationRequested
+                    && stoppedAttempt is not null
+                    && DraftPageField<object>(page, "_aiRunning") is true
+                    && coordinator.IsCreationCompletionInputsCurrent(earlyRequestInputs)
+                    && earlyRequestInputs.SnapshotDigest == expectedRequestInputsDigest
+                    && runtime.CompletionCustody.ReadActiveRounds().Length == 0 && commands.Count == 0
+                    && alerts.Titles.Count == 1,
+                    "SETUP: the consented Send must still be running before durable admission or any hosted command.");
+                sendContext.HoldNextPost();
+                lock (custodyReadGate)
+                {
+                    var previous = SynchronizationContext.Current;
+                    SynchronizationContext.SetSynchronizationContext(stopContext);
+                    try { ((IButtonController)stop).SendClicked(); }
+                    finally { SynchronizationContext.SetSynchronizationContext(previous); }
+                    Require(sendToken.IsCancellationRequested && !stopContext.Posted.IsCompleted
+                        && DraftPageField<object>(page, "_aiRecovering") is true
+                        && (long)DraftPageField<object>(page, "_aiRecoveryReadVersion") == recoveryRead + 1,
+                        "SETUP: early Stop must cancel Send and suspend its own real custody read.");
+                }
+                await stopContext.Posted.WaitAsync(timeout);
+                releaseRoster.TrySetResult();
+                await sendContext.Posted.WaitAsync(timeout);
+                Require(!stopContext.Completed.IsCompleted && !sendContext.Completed.IsCompleted
+                    && DraftPageField<object>(page, "_aiRunning") is true
+                    && runtime.CompletionCustody.ReadActiveRounds().Length == 0 && commands.Count == 0
+                    && !MinimalVisible(page).Any(element => element.AutomationId is "creation-completion-ai-request"
+                        or "creation-completion-ai-resume" or "creation-completion-draft-apply" or "creation-completion-apply"),
+                    "Empty custody exposed a new request or proposal while Stop and the original Send were pending.");
+                ((IButtonController)stop).SendClicked();
+                ((IButtonController)request).SendClicked();
+                // Finish canceled Send first, preserving Stop's pending Empty read.
+                sendContext.Release();
+                await sendContext.Completed.WaitAsync(timeout);
+                Require(!stopContext.Completed.IsCompleted && DraftPageField<object>(page, "_aiRecovering") is true
+                    && DraftPageField<object>(page, "_aiRecoveryChecked") is false
+                    && (long)DraftPageField<object>(page, "_aiRecoveryReadVersion") == recoveryRead + 1,
+                    "Canceled Send cleanup superseded Stop's pending Empty observation.");
+                stopContext.Release();
+                await stopContext.Completed.WaitAsync(timeout);
+            }
+            finally
+            {
+                releaseRoster.TrySetResult();
+                sendContext.Release();
+                stopContext.Release();
+                try { await JoinPendingAsync(); }
+                finally { fixture.ListResponse = listResponse; }
+            }
+            await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(timeout);
+            Require(commands.Count == 0 && peer.OpenCalls == 0 && peer.RoundCalls == 0
+                && peer.Reviews == 0 && peer.QualityConfirmCalls == 0
+                && runtime.CompletionCustody.ReadActiveRounds().Length == 0
+                && (RunnerSessionCoordinator.CompletionAiCustodyState)DraftPageField<object>(page, "_aiCustodyState")
+                    == RunnerSessionCoordinator.CompletionAiCustodyState.Empty
+                && DraftPageField<object>(page, "_aiRecoveryChecked") is true
+                && DraftPageField<object>(page, "_aiRecovering") is false && DraftPageField<object>(page, "_aiRunning") is false
+                && DraftPageField<object>(page, "_busy") is false && DraftPageFieldOrNull<CancellationTokenSource>(page, "_aiReads") is null
+                && DraftPageFieldOrNull<CompletionAssistantProposal>(page, "_proposal") is null
+                && DraftPageFieldOrNull<CompletionQualityChoiceDraft>(page, "_qualityDraft") is null
+                && DraftPageFieldOrNull<CharacterCreationCompletionDraftReview>(page, "_draftReview") is null
+                && DraftPageFieldOrNull<CharacterCreationCompletionApplyReview>(page, "_review") is null
+                && (service.DraftReviewCalls, service.ReviewCalls, service.CashCalls) == initialReviews
+                && service.DraftApplyCalls == 0 && service.ApplyCalls == 0
+                && !coordinator.TryGetPendingCreationCompletion(out _, out _, out _) && !coordinator.HasColdCompletionCustody()
+                && IssuedPageField<long>(page, "_appearanceGeneration") == appearance
+                && (long)DraftPageField<object>(page, "_completionSelectionGeneration") == selection
+                && coordinator.SaveFeedbackContext.Selection == selection && fixture.Owner.Capture() == owner
+                && ReferenceEquals(DraftPageField<CharacterCreationCompletionReviewInputs>(page, "_inputs"), earlyRequestInputs)
+                && coordinator.State.Profile?.Created == false && coordinator.State.WorkspaceId == saved.Id
+                && coordinator.State.ContentRevision == saved.ContentRevision && coordinator.State.SavedRevision == saved.SavedRevision,
+                "Stop before durable admission invented cancellation/custody, replayed Send, or adopted proposal/creation data.");
+            ((IButtonController)stop!).SendClicked();
+            ((IButtonController)request).SendClicked();
+            await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(timeout);
+            Require(commands.Count == 0 && fixture.StarterAiPreferenceReads == preferenceReadsAtStop && alerts.Titles.Count == 1,
+                "Retained early Stop/Send callbacks dispatched or requested another consent.");
+            AssertCompletionFilesUnchanged(runtime, files);
+            ui.AssertHealthy();
+            Console.WriteLine("PASS hosted Preview Stop before admission: Empty custody, no dispatch/cancellation, no replay");
+            await CheckDelayedStopForPreviousAttemptAsync(stoppedAttempt!, stop!);
+        }
+
+        async Task CheckDelayedStopForPreviousAttemptAsync(RunnerSessionCoordinator.CompletionAiAttempt stoppedAttempt,
+            Button stoppedControl)
+        {
+            var nextRequest = CompletionPageControl<Button>(page, "creation-completion-ai-request");
+            Require(nextRequest.IsEnabled && !ReferenceEquals(nextRequest, request)
+                && DraftPageFieldOrNull<RunnerSessionCoordinator.CompletionAiAttempt>(page, "_aiAttempt") is null
+                && runtime.CompletionCustody.ReadActiveRounds().Length == 0 && commands.Count == 0,
+                "SETUP: only an explicit fresh Send may follow the fully joined pre-admission Stop.");
+            Task<CharacterCreationFoundationResult<CompletionAssistantProposal>>? delayedStop = null;
+            pending = ui.BeginAsyncVoid(() => ((IButtonController)nextRequest).SendClicked());
+            try
+            {
+                await replyHeld.Task.WaitAsync(timeout);
+                var nextAttempt = DraftPageField<RunnerSessionCoordinator.CompletionAiAttempt>(page, "_aiAttempt");
+                var nextInputs = DraftPageField<CharacterCreationCompletionReviewInputs>(page, "_inputs");
+                var newer = runtime.CompletionCustody.ReadActiveRounds().Single();
+                string newerIdentity = JsonSerializer.Serialize(newer, RoundTestJson);
+                int beforeStop = commands.Count;
+                int preferenceReads = fixture.StarterAiPreferenceReads;
+                var gate = (SemaphoreSlim)typeof(RunnerSessionCoordinator)
+                    .GetField("_workspaceActivationGate", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(coordinator)!;
+                Require(pending is { IsCompleted: false } && gate.CurrentCount == 0 && beforeStop == 3
+                    && nextAttempt.OpenId != stoppedAttempt.OpenId && newer.Original.OpenId == nextAttempt.OpenId
+                    && newer.LastCommand.OpenId == nextAttempt.OpenId && newer.LastCommand.Round == 2
+                    && commands.All(command => command.Command.OpenId == nextAttempt.OpenId)
+                    && newer.SameOwner(owner) && newer.CanRead(owner) && newer.Workspace == saved.Id.Value
+                    && newer.ContentRevision == saved.ContentRevision && newer.SavedRevision == saved.SavedRevision
+                    && nextInputs.SnapshotDigest == expectedRequestInputsDigest
+                    && newer.InputsDigest == expectedRequestInputsDigest && coordinator.IsCreationCompletionInputsCurrent(nextInputs)
+                    && alerts.Titles.Count == 2 && alerts.Titles.All(title => title
+                        == CreationCompletionPage.Copy("Ai.ConsentTitle", "Send this Finish request?")),
+                    "SETUP: the same unfinished runner needs a genuinely newer consented OpenId held inside the workspace gate.");
+                RequireNewerIdentity();
+
+                // Replay the real earlier Stop at the coordinator boundary. Its
+                // attempt predates this Send; the held reply delays its gate entry.
+                // Keep owner, workspace, revisions and selection current so only
+                // the OpenId mismatch can refuse this cancellation.
+                delayedStop = coordinator.RecoverCreationCompletionAiAsync(cancel: true, cancelAttempt: stoppedAttempt);
+                Require(!delayedStop.IsCompleted && pending is { IsCompleted: false } && gate.CurrentCount == 0
+                    && commands.Count == beforeStop
+                    && !MinimalVisible(page).Any(element => element.AutomationId is "creation-completion-ai-request"
+                        or "creation-completion-ai-resume" or "creation-completion-draft-apply" or "creation-completion-apply"),
+                    "SETUP: the old Stop must wait behind the newer Send without dispatching cancellation.");
+                releaseReply.TrySetResult();
+                await JoinPendingAsync();
+                var refused = await delayedStop.WaitAsync(timeout);
+                await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(timeout);
+                Require(refused.Value is null && refused.Blockers.Contains("completion.ooda.stale", StringComparer.Ordinal),
+                    "A delayed Stop with the old attempt was not refused for the newer OpenId.");
+                RequireNewerIdentity();
+                RequireRecovery("after refusing the old attempt's delayed Stop", expectedConsentCount: 2);
+
+                var repeated = await coordinator.RecoverCreationCompletionAiAsync(cancel: true, cancelAttempt: stoppedAttempt)
+                    .WaitAsync(timeout);
+                ((IButtonController)stoppedControl).SendClicked();
+                ((IButtonController)request).SendClicked();
+                ((IButtonController)nextRequest).SendClicked();
+                await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(timeout);
+                Require(repeated.Value is null && repeated.Blockers.Contains("completion.ooda.stale", StringComparer.Ordinal)
+                    && DraftPageFieldOrNull<CompletionQualityChoiceDraft>(page, "_qualityDraft") is null
+                    && !coordinator.CanDiscardRecoveredCreationCompletionAi(),
+                    "Repeating the old Stop or retained controls restored proposal work or dismissed newer custody.");
+                RequireNewerIdentity();
+                RequireRecovery("after repeating the old Stop and retained Send controls", expectedConsentCount: 2);
+                ui.AssertHealthy();
+                Console.WriteLine("PASS hosted Preview delayed Stop: old attempt refused, newer OpenId retained, no peer cancel or replay");
+
+                void RequireNewerIdentity()
+                {
+                    Require(runtime.CompletionCustody.ReadActiveRounds() is [var current]
+                        && JsonSerializer.Serialize(current, RoundTestJson) == newerIdentity
+                        && commands.Count == beforeStop && !commands.Any(command => command.Path.EndsWith("/cancel", StringComparison.Ordinal))
+                        && peer.OpenCalls == 1 && peer.RoundCalls == 2 && peer.Reviews == 0 && peer.QualityConfirmCalls == 0
+                        && (service.DraftReviewCalls, service.ReviewCalls, service.CashCalls) == initialReviews
+                        && service.DraftApplyCalls == 0 && service.ApplyCalls == 0
+                        && !coordinator.TryGetPendingCreationCompletion(out _, out _, out _) && !coordinator.HasColdCompletionCustody()
+                        && fixture.StarterAiPreferenceReads == preferenceReads && alerts.Titles.Count == 2
+                        && fixture.Owner.Capture() == owner && coordinator.Account.IsLinked
+                        && coordinator.State.DisplayOwnerContext == owner && coordinator.State.Session.OwnerContext == owner
+                        && coordinator.State.WorkspaceId == saved.Id && coordinator.State.Session.ActiveWorkspaceId == saved.Id
+                        && coordinator.State.ContentRevision == saved.ContentRevision && coordinator.State.SavedRevision == saved.SavedRevision
+                        && coordinator.State.Profile?.Created == false && coordinator.IsCreationCompletionRecoveryOwnerCurrent(original)
+                        && coordinator.IsCreationCompletionInputsCurrent(nextInputs)
+                        && coordinator.SaveFeedbackContext.Selection == selection
+                        && (long)DraftPageField<object>(page, "_completionSelectionGeneration") == selection
+                        && IssuedPageField<long>(page, "_appearanceGeneration") == appearance,
+                        "Old-attempt Stop canceled/replaced newer custody, replayed work, or changed the current unfinished runner.");
+                    AssertCompletionFilesUnchanged(runtime, files);
+                }
+            }
+            finally
+            {
+                releaseReply.TrySetResult();
+                try { await JoinPendingAsync(); }
+                finally { if (delayedStop is not null) await delayedStop.WaitAsync(timeout); }
+            }
+        }
+
+        async Task<Button> ReopenOriginalRecoveryAsync(string stage)
+        {
+            IssuedPageLifecycle(page, "OnDisappearing");
+            await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(timeout);
+            pending = ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing"));
+            await JoinPendingAsync();
+            await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(timeout);
+            return RequireRecovery(stage);
+        }
+
+        async Task HydrateSameSavedAsync(CharacterOverviewState previous)
+        {
+            // The concrete presenter reprojects the profile and may renew Session.
+            // Stable owner/workspace/selection distinguish hydration from a switch.
+            await runtime.Presenter.LoadAsync(saved.Id, default);
+            var current = coordinator.State;
+            Require(fixture.Owner.Capture() == owner && current.DisplayOwnerContext == owner
+                && current.Session.OwnerContext == owner && runtime.Shell.State.OwnerContext == owner
+                && current.WorkspaceId == saved.Id && current.Session.ActiveWorkspaceId == saved.Id
+                && coordinator.SaveFeedbackContext.Selection == selection
+                && (long)DraftPageField<object>(page, "_completionSelectionGeneration") == selection
+                && current.ContentRevision == saved.ContentRevision && current.SavedRevision == saved.SavedRevision
+                && SameCompletionDisplayRecord(current, previous)
+                && current.ActiveTabId == previous.ActiveTabId && current.ActiveActionId == previous.ActiveActionId
+                && current.ActiveSectionId == previous.ActiveSectionId
+                && current.Profile?.Created == false && !ReferenceEquals(current.Profile, previous.Profile)
+                && current.Error is null && !current.IsBusy && current.ConflictState is null,
+                "Actual profile hydration did not refresh the profile with stable owner, runner, revisions, selection and Creation state.");
+            AssertCompletionFilesUnchanged(runtime, files);
+        }
+
+        Button RequireRecovery(string stage, int expectedConsentCount = 1)
+        {
+            var visible = MinimalVisible(page).ToArray();
+            var status = visible.OfType<Button>().SingleOrDefault(button => button.AutomationId == "creation-completion-ai-status");
+            Require(status is { IsEnabled: true }
+                && status.Text == CreationCompletionPage.Copy("Ai.Status", "Check original AI request")
+                && DraftPageField<object>(page, "_busy") is false && DraftPageField<object>(page, "_aiRunning") is false
+                && DraftPageFieldOrNull<CompletionAssistantProposal>(page, "_proposal") is null
+                && DraftPageFieldOrNull<CharacterCreationCompletionDraftReview>(page, "_draftReview") is null
+                && DraftPageFieldOrNull<CharacterCreationCompletionApplyReview>(page, "_review") is null
+                && !visible.Any(element => element.AutomationId is "creation-completion-ai-request"
+                    or "creation-completion-ai-resume" or "creation-completion-draft-apply" or "creation-completion-apply")
+                && alerts.Titles.Count == expectedConsentCount,
+                "Preview lost original-only recovery or admitted stale/new proposal work " + stage + ".");
+            return status!;
+        }
+
+        void RequireNoRecoveryControls() => Require(!MinimalVisible(page).Any(element => element.AutomationId is
+            "creation-completion-ai-status" or "creation-completion-ai-request" or "creation-completion-ai-resume"
+            or "creation-completion-draft-apply" or "creation-completion-apply"),
+            "A replacement owner, session or runner received original recovery or proposal controls.");
+    }
+
+    // Hold a continuation after the journal monitor or HTTP body suspends its
+    // read, without setting page or custody state. HTTP recovery arms after preflight.
+    private sealed class HostedPreviewAwaitContext(IssuedPageUiContext ui, bool hold = true) : SynchronizationContext
+    {
+        private readonly object _gate = new();
+        private TaskCompletionSource _posted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _completed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int _operations;
+        private bool _hold = hold;
+        private Action? _pending;
+        internal Task Posted => _posted.Task;
+        internal Task Completed => _completed.Task;
+        internal Action? AfterCallback { get; set; }
+        public override void OperationStarted() { Interlocked.Increment(ref _operations); ui.OperationStarted(); }
+        public override void OperationCompleted()
+        {
+            ui.OperationCompleted();
+            if (Interlocked.Decrement(ref _operations) == 0) _completed.TrySetResult();
+        }
+        public override void Post(SendOrPostCallback callback, object? state)
+        {
+            lock (_gate)
+            {
+                if (_hold && _pending is null)
+                {
+                    _pending = () => Resume(callback, state);
+                    _posted.TrySetResult();
+                    return;
+                }
+            }
+            Forward(callback, state);
+        }
+        internal void HoldNextPost()
+        {
+            lock (_gate) { _hold = true; }
+        }
+        internal void Release()
+        {
+            Action? pending;
+            lock (_gate) { _hold = false; pending = _pending; _pending = null; }
+            if (pending is not null) ui.Post(_ => pending(), null);
+        }
+        internal void ResumeAndHoldNext()
+        {
+            Require(ReferenceEquals(Current, ui), "SETUP: resume the held continuation on the managed UI pump.");
+            Action? pending;
+            lock (_gate)
+            {
+                pending = _pending; _pending = null; _hold = true;
+                _posted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            }
+            Require(pending is not null, "SETUP: no held continuation to resume.");
+            pending!();
+        }
+        private void Forward(SendOrPostCallback callback, object? state) => ui.Post(_ => Resume(callback, state), null);
+        private void Resume(SendOrPostCallback callback, object? state)
+        {
+            var previous = Current;
+            SetSynchronizationContext(this);
+            try { callback(state); AfterCallback?.Invoke(); }
+            finally { SetSynchronizationContext(previous); }
+        }
     }
 
     // Reopen an actual saved conversion through current Core and dashboard entry policy.
