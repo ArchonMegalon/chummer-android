@@ -279,9 +279,10 @@ internal static partial class AfterRunAuthorityHarness
                 Require(Contact(a).IsChecked && Contact(b).IsChecked && Draft().RewardId == rewardId,
                     "Explicit reload must restore the saved complete selection and prepared identity.");
                 Contact(b).IsChecked = false;
-                await ReappearContacts();
-                Require(Contact(a).IsChecked && !Contact(b).IsChecked && Draft().RewardId == rewardId,
-                    "Appearance must retain an unsaved removal from a saved plan.");
+                await ReappearContactsWithSnapshot(snapshot => snapshot with { Contacts = snapshot.Contacts.Reverse().ToArray() });
+                Require(Contact(a).IsChecked && !Contact(b).IsChecked && Draft().Selected.Single() == a
+                    && Draft().RewardId == rewardId,
+                    "Reordered contacts with matching names must retain the exact remaining ID and prepared run identity.");
                 await Click(Find(page, "run-contacts-review"));
                 var removal = (Sr5RunContactsReview)Field(page, "_review")!;
                 Require(removal.Selection.Removed.Single().ContactId == b && removal.Selection.Selected.Single().ContactId == a,
@@ -339,7 +340,8 @@ internal static partial class AfterRunAuthorityHarness
                 }
                 await Click(Find(page, "run-contacts-clear"));
                 await Click(Find(page, "run-contacts-review"));
-                Require(((Sr5RunContactsReview)Field(page, "_review")!).Selection.After.ContactIds.Count == 0, "Empty selection is explicit intent.");
+                var lostReview = (Sr5RunContactsReview)Field(page, "_review")!;
+                Require(lostReview.Selection.After.ContactIds.Count == 0, "Empty selection is explicit intent.");
 
                 // Drop only the response after the real Core commit. Recovery must query
                 // the original operation, including after a new journal instance opens.
@@ -354,6 +356,7 @@ internal static partial class AfterRunAuthorityHarness
                     && Field(page, "_draft") is null && Field(page, "_review") is null
                     && !IssuedElements(page).Any(e => e.AutomationId is "run-contacts-confirm" or "run-contacts-review"),
                     "An unavailable result must keep the original check and block new saves.");
+                var originalPending = ((Sr5RunContactsFrame)Field(page, "_frame")!).Pending!;
                 IssuedPageLifecycle(page, "OnDisappearing");
                 await navigation.PopAsync();
                 typeof(RunnerSessionCoordinator).GetField("_runContactsJournal", BindingFlags.Instance | BindingFlags.NonPublic)!
@@ -389,10 +392,41 @@ internal static partial class AfterRunAuthorityHarness
                     "Even an explicit stale retry must only look up the original operation.");
                 IssuedPageLifecycle(page, "OnDisappearing");
                 await navigation.PopAsync();
-                page = new Sr5BeforeRunContactsPage(coordinator, coordinator.CaptureBeforeRunEntry()!);
+                var savedBeforeRecovery = ReadRunContactFixture(runtime);
+                var recoveryOwner = ((IOwnerContextLeaseAccessor)runtime.Services.GetRequiredService<IOwnerContextAccessor>()).Capture();
+                var recoveryEntry = coordinator.CaptureBeforeRunEntry()!;
+                Require(recoveryEntry.Owner == recoveryOwner && recoveryEntry.Runner.WorkspaceId == runtime.Id
+                    && recoveryEntry.Runner.ContentRevision == savedBeforeRecovery.ContentRevision
+                    && recoveryEntry.Runner.SavedRevision == savedBeforeRecovery.ContentRevision
+                    && savedBeforeRecovery.ContentRevision == lostReview.Command.Request.ExpectedContentRevision + 1,
+                    "Cold recovery must use the actual saved workspace, current owner and committed revision.");
+                var coldJournal = new Sr5RunContactsJournal(Path.Combine(runtime.StateDirectory, "run-contact-plan"));
+                var coldPending = coldJournal.Inspect(recoveryOwner, recoveryEntry.Runner.WorkspaceId);
+                string originalRequestDigest = WorkspaceWizardTransaction.RequestDigest(lostReview.Command.Request);
+                Require(coldPending is { Resolved: false } && !ReferenceEquals(coldPending, originalPending)
+                    && coldPending.Owner == recoveryOwner.Owner.NormalizedValue
+                    && coldPending.Local == recoveryOwner.Owner.IsLocalSingleUser
+                    && coldPending.CustodyId == originalPending.CustodyId
+                    && coldPending.Command.BindingDigest == lostReview.Command.BindingDigest
+                    && WorkspaceWizardTransaction.RequestDigest(coldPending.Command.Request) == originalRequestDigest,
+                    "A cold journal must reconstruct the original owner, custody and exact issued command from disk.");
+                typeof(RunnerSessionCoordinator).GetField("_runContactsJournal", BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .SetValue(coordinator, coldJournal);
+                int readsBeforeRecovery = fault.ReadRequests.Count;
+                page = new Sr5BeforeRunContactsPage(coordinator, recoveryEntry);
                 await navigation.PushAsync(page);
                 await Appear(page);
                 Require(fault.Commits == 1 && fault.Lookups == 6, "Lost-response recovery must not replay the write.");
+                Require(fault.LookupRequests.Count == fault.Lookups && fault.LookupRequests.All(lookup =>
+                    lookup.Owner == recoveryOwner && lookup.LeaseOwner == recoveryOwner
+                    && WorkspaceWizardTransaction.RequestDigest(lookup.Request) == originalRequestDigest),
+                    "Every recovery check must read the exact original request under its original owner lease.");
+                var recoveryReads = fault.ReadRequests.Skip(readsBeforeRecovery).ToArray();
+                Require(recoveryReads.Length == 1 && recoveryReads[0].Owner == recoveryOwner
+                    && recoveryReads[0].LeaseOwner == recoveryOwner && recoveryReads[0].WorkspaceId == runtime.Id
+                    && recoveryReads[0].Revision == savedBeforeRecovery.ContentRevision,
+                    "Recovery must read the current saved contact selection exactly once under the original owner lease.");
+                RequireSameRewardDocument(savedBeforeRecovery, ReadRunContactFixture(runtime));
                 Require(!RetryVisible() && !IssuedElements(page).Any(e => e.AutomationId == "run-contacts-recover"),
                     "A recovered contact plan must reopen without a manual check.");
                 Require(!Contact(a).IsChecked && !Contact(b).IsChecked, "Recovered empty selection must come from saved Core state.");
@@ -1368,10 +1402,16 @@ internal static partial class AfterRunAuthorityHarness
     {
         public int Commits { get; private set; }
         public int Lookups { get; private set; }
+        public List<(OwnerContextStamp Owner, OwnerContextStamp LeaseOwner, WorkspaceWizardRequest Request)> LookupRequests { get; } = [];
+        public List<(OwnerContextStamp Owner, OwnerContextStamp LeaseOwner, CharacterWorkspaceId WorkspaceId, long Revision)> ReadRequests { get; } = [];
         public bool MissNextLookup { get; set; }
         public bool FailNextLookup { get; set; }
         public CharacterRunContactsReadResult ReadWizardRunContacts(IOwnerContextAccessor owners, OwnerContextStamp owner, IOwnerContextLease lease,
-            CharacterWorkspaceId id, long revision, CancellationToken token = default) => inner.ReadWizardRunContacts(owners, owner, lease, id, revision, token);
+            CharacterWorkspaceId id, long revision, CancellationToken token = default)
+        {
+            ReadRequests.Add((owner, lease.Stamp, id, revision));
+            return inner.ReadWizardRunContacts(owners, owner, lease, id, revision, token);
+        }
         public WorkspaceWizardAdvancementCatalog ReadWizardAdvancement(IOwnerContextAccessor owners, OwnerContextStamp owner, IOwnerContextLease lease,
             CharacterWorkspaceId id, long revision, bool attributes, CancellationToken token = default) => inner.ReadWizardAdvancement(owners, owner, lease, id, revision, attributes, token);
         public WorkspaceWizardResult PreviewWizardMutation(IOwnerContextAccessor owners, OwnerContextStamp owner, IOwnerContextLease lease,
@@ -1383,6 +1423,7 @@ internal static partial class AfterRunAuthorityHarness
             WorkspaceWizardRequest request, CancellationToken token = default)
         {
             Lookups++;
+            LookupRequests.Add((owner, lease.Stamp, request));
             if (FailNextLookup) { FailNextLookup = false; throw new IOException("Injected lookup failure"); }
             if (MissNextLookup) { MissNextLookup = false; return new(WorkspaceWizardOutcome.NotFound); }
             return inner.LookupWizardMutation(owners, owner, lease, request, token);

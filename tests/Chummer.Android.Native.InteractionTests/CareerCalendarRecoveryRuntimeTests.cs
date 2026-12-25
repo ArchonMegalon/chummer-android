@@ -321,7 +321,13 @@ internal static partial class AfterRunAuthorityHarness
         await CaptureNativeRunnerRulesAsync(runtime, runtime.Id);
         await runtime.Presenter.LoadAsync(runtime.Id, default);
         await VerifyCalendarSavedReadBudgetAsync(runtime, owners);
-        var page = await OpenCalendarReceiptReviewAsync(runtime, ui, window);
+        var page = await OpenCalendarReceiptReviewAsync(runtime, ui, window, confirm: false);
+        using var alerts = new IssuedPageAlerts(page, window, args =>
+        {
+            Require(args.Title == "Confirm Calendar change" && args.Accept == "Confirm",
+                "Typed Calendar recovery did not use the real confirmation.");
+            args.SetResult(true);
+        });
         var store = (FileWorkspaceStore)runtime.Services.GetRequiredService<IWorkspaceStore>();
         var owner = owners.Capture();
         WorkspaceStoredDocument ReadSaved() =>
@@ -339,46 +345,103 @@ internal static partial class AfterRunAuthorityHarness
             field.SetValue(runtime.Presenter, client);
             // The retained environment reopens the saved rule sources on each fenced read.
             // Use the managed Play journey's bounded wait for this slow path.
-            var apply = typeof(Sr5DowntimeCalendarWizardPage).GetMethod("ApplyAsync",
-                BindingFlags.Instance | BindingFlags.NonPublic)!;
-            await ((Task)apply.Invoke(page, null)!).WaitAsync(TimeSpan.FromSeconds(110));
+            var apply = PageButton(page, "sr5-downtime-calendar-apply");
+            Require(apply.IsEnabled, "The typed Calendar review has no enabled save control.");
+            await ui.BeginAsyncVoid(() => ((IButtonController)apply).SendClicked()).WaitAsync(TimeSpan.FromSeconds(110));
             await ui.DrainDispatchedAsyncVoidAsync();
             var saved = ReadSaved();
-            Require(mutation.ApplyCalls == 1 && mutation.ApplyResult?.Outcome == WorkspaceWizardOutcome.Applied
+            Require(alerts.Titles.Count == 1 && mutation.ApplyCalls == 1 && mutation.ApplyResult?.Outcome == WorkspaceWizardOutcome.Applied
                     && mutation.ApplyResult.Receipt is not null && mutation.Pending is not null
                     && saved.ContentRevision == before.ContentRevision + 1 && saved.SavedRevision == saved.ContentRevision,
                 $"Expected one typed retained-rule Calendar commit before reply loss, saw {mutation.ApplyCalls} dispatches, {mutation.ApplyResult?.Outcome}.");
             var receipt = mutation.ApplyResult!.Receipt!;
+            Require(saved.Document.AuxiliaryState.WorkspaceWizardReceipts?.Count(r => r.OperationId == receipt.OperationId
+                        && r.ReceiptDigest == receipt.ReceiptDigest) == 1,
+                "The original Calendar save did not retain exactly one matching Core receipt.");
+            var journalStore = Sr5DowntimeCalendarJournalStore.CreateDefault();
+            Require(journalStore.TryReadRetained(out var retainedApplying, out _)
+                    && retainedApplying is { Phase: Sr5DowntimeCalendarJournalPhase.Applying, CoreRequest: not null, CommittedReceipt: null }
+                    && retainedApplying.CoreRequest == mutation.Pending && retainedApplying.CoreOwnerId == owner.Owner.NormalizedValue,
+                "The lost typed reply did not retain the original unresolved request.");
+            var applying = retainedApplying!;
             IssuedPageLifecycle(page, "OnDisappearing");
             await ui.DrainDispatchedAsyncVoidAsync();
             await runtime.Presenter.LoadAsync(runtime.Id, default);
             var lookups = new List<WorkspaceWizardResult>();
+            bool acknowledged = false;
             mutation.AfterLookup = result =>
             {
                 lookups.Add(result);
-                return Task.FromResult(result);
+                // Delay only acknowledgement at the existing transport seam. The
+                // original Core commit is already durable; never submit it again.
+                return Task.FromResult(acknowledged ? result : new WorkspaceWizardResult(WorkspaceWizardOutcome.Unknown));
             };
-            page = new Sr5DowntimeCalendarWizardPage(runtime.Coordinator);
-            window.Page = page;
-            await ui.DrainDispatchedAsyncVoidAsync();
-            IssuedPageLifecycle(page, "OnDisappearing");
-            await ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing"));
-            await ui.DrainDispatchedAsyncVoidAsync();
-            RefreshCalendar(page);
+            async Task ReopenAsync()
+            {
+                IssuedPageLifecycle(page, "OnDisappearing");
+                page = new Sr5DowntimeCalendarWizardPage(runtime.Coordinator);
+                window.Page = page;
+                await ui.DrainDispatchedAsyncVoidAsync();
+                IssuedPageLifecycle(page, "OnDisappearing");
+                await ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing"));
+                await ui.DrainDispatchedAsyncVoidAsync();
+                RefreshCalendar(page);
+            }
+            await ReopenAsync();
+            var unresolved = CalendarField<Sr5DowntimeCalendarJournal?>(page, "_journal");
+            Require(lookups.Count > 0 && lookups.All(r => r.Outcome == WorkspaceWizardOutcome.Replayed
+                        && r.Receipt?.ReceiptDigest == receipt.ReceiptDigest)
+                    && CalendarField<bool>(page, "_outcomeUnknown") && !CalendarField<bool>(page, "_loadFailed")
+                    && CalendarField<View>(page, "_outcomeUnknownCard").IsVisible
+                    && CalendarField<Sr5DowntimeCalendarPhoneLoadResult?>(page, "_load") is { IsReady: true } load
+                    && load.Binding!.WorkspaceRevision == saved.SavedRevision
+                    && CalendarField<Sr5DowntimeCalendarDesktopSession?>(page, "_session") is null
+                    && unresolved is { Phase: Sr5DowntimeCalendarJournalPhase.Applying, CommittedReceipt: null }
+                    && unresolved.JournalDigest == applying.JournalDigest
+                    && journalStore.TryReadRetained(out var pending, out _) && pending?.JournalDigest == applying.JournalDigest
+                    && alerts.Titles.Count == 1 && mutation.ApplyCalls == 1,
+                "Cold reopen acknowledged an unknown Calendar result, replaced its retained identity, or restored confirmation.");
+            RequireNoEarlyCalendarReceipt(page, "cold reopen before typed acknowledgement");
+            MinimalRequireNoMachineValues(page);
+            RequireSameRewardDocument(saved, ReadSaved());
+
+            acknowledged = true;
+            await ReopenAsync();
             var restored = CalendarField<Sr5DowntimeCalendarJournal>(page, "_journal");
             Require(lookups.Count > 0 && lookups.All(r => r.Outcome == WorkspaceWizardOutcome.Replayed
                         && r.Receipt?.ReceiptDigest == receipt.ReceiptDigest)
                     && restored.Phase == Sr5DowntimeCalendarJournalPhase.Applied
-                    && restored.CommittedReceipt?.ReceiptDigest == receipt.ReceiptDigest
+                    && restored.IsExact() && restored.CommittedReceipt?.ReceiptDigest == receipt.ReceiptDigest
+                    && restored.ActionId == applying.ActionId && restored.CoreRequest == applying.CoreRequest
+                    && restored.CoreOwnerId == applying.CoreOwnerId
+                    && !CalendarField<bool>(page, "_outcomeUnknown")
+                    && CalendarField<Sr5DowntimeCalendarDesktopSession?>(page, "_session") is null
                     && PageButton(page, "sr5-downtime-calendar-clear-applied").IsVisible
                     && CalendarField<Label>(page, "_receiptStatus").IsVisible,
                 $"Reopened Calendar did not display the recovered typed receipt ({lookups.Count} lookups, {restored?.Phase}).");
+            await ReopenAsync();
+            var visible = MinimalVisible(page).ToArray();
+            var reentered = CalendarField<Sr5DowntimeCalendarJournal?>(page, "_journal");
+            Require(reentered is { Phase: Sr5DowntimeCalendarJournalPhase.Applied }
+                    && reentered.JournalDigest == restored.JournalDigest
+                    && reentered.CommittedReceipt?.ReceiptDigest == receipt.ReceiptDigest
+                    && !CalendarField<bool>(page, "_outcomeUnknown")
+                    && CalendarField<Sr5DowntimeCalendarDesktopSession?>(page, "_session") is null
+                    && visible.OfType<Button>().SingleOrDefault(x => x.AutomationId == "sr5-downtime-calendar-clear-applied") is { IsEnabled: true }
+                    && visible.OfType<Label>().Count(x => x.Text == "Calendar change saved.") == 1
+                    && !visible.Any(x => x is Entry or Microsoft.Maui.Controls.Editor or Picker)
+                    && !visible.OfType<Button>().Any(x => x.AutomationId is "sr5-downtime-calendar-review"
+                        or "sr5-downtime-calendar-edit-review" or "sr5-downtime-calendar-apply")
+                    && journalStore.TryReadRetained(out var retained, out _) && retained?.JournalDigest == restored.JournalDigest
+                    && alerts.Titles.Count == 1 && mutation.ApplyCalls == 1,
+                "Reentry lost the original typed receipt, restored a write control, or dispatched the Calendar operation again.");
+            MinimalRequireNoMachineValues(page);
             var editor = await runtime.Coordinator.PrepareCareerCalendarEditAsync();
             Require(mutation.ApplyCalls == 1 && editor?.Weeks.Count == 1
                     && editor.Weeks[0].Year == 2078 && editor.Weeks[0].Week == 12,
                 "Calendar recovery changed or repeated the committed week.");
             RequireSameRewardDocument(saved, ReadSaved());
-            Console.WriteLine("PASS Calendar retained-rule typed commit and lost response: exact visible replay, one saved week, unchanged on page reopen.");
+            Console.WriteLine("PASS Calendar retained-rule typed commit and lost response: cold reopen stays unresolved; delayed acknowledgement recovers only the original receipt; one saved week and no duplicate on reentry.");
         }
         finally
         {
