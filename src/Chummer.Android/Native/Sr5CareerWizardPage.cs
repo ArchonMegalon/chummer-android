@@ -110,9 +110,13 @@ public sealed class Sr5CareerWizardPage : NativePageBase
             && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this);
         void AddFamily(Sr5CareerWizardPhoneFamilyDefinition family)
         {
+            string familyDetail = WizardStrings.CareerFamilyDetail(family.FamilyId, family.Detail);
+            if (Sr5CareerWizardPhoneCatalog.Actions.Any(action =>
+                    action.FamilyId == family.FamilyId && !CurrentPhoneWizardScope.CoversCareerAction(action.ActionId)))
+                familyDetail = CurrentPhoneWizardScope.ContainsExperimentalRoutes(familyDetail);
             _body.Add(NativeTheme.NavigationRow(
                 WizardStrings.CareerFamilyTitle(family.FamilyId, family.Title),
-                WizardStrings.CareerFamilyDetail(family.FamilyId, family.Detail),
+                familyDetail,
                 () => Current() ? Navigation.PushAsync(new Sr5CareerActionFamilyPage(
                     Coordinator, entry, family.FamilyId)) : Task.CompletedTask,
                 automationId: family.RouteId));

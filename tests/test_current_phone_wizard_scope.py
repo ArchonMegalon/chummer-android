@@ -35,18 +35,34 @@ def route_block(source: str, automation_id: str) -> str:
 
 
 class CurrentPhoneWizardScopeTests(unittest.TestCase):
-    def test_current_scope_catalog_is_exactly_the_seven_gated_flow_surface(self) -> None:
+    def test_scope_keeps_attribute_coverage_conditional_and_career_actions_explicit(self) -> None:
         source = SCOPE.read_text(encoding="utf-8")
 
         assert "CharacterCreationBuildMethods.Priority" in source
         assert "CharacterCreationBuildMethods.SumToTen" not in source
         assert "CharacterCreationBuildMethods.LifeModules" not in source
-        assert "CharacterCreationWizardStepIds.Resources" in source
+        # Only Resources is covered without the current attribute projection.
+        _, ordinary, conditional = source.split("public static bool CoversCreationStage(")
+        assert "CharacterCreationWizardStepIds.Resources" in ordinary
+        assert "CharacterCreationWizardStepIds.Attributes" not in ordinary
+        conditional = conditional.split("public static bool CoversCareerAction", 1)[0]
+        for requirement in (
+            "stepId == CharacterCreationWizardStepIds.Attributes",
+            "rulesetId == RulesetDefaults.Sr5",
+            "CoversCreationMethod(buildMethod)",
+            "CanEdit: true",
+            "Blockers.Count: 0",
+            "HouseRules: null",
+            "SeparateMagicPolicy: null",
+            "BuildMethod: CharacterCreationBuildMethods.Priority",
+            "HeritageSelection: { MetavariantSourceId: null }",
+            "TalentSelection: { Magic: null, Resonance: null, Depth: null }",
+        ):
+            assert requirement in conditional
         for excluded_stage in (
             "Basics",
             "Foundation",
             "LifeModules",
-            "Attributes",
             "Skills",
             "Qualities",
             "MagicResonance",
@@ -56,6 +72,7 @@ class CurrentPhoneWizardScopeTests(unittest.TestCase):
             assert f"CharacterCreationWizardStepIds.{excluded_stage}" not in source
 
         covered_actions = {
+            "AdvanceAttribute",
             "AdvanceActiveSkill",
             "BeforeRun",
             "Playtime",
@@ -76,7 +93,11 @@ class CurrentPhoneWizardScopeTests(unittest.TestCase):
         method = source[source.index("private CreationBudgetRoute AddCreationMethodRoute(") : source.index("private void AddFinalizationReviewAction(")]
         finalization = source[source.index("private void AddFinalizationReviewAction(") : source.index("private void AddCreationFinalizationStatus(")]
 
-        assert "canOpen && !CurrentPhoneWizardScope.CoversCreationStage(stage.StepId)" in stages
+        assert (
+            "canOpen&&!CurrentPhoneWizardScope.CoversCreationStage("
+            "stage.StepId,snapshot.RulesetId,snapshot.BuildMethod,"
+            "canOpenAttributes?attributes!.Value:null)"
+        ) in "".join(stages.split())
         assert "detail = CurrentPhoneWizardScope.MarkExperimental(detail);" in stages
         assert "enabled: canOpen" in stages
         # Continue preserves the already-labelled exact stage/method route;
@@ -106,7 +127,12 @@ class CurrentPhoneWizardScopeTests(unittest.TestCase):
         page = CAREER_PAGE.read_text(encoding="utf-8")
         assert "!CurrentPhoneWizardScope.CoversCareerAction(action.ActionId)" in page
         assert "detail = CurrentPhoneWizardScope.MarkExperimental(detail);" in page
-        assert "CurrentPhoneWizardScope.ContainsExperimentalRoutes(familyDetail)" in page
+        family = page[page.index("void AddFamily(") : page.index("AddFamily(Sr5CareerWizardPhoneCatalog.RequireFamily(")]
+        assert "Sr5CareerWizardPhoneCatalog.Actions.Any(" in family
+        assert "action.FamilyId == family.FamilyId && !CurrentPhoneWizardScope.CoversCareerAction(action.ActionId)" in family
+        assert "familyDetail = CurrentPhoneWizardScope.ContainsExperimentalRoutes(familyDetail)" in family
+        assert "familyDetail," in family and "automationId: family.RouteId" in family
+        assert "!CurrentPhoneWizardScope.CoversCareerAction(route.ActionId)" in page
         commerce = page[
             page.index("View commerceRoute = NativeTheme.NavigationRow(") :
             page.index("_body.Add(commerceRoute);")
@@ -129,6 +155,12 @@ class CurrentPhoneWizardScopeTests(unittest.TestCase):
             assert value == "{0} · " + phrase + "."
             assert len(value) <= 55
             assert "\n" not in value
+
+    def test_family_marker_keeps_the_original_detail_and_is_brief(self) -> None:
+        for locale, marker in (("", "experimental"), (".de", "experimentelle"), (".es", "experimentales")):
+            value = resource(LOCALIZATION / f"WizardStrings{locale}.resx", "CurrentPhoneWizard.ContainsExperimentalRoutes")
+            assert value.startswith("{0} · ") and value.count("{0}") == 1
+            assert marker in value.lower() and len(value) <= 55
 
     def test_locked_method_copy_keeps_the_reason_and_next_action_concise(self) -> None:
         expected = {
