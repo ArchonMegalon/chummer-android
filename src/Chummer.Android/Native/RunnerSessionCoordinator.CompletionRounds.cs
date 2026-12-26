@@ -399,7 +399,9 @@ public sealed partial class RunnerSessionCoordinator
                     && State.DisplayOwnerContext == owner && State.Session.OwnerContext == owner
                     && State.WorkspaceId == display.WorkspaceId && State.ContentRevision == display.ContentRevision
                     && State.SavedRevision == display.SavedRevision && RecoveryCurrent();
-                var command = row.Quality?.PendingCommand ?? row.LastCommand;
+                var command = row.Quality?.PendingCommand
+                    ?? (!cancel && !resumeInterrupted ? CreationCompletionCustodyJournal.ConfirmedQualityCommand(row) : null)
+                    ?? row.LastCommand;
                 bool originalStatusRead = false;
                 AndroidCompletionRoundResult result;
                 if (resumeInterrupted)
@@ -410,10 +412,10 @@ public sealed partial class RunnerSessionCoordinator
                         return AiBlocked("completion.ooda.stale");
                     result = await resumeAccount.ResumeCompletionRoundAsync(owner, command, ct).ConfigureAwait(false);
                 }
-                // A settled Quality checkpoint needs its current, authenticated quote.
+                // A settled Quality checkpoint needs its authenticated original status.
                 // The original hosted round only recorded the transition to review.
                 // Keep unresolved mutations on their original operation lookup.
-                else if (!cancel && originalRevision && row.Quality is { PendingCommand: null }
+                else if (!cancel && row.Quality is { PendingCommand: null }
                     && row.Original.Open?.QualityReviewSchema == CompletionQualityBundleQuote.SchemaV1
                     && _account is AndroidAccountLinkService linked && linked.Snapshot.IsLinked)
                 {
@@ -443,8 +445,19 @@ public sealed partial class RunnerSessionCoordinator
                     }
                     return AiBlocked("completion.android.canceled-remote");
                 }
-                if (!originalRevision) return AiBlocked("completion.ooda.stale");
+                bool expiredQuality = response.QualityBundle?.ExpiresUtc <= DateTimeOffset.UtcNow;
                 if (!cancel && row.Original.Open?.QualityReviewSchema == CompletionQualityBundleQuote.SchemaV1
+                    && (!originalRevision || expiredQuality))
+                {
+                    // A terminal acknowledgement can release only its original
+                    // fence after explicit discard. It cannot apply an expired
+                    // quote or restore advice for a changed character revision.
+                    var observed = ObserveRecoveredCompletionQuality(row, owner, result, Current);
+                    if (observed is null) return AiBlocked("completion.android.original-recovery-required");
+                    row = observed;
+                }
+                if (!cancel && row.Original.Open?.QualityReviewSchema == CompletionQualityBundleQuote.SchemaV1
+                    && originalRevision && !expiredQuality
                     && response.QualityBundle is not null && _account is AndroidAccountLinkService qualityAccount)
                     return await RestoreNativeQualityAsync(qualityAccount, display, row, result, Current, ct).ConfigureAwait(false);
                 // Only a fresh authenticated status can be witnessed after a cold
@@ -458,6 +471,8 @@ public sealed partial class RunnerSessionCoordinator
                         return AiBlocked("completion.ooda.stale");
                     }
                 }
+                if (!originalRevision) return AiBlocked("completion.ooda.stale");
+                if (expiredQuality) return AiBlocked(QualityReviewExpired);
                 // The journal validates the original selection and command binding;
                 // the account transport authenticates the owner/installation and
                 // admits this exact command's status, including round/version. Only

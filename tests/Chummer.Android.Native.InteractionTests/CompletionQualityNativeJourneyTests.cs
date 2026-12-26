@@ -34,28 +34,58 @@ internal static partial class AfterRunAuthorityHarness
                 (string?)fingerprint.GetValue(previous), StringComparison.Ordinal);
     }
 
-    // The existing Program selector must route this flag to equippedOnly.
     internal const string CompletionQualityEquippedOnlyFlag = "--equipped-only";
+    internal const string CompletionQualityEquippedSaveFlag = "--equipped-save";
+    internal const string CompletionQualityApplyExpiryFlag = "--expire-before-apply";
+    internal const string CompletionQualityPreparationExpiryFlag = "--expire-during-preparation";
+
+    private sealed class NativeQualityExpiryClock(DateTimeOffset now) : TimeProvider
+    {
+        private long ticks = now.UtcTicks;
+        public override DateTimeOffset GetUtcNow() => new(Interlocked.Read(ref ticks), TimeSpan.Zero);
+        internal void Advance(TimeSpan elapsed) => Interlocked.Add(ref ticks, elapsed.Ticks);
+    }
 
     internal static async Task RunCompletionQualityNative8539Async(string contentRoot, bool verifyDiagnostics = true,
-        bool profileSources = false, bool equippedOnly = false)
+        bool profileSources = false, bool equippedOnly = false, string? singleEquippedCase = null)
     {
+        if (singleEquippedCase is not null)
+        {
+            Require(!profileSources && !equippedOnly && singleEquippedCase is
+                CompletionQualityEquippedSaveFlag or CompletionQualityApplyExpiryFlag or CompletionQualityPreparationExpiryFlag,
+                "Choose one equipped Quality journey.");
+            await RunCompletionQualitySynchronized8539Async(contentRoot, verifyDiagnostics, profileSources: false,
+                equipped: true, expireBeforeApply: singleEquippedCase == CompletionQualityApplyExpiryFlag,
+                expireDuringPreparation: singleEquippedCase == CompletionQualityPreparationExpiryFlag);
+            return;
+        }
         Require(!equippedOnly || !profileSources, "Equipped-only must execute confirmation, review, save and cold reopen.");
         if (equippedOnly)
         {
             await RunCompletionQualitySynchronized8539Async(contentRoot, verifyDiagnostics, profileSources: false,
                 equipped: true);
+            await RunCompletionQualitySynchronized8539Async(contentRoot, verifyDiagnostics: false, profileSources: false,
+                equipped: true, expireBeforeApply: true);
+            await RunCompletionQualitySynchronized8539Async(contentRoot, verifyDiagnostics: false, profileSources: false,
+                equipped: true, expireDuringPreparation: true);
             return;
         }
         if (!profileSources) await RunCompletionQualitySynchronizedColdAsync(contentRoot);
         await RunCompletionQualitySynchronized8539Async(contentRoot, verifyDiagnostics, profileSources, equipped: false);
         if (!profileSources)
+        {
             await RunCompletionQualitySynchronized8539Async(contentRoot, verifyDiagnostics: false, profileSources: false,
                 equipped: true);
+            await RunCompletionQualitySynchronized8539Async(contentRoot, verifyDiagnostics: false, profileSources: false,
+                equipped: true, expireBeforeApply: true);
+            await RunCompletionQualitySynchronized8539Async(contentRoot, verifyDiagnostics: false, profileSources: false,
+                equipped: true, expireDuringPreparation: true);
+        }
     }
 
     private static async Task RunCompletionQualitySynchronized8539Async(string contentRoot, bool verifyDiagnostics,
-        bool profileSources, bool equipped, bool recoverDuringDraftHydration = false)
+        bool profileSources, bool equipped, bool recoverDuringDraftHydration = false, bool expireBeforeApply = false,
+        bool expireDuringPreparation = false)
     {
         Console.WriteLine("START actual native Complete V5 Quality " + (equipped ? "equipped" : "unarmed")
             + " journey (synthetic peer/advice)");
@@ -63,6 +93,7 @@ internal static partial class AfterRunAuthorityHarness
         // and native save/reopen services. The HTTP peer and advice are synthetic;
         // this ready fixture does not qualify provider quality or a physical UI.
         ContinuationAccountFixture? accountFixture = null;
+        NativeQualityExpiryClock? expiryClock = null;
         var phases = new List<CharacterCreationCampaignPhase>();
         var campaignReads = new List<(CharacterCreationCampaignPhase Phase, long Milliseconds)>();
         var journeyClock = System.Diagnostics.Stopwatch.StartNew();
@@ -85,6 +116,8 @@ internal static partial class AfterRunAuthorityHarness
                 Require(CompletionNativeCampaignProtocol.ValidResultRequest(request), "Unexpected campaign protocol.");
                 phases.Add(request.Phase);
                 campaignReads.Add((request.Phase, journeyClock.ElapsedMilliseconds));
+                if (expireDuringPreparation && request.Phase == CharacterCreationCampaignPhase.Preparation)
+                    expiryClock?.Advance(TimeSpan.FromTicks(1));
                 return Native564Json(Native551Response(request) with { Schema = CompletionNativeCampaignProtocol.ResultSchema });
             })), productionDeadlines: true) { EnableStarterAi = recoverDuringDraftHydration };
         accountFixture = fixture;
@@ -140,7 +173,7 @@ internal static partial class AfterRunAuthorityHarness
         var intent = new CompletionAssistantIntent(owner, inputs.SnapshotDigest, CompletionAssistantRules.GeneralSurvivor, new([], []), new())
         { MaximumAdditionalPurchaseSpend = purchaseLimit, MaximumAdditionalPowerPointKarmaSpend = 0 };
         var files = CompletionFiles(runtime);
-        using var costs = new NativeReviewCost8541();
+        using var costs = new NativeReviewCost8541(journeyClock);
         string? confirmedCustodyDigest = null;
         var peer = InstallNativeQualityPeer(fixture, runtime, inputs, suggestNewQuality: false,
             onPrepared: local =>
@@ -193,6 +226,9 @@ internal static partial class AfterRunAuthorityHarness
         AssertCompletionFilesUnchanged(runtime, files);
         Console.WriteLine("PASS actual Complete V5 native handoff fetches initial quote once without paid replay or character mutation");
         Require(snapshot!.Status.Quote!.CanConfirm, "Fixture is not complete: " + string.Join(",", snapshot.Status.Quote.Blockers));
+        expiryClock = expireBeforeApply || expireDuringPreparation
+            ? new NativeQualityExpiryClock(snapshot.Status.ExpiresUtc.AddTicks(-1)) : null;
+        if (expiryClock is not null) runtime.Coordinator.NativeCompletionQualityClock = expiryClock;
         if (profileSources)
         {
             costs.Write();
@@ -225,6 +261,21 @@ internal static partial class AfterRunAuthorityHarness
             && fixture.ContinuationRequests == continuationRequests,
             "Confirmation must send only its command and one status read, without new requests or paid replay.");
         AssertCompletionFilesUnchanged(runtime, files);
+        if (expireDuringPreparation)
+        {
+            var active = runtime.CompletionCustody.ReadActiveRounds().Single();
+            Require(expiryClock!.GetUtcNow() >= snapshot.Status.ExpiresUtc && confirmed.Value is null
+                && confirmed.Outcome == CharacterCreationFoundationOutcomes.Blocked
+                && confirmed.Blockers.Contains(RunnerSessionCoordinator.QualityReviewExpired)
+                && active.Quality is { Confirmed: true, PendingCommand: null }
+                && CreationCompletionCustodyJournal.ConfirmedQualityCommand(active) is not null
+                && runtime.Coordinator.State.Profile?.Created == false
+                && !runtime.Coordinator.TryGetPendingCreationCompletion(out _, out _, out _)
+                && !phases.Contains(CharacterCreationCampaignPhase.Apply),
+                "Expiry during final preparation issued a proposal, lost confirmed custody or started Apply.");
+            Console.WriteLine("PASS Quality expiry during proposal preparation refuses issuance and retains confirmed recovery without paid replay");
+            return;
+        }
         if (!equipped)
         {
             Require(expectedUnarmedRefusal, "Unarmed final review must refuse exactly the missing equipment coverage: "
@@ -309,6 +360,90 @@ internal static partial class AfterRunAuthorityHarness
             && !phases.Contains(CharacterCreationCampaignPhase.Apply),
             "Review exposed an incomplete save or applied before confirmation: " + reviewDiagnostic);
         string key = $"creation-completion:{projection.Binding.WorkspaceId.Value}:{projection.Binding.ContentRevision}:{projection.ProjectionDigest}";
+        if (expiryClock is not null)
+        {
+            // Exercise the real private admission boundary as well as the public
+            // review/confirmation APIs. These observations cannot apply a plan.
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            var table = typeof(RunnerSessionCoordinator).GetField("_completionProposals", flags)!
+                .GetValue(runtime.Coordinator)!;
+            object?[] lookup = [proposal, null];
+            Require((bool)table.GetType().GetMethod("TryGetValue")!.Invoke(table, lookup)!,
+                "SETUP expiry regression requires the actual issued proposal.");
+            var admit = typeof(RunnerSessionCoordinator).GetMethod("AdmitNativeProposalPhaseWithFailureAsync", flags)!;
+            Task<AndroidAccountLinkService.NativeCampaignAdmissionResult> Admit(CharacterCreationCampaignPhase phase)
+                => (Task<AndroidAccountLinkService.NativeCampaignAdmissionResult>)admit.Invoke(runtime.Coordinator,
+                    [lookup[1], phase, CancellationToken.None, null])!;
+
+            using var reviewOperation = (await Admit(CharacterCreationCampaignPhase.Review)).Operation;
+            using var applyOperation = (await Admit(CharacterCreationCampaignPhase.Apply)).Operation;
+            Require(reviewOperation is not null && applyOperation is not null,
+                "SETUP unexpired issued Quality proposal must admit both phases.");
+            await Task.Run(() =>
+            {
+                Require(reviewOperation!.Observe(CharacterCreationCampaignPhase.Review, default).Failure
+                        == CharacterCreationCampaignFailure.None
+                    && applyOperation!.Observe(CharacterCreationCampaignPhase.Apply, default).Failure
+                        == CharacterCreationCampaignFailure.None,
+                    "SETUP retained Review and Apply operations must work before quote expiry.");
+            });
+
+            // Advance exactly to the deadline while a new phase prepares its
+            // signed packets, after issuance but before explicit Apply confirmation.
+            var beforeSigning = fixture.Keys.BeforeRelease;
+            fixture.Keys.BeforeRelease = () =>
+            {
+                expiryClock.Advance(TimeSpan.FromTicks(1));
+                return Task.CompletedTask;
+            };
+            try
+            {
+                using var expiredAdmission = (await Admit(CharacterCreationCampaignPhase.Review)).Operation;
+                Require(expiredAdmission is null, "Quote expiry during admission released live Review authority.");
+            }
+            finally { fixture.Keys.BeforeRelease = beforeSigning; }
+            Require(expiryClock.GetUtcNow() >= snapshot.Status.ExpiresUtc
+                && !runtime.Coordinator.IsCreationCompletionProposalCurrent(proposal)
+                && !runtime.Coordinator.IsCreationCompletionDraftReviewCurrent(draft.Value!)
+                && !runtime.Coordinator.IsCreationCompletionReviewCurrent(career.Value!),
+                "An issued proposal or retained review stayed current at its Quality deadline.");
+
+            int requestsAtExpiry = fixture.CompletionRequests;
+            int continuationsAtExpiry = fixture.ContinuationRequests;
+            int phasesAtExpiry = phases.Count;
+            string custodyAtExpiry = CharacterCreationFinalizationDigest.Compute(runtime.CompletionCustody.ReadActiveRounds().Single());
+            await Task.Run(() =>
+            {
+                Require(reviewOperation!.Observe(CharacterCreationCampaignPhase.Review, default).Failure
+                        != CharacterCreationCampaignFailure.None
+                    && applyOperation!.Observe(CharacterCreationCampaignPhase.Apply, default).Failure
+                        != CharacterCreationCampaignFailure.None,
+                    "Retained Review or Apply authority survived the Quality deadline.");
+            });
+            using var refusedReview = (await Admit(CharacterCreationCampaignPhase.Review)).Operation;
+            using var refusedApply = (await Admit(CharacterCreationCampaignPhase.Apply)).Operation;
+            var expiredDraft = await runtime.Coordinator.ReviewCreationCompletionDraftAsync(proposal);
+            var expiredCareer = await runtime.Coordinator.ReviewCreationCompletionAsync(proposal,
+                new(cash.AuthorityDigest, cash.Dice * 3));
+            var expiredApply = await runtime.Coordinator.ApplyCreationCompletionAsync(career.Value!, key,
+                explicitlyConfirmed: true, cancellationToken: default, isCurrentPage: () => true);
+            Require(refusedReview is null && refusedApply is null
+                && expiredDraft.Value is null && expiredCareer.Value is null && expiredApply.Value is null
+                && expiredDraft.Outcome != CharacterCreationFoundationOutcomes.Success
+                && expiredCareer.Outcome != CharacterCreationFoundationOutcomes.Success
+                && expiredApply.Outcome != CharacterCreationFoundationOutcomes.Success,
+                "An expired issued Quality proposal authorized Review or confirmed Apply.");
+            Require(fixture.CompletionRequests == requestsAtExpiry
+                && fixture.ContinuationRequests == continuationsAtExpiry && phases.Count == phasesAtExpiry
+                && peer.OpenCalls == 1 && peer.RoundCalls == 2 && peer.Reviews == 0 && peer.QualityConfirmCalls == 1
+                && runtime.Coordinator.State.Profile?.Created == false
+                && !runtime.Coordinator.TryGetPendingCreationCompletion(out _, out _, out _)
+                && custodyAtExpiry == CharacterCreationFinalizationDigest.Compute(runtime.CompletionCustody.ReadActiveRounds().Single()),
+                "Expired proposal replayed work, changed custody or started a save.");
+            AssertCompletionFilesUnchanged(runtime, files);
+            Console.WriteLine("PASS Quality expiry after issuance and during phase admission rejects retained Review/Apply and explicit confirmation without replay or saved-file changes");
+            return;
+        }
         Phase("career-apply", "start");
         CompletionCareerRoundLink? savedRound = null;
         int saveNotices = 0;
@@ -1499,11 +1634,14 @@ internal static partial class AfterRunAuthorityHarness
 
     // Reuse Core's existing opt-in numeric cost events for this failing route.
     // Bounded test output only; no source/character/account data or production listener.
-    private sealed class NativeReviewCost8541 : System.Diagnostics.Tracing.EventListener
+    private sealed class NativeReviewCost8541(System.Diagnostics.Stopwatch journeyClock) : System.Diagnostics.Tracing.EventListener
     {
         private readonly System.Collections.Concurrent.ConcurrentQueue<object> rows = new();
-        private readonly System.Diagnostics.Stopwatch timer = System.Diagnostics.Stopwatch.StartNew();
-        private int count;
+        private readonly System.Diagnostics.Stopwatch timer = journeyClock;
+        // A stream of cache-hit markers must not crowd out later phase boundaries.
+        // Keep the same monotonic time origin as the signed campaign observations.
+        private const int PerStream = 512;
+        private readonly int[] counts = new int[5];
         protected override void OnEventSourceCreated(System.Diagnostics.Tracing.EventSource source)
         {
             if (source.Name == "Chummer-Completion-Cost3340")
@@ -1511,25 +1649,27 @@ internal static partial class AfterRunAuthorityHarness
         }
         protected override void OnEventWritten(System.Diagnostics.Tracing.EventWrittenEventArgs args)
         {
-            if (rows is null || timer is null || args.EventId is not (1 or 2 or 3 or 4)
-                || args.Payload is null || args.Payload.Any(x => x is not (int or long))
-                || Interlocked.Increment(ref count) > 2048) return;
+            if (rows is null || timer is null || counts is null || args.EventId is not (1 or 2 or 3 or 4)
+                || args.Payload is null || args.Payload.Any(x => x is not (int or long))) return;
+            int stream = args.EventId == 1 && args.Payload.Count > 0
+                && args.Payload[0] is 108150 or 108151 or 108152 or 108153 or 8574 ? 0 : args.EventId;
+            if (Interlocked.Increment(ref counts[stream]) > PerStream) return;
             rows.Enqueue(new { elapsed_ms = timer.ElapsedMilliseconds, event_id = args.EventId,
                 values = args.Payload.ToArray() });
         }
         internal void Write() => Console.WriteLine("DIAG native8541 existing Core cost events " + JsonSerializer.Serialize(new
-        { frequency = System.Diagnostics.Stopwatch.Frequency, events = rows.ToArray(), omitted = Math.Max(0, count - 2048) }));
+        { frequency = System.Diagnostics.Stopwatch.Frequency, events = rows.ToArray(),
+            omitted = counts.Sum(n => Math.Max(0, n - PerStream)) }));
         internal void Reset()
         {
             rows.Clear();
-            Interlocked.Exchange(ref count, 0);
+            Array.Clear(counts);
             // Isolated test only: reset the existing first-three numeric cost
             // counter between quiescent phases, never any execution authority.
             var source = System.Diagnostics.Tracing.EventSource.GetSources()
                 .SingleOrDefault(row => row.Name == "Chummer-Completion-Cost3340");
             source?.GetType().GetField("settingsInvocations3365",
                 System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)?.SetValue(source, 0);
-            timer.Restart();
         }
     }
 }

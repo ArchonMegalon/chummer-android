@@ -21,6 +21,8 @@ using Microsoft.Maui.Dispatching;
 // All mutation, owner leases, projections, and cold reads use actual Core/UI code.
 internal static partial class AfterRunAuthorityHarness
 {
+    public static Task RunIssuedPageUiTimerCasesAsync() => IssuedPageUiContext.RunTimerCasesAsync();
+
     public static async Task RunIssuedArmConditionPageCasesAsync(string contentRoot)
     {
         using var ui = new IssuedPageUiContext();
@@ -371,6 +373,13 @@ internal static partial class AfterRunAuthorityHarness
         foreach (Element descendant in IssuedElements(child)) yield return descendant;
     }
 
+    private static void ThrowIssuedPageFailures(IReadOnlyList<Exception> failures)
+    {
+        if (failures.Count == 1)
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failures[0]).Throw();
+        if (failures.Count > 1) throw new AggregateException(failures);
+    }
+
     // A serial managed UI pump, not a native dispatcher emulator. It tracks the
     // actual async-void methods via their BCL lifecycle, not a forged Task result.
     internal sealed class IssuedPageUiContext : SynchronizationContext, IDispatcherProvider, IDispatcher, IDisposable
@@ -379,12 +388,21 @@ internal static partial class AfterRunAuthorityHarness
         private readonly Thread _thread;
         private readonly IDispatcherProvider _prior = DispatcherProvider.Current;
         private readonly List<Exception> _errors = [];
+        private readonly List<TimerGeneration> _timerGenerations = [];
+        private readonly Func<TimeSpan, CancellationToken, Task> _timerDelay;
+        private Task? _timerDrain;
+        private bool _timersShuttingDown;
+        private bool _disposed;
         private TaskCompletionSource? _callback;
+        private TaskCompletionSource? _operationsJoined;
         private Action? _beforeNextPostedCallback;
         private int _operations;
         public int AsyncVoidStarts { get; private set; }
-        public IssuedPageUiContext()
+        public IssuedPageUiContext() : this(Task.Delay) { }
+
+        private IssuedPageUiContext(Func<TimeSpan, CancellationToken, Task> timerDelay)
         {
+            _timerDelay = timerDelay;
             _thread = new Thread(() =>
             {
                 SetSynchronizationContext(this);
@@ -437,16 +455,28 @@ internal static partial class AfterRunAuthorityHarness
             // A completed click can have queued a real async-void scroll reset.
             // Let already-dispatched work start, then join its BCL completion;
             // do not substitute a delay or declare the UI idle prematurely.
-            await Task.Yield();
-            if (_operations != 0)
+            while (true)
             {
-                _callback = new(TaskCreationOptions.RunContinuationsAsynchronously);
-                await _callback.Task;
+                await Task.Yield();
+                if (_operations == 0) break;
+                await _operationsJoined!.Task;
             }
             AssertHealthy();
         }
-        public override void OperationStarted() { _operations++; AsyncVoidStarts++; }
-        public override void OperationCompleted() { if (--_operations == 0) _callback?.TrySetResult(); }
+        public override void OperationStarted()
+        {
+            if (_operations++ == 0)
+                _operationsJoined = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            AsyncVoidStarts++;
+        }
+        public override void OperationCompleted()
+        {
+            if (--_operations != 0) return;
+            _callback?.TrySetResult();
+            // A callback fault may already have completed _callback. Draining
+            // must still join every other operation before reporting that fault.
+            _operationsJoined!.TrySetResult();
+        }
         public void BeforeNextPostedCallback(Action action)
         {
             Require(ReferenceEquals(Current, this) && _beforeNextPostedCallback is null,
@@ -465,9 +495,57 @@ internal static partial class AfterRunAuthorityHarness
         public bool DispatchDelayed(TimeSpan delay, Action action) => throw new NotSupportedException("Unexpected delayed dispatcher action.");
         public IDispatcherTimer CreateTimer() => new PumpTimer(this);
 
+        // This is terminal producer shutdown, called on the live UI pump. Stop
+        // only requests cancellation: even a stopped/replaced generation can
+        // still need this context to resume its awaited delay and finish.
+        public Task DrainTimersAsync()
+        {
+            Require(ReferenceEquals(Current, this) && !IsDispatchRequired,
+                "SETUP: timer drain must run on the managed UI pump.");
+            return _timerDrain ??= DrainTimerGenerationsAsync();
+        }
+
+        private async Task DrainTimerGenerationsAsync()
+        {
+            _timersShuttingDown = true;
+            TimerGeneration[] generations = _timerGenerations.ToArray();
+            foreach (TimerGeneration generation in generations)
+                generation.Timer.StopGeneration(generation);
+            try
+            {
+                await Task.WhenAll(generations.Select(generation => generation.Completion));
+            }
+            finally
+            {
+                // WhenAll joins faulted producers as well. Cancellation sources
+                // remain alive until every producer has left its async method.
+                foreach (TimerGeneration generation in generations)
+                    generation.Lifetime.Dispose();
+                _timerGenerations.Clear();
+            }
+            AssertHealthy();
+        }
+
+        private sealed class TimerGeneration
+        {
+            private readonly TaskCompletionSource<Task> _producer = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            public TimerGeneration(PumpTimer timer)
+            {
+                Timer = timer;
+                Completion = _producer.Task.Unwrap();
+            }
+            public PumpTimer Timer { get; }
+            public CancellationTokenSource Lifetime { get; } = new();
+            public Task Completion { get; }
+            public bool StopRequested { get; set; }
+            // Register a pending join before running any producer code. Even an
+            // already-complete delay and reentrant Tick cannot evade the drain.
+            public void Track(Task producer) => _producer.SetResult(producer);
+        }
+
         private sealed class PumpTimer(IssuedPageUiContext dispatcher) : IDispatcherTimer
         {
-            private CancellationTokenSource? _active;
+            private TimerGeneration? _active;
             public TimeSpan Interval { get; set; }
             public bool IsRepeating { get; set; }
             public bool IsRunning => _active is not null;
@@ -475,46 +553,406 @@ internal static partial class AfterRunAuthorityHarness
 
             public void Start()
             {
+                Require(ReferenceEquals(Current, dispatcher) && !dispatcher.IsDispatchRequired,
+                    "SETUP: timer start must run on the managed UI pump.");
+                Require(!dispatcher._timersShuttingDown, "Cannot start a timer after UI timer shutdown.");
                 if (IsRunning) return;
                 if (Interval <= TimeSpan.Zero) throw new InvalidOperationException("Positive timer interval required.");
-                _active = new CancellationTokenSource();
-                _ = TickAsync(_active.Token);
+                var generation = new TimerGeneration(this);
+                _active = generation;
+                dispatcher._timerGenerations.Add(generation);
+                generation.Track(TickAsync(generation));
             }
 
-            private async Task TickAsync(CancellationToken token)
+            private async Task TickAsync(TimerGeneration generation)
             {
+                CancellationToken token = generation.Lifetime.Token;
                 try
                 {
                     do
                     {
-                        await Task.Delay(Interval, token);
-                        if (token.IsCancellationRequested) return;
+                        try { await dispatcher._timerDelay(Interval, token); }
+                        catch (OperationCanceledException error) when (token.IsCancellationRequested
+                            && error.CancellationToken == token) { return; }
+                        if (token.IsCancellationRequested || !ReferenceEquals(_active, generation)) return;
                         if (dispatcher.IsDispatchRequired) throw new InvalidOperationException("Timer left UI thread.");
-                        if (!IsRepeating) Stop();
+                        bool repeating = IsRepeating;
+                        if (!repeating) StopGeneration(generation);
                         Tick?.Invoke(this, EventArgs.Empty);
-                    } while (!token.IsCancellationRequested);
+                        if (!repeating) return;
+                    } while (!token.IsCancellationRequested && ReferenceEquals(_active, generation));
                 }
-                catch (OperationCanceledException) when (token.IsCancellationRequested) { }
-                catch (Exception ex) { dispatcher._errors.Add(ex); }
+                catch (Exception error)
+                {
+                    // Only cancellation of the awaited delay is expected. A
+                    // callback's exception (including cancellation) is a fault.
+                    dispatcher._errors.Add(error);
+                    dispatcher._callback?.TrySetException(error);
+                    throw;
+                }
+                finally { StopGeneration(generation); }
             }
 
             public void Stop()
             {
-                var old = _active;
-                _active = null;
-                if (old is null) return;
-                old.Cancel();
-                old.Dispose();
+                Require(ReferenceEquals(Current, dispatcher) && !dispatcher.IsDispatchRequired,
+                    "SETUP: timer stop must run on the managed UI pump.");
+                if (_active is { } generation) StopGeneration(generation);
+            }
+
+            public void StopGeneration(TimerGeneration generation)
+            {
+                // An older producer finishing must not retire a newer Start.
+                if (ReferenceEquals(_active, generation)) _active = null;
+                if (generation.StopRequested) return;
+                generation.StopRequested = true;
+                generation.Lifetime.Cancel();
             }
         }
-        public void AssertHealthy() => Require(_errors.Count == 0 && _operations == 0,
-            "Headless UI callback fault/unjoined operation: " + string.Join("; ", _errors.Select(error => error.Message)));
+        public void AssertHealthy()
+        {
+            Require(_operations == 0,
+                $"Headless UI callback fault/unjoined operation (operations={_operations}): "
+                    + string.Join("; ", _errors.Select(error => error.Message)));
+            ThrowIssuedPageFailures(_errors);
+        }
         public void Dispose()
         {
+            if (_disposed) return;
+            Require(IsDispatchRequired, "Cannot synchronously dispose the managed UI pump on its own thread.");
+            Exception? drainFailure = null;
+            try { RunAsync(DrainTimersAsync).GetAwaiter().GetResult(); }
+            catch (Exception error) { drainFailure = error; }
+            // A live async-void operation can still post even after all timers
+            // have joined. Fail without destroying the queue it still needs.
+            Require(_operations == 0, $"Headless UI pump has {_operations} unjoined async-void operations.");
             DispatcherProvider.SetCurrent(_prior);
             _queue.CompleteAdding();
             Require(_thread.Join(TimeSpan.FromSeconds(5)), "Headless UI pump did not terminate.");
             _queue.Dispose();
+            _disposed = true;
+            if (drainFailure is not null)
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(drainFailure).Throw();
+            AssertHealthy();
+        }
+
+        public static async Task RunTimerCasesAsync()
+        {
+            // Exercise real Task.Delay with a cancellation-only wait, so no
+            // elapsed interval or scheduler pause can race the cancellation.
+            using (var ui = new IssuedPageUiContext((_, token) => Task.Delay(Timeout.InfiniteTimeSpan, token)))
+            {
+                await ui.RunAsync(async () =>
+                {
+                    int ticks = 0;
+                    IDispatcherTimer timer = ui.CreateTimer();
+                    timer.Interval = TimeSpan.FromMilliseconds(1);
+                    timer.IsRepeating = true;
+                    timer.Tick += (_, _) => ticks++;
+                    timer.Start();
+                    TimerGeneration generation = ui._timerGenerations.Single();
+                    await ui.DrainTimersAsync();
+                    Require(generation.Completion.IsCompletedSuccessfully && !timer.IsRunning && ticks == 0,
+                        "Real timer cancellation did not join without delivering a retired tick.");
+                });
+            }
+            Console.WriteLine("PASS UI timer: real active cancellation");
+
+            var delays = new ControlledTimerDelays();
+            using (var ui = new IssuedPageUiContext(delays.WaitAsync))
+            {
+                await ui.RunAsync(async () =>
+                {
+                    int ticks = 0;
+                    IDispatcherTimer timer = ui.CreateTimer();
+                    timer.Interval = TimeSpan.FromMilliseconds(1);
+                    timer.IsRepeating = true;
+                    timer.Tick += (_, _) => ticks++;
+                    TimerGeneration? generation = null;
+                    try
+                    {
+                        timer.Start();
+                        timer.Start();
+                        generation = ui._timerGenerations.Single();
+                        ControlledTimerWait wait = delays.Waits.Single();
+                        Task drain = ui.DrainTimersAsync();
+                        Require(wait.Token.IsCancellationRequested && !timer.IsRunning
+                            && !generation.Completion.IsCompleted && !drain.IsCompleted,
+                            "Timer drain did not cancel and wait for the active producer.");
+                        Require(ReferenceEquals(drain, ui.DrainTimersAsync()),
+                            "Concurrent timer drains did not share the same producer join.");
+                        var dispatched = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                        ui.Dispatch(() => dispatched.SetResult());
+                        await dispatched.Task;
+                        Require(!drain.IsCompleted, "The timer drain finished before its producer was released.");
+                    }
+                    finally
+                    {
+                        timer.Stop();
+                        foreach (ControlledTimerWait wait in delays.Waits) wait.Release();
+                        await ui.DrainTimersAsync();
+                    }
+                    Require(generation is { Completion.IsCompletedSuccessfully: true } && ticks == 0
+                        && ui._timerGenerations.Count == 0,
+                        "Active cancellation left a producer or delivered a tick after retirement.");
+                });
+            }
+            Console.WriteLine("PASS UI timer: active cancellation waits for producer shutdown");
+
+            delays = new ControlledTimerDelays();
+            using (var ui = new IssuedPageUiContext(delays.WaitAsync))
+            {
+                await ui.RunAsync(async () =>
+                {
+                    int ticks = 0;
+                    IDispatcherTimer timer = ui.CreateTimer();
+                    timer.Interval = TimeSpan.FromMilliseconds(1);
+                    timer.IsRepeating = true;
+                    timer.Tick += (_, _) => ticks++;
+                    TimerGeneration[] generations = [];
+                    var delivered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    timer.Tick += (_, _) =>
+                    {
+                        Require(ReferenceEquals(Current, ui) && !ui.IsDispatchRequired,
+                            "A restarted timer delivered its tick off the UI pump.");
+                        delivered.TrySetResult();
+                    };
+                    Task? drain = null;
+                    try
+                    {
+                        timer.Start();
+                        timer.Stop();
+                        timer.Start();
+                        timer.Stop();
+                        timer.Start();
+                        generations = ui._timerGenerations.ToArray();
+                        Require(generations.Length == 3 && delays.Waits.Count == 3,
+                            "Stop/start did not retain three distinct timer producers.");
+                        delays.Waits[0].Release();
+                        await generations[0].Completion;
+                        Require(timer.IsRunning && !delays.Waits[2].Token.IsCancellationRequested,
+                            "A stopped predecessor's completion retired the restarted timer.");
+                        delays.Waits[2].Release();
+                        await delivered.Task;
+                        Require(ticks == 1 && timer.IsRunning && delays.Waits.Count == 4,
+                            "The restarted timer did not deliver exactly one tick and continue repeating.");
+                        drain = ui.DrainTimersAsync();
+                        Require(delays.Waits.All(wait => wait.Token.IsCancellationRequested) && !timer.IsRunning,
+                            "Shutdown did not cancel every timer generation.");
+                        // Finish the newest producer first: joining only the
+                        // current generation would falsely declare shutdown.
+                        delays.Waits[3].Release();
+                        await generations[2].Completion;
+                        Require(!generations[1].Completion.IsCompleted && !drain.IsCompleted,
+                            "Timer drain lost a stopped generation after a later restart completed.");
+                    }
+                    finally
+                    {
+                        timer.Stop();
+                        foreach (ControlledTimerWait wait in delays.Waits) wait.Release();
+                        await ui.DrainTimersAsync();
+                    }
+                    Require(drain is { IsCompletedSuccessfully: true }
+                        && generations.All(generation => generation.Completion.IsCompletedSuccessfully)
+                        && ui._timerGenerations.Count == 0 && ticks == 1,
+                        "Stop/start left a producer unjoined or delivered a retired generation's tick.");
+                });
+            }
+            Console.WriteLine("PASS UI timer: stop/start joins all generations");
+
+            delays = new ControlledTimerDelays();
+            var disposingUi = new IssuedPageUiContext(delays.WaitAsync);
+            Task? producer = null;
+            Task? disposal = null;
+            try
+            {
+                await disposingUi.RunAsync(() =>
+                {
+                    IDispatcherTimer timer = disposingUi.CreateTimer();
+                    timer.Interval = TimeSpan.FromMilliseconds(1);
+                    timer.Start();
+                    producer = disposingUi._timerGenerations.Single().Completion;
+                    return Task.CompletedTask;
+                });
+                ControlledTimerWait disposingWait = delays.Waits.Single();
+                disposal = Task.Run(disposingUi.Dispose);
+                await disposingWait.CancellationRequested;
+                Require(!disposal.IsCompleted && producer is { IsCompleted: false },
+                    "Dispose completed before its timer producer exited.");
+                await disposingUi.RunAsync(() =>
+                {
+                    disposingWait.Release();
+                    return Task.CompletedTask;
+                });
+            }
+            finally
+            {
+                foreach (ControlledTimerWait wait in delays.Waits) wait.Release();
+                if (disposal is not null) await disposal;
+                else disposingUi.Dispose();
+            }
+            Require(producer is { IsCompletedSuccessfully: true } && disposingUi._disposed,
+                "Dispose did not join its timer producer before disposing the UI queue.");
+            disposingUi.Dispose();
+            Console.WriteLine("PASS UI timer: Dispose joins producers with the queue open");
+            await RunColdPageLifetimeFailureCasesAsync();
+            await RunFaultedCallbackDrainCaseAsync();
+        }
+
+        private static async Task RunFaultedCallbackDrainCaseAsync()
+        {
+            using var ui = new IssuedPageUiContext();
+            await ui.RunAsync(async () =>
+            {
+                var failure = new IOException("Injected async-void callback failure.");
+                var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                Task callback = ui.BeginAsyncVoid(FailCallbackAsync);
+                _ = ui.AttachAsyncVoid(callback, async () => await release.Task);
+                Task drain = ui.DrainDispatchedAsyncVoidAsync();
+                Exception? callbackFailure = null, drainFailure = null;
+                Exception[] recorded = [];
+                try
+                {
+                    await Task.WhenAny(callback, drain);
+                    Require(callback.IsFaulted && !drain.IsCompleted && ui._operations == 1,
+                        "A callback fault bypassed the remaining async-void join.");
+                    try { await callback; }
+                    catch (Exception error) { callbackFailure = error; }
+                }
+                finally
+                {
+                    release.TrySetResult();
+                    try { await drain; }
+                    catch (Exception error) { drainFailure = error; }
+                    recorded = ui._errors.ToArray();
+                    // This isolated case consumes its injected fault only after
+                    // joining the callbacks; assertions below retain the evidence.
+                    ui._errors.Clear();
+                }
+                Require(ReferenceEquals(callbackFailure, failure) && ReferenceEquals(drainFailure, failure)
+                        && recorded.Length == 1 && ReferenceEquals(recorded[0], failure) && ui._operations == 0
+                        && failure.StackTrace?.Contains(nameof(FailCallbackAsync), StringComparison.Ordinal) == true,
+                    "Callback draining lost an original fault/stack or left an operation alive.");
+
+                async void FailCallbackAsync()
+                {
+                    await Task.Yield();
+                    throw failure;
+                }
+            });
+            Console.WriteLine("PASS UI callbacks: a fault cannot bypass a remaining async-void join");
+        }
+
+        private static async Task RunColdPageLifetimeFailureCasesAsync()
+        {
+            foreach (bool multipleFailures in new[] { false, true })
+            {
+                var delays = new ControlledTimerDelays();
+                using var ui = new IssuedPageUiContext(delays.WaitAsync);
+                await ui.RunAsync(async () =>
+                {
+                    var earlierFailure = new IOException("Injected earlier teardown failure.");
+                    var laterFailure = new OperationCanceledException("Injected later teardown cancellation.");
+                    var releaseCallback = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    bool callbackJoined = false, callbackDrainEntered = false, finalDrainJoined = false;
+                    Task callback = ui.BeginAsyncVoid(async () =>
+                    {
+                        await releaseCallback.Task;
+                        callbackJoined = true;
+                    });
+                    IDispatcherTimer timer = ui.CreateTimer();
+                    timer.Interval = TimeSpan.FromMilliseconds(1);
+                    timer.Start();
+                    TimerGeneration generation = ui._timerGenerations.Single();
+                    ControlledTimerWait wait = delays.Waits.Single();
+                    Task join = JoinColdPageLifetimePhasesAsync(
+                        FailEarlierPhase,
+                        async () =>
+                        {
+                            callbackDrainEntered = true;
+                            await ui.DrainDispatchedAsyncVoidAsync();
+                        },
+                        ui.DrainTimersAsync,
+                        FailLaterPhaseAsync,
+                        async () =>
+                        {
+                            await ui.DrainDispatchedAsyncVoidAsync();
+                            finalDrainJoined = true;
+                        });
+                    Exception? observed = null;
+                    try
+                    {
+                        await Task.Yield();
+                        Require(callbackDrainEntered && !join.IsCompleted && !callbackJoined,
+                            "An earlier teardown failure skipped the live callback join.");
+                        releaseCallback.SetResult();
+                        await wait.CancellationRequested;
+                        Require(callbackJoined && !generation.Completion.IsCompleted && !join.IsCompleted,
+                            "Teardown reported a failure before joining its later timer producer.");
+                    }
+                    finally
+                    {
+                        releaseCallback.TrySetResult();
+                        wait.Release();
+                        try { await join; }
+                        catch (Exception error) { observed = error; }
+                        await callback;
+                    }
+                    Require(finalDrainJoined && generation.Completion.IsCompletedSuccessfully,
+                        "Failed teardown did not finish its final UI and timer joins.");
+                    Require(multipleFailures
+                            ? observed is AggregateException aggregate && aggregate.InnerExceptions.Count == 2
+                                && ReferenceEquals(aggregate.InnerExceptions[0], earlierFailure)
+                                && ReferenceEquals(aggregate.InnerExceptions[1], laterFailure)
+                            : ReferenceEquals(observed, earlierFailure),
+                        "Teardown replaced or lost an original failure or cancellation.");
+                    Require(earlierFailure.StackTrace?.Contains(nameof(FailEarlierPhase), StringComparison.Ordinal) == true
+                            && (!multipleFailures || laterFailure.StackTrace?.Contains(nameof(FailLaterPhaseAsync), StringComparison.Ordinal) == true),
+                        "Teardown lost an original failure stack.");
+
+                    Task FailEarlierPhase() => throw earlierFailure;
+                    async Task FailLaterPhaseAsync()
+                    {
+                        await Task.Yield();
+                        if (multipleFailures) throw laterFailure;
+                    }
+                });
+            }
+            Console.WriteLine("PASS cold page teardown: failures retain types/stacks after every callback and timer joins");
+        }
+
+        // Only these timer-focused cases replace the delay. Cancellation and
+        // producer release are separate barriers, so no sleeps, polling, or
+        // scheduler timing can make a missing generation join pass the test.
+        private sealed class ControlledTimerDelays
+        {
+            public List<ControlledTimerWait> Waits { get; } = [];
+            public Task WaitAsync(TimeSpan interval, CancellationToken token)
+            {
+                var wait = new ControlledTimerWait(token);
+                Waits.Add(wait);
+                return wait.Completion;
+            }
+        }
+
+        private sealed class ControlledTimerWait
+        {
+            private readonly TaskCompletionSource _completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            private readonly TaskCompletionSource _cancellation = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            public ControlledTimerWait(CancellationToken token)
+            {
+                Token = token;
+                // The generation owns/disposes the token source after joining.
+                token.Register(() => _cancellation.TrySetResult());
+            }
+            public CancellationToken Token { get; }
+            public Task Completion => _completion.Task;
+            public Task CancellationRequested => _cancellation.Task;
+            public void Release()
+            {
+                if (Token.IsCancellationRequested) _completion.TrySetCanceled(Token);
+                else _completion.TrySetResult();
+            }
         }
     }
 

@@ -57,10 +57,20 @@ public sealed partial class RunnerSessionCoordinator
     }
 
     private bool IsRecoveredCompletionSettlementCurrent(CompletionRoundSettlement settled)
-        => !_disposed && State.Profile?.Created == false
-            && State.WorkspaceId?.Value == settled.Custody.Workspace
-            && State.DisplayOwnerContext == settled.Owner && State.Session.OwnerContext == settled.Owner
-            && IsNativePersistenceOwnerCurrent(settled.Owner);
+    {
+        if (_disposed || State.Profile?.Created != false || State.WorkspaceId?.Value != settled.Custody.Workspace
+            || State.DisplayOwnerContext != settled.Owner || State.Session.OwnerContext != settled.Owner
+            || !IsNativePersistenceOwnerCurrent(settled.Owner)) return false;
+        try
+        {
+            // A settled paid request does not settle a possibly committed Core
+            // save. Recover that exact receipt/navigation first; discard must not
+            // overwrite its eventual AppliedDraft/AppliedCareer disposition.
+            return _completionCustody is not null && !_completionCustody.Read().Any(row => row.SameOwner(settled.Owner)
+                && row.Workspace == settled.Custody.Workspace);
+        }
+        catch (Exception error) when (error is not OutOfMemoryException) { return false; }
+    }
 
     // This runs only after the real durable draft receipt matched and the saved
     // revision was freshly reopened. Unknown save outcomes never enter this path.

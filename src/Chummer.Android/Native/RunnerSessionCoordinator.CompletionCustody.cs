@@ -195,9 +195,11 @@ public sealed partial class RunnerSessionCoordinator
         {
             try
             {
+                ct.ThrowIfCancellationRequested();
                 if (!CanDisplayColdCompletion(observed) || _presenter is not IOwnerBoundWorkspaceRefreshPresenter bound) return false;
                 var row = observed.Custody;
                 await bound.LoadAsync(observed.ReadOwner, new(row.Workspace), ct);
+                ct.ThrowIfCancellationRequested();
                 if (!ColdCompletionRevisionCurrent(observed)) return false;
                 if (row.Draft)
                 {
@@ -211,8 +213,9 @@ public sealed partial class RunnerSessionCoordinator
                         || value.Skills.Binding.ContentRevision != row.ContentRevision + 1
                         || value.Skills.Binding.SavedRevision != row.ContentRevision + 1) return false;
                 }
+                ct.ThrowIfCancellationRequested();
                 await SyncShellAsync(ct);
-                return ColdCompletionRevisionCurrent(observed);
+                return !ct.IsCancellationRequested && ColdCompletionRevisionCurrent(observed);
             }
             catch (Exception error) when (error is not OutOfMemoryException) { return false; }
         }, ct);
@@ -224,12 +227,19 @@ public sealed partial class RunnerSessionCoordinator
 
     // The navigation callback must complete successfully, followed by an original read-owner check.
     internal async Task<bool> NavigateColdCompletionAsync(ColdCompletionReadback observed, Func<Task> navigate,
-        CancellationToken ct = default)
+        CancellationToken ct = default, CancellationToken pageLifetime = default)
     {
         try
         {
-            if (!await ReopenColdCompletionAsync(observed, ct)) return false;
-            await navigate();
+            // Departure cancels pending reopen/navigation. A successful pop also ends the
+            // page lifetime, so acknowledgement below retains only the caller's token.
+            using (var navigationLifetime = CancellationTokenSource.CreateLinkedTokenSource(ct, pageLifetime))
+            {
+                if (!await ReopenColdCompletionAsync(observed, navigationLifetime.Token)) return false;
+                if (!ColdCompletionRevisionCurrent(observed)) return false;
+                navigationLifetime.Token.ThrowIfCancellationRequested();
+                await navigate();
+            }
             if (!ColdCompletionRevisionCurrent(observed)) return false;
             await Task.Run(() =>
             {
@@ -245,7 +255,11 @@ public sealed partial class RunnerSessionCoordinator
                             || !ColdCompletionRevisionCurrent(observed))
                             throw new IOException("Completion view changed.");
                         if (observed.Custody.Draft)
-                            _completionCustody!.Retire(observed.Custody);
+                        {
+                            if (observed.DraftReceipt is not { } receipt || !ColdDraftMatches(observed.Custody, receipt))
+                                throw new IOException("Completion Draft receipt differs.");
+                            _completionCustody!.RetireDraftAfterNavigation(observed.Custody);
+                        }
                         else
                         {
                             if (observed.CareerReceipt is not { } receipt || !ColdCareerMatches(observed.Custody, receipt))

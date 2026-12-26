@@ -57,7 +57,122 @@ internal static partial class AfterRunAuthorityHarness
         QualityCustodyCapacityPreservesRecovery8534();
         QualityCustodyWriteFailurePreservesPending8534();
         QualityCustodyCorruptionIsNotNewWork8534();
+        QualityCustodyExpiredConfirmationRestarts8534(pending: false);
+        QualityCustodyExpiredConfirmationRestarts8534(pending: true);
+        QualityCustodyExpiredUnconfirmedRemainsFenced8534();
     }
+
+    private static CompletionRoundCustody ConfirmQualityCustody8534(CreationCompletionCustodyJournal journal,
+        CompletionRoundCustody row, OwnerContextStamp owner, bool pending)
+    {
+        RoundAssert(journal.BeginQualityCommand(row, owner, QualityCommand8534(row), out var reviewing),
+            "SETUP quality review was not retained.");
+        RoundAssert(journal.ObserveQualityRound(reviewing!, owner, QualityCustodyReply8534(reviewing!, 1), out var reviewed),
+            "SETUP quality review was not acknowledged.");
+        RoundAssert(journal.BeginQualityCommand(reviewed!, owner, QualityCommand8534(reviewed!, true), out var confirming),
+            "SETUP quality confirmation was not retained.");
+        if (pending) return confirming!;
+        RoundAssert(journal.ObserveQualityRound(confirming!, owner, QualityCustodyReply8534(confirming!, 2, true), out var confirmed),
+            "SETUP quality confirmation was not acknowledged.");
+        return confirmed!;
+    }
+
+    private static CompletionRoundCustody AgeQualityCustody8534(string path, CompletionRoundCustody row)
+    {
+        // Arrange an elapsed quote in the synthetic persisted fixture. No live
+        // clock sleeps, hosted claims or production repair paths participate.
+        var aged = row with { Quality = row.Quality! with
+        {
+            DeadlineUtc = row.Quality!.DeadlineUtc.AddDays(-2),
+            ExpiresUtc = row.Quality.ExpiresUtc.AddDays(-2)
+        } };
+        File.WriteAllBytes(Path.Combine(path, CreationCompletionCustodyJournal.FileName), RoundHistoricalEnvelope([aged]));
+        return aged;
+    }
+
+    private static void QualityCustodyExpiredConfirmationRestarts8534(bool pending)
+        => WithRoundJournal((path, journal) =>
+        {
+            var beforeRestart = ConfirmQualityCustody8534(journal, SeedQuality8534(journal), RoundOwner, pending);
+            AgeQualityCustody8534(path, beforeRestart);
+            var cold = CreationCompletionCustodyJournal.CreateForPrivateDirectory(() => path);
+            var row = cold.ReadActiveRounds().Single();
+            var owner = new OwnerContextStamp(RoundOwner.Owner, "expired-quality-restart", 0);
+            var good = QualityCustodyReply8534(row, 2, true);
+            var response = good.Response!;
+            var status = response.QualityBundle!;
+            RoundAssert(status.ExpiresUtc < DateTimeOffset.UtcNow, "SETUP quote must have expired before restart.");
+            byte[] before = File.ReadAllBytes(Path.Combine(path, CreationCompletionCustodyJournal.FileName));
+            foreach (var bad in new[]
+            {
+                good with { Outcome = AndroidCompletionRoundOutcome.Uncertain },
+                good with { RequiresStatusReconciliation = true },
+                good with { Error = AndroidCompletionRoundError.VersionConflict },
+                good with { Response = response with { OpenId = Guid.NewGuid().ToString("N") } },
+                good with { Response = response with { Version = response.Version + 1 } },
+                good with { Response = response with { NextRound = response.NextRound + 1 } },
+                good with { Response = response with { PaidStatus = "Pending" } },
+                good with { Response = response with { PendingRound = 2 } },
+                good with { Response = response with { QualityBundle = status with { Revision = 3 } } },
+                good with { Response = response with { QualityBundle = status with
+                    { ExpiresUtc = status.ExpiresUtc.AddMinutes(1) } } },
+                good with { Response = response with { QualityBundle = status with { LastOperation = status.LastOperation! with
+                    { OperationId = "44444444444444444444444444444444" } } } },
+                good with { Response = response with { QualityBundle = status with { LastOperation = status.LastOperation! with
+                    { CommandDigest = new string('f', 64) } } } },
+                good with { Response = response with { QualityBundle = status with { Selection = status.Selection! with
+                    { CandidateDigest = CharacterCreationFinalizationDigest.Compute("other-candidate") } } } }
+            })
+                RoundAssert(!cold.ObserveQualityRound(row, owner, bad, out _)
+                    && CompletionRoundSettlement.Observe(row, owner, bad) is null,
+                    "Expiry admitted an ambiguous or foreign terminal response.");
+            foreach (var foreign in new[]
+            {
+                new OwnerContextStamp(new OwnerScope("foreign-quality"), "foreign", 0),
+                new OwnerContextStamp(RoundOwner.Owner, RoundOwner.AuthorityInstanceId, RoundOwner.TransitionRevision + 1)
+            })
+                RoundAssert(!cold.ObserveQualityRound(row, foreign, good, out _)
+                    && CompletionRoundSettlement.Observe(row, foreign, good) is null,
+                    "Expired acknowledgement crossed the owner/ABA boundary.");
+            RoundAssert(!cold.BeginQualityCommand(row, owner, QualityCommand8534(row, true), out _)
+                && !cold.BeginRound(RoundCustody()) && cold.IsAvailable
+                && before.SequenceEqual(File.ReadAllBytes(Path.Combine(path, CreationCompletionCustodyJournal.FileName))),
+                "Expiry, refusal or restart retired/replaced the original fence.");
+            RoundAssert(cold.ObserveQualityRound(row, owner, good, out var confirmed)
+                && confirmed!.Quality is { Confirmed: true, PendingCommand: null },
+                "Exact expired confirmation could not be reconciled after restart.");
+            var settled = CompletionRoundSettlement.Observe(confirmed!, owner, good);
+            RoundAssert(settled is not null && cold.ReadActiveRounds().Length == 1
+                && !cold.BeginRound(RoundCustody()), "Observation alone retired the paid request.");
+            RoundAssert(cold.RetireRound(settled!, owner, CompletionRoundDisposition.Discarded),
+                "Explicit discard could not retire an authenticated expired confirmation.");
+            var again = CreationCompletionCustodyJournal.CreateForPrivateDirectory(() => path);
+            var history = again.ReadRounds().Single();
+            RoundAssert(history.Retirement?.ResponseDigest == settled!.ResponseDigest
+                && history.LastCommand == beforeRestart.LastCommand && again.ReadActiveRounds().Length == 0
+                && !again.BeginRound(beforeRestart with { Quality = null, LastCommand = beforeRestart.Original })
+                && again.BeginRound(RoundCustody()), "Retirement lost the original no-replay history.");
+            Console.WriteLine("PASS expired exact Quality confirmation restart, explicit discard and ambiguity fences (pending=" + pending + ")");
+        });
+
+    private static void QualityCustodyExpiredUnconfirmedRemainsFenced8534()
+        => WithRoundJournal((path, journal) =>
+        {
+            var row = SeedQuality8534(journal);
+            AgeQualityCustody8534(path, row);
+            var cold = CreationCompletionCustodyJournal.CreateForPrivateDirectory(() => path);
+            row = cold.ReadActiveRounds().Single();
+            byte[] before = File.ReadAllBytes(Path.Combine(path, CreationCompletionCustodyJournal.FileName));
+            var owner = new OwnerContextStamp(RoundOwner.Owner, "unconfirmed-expired-restart", 0);
+            RoundAssert(!cold.BeginQualityCommand(row, owner, QualityCommand8534(row, true), out _)
+                && !cold.ObserveQualityRound(row, owner, QualityCustodyReply8534(row, 0), out _)
+                && !cold.ObserveQualityRound(row, owner, QualityCustodyReply8534(row, 2, true), out _)
+                && CompletionRoundSettlement.Observe(row, owner, QualityCustodyReply8534(row, 2, true)) is null
+                && !cold.BeginRound(RoundCustody())
+                && before.SequenceEqual(File.ReadAllBytes(Path.Combine(path, CreationCompletionCustodyJournal.FileName))),
+                "Mere expiry or a foreign confirmation retired unconfirmed custody.");
+            Console.WriteLine("PASS expired unconfirmed Quality restart retains the original fence without resubmission");
+        });
 
     private static void QualityCustodyRecoversExactCommand8534()
         => WithRoundJournal((path, journal) =>

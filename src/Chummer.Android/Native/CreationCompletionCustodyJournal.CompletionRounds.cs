@@ -10,6 +10,9 @@ namespace Chummer.Android.Native;
 internal sealed record CompletionCareerRoundLink(string OpenId, string CustodyDigest,
     string ObservedOwnerDigest, long Version, int NextRound, string ResponseDigest);
 
+internal sealed record CompletionDraftRoundLink(string OpenId, string CustodyDigest,
+    string ObservedOwnerDigest, long Version, int NextRound, string ResponseDigest);
+
 // Recovery selectors only. Never deserialize a Core graph, session, owner capability
 // or candidate history from disk. LastCommand is flushed BEFORE every paid dispatch.
 internal sealed record CompletionRoundCustody(
@@ -49,9 +52,12 @@ public sealed partial class CreationCompletionCustodyJournal
 
     private static bool UsesApplyReservation(CompletionCustody apply, CompletionRoundCustody round)
     {
-        // Draft saves have no Career link. Matching source/owner custody only
-        // accounts for storage; Retire still cannot settle or remove their paid
-        // fence. Its separate witnessed Draft retirement remains mandatory.
+        if (apply.DraftRound is not null)
+        {
+            try { ValidateDraftRound(apply, round, requireActive: true); return true; }
+            catch (IOException) { return false; }
+        }
+        // Historical unlinked drafts reserve storage only, never settlement.
         if (apply.Draft && apply.CareerRound is null)
             return !apply.LocalOwner && apply.Owner == round.Owner && apply.Workspace == round.Workspace
                 && apply.ContentRevision == round.ContentRevision && apply.SavedRevision == round.SavedRevision
@@ -100,6 +106,100 @@ public sealed partial class CreationCompletionCustodyJournal
         Validate(linked);
         ValidateCareerRound(linked, settled.Custody, requireActive: true);
         return link;
+    }
+
+    internal static CompletionDraftRoundLink CaptureDraftRoundLink(
+        CompletionCustody row, CompletionRoundSettlement settled)
+    {
+        Validate(row);
+        if (!row.Draft || row.DraftRound is not null || settled.Canceled || !settled.Custody.CanRead(settled.Owner)
+            || !row.SameOwner(settled.Owner)
+            || row.OwnerStampDigest != CharacterCreationFinalizationDigest.Compute(settled.Owner))
+            throw new IOException("Completion Draft settlement differs.");
+        var link = new CompletionDraftRoundLink(settled.Custody.Original.OpenId,
+            CharacterCreationFinalizationDigest.Compute(settled.Custody),
+            CharacterCreationFinalizationDigest.Compute(settled.Owner),
+            settled.Version, settled.NextRound, settled.ResponseDigest);
+        var linked = row with { DraftRound = link };
+        Validate(linked);
+        ValidateDraftRound(linked, settled.Custody, requireActive: true);
+        return link;
+    }
+
+    private static void ValidateDraftRoundLink(CompletionCustody row)
+    {
+        if (row.DraftRound is not { } link) return;
+        if (!row.Draft || row.CareerRound is not null || row.LocalOwner || !Guid.TryParseExact(link.OpenId, "N", out var id)
+            || id == Guid.Empty || link.OpenId != id.ToString("N") || !Hash(link.CustodyDigest)
+            || !Hash(link.ObservedOwnerDigest) || link.ObservedOwnerDigest != row.OwnerStampDigest
+            || link.Version <= 0 || link.NextRound <= 0 || !Hash(link.ResponseDigest))
+            throw new IOException("Invalid completion Draft round link.");
+    }
+
+    private static CompletionRoundRetirement DraftRetirement(CompletionDraftRoundLink link)
+        => new(CompletionRoundDisposition.AppliedDraft, link.Version, link.NextRound,
+            link.ResponseDigest, link.ObservedOwnerDigest);
+
+    private static void ValidateDraftRound(CompletionCustody row, CompletionRoundCustody round, bool requireActive)
+    {
+        var link = row.DraftRound ?? throw new IOException("Completion Draft round link is missing.");
+        ValidateRound(round);
+        var retirement = DraftRetirement(link);
+        if (round.Original.OpenId != link.OpenId || round.Owner != row.Owner || round.Workspace != row.Workspace
+            || round.ContentRevision != row.ContentRevision || round.SavedRevision != row.SavedRevision
+            || round.Authority == row.Authority && round.Transition != row.Transition
+            || round.Retirement is { } existing && (requireActive || existing != retirement)
+            || CharacterCreationFinalizationDigest.Compute(round with { Retirement = null }) != link.CustodyDigest)
+            throw new IOException("Completion Draft round custody differs.");
+        ValidateRound(round with { Retirement = retirement });
+    }
+
+    private static int RequireDraftRoundIndex(Envelope envelope, CompletionCustody row, bool requireActive)
+    {
+        if (row.DraftRound is not { } link) return -1;
+        int index = Array.FindIndex(envelope.Rounds ?? [], round => round.Original.OpenId == link.OpenId);
+        if (index < 0) throw new IOException("Completion Draft round custody is missing.");
+        if (envelope.Rounds!.Any(round => round.Original.OpenId != link.OpenId && round.Retirement is null
+                && round.Owner == row.Owner && round.Workspace == row.Workspace))
+            throw new IOException("Completion Draft round custody was superseded.");
+        ValidateDraftRound(row, envelope.Rounds![index], requireActive);
+        return index;
+    }
+
+    internal void ValidateDraftDispatch(CompletionCustody row)
+    {
+        lock (Gate)
+        {
+            try
+            {
+                var envelope = ReadEnvelopeLocked();
+                if (!row.Draft || !envelope.Rows.Contains(row)) throw new IOException("Completion custody differs.");
+                _ = RequireDraftRoundIndex(envelope, row, requireActive: true);
+            }
+            catch { _faulted = true; throw; }
+        }
+    }
+
+    // The caller has matched the durable Core receipt, freshly reopened the
+    // saved revision and completed navigation while retaining the read-owner
+    // lease. One replacement retires Apply and only its exact witnessed round.
+    internal void RetireDraftAfterNavigation(CompletionCustody row)
+    {
+        lock (Gate)
+        {
+            try
+            {
+                var envelope = ReadEnvelopeLocked();
+                if (!row.Draft || !envelope.Rows.Contains(row)) throw new IOException("Completion custody differs.");
+                int index = RequireDraftRoundIndex(envelope, row, requireActive: false);
+                var rounds = envelope.Rounds;
+                if (index >= 0 && rounds is not null)
+                    rounds[index] = rounds[index] with { Retirement = DraftRetirement(row.DraftRound!) };
+                // Legacy drafts have no witness: remove only their Apply row.
+                WriteLocked(envelope.Rows.Where(current => current != row).ToArray(), rounds);
+            }
+            catch { _faulted = true; throw; }
+        }
     }
 
     private static void ValidateCareerRoundLink(CompletionCustody row)
