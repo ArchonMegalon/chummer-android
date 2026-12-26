@@ -327,9 +327,12 @@ internal static partial class AfterRunAuthorityHarness
             // Each shell must start under the same owner as the runner it opens.
             var owners = new ControlledLinkedOwner();
             owners.Set(owner);
+            bool characterizeSave = owner == local && action == "sell" && scenario == "confirm";
+            Action? observeShellRefresh = null;
             // The post-save revision case also writes an independent linked reward.
             await using var runtime = new NativeRewardRuntime(contentRoot, implantCommerce: true,
                 ownerBoundRewards: owner == linked && scenario == "save-revision",
+                beforeShellWorkspaceList: characterizeSave ? () => observeShellRefresh?.Invoke() : null,
                 linkedOwners: owner == linked || scenario.Contains("owner", StringComparison.Ordinal) ? owners : null);
             await runtime.Coordinator.InitializeAsync();
             await runtime.LoadRunnerAsync(implanted);
@@ -383,6 +386,12 @@ internal static partial class AfterRunAuthorityHarness
             Page expectedTop = page;
             Task? pending = null;
             bool reviewAnswered = false;
+            const string savedNotice = "Cyberware commerce saved.";
+            bool saveCompleted = false, shellRefreshedAfterSave = false, successNotified = false;
+            void ObserveChanged(object? sender, EventArgs args)
+            {
+                if (shellRefreshedAfterSave && coordinator.Notice == savedNotice) successNotified = true;
+            }
             try
             {
                 async Task ChangeAsync(string change)
@@ -442,6 +451,22 @@ internal static partial class AfterRunAuthorityHarness
                     }
                 }
 
+                if (characterizeSave)
+                {
+                    probe.AfterSave = () =>
+                    {
+                        Require(coordinator.Notice != savedNotice, "Commerce success was announced before save completed.");
+                        saveCompleted = true;
+                        return Task.CompletedTask;
+                    };
+                    observeShellRefresh = () =>
+                    {
+                        if (!saveCompleted) return;
+                        Require(coordinator.Notice == savedNotice, "Shell refresh did not observe the saved commerce notice.");
+                        shellRefreshedAfterSave = true;
+                    };
+                    coordinator.Changed += ObserveChanged;
+                }
                 if (scenario.StartsWith("save-", StringComparison.Ordinal))
                     probe.AfterSave = () => ChangeAsync(scenario[5..]);
                 if (scenario.StartsWith("before-", StringComparison.Ordinal))
@@ -467,6 +492,9 @@ internal static partial class AfterRunAuthorityHarness
                 if (probe.AfterSave is not null)
                     await (probe.SaveTransition ?? throw new InvalidOperationException("Missing post-save transition."));
                 await ui.DrainDispatchedAsyncVoidAsync();
+                if (characterizeSave)
+                    Require(saveCompleted && shellRefreshedAfterSave && successNotified && coordinator.Notice == savedNotice,
+                        "Successful commerce must save, publish its notice, refresh the shell and notify observers.");
                 bool submitted = scenario == "confirm" || scenario.StartsWith("save-", StringComparison.Ordinal);
                 Require(probe.Requests.Count == (submitted ? 1 : 0) && probe.Saves == (submitted ? 1 : 0),
                     $"{owner}/{action}/{scenario}: wrong dispatch/save count.");
@@ -494,6 +522,8 @@ internal static partial class AfterRunAuthorityHarness
             }
             finally
             {
+                coordinator.Changed -= ObserveChanged;
+                observeShellRefresh = null;
                 if (!reviewAnswered) foreach (var review in reviews) review.SetResult(false);
                 if (pending is not null) await JoinIssuedPageAsync(pending);
                 IssuedPageLifecycle(page, "OnDisappearing");

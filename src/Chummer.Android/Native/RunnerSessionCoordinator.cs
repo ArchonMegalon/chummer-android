@@ -4451,13 +4451,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
             return await CompleteOriginalMutationSaveAsync(original, result, "Reputation saved.", cancellationToken);
         }
         await _presenter.ApplyCareerReputationEditAsync(request, cancellationToken);
-        if (State.Error is null)
-        {
-            await _presenter.SaveAsync(cancellationToken);
-        }
-        _notice = State.Error is null ? "Reputation saved." : null;
-        await SyncShellAsync(cancellationToken);
-        NotifyChanged();
+        await SaveAndRefreshAfterEditAsync("Reputation saved.", cancellationToken);
         return State.Error is null && IsNativePersistenceViewCurrent(original, State.ContentRevision);
     }
 
@@ -4484,14 +4478,21 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
             return await CompleteOriginalMutationSaveAsync(original, result, "2 Street Cred burned.", cancellationToken);
         }
         await _presenter.ApplyBurnStreetCredAsync(request, cancellationToken);
+        await SaveAndRefreshAfterEditAsync("2 Street Cred burned.", cancellationToken);
+        return State.Error is null && IsNativePersistenceViewCurrent(original, State.ContentRevision);
+    }
+
+    // The edit has already run. Read State again after Save because the save
+    // itself may fail. Always refresh the shell before notifying the page.
+    private async Task SaveAndRefreshAfterEditAsync(string successNotice, CancellationToken cancellationToken)
+    {
         if (State.Error is null)
         {
             await _presenter.SaveAsync(cancellationToken);
         }
-        _notice = State.Error is null ? "2 Street Cred burned." : null;
+        _notice = State.Error is null ? successNotice : null;
         await SyncShellAsync(cancellationToken);
         NotifyChanged();
-        return State.Error is null && IsNativePersistenceViewCurrent(original, State.ContentRevision);
     }
 
     private async Task<bool> CompleteOriginalMutationSaveAsync(CharacterOverviewState original,
@@ -4539,13 +4540,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         }
 
         await _presenter.ApplySituationalModifiersEditAsync(request, cancellationToken);
-        if (State.Error is null)
-        {
-            await _presenter.SaveAsync(cancellationToken);
-        }
-        _notice = State.Error is null ? "Situational modifiers saved." : null;
-        await SyncShellAsync(cancellationToken);
-        NotifyChanged();
+        await SaveAndRefreshAfterEditAsync("Situational modifiers saved.", cancellationToken);
     }
 
     public Task<PrimaryArmEditorState?> PreparePrimaryArmEditAsync(
@@ -4681,13 +4676,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         }
 
         await _presenter.ApplyCareerMugshotMainEditAsync(request, cancellationToken);
-        if (State.Error is null)
-        {
-            await _presenter.SaveAsync(cancellationToken);
-        }
-        _notice = State.Error is null ? "Main Mugshot state saved." : null;
-        await SyncShellAsync(cancellationToken);
-        NotifyChanged();
+        await SaveAndRefreshAfterEditAsync("Main Mugshot state saved.", cancellationToken);
     }
 
     public async Task ApplyCareerMugshotDeleteAsync(
@@ -4703,13 +4692,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         }
 
         await _presenter.ApplyCareerMugshotDeleteAsync(request, cancellationToken);
-        if (State.Error is null)
-        {
-            await _presenter.SaveAsync(cancellationToken);
-        }
-        _notice = State.Error is null ? "Selected mugshot deleted." : null;
-        await SyncShellAsync(cancellationToken);
-        NotifyChanged();
+        await SaveAndRefreshAfterEditAsync("Selected mugshot deleted.", cancellationToken);
     }
 
     public Task<CreationMugshotEditorState?> PrepareCreationMugshotEditAsync(
@@ -4777,13 +4760,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         }
 
         await _presenter.ApplyGroupMembershipEditAsync(request, cancellationToken);
-        if (State.Error is null)
-        {
-            await _presenter.SaveAsync(cancellationToken);
-        }
-        _notice = State.Error is null ? "Group membership saved." : null;
-        await SyncShellAsync(cancellationToken);
-        NotifyChanged();
+        await SaveAndRefreshAfterEditAsync("Group membership saved.", cancellationToken);
     }
 
     public Task<GroupNameEditorState?> PrepareGroupNameEditAsync(
@@ -4803,13 +4780,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         }
 
         await _presenter.ApplyGroupNameEditAsync(request, cancellationToken);
-        if (State.Error is null)
-        {
-            await _presenter.SaveAsync(cancellationToken);
-        }
-        _notice = State.Error is null ? "Group name saved." : null;
-        await SyncShellAsync(cancellationToken);
-        NotifyChanged();
+        await SaveAndRefreshAfterEditAsync("Group name saved.", cancellationToken);
     }
 
     public Task<TraditionNameEditorState?> PrepareTraditionNameEditAsync(
@@ -4829,13 +4800,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         }
 
         await _presenter.ApplyTraditionNameEditAsync(request, cancellationToken);
-        if (State.Error is null)
-        {
-            await _presenter.SaveAsync(cancellationToken);
-        }
-        _notice = State.Error is null ? "Tradition name saved." : null;
-        await SyncShellAsync(cancellationToken);
-        NotifyChanged();
+        await SaveAndRefreshAfterEditAsync("Tradition name saved.", cancellationToken);
     }
 
     public Task<TraditionDrainEditorState?> PrepareTraditionDrainEditAsync(
@@ -4855,13 +4820,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         }
 
         await _presenter.ApplyTraditionDrainEditAsync(request, cancellationToken);
-        if (State.Error is null)
-        {
-            await _presenter.SaveAsync(cancellationToken);
-        }
-        _notice = State.Error is null ? "Tradition drain attributes saved." : null;
-        await SyncShellAsync(cancellationToken);
-        NotifyChanged();
+        await SaveAndRefreshAfterEditAsync("Tradition drain attributes saved.", cancellationToken);
     }
 
     public Task<TraditionSpiritCategoryEditorState?> PrepareTraditionSpiritCategoryEditAsync(
@@ -4881,13 +4840,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         }
 
         await _presenter.ApplyTraditionSpiritCategoryEditAsync(request, cancellationToken);
-        if (State.Error is null)
-        {
-            await _presenter.SaveAsync(cancellationToken);
-        }
-        _notice = State.Error is null ? "Tradition spirit categories saved." : null;
-        await SyncShellAsync(cancellationToken);
-        NotifyChanged();
+        await SaveAndRefreshAfterEditAsync("Tradition spirit categories saved.", cancellationToken);
     }
 
     public Task<ArmorTreeFlagEditorState?> PrepareArmorTreeFlagEditAsync(
@@ -4908,13 +4861,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         }
 
         await _presenter.ApplyArmorTreeFlagEditAsync(request, cancellationToken);
-        if (State.Error is null)
-        {
-            await _presenter.SaveAsync(cancellationToken);
-        }
-        _notice = State.Error is null ? "Armor-tree flags saved." : null;
-        await SyncShellAsync(cancellationToken);
-        NotifyChanged();
+        await SaveAndRefreshAfterEditAsync("Armor-tree flags saved.", cancellationToken);
     }
 
     public Task<GearStolenEditorState?> PrepareGearStolenEditAsync(
@@ -4935,13 +4882,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         }
 
         await _presenter.ApplyGearStolenEditAsync(request, cancellationToken);
-        if (State.Error is null)
-        {
-            await _presenter.SaveAsync(cancellationToken);
-        }
-        _notice = State.Error is null ? "Gear Stolen state saved." : null;
-        await SyncShellAsync(cancellationToken);
-        NotifyChanged();
+        await SaveAndRefreshAfterEditAsync("Gear Stolen state saved.", cancellationToken);
     }
 
     public Task<WeaponStolenEditorState?> PrepareWeaponStolenEditAsync(
@@ -4962,13 +4903,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         }
 
         await _presenter.ApplyWeaponStolenEditAsync(request, cancellationToken);
-        if (State.Error is null)
-        {
-            await _presenter.SaveAsync(cancellationToken);
-        }
-        _notice = State.Error is null ? "Weapon Stolen state saved." : null;
-        await SyncShellAsync(cancellationToken);
-        NotifyChanged();
+        await SaveAndRefreshAfterEditAsync("Weapon Stolen state saved.", cancellationToken);
     }
 
     public Task<GearEquipmentEditorState?> PrepareGearEquipmentEditAsync(
@@ -4993,13 +4928,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         }
 
         await _presenter.ApplyGearEquipmentEditAsync(request, cancellationToken);
-        if (State.Error is null)
-        {
-            await _presenter.SaveAsync(cancellationToken);
-        }
-        _notice = State.Error is null ? "Gear Equipped state saved." : null;
-        await SyncShellAsync(cancellationToken);
-        NotifyChanged();
+        await SaveAndRefreshAfterEditAsync("Gear Equipped state saved.", cancellationToken);
     }
 
     public Task<VehicleEquipmentInstalledEditorState?> PrepareVehicleEquipmentInstalledEditAsync(
@@ -5020,13 +4949,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         }
 
         await _presenter.ApplyVehicleEquipmentInstalledEditAsync(request, cancellationToken);
-        if (State.Error is null)
-        {
-            await _presenter.SaveAsync(cancellationToken);
-        }
-        _notice = State.Error is null ? "Vehicle Installed state saved." : null;
-        await SyncShellAsync(cancellationToken);
-        NotifyChanged();
+        await SaveAndRefreshAfterEditAsync("Vehicle Installed state saved.", cancellationToken);
     }
 
     public Task<VehicleDataProcessingFirewallSwapEditorState?> PrepareVehicleDataProcessingFirewallSwapEditAsync(
@@ -5094,13 +5017,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         }
 
         await _presenter.ApplyWeaponMatrixSwapEditAsync(request, cancellationToken);
-        if (State.Error is null)
-        {
-            await _presenter.SaveAsync(cancellationToken);
-        }
-        _notice = State.Error is null ? "Weapon Matrix values swapped." : null;
-        await SyncShellAsync(cancellationToken);
-        NotifyChanged();
+        await SaveAndRefreshAfterEditAsync("Weapon Matrix values swapped.", cancellationToken);
     }
 
     public Task<CareerWeaponFireEditorState?> PrepareCareerWeaponFireAsync(
@@ -5202,13 +5119,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         }
 
         await _presenter.ApplyGearOverclockerEditAsync(request, cancellationToken);
-        if (State.Error is null)
-        {
-            await _presenter.SaveAsync(cancellationToken);
-        }
-        _notice = State.Error is null ? "Gear Overclocker attribute saved." : null;
-        await SyncShellAsync(cancellationToken);
-        NotifyChanged();
+        await SaveAndRefreshAfterEditAsync("Gear Overclocker attribute saved.", cancellationToken);
     }
 
     public Task<GearAttackSwapEditorState?> PrepareGearAttackSwapEditAsync(
@@ -5268,13 +5179,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         }
 
         await _presenter.ApplyGearDataProcessingFirewallSwapEditAsync(request, cancellationToken);
-        if (State.Error is null)
-        {
-            await _presenter.SaveAsync(cancellationToken);
-        }
-        _notice = State.Error is null ? "Gear Data Processing or Firewall value swapped." : null;
-        await SyncShellAsync(cancellationToken);
-        NotifyChanged();
+        await SaveAndRefreshAfterEditAsync("Gear Data Processing or Firewall value swapped.", cancellationToken);
     }
 
     public Task<GearWirelessEditorState?> PrepareGearWirelessEditAsync(
@@ -5295,13 +5200,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         }
 
         await _presenter.ApplyGearWirelessEditAsync(request, cancellationToken);
-        if (State.Error is null)
-        {
-            await _presenter.SaveAsync(cancellationToken);
-        }
-        _notice = State.Error is null ? "Gear Wireless state saved." : null;
-        await SyncShellAsync(cancellationToken);
-        NotifyChanged();
+        await SaveAndRefreshAfterEditAsync("Gear Wireless state saved.", cancellationToken);
     }
 
     public Task<ImprovementActiveEditorState?> PrepareImprovementActiveEditAsync(
@@ -5321,13 +5220,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         }
 
         await _presenter.ApplyImprovementActiveEditAsync(request, cancellationToken);
-        if (State.Error is null)
-        {
-            await _presenter.SaveAsync(cancellationToken);
-        }
-        _notice = State.Error is null ? "Improvement active state saved." : null;
-        await SyncShellAsync(cancellationToken);
-        NotifyChanged();
+        await SaveAndRefreshAfterEditAsync("Improvement active state saved.", cancellationToken);
     }
 
     public Task<ImprovementNotesEditorState?> PrepareImprovementNotesEditAsync(
@@ -5347,13 +5240,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         }
 
         await _presenter.ApplyImprovementNotesEditAsync(request, cancellationToken);
-        if (State.Error is null)
-        {
-            await _presenter.SaveAsync(cancellationToken);
-        }
-        _notice = State.Error is null ? "Improvement notes saved." : null;
-        await SyncShellAsync(cancellationToken);
-        NotifyChanged();
+        await SaveAndRefreshAfterEditAsync("Improvement notes saved.", cancellationToken);
     }
 
     public Task<ImprovementGroupActiveEditorState?> PrepareImprovementGroupActiveEditAsync(
@@ -5373,13 +5260,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         }
 
         await _presenter.ApplyImprovementGroupActiveEditAsync(request, cancellationToken);
-        if (State.Error is null)
-        {
-            await _presenter.SaveAsync(cancellationToken);
-        }
-        _notice = State.Error is null ? "Improvement group states saved." : null;
-        await SyncShellAsync(cancellationToken);
-        NotifyChanged();
+        await SaveAndRefreshAfterEditAsync("Improvement group states saved.", cancellationToken);
     }
 
     public Task<ImprovementGroupAddEditorState?> PrepareImprovementGroupAddAsync(
@@ -5399,13 +5280,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         }
 
         await _presenter.ApplyImprovementGroupAddAsync(request, cancellationToken);
-        if (State.Error is null)
-        {
-            await _presenter.SaveAsync(cancellationToken);
-        }
-        _notice = State.Error is null ? "Improvement group added." : null;
-        await SyncShellAsync(cancellationToken);
-        NotifyChanged();
+        await SaveAndRefreshAfterEditAsync("Improvement group added.", cancellationToken);
     }
 
     public Task<FreeSpriteConversionEditorState?> PrepareFreeSpriteConversionAsync(
@@ -5425,13 +5300,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         }
 
         await _presenter.ApplyFreeSpriteConversionAsync(request, cancellationToken);
-        if (State.Error is null)
-        {
-            await _presenter.SaveAsync(cancellationToken);
-        }
-        _notice = State.Error is null ? "Converted to Free Sprite." : null;
-        await SyncShellAsync(cancellationToken);
-        NotifyChanged();
+        await SaveAndRefreshAfterEditAsync("Converted to Free Sprite.", cancellationToken);
     }
 
     public Task<MartialArtNotesEditorState?> PrepareMartialArtNotesEditAsync(
@@ -5450,13 +5319,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
                 "This runner changed while Martial Arts notes was open. Reopen it before saving.");
         }
         await _presenter.ApplyMartialArtNotesEditAsync(request, cancellationToken);
-        if (State.Error is null)
-        {
-            await _presenter.SaveAsync(cancellationToken);
-        }
-        _notice = State.Error is null ? "Martial Arts notes saved." : null;
-        await SyncShellAsync(cancellationToken);
-        NotifyChanged();
+        await SaveAndRefreshAfterEditAsync("Martial Arts notes saved.", cancellationToken);
     }
 
     public Task<MartialArtDeleteEditorState?> PrepareMartialArtDeleteAsync(
@@ -5479,13 +5342,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
                 "This runner changed while Martial Art deletion was open. Reopen it before saving.");
         }
         await _presenter.ApplyMartialArtDeleteAsync(request, cancellationToken);
-        if (State.Error is null)
-        {
-            await _presenter.SaveAsync(cancellationToken);
-        }
-        _notice = State.Error is null ? "Martial Art or Technique deleted." : null;
-        await SyncShellAsync(cancellationToken);
-        NotifyChanged();
+        await SaveAndRefreshAfterEditAsync("Martial Art or Technique deleted.", cancellationToken);
     }
 
     public Task<CreationLifestyleDeleteEditorState?> PrepareCreationLifestyleDeleteAsync(
@@ -5535,13 +5392,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         }
 
         await _presenter.ApplyCareerEdgeUseEditAsync(request, cancellationToken);
-        if (State.Error is null)
-        {
-            await _presenter.SaveAsync(cancellationToken);
-        }
-        _notice = State.Error is null ? "Edge use saved." : null;
-        await SyncShellAsync(cancellationToken);
-        NotifyChanged();
+        await SaveAndRefreshAfterEditAsync("Edge use saved.", cancellationToken);
     }
 
     public Task<CareerManualKarmaEditorState?> PrepareCareerManualKarmaEditAsync(
@@ -5648,13 +5499,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         }
 
         await _presenter.ApplyCareerCreateExpenseEditAsync(request, cancellationToken);
-        if (State.Error is null)
-        {
-            await _presenter.SaveAsync(cancellationToken);
-        }
-        _notice = State.Error is null ? "Expense saved." : null;
-        await SyncShellAsync(cancellationToken);
-        NotifyChanged();
+        await SaveAndRefreshAfterEditAsync("Expense saved.", cancellationToken);
     }
 
     public Task<CareerNuyenExpenseEditorState?> PrepareCareerNuyenExpenseEditAsync(
@@ -6727,13 +6572,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         }
 
         await _presenter.ApplyPsycheActiveEditAsync(request, cancellationToken);
-        if (State.Error is null)
-        {
-            await _presenter.SaveAsync(cancellationToken);
-        }
-        _notice = State.Error is null ? "Psyche state saved." : null;
-        await SyncShellAsync(cancellationToken);
-        NotifyChanged();
+        await SaveAndRefreshAfterEditAsync("Psyche state saved.", cancellationToken);
     }
 
     public async Task ApplyGearLocationAddAsync(
@@ -6749,13 +6588,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         }
 
         await _presenter.ApplyGearLocationAddAsync(request, cancellationToken);
-        if (State.Error is null)
-        {
-            await _presenter.SaveAsync(cancellationToken);
-        }
-        _notice = State.Error is null ? "Gear location added." : null;
-        await SyncShellAsync(cancellationToken);
-        NotifyChanged();
+        await SaveAndRefreshAfterEditAsync("Gear location added.", cancellationToken);
     }
 
     public async Task ApplyWeaponLocationAddAsync(
@@ -6771,13 +6604,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         }
 
         await _presenter.ApplyWeaponLocationAddAsync(request, cancellationToken);
-        if (State.Error is null)
-        {
-            await _presenter.SaveAsync(cancellationToken);
-        }
-        _notice = State.Error is null ? "Weapon location added." : null;
-        await SyncShellAsync(cancellationToken);
-        NotifyChanged();
+        await SaveAndRefreshAfterEditAsync("Weapon location added.", cancellationToken);
     }
 
     public async Task ApplyVehicleLocationAddAsync(
@@ -6793,13 +6620,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         }
 
         await _presenter.ApplyVehicleLocationAddAsync(request, cancellationToken);
-        if (State.Error is null)
-        {
-            await _presenter.SaveAsync(cancellationToken);
-        }
-        _notice = State.Error is null ? "Vehicle location added." : null;
-        await SyncShellAsync(cancellationToken);
-        NotifyChanged();
+        await SaveAndRefreshAfterEditAsync("Vehicle location added.", cancellationToken);
     }
 
     public async Task ApplyVehicleHomeNodeEditAsync(
@@ -6815,13 +6636,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         }
 
         await _presenter.ApplyVehicleHomeNodeEditAsync(request, cancellationToken);
-        if (State.Error is null)
-        {
-            await _presenter.SaveAsync(cancellationToken);
-        }
-        _notice = State.Error is null ? "Vehicle Home Node saved." : null;
-        await SyncShellAsync(cancellationToken);
-        NotifyChanged();
+        await SaveAndRefreshAfterEditAsync("Vehicle Home Node saved.", cancellationToken);
     }
 
     public async Task ApplyArmorHomeNodeEditAsync(
@@ -6837,13 +6652,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         }
 
         await _presenter.ApplyArmorHomeNodeEditAsync(request, cancellationToken);
-        if (State.Error is null)
-        {
-            await _presenter.SaveAsync(cancellationToken);
-        }
-        _notice = State.Error is null ? "Armor Home Node saved." : null;
-        await SyncShellAsync(cancellationToken);
-        NotifyChanged();
+        await SaveAndRefreshAfterEditAsync("Armor Home Node saved.", cancellationToken);
     }
 
     public async Task ApplyWeaponHomeNodeEditAsync(
@@ -6859,13 +6668,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         }
 
         await _presenter.ApplyWeaponHomeNodeEditAsync(request, cancellationToken);
-        if (State.Error is null)
-        {
-            await _presenter.SaveAsync(cancellationToken);
-        }
-        _notice = State.Error is null ? "Weapon Home Node saved." : null;
-        await SyncShellAsync(cancellationToken);
-        NotifyChanged();
+        await SaveAndRefreshAfterEditAsync("Weapon Home Node saved.", cancellationToken);
     }
 
     public async Task ApplyWeaponActiveCommlinkEditAsync(
@@ -6881,13 +6684,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         }
 
         await _presenter.ApplyWeaponActiveCommlinkEditAsync(request, cancellationToken);
-        if (State.Error is null)
-        {
-            await _presenter.SaveAsync(cancellationToken);
-        }
-        _notice = State.Error is null ? "Weapon Active Commlink saved." : null;
-        await SyncShellAsync(cancellationToken);
-        NotifyChanged();
+        await SaveAndRefreshAfterEditAsync("Weapon Active Commlink saved.", cancellationToken);
     }
 
     public async Task ApplyArmorActiveCommlinkEditAsync(
@@ -6903,13 +6700,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         }
 
         await _presenter.ApplyArmorActiveCommlinkEditAsync(request, cancellationToken);
-        if (State.Error is null)
-        {
-            await _presenter.SaveAsync(cancellationToken);
-        }
-        _notice = State.Error is null ? "Armor Active Commlink saved." : null;
-        await SyncShellAsync(cancellationToken);
-        NotifyChanged();
+        await SaveAndRefreshAfterEditAsync("Armor Active Commlink saved.", cancellationToken);
     }
 
     public async Task ApplyGearActiveCommlinkEditAsync(
@@ -6925,13 +6716,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         }
 
         await _presenter.ApplyGearActiveCommlinkEditAsync(request, cancellationToken);
-        if (State.Error is null)
-        {
-            await _presenter.SaveAsync(cancellationToken);
-        }
-        _notice = State.Error is null ? "Gear Active Commlink saved." : null;
-        await SyncShellAsync(cancellationToken);
-        NotifyChanged();
+        await SaveAndRefreshAfterEditAsync("Gear Active Commlink saved.", cancellationToken);
     }
 
     public async Task ApplyCyberwareActiveCommlinkEditAsync(
@@ -6947,13 +6732,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         }
 
         await _presenter.ApplyCyberwareActiveCommlinkEditAsync(request, cancellationToken);
-        if (State.Error is null)
-        {
-            await _presenter.SaveAsync(cancellationToken);
-        }
-        _notice = State.Error is null ? "Cyberware Active Commlink saved." : null;
-        await SyncShellAsync(cancellationToken);
-        NotifyChanged();
+        await SaveAndRefreshAfterEditAsync("Cyberware Active Commlink saved.", cancellationToken);
     }
 
     public async Task ApplyVehicleActiveCommlinkEditAsync(
@@ -6969,13 +6748,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         }
 
         await _presenter.ApplyVehicleActiveCommlinkEditAsync(request, cancellationToken);
-        if (State.Error is null)
-        {
-            await _presenter.SaveAsync(cancellationToken);
-        }
-        _notice = State.Error is null ? "Vehicle Active Commlink saved." : null;
-        await SyncShellAsync(cancellationToken);
-        NotifyChanged();
+        await SaveAndRefreshAfterEditAsync("Vehicle Active Commlink saved.", cancellationToken);
     }
 
     public async Task ApplyPrototypeTranshumanEditAsync(
@@ -6991,13 +6764,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         }
 
         await _presenter.ApplyPrototypeTranshumanEditAsync(request, cancellationToken);
-        if (State.Error is null)
-        {
-            await _presenter.SaveAsync(cancellationToken);
-        }
-        _notice = State.Error is null ? "Prototype Transhuman state saved." : null;
-        await SyncShellAsync(cancellationToken);
-        NotifyChanged();
+        await SaveAndRefreshAfterEditAsync("Prototype Transhuman state saved.", cancellationToken);
     }
 
     public async Task ApplyArmorDamageAdjustmentAsync(
@@ -7013,13 +6780,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         }
 
         await _presenter.ApplyArmorDamageAdjustmentAsync(request, cancellationToken);
-        if (State.Error is null)
-        {
-            await _presenter.SaveAsync(cancellationToken);
-        }
-        _notice = State.Error is null ? "Armor condition saved." : null;
-        await SyncShellAsync(cancellationToken);
-        NotifyChanged();
+        await SaveAndRefreshAfterEditAsync("Armor condition saved.", cancellationToken);
     }
 
     public async Task ApplyArmorEquipmentEditAsync(
@@ -7035,13 +6796,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         }
 
         await _presenter.ApplyArmorEquipmentEditAsync(request, cancellationToken);
-        if (State.Error is null)
-        {
-            await _presenter.SaveAsync(cancellationToken);
-        }
-        _notice = State.Error is null ? "Armor equipment saved." : null;
-        await SyncShellAsync(cancellationToken);
-        NotifyChanged();
+        await SaveAndRefreshAfterEditAsync("Armor equipment saved.", cancellationToken);
     }
 
     public async Task ApplyWeaponAccessoryIncludedEditAsync(
@@ -7057,13 +6812,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         }
 
         await _presenter.ApplyWeaponAccessoryIncludedEditAsync(request, cancellationToken);
-        if (State.Error is null)
-        {
-            await _presenter.SaveAsync(cancellationToken);
-        }
-        _notice = State.Error is null ? "Included-in-weapon state saved." : null;
-        await SyncShellAsync(cancellationToken);
-        NotifyChanged();
+        await SaveAndRefreshAfterEditAsync("Included-in-weapon state saved.", cancellationToken);
     }
 
     public async Task ApplyCritterPowerCountEditAsync(
@@ -7079,13 +6828,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         }
 
         await _presenter.ApplyCritterPowerCountEditAsync(request, cancellationToken);
-        if (State.Error is null)
-        {
-            await _presenter.SaveAsync(cancellationToken);
-        }
-        _notice = State.Error is null ? "Critter Power count state saved." : null;
-        await SyncShellAsync(cancellationToken);
-        NotifyChanged();
+        await SaveAndRefreshAfterEditAsync("Critter Power count state saved.", cancellationToken);
     }
 
     public async Task ApplySpiritFetteredEditAsync(
@@ -7112,13 +6855,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         }
 
         await _presenter.ApplySpiritNameChoiceEditAsync(request, cancellationToken);
-        if (State.Error is null)
-        {
-            await _presenter.SaveAsync(cancellationToken);
-        }
-        _notice = State.Error is null ? "Spirit/Sprite metatype saved." : null;
-        await SyncShellAsync(cancellationToken);
-        NotifyChanged();
+        await SaveAndRefreshAfterEditAsync("Spirit/Sprite metatype saved.", cancellationToken);
     }
 
     public async Task ApplyGearQuantityEditAsync(
@@ -7134,13 +6871,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         }
 
         await _presenter.ApplyGearQuantityEditAsync(request, cancellationToken);
-        if (State.Error is null)
-        {
-            await _presenter.SaveAsync(cancellationToken);
-        }
-        _notice = State.Error is null ? "Gear quantity saved." : null;
-        await SyncShellAsync(cancellationToken);
-        NotifyChanged();
+        await SaveAndRefreshAfterEditAsync("Gear quantity saved.", cancellationToken);
     }
 
     public async Task ApplyLifestyleIncrementEditAsync(
@@ -7156,13 +6887,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         }
 
         await _presenter.ApplyLifestyleIncrementEditAsync(request, cancellationToken);
-        if (State.Error is null)
-        {
-            await _presenter.SaveAsync(cancellationToken);
-        }
-        _notice = State.Error is null ? "Lifestyle intervals saved." : null;
-        await SyncShellAsync(cancellationToken);
-        NotifyChanged();
+        await SaveAndRefreshAfterEditAsync("Lifestyle intervals saved.", cancellationToken);
     }
 
     public async Task ApplyQualityLevelEditAsync(
@@ -7178,13 +6903,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         }
 
         await _presenter.ApplyQualityLevelEditAsync(request, cancellationToken);
-        if (State.Error is null)
-        {
-            await _presenter.SaveAsync(cancellationToken);
-        }
-        _notice = State.Error is null ? "Quality level saved." : null;
-        await SyncShellAsync(cancellationToken);
-        NotifyChanged();
+        await SaveAndRefreshAfterEditAsync("Quality level saved.", cancellationToken);
     }
 
     public Task<CyberwareCommerceEditorState?> PrepareCyberwareCommerceEditAsync(
@@ -7205,13 +6924,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         }
 
         await _presenter.ApplyCyberwareCommerceEditAsync(request, cancellationToken);
-        if (State.Error is null)
-        {
-            await _presenter.SaveAsync(cancellationToken);
-        }
-        _notice = State.Error is null ? "Cyberware commerce saved." : null;
-        await SyncShellAsync(cancellationToken);
-        NotifyChanged();
+        await SaveAndRefreshAfterEditAsync("Cyberware commerce saved.", cancellationToken);
     }
 
     public async Task ApplyLocationRenameAsync(
@@ -7227,13 +6940,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         }
 
         await _presenter.ApplyLocationRenameAsync(request, cancellationToken);
-        if (State.Error is null)
-        {
-            await _presenter.SaveAsync(cancellationToken);
-        }
-        _notice = State.Error is null ? "Location renamed." : null;
-        await SyncShellAsync(cancellationToken);
-        NotifyChanged();
+        await SaveAndRefreshAfterEditAsync("Location renamed.", cancellationToken);
     }
 
     public async Task ExecuteDialogActionAsync(string actionId, CancellationToken cancellationToken = default)
