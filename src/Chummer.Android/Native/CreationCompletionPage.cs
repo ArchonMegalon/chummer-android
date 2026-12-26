@@ -485,9 +485,14 @@ public sealed partial class CreationCompletionPage : NativePageBase
             return;
         }
         if (_busy && _analysis is not null) AddReadProgress();
+        // Leaving an original check only cancels observation on this page.
+        // Never offer discard or start a competing remote action during the read.
+        if (_busy && Suggestions.Recovering && _analysis?.IndeterminateStatus is not null)
+        {
+            AddReturnToCreation(appearance, render, stopWaiting: true);
+            return;
+        }
         AddCancel(appearance, render);
-        // The original check also includes local revalidation. Its old quality
-        // prompts cannot describe the result while that same operation is pending.
         if (_busy && _analysis?.IndeterminateStatus is not null) return;
         RenderSourceRecovery(appearance, render);
         if (_accountLinkDisplay is not null) AddAccountLink(appearance, render);
@@ -1188,7 +1193,18 @@ public sealed partial class CreationCompletionPage : NativePageBase
         long appearance = CaptureAppearanceGeneration(), version = _inputVersion;
         var intent = await ConfirmHostedRequestAsync(inputs, () => CreateBuildIntent(inputs, owner, vehicleRequirements),
             appearance, version);
-        if (intent is null || !CanStartHostedRequest()) return;
+        if (intent is null)
+        {
+            // Nothing was dispatched. Only restore editable values, never the
+            // old consent or its controls. An account/selection change retires both.
+            if (vehicleReview is not null && CanStartHostedRequest() && VehiclePreferenceCurrent(vehicleReview))
+            {
+                _vehiclePreferenceReview = vehicleReview;
+                Refresh();
+            }
+            return;
+        }
+        if (!CanStartHostedRequest()) return;
         var send = Suggestions.StartSend(ReadToken);
         if (send is null) return;
         _busy = true;
@@ -1231,6 +1247,11 @@ public sealed partial class CreationCompletionPage : NativePageBase
             if (_proposal is { } proposal)
             {
                 validatingProposal = true;
+                analysis.Progress.BeginProposalReview();
+                UpdateReadProgress();
+                await Task.Yield();
+                readToken.ThrowIfCancellationRequested();
+                if (!CurrentInput(appearance, version) || !ProposalCurrent(proposal)) return;
                 // Draft review is independent of cash, carryover and Career readiness.
                 Observe("draft-review-start");
                 var draft = await Coordinator.ReviewCreationCompletionDraftAsync(proposal, readToken);
@@ -1251,8 +1272,7 @@ public sealed partial class CreationCompletionPage : NativePageBase
                 // terms through the admitted proposal, never use the original
                 // Street fallback or construct an authority from display values.
                 Observe("cash-start");
-                analysis.Report(new(CompletionAnalysisStage.StartingCash,
-                    CompletionAnalysisProgress.MissingOnlyStageCount, CompletionAnalysisProgress.MissingOnlyStageCount + 1));
+                analysis.Report(new(CompletionAnalysisStage.StartingCash, 1, 2));
                 readToken.ThrowIfCancellationRequested();
                 if (!CurrentInput(appearance, version) || !ProposalCurrent(proposal)) return;
                 if (TryReuseDraftStartingCash(candidateCashSources))
@@ -2313,10 +2333,12 @@ public sealed partial class CreationCompletionPage : NativePageBase
         _footer.Add(cancel);
     }
 
-    private void AddReturnToCreation(long appearance, long render, bool requireUnlinked = false)
+    private void AddReturnToCreation(long appearance, long render, bool requireUnlinked = false, bool stopWaiting = false)
     {
-        var back = NativeTheme.PrimaryButton(Copy("Quality.ReturnToCreation", "Return to manual Creation"));
-        back.AutomationId = "creation-completion-return";
+        var back = NativeTheme.PrimaryButton(stopWaiting
+            ? Copy("Ai.StopWaiting", "Stop waiting and return to Creation")
+            : Copy("Quality.ReturnToCreation", "Return to manual Creation"));
+        back.AutomationId = stopWaiting ? "creation-completion-stop-waiting" : "creation-completion-return";
         back.Clicked += async (_, _) =>
         {
             if (!IsCurrentPage(appearance) || render != _render || _leaving || _discarding

@@ -39,6 +39,51 @@ internal sealed record CompletionRoundCustody(
 
 public sealed partial class CreationCompletionCustodyJournal
 {
+    // History stays in the original bounded, digest-covered envelope. It consumes
+    // bytes, never active slots. Each active round reserves its eventual Apply and
+    // retirement before paid admission. The validated Apply shape has four text
+    // fields of at most 256 characters (at most six JSON bytes each), fixed hashes
+    // and an optional fixed-shape link; 8 KiB includes its envelope separator.
+    private const int ReservedApplyBytes = 8 * 1024;
+    private const int ReservedRetirementBytes = 512;
+
+    private static bool UsesApplyReservation(CompletionCustody apply, CompletionRoundCustody round)
+    {
+        // Draft saves have no Career link. Matching source/owner custody only
+        // accounts for storage; Retire still cannot settle or remove their paid
+        // fence. Its separate witnessed Draft retirement remains mandatory.
+        if (apply.Draft && apply.CareerRound is null)
+            return !apply.LocalOwner && apply.Owner == round.Owner && apply.Workspace == round.Workspace
+                && apply.ContentRevision == round.ContentRevision && apply.SavedRevision == round.SavedRevision
+                && (apply.Authority != round.Authority || apply.Transition == round.Transition);
+        if (apply.CareerRound?.OpenId != round.Original.OpenId) return false;
+        try { ValidateCareerRound(apply, round, requireActive: true); return true; }
+        catch (IOException) { return false; } // Ambiguous Career rows keep their own slot.
+    }
+
+    private static int ReservedApplyCount(CompletionCustody[] rows, CompletionRoundCustody[]? rounds)
+        => rounds?.Count(round => round.Retirement is null
+            && !rows.Any(row => UsesApplyReservation(row, round))) ?? 0;
+
+    private static int ActiveAdmissionSlots(CompletionCustody[] rows, CompletionRoundCustody[]? rounds)
+        => rows.Length + (rounds?.Count(round => round.Retirement is null) ?? 0)
+            + ReservedApplyCount(rows, rounds);
+
+    private static long AdmissionBytes(CompletionCustody[] rows, CompletionRoundCustody[]? rounds)
+        => SerializeEnvelope(rows, rounds).LongLength
+            + (long)ReservedApplyBytes * ReservedApplyCount(rows, rounds)
+            + (long)ReservedRetirementBytes * (rounds?.Count(round => round.Retirement is null) ?? 0);
+
+    private static bool FitsAdmissionBytes(CompletionCustody[] rows, CompletionRoundCustody[]? rounds)
+        => AdmissionBytes(rows, rounds) <= MaximumBytes;
+
+    private static bool FitsRoundUpdate(Envelope envelope, CompletionRoundCustody[] rounds)
+        => SerializeEnvelope(envelope.Rows, rounds).Length <= MaximumBytes
+            // Old files did not reserve bytes. Keep their original recovery path;
+            // new admissions must first fit the full reservation budget.
+            && (!FitsAdmissionBytes(envelope.Rows, envelope.Rounds)
+                || FitsAdmissionBytes(envelope.Rows, rounds));
+
     internal static CompletionCareerRoundLink CaptureCareerRoundLink(
         CompletionCustody row, CompletionRoundSettlement settled)
     {
@@ -149,7 +194,9 @@ public sealed partial class CreationCompletionCustodyJournal
             {
                 var envelope = ReadEnvelopeLocked();
                 var rounds = envelope.Rounds ?? [];
-                return (rounds, envelope.Rows.Length + rounds.Length >= RunnerSessionCoordinator.PendingCreationCompletionCapacity);
+                return (rounds,
+                    ActiveAdmissionSlots(envelope.Rows, rounds) + 2 > RunnerSessionCoordinator.PendingCreationCompletionCapacity
+                    || AdmissionBytes(envelope.Rows, rounds) + ReservedApplyBytes + ReservedRetirementBytes >= MaximumBytes);
             }
             catch { _faulted = true; throw; }
         }
@@ -178,12 +225,14 @@ public sealed partial class CreationCompletionCustodyJournal
                     return false;
                 // Only a definite capacity-only refusal may use manual guidance.
                 // Conflicts and uncertain writes retain original recovery semantics.
-                if (envelope.Rows.Length + rounds.Length >= RunnerSessionCoordinator.PendingCreationCompletionCapacity)
+                var next = rounds.Append(row).ToArray();
+                if (ActiveAdmissionSlots(envelope.Rows, next) > RunnerSessionCoordinator.PendingCreationCompletionCapacity
+                    || !FitsAdmissionBytes(envelope.Rows, next))
                 {
                     atCapacity = true;
                     return false;
                 }
-                WriteLocked(envelope.Rows, [.. rounds, row]);
+                WriteLocked(envelope.Rows, next);
                 return true;
             }
             catch { _faulted = true; throw; }
@@ -206,7 +255,9 @@ public sealed partial class CreationCompletionCustodyJournal
                     throw new IOException("Completion round identity differs.");
                 var next = original with { LastCommand = command };
                 ValidateRound(next);
+                rows = rows.ToArray();
                 rows[index] = next;
+                if (!FitsRoundUpdate(envelope, rows)) throw new IOException("Completion custody capacity exceeded.");
                 WriteLocked(envelope.Rows, rows);
                 return next;
             }
@@ -256,13 +307,16 @@ public sealed partial class CreationCompletionCustodyJournal
             if (envelope.RoundsDigest is not null) throw new IOException("Invalid round custody.");
             return;
         }
+        foreach (var row in rounds) ValidateRound(row);
         var active = rounds.Where(row => row.Retirement is null).ToArray();
-        if (rounds.Length + envelope.Rows.Length > RunnerSessionCoordinator.PendingCreationCompletionCapacity
+        // Validate physical active rows, not new-admission reservations: old v1
+        // files could contain eight active rounds. They must remain recoverable.
+        // The unchanged MaximumBytes bounds history without dropping any old ID.
+        if (active.Length + envelope.Rows.Length > RunnerSessionCoordinator.PendingCreationCompletionCapacity
             || envelope.RoundsDigest != CharacterCreationFinalizationDigest.Compute(rounds)
             || active.Select(x => (x.Owner, x.Workspace)).Distinct().Count() != active.Length
             || rounds.Select(x => x.Original.OpenId).Distinct().Count() != rounds.Length)
             throw new IOException("Invalid round custody.");
-        foreach (var row in rounds) ValidateRound(row);
     }
 
     private static void ValidateRound(CompletionRoundCustody row)

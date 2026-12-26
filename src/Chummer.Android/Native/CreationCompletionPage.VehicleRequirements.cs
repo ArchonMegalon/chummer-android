@@ -123,6 +123,8 @@ public sealed partial class CreationCompletionPage
         _footer.Clear();
         var panel = new VerticalStackLayout { Spacing = 8, AutomationId = "creation-completion-vehicle-preference" };
         _body.Add(panel);
+        // Keep preflight errors visible when returning to the same editable form.
+        AddBlockers(_blockers);
         panel.Add(NativeTheme.Title(VehicleCopy("Title", "Vehicles and drones (optional)")));
         panel.Add(NativeTheme.Body(VehicleCopy("Help", "Choose what this runner needs for this AI request, or skip. Existing choices stay unchanged."), NativeTheme.Muted));
 

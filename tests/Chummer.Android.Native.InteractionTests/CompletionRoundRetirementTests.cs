@@ -32,6 +32,9 @@ internal static partial class AfterRunAuthorityHarness
         RoundCareerRetirementChecksExistingDisposition();
         RoundCareerLegacyRowsRemainConservative();
         RoundCareerLinkHonorsCapacity();
+        RoundAdmissionReservesApplyAtTheLastSlot();
+        RoundLegacyActiveCapacityRemainsRecoverable();
+        RoundHistoryStillValidatesEveryRecord();
         RoundCareerRetirementPreservesAtomicityOnFailure();
         RoundCareerLinkRejectsTamperedDisk();
         RunCompletionQualityCustodyCases();
@@ -192,20 +195,44 @@ internal static partial class AfterRunAuthorityHarness
     private static void RoundRetirementRetainsHistoryAtCapacity()
         => WithRoundJournal((path, journal) =>
         {
-            for (int i = 0; i < RunnerSessionCoordinator.PendingCreationCompletionCapacity; i++)
+            var history = new List<CompletionRoundCustody>();
+            bool saturated = false;
+            for (int i = 0; i < 128; i++)
             {
                 var next = RoundCustody();
-                RoundAssert(journal.BeginRound(next), "SETUP capacity admission failed.");
+                byte[] before = File.ReadAllBytes(Path.Combine(path, CreationCompletionCustodyJournal.FileName));
+                if (!journal.BeginRound(next, out bool atCapacity))
+                {
+                    RoundAssert(atCapacity && before.SequenceEqual(File.ReadAllBytes(
+                        Path.Combine(path, CreationCompletionCustodyJournal.FileName))),
+                        "Bounded history refusal changed existing custody or hid capacity.");
+                    saturated = true;
+                    break;
+                }
                 var row = RoundDispatch(journal, next);
-                RoundAssert(journal.RetireRound(CompletionRoundSettlement.Observe(row, RoundOwner, RoundSettled(row))!,
-                    RoundOwner, CompletionRoundDisposition.Discarded), "SETUP capacity retirement failed.");
+                var settled = CompletionRoundSettlement.Observe(row, RoundOwner, RoundSettled(row));
+                // Include escaping expansion in the reserved Apply bytes, then
+                // prove that even the last admitted round can finish durably.
+                var apply = (RoundCareerApplyIdentity(row, RoundOwner) with
+                {
+                    Key = new string('\uffff', 256)
+                }).WithCareerRound(settled);
+                RoundAssert(journal.Add(apply, 0), "An admitted paid round had no room for Apply.");
+                journal.RetireCareerAfterNavigation(apply);
+                history.Add(journal.ReadRounds().Single(item => item.Original.OpenId == next.Original.OpenId));
+                RoundAssert(new FileInfo(Path.Combine(path, CreationCompletionCustodyJournal.FileName)).Length
+                    <= CreationCompletionCustodyJournal.MaximumBytes, "History exceeded the byte bound.");
             }
-            byte[] before = File.ReadAllBytes(Path.Combine(path, CreationCompletionCustodyJournal.FileName));
-            RoundAssert(!journal.BeginRound(RoundCustody()) && journal.IsAvailable
-                && journal.ReadRounds().Length == RunnerSessionCoordinator.PendingCreationCompletionCapacity
-                && before.SequenceEqual(File.ReadAllBytes(Path.Combine(path, CreationCompletionCustodyJournal.FileName))),
-                "Saturation silently evicted historical paid fences.");
-            Console.WriteLine("PASS bounded saturation preserves all historical operations");
+            var cold = CreationCompletionCustodyJournal.CreateForPrivateDirectory(() => path);
+            RoundAssert(saturated && history.Count > 8 && cold.IsAvailable && cold.Read().Length == 0
+                && cold.ReadActiveRounds().Length == 0 && cold.ReadRounds().SequenceEqual(history),
+                "Bounded saturation lost history, Apply recovery or readable custody.");
+            RoundAssert(!cold.BeginRound(RoundCustody(), out bool full) && full && cold.IsAvailable,
+                "Restart forgot bounded history saturation or disabled recovery.");
+            foreach (var retired in history)
+                RoundAssert(!cold.BeginRound(retired with { LastCommand = retired.Original, Retirement = null }, out bool capacity)
+                    && !capacity, "Saturation forgot an old OpenId or mislabeled its conflict.");
+            Console.WriteLine("PASS bounded byte saturation preserves every ID and the final admitted Apply");
         });
 
     private static void RoundRetirementChecksDigestFamilies()
@@ -666,24 +693,200 @@ internal static partial class AfterRunAuthorityHarness
     }
 
     private static void RoundCareerLinkHonorsCapacity()
+    {
+        foreach (int count in new[] { 7, 8, 12 })
+            WithRoundJournal((path, journal) =>
+            {
+                for (int i = 0; i < count; i++)
+                {
+                    var historical = RoundCareerFixture(journal);
+                    RoundAssert(journal.RetireRound(historical.Settled, historical.Settled.Owner,
+                        CompletionRoundDisposition.Discarded), "SETUP Career capacity history failed.");
+                }
+                var history = journal.ReadRounds();
+                byte[] before = File.ReadAllBytes(Path.Combine(path, CreationCompletionCustodyJournal.FileName));
+                var cold = CreationCompletionCustodyJournal.CreateForPrivateDirectory(() => path);
+                RoundAssert(cold.IsAvailable && !cold.ReadRoundsWithCapacity().AtCapacity
+                    && cold.ReadRounds().SequenceEqual(history)
+                    && before.SequenceEqual(File.ReadAllBytes(Path.Combine(path, CreationCompletionCustodyJournal.FileName))),
+                    "Reopening settled history changed bytes or exhausted active admission.");
+                var fixture = RoundCareerFixture(cold);
+                RoundAssert(cold.Add(fixture.Apply, 0), "Settled history stranded a new reviewed Apply.");
+                var reopened = CreationCompletionCustodyJournal.CreateForPrivateDirectory(() => path);
+                RoundAssert(reopened.Read().Single() == fixture.Apply
+                    && reopened.ReadActiveRounds().Single() == fixture.Paid,
+                    "Restart lost the new Apply or its active paid fence.");
+                reopened.RetireCareerAfterNavigation(fixture.Apply);
+                var final = CreationCompletionCustodyJournal.CreateForPrivateDirectory(() => path);
+                RoundAssert(final.Read().Length == 0 && final.ReadActiveRounds().Length == 0
+                    && final.ReadRounds().Length == count + 1
+                    && final.ReadRounds().Take(count).SequenceEqual(history),
+                    "New Career retirement evicted or changed settled history.");
+                foreach (var retired in history)
+                    RoundAssert(!final.BeginRound(retired with { Retirement = null, LastCommand = retired.Original }),
+                        "New Career retirement allowed reuse of a historical OpenId.");
+            });
+        Console.WriteLine("PASS 7, 8 and more than 8 settled operations allow new review/Apply after restart");
+    }
+
+    private static CompletionRoundCustody RoundCustodyForWorkspace(string workspace)
+    {
+        var template = RoundCustody();
+        var original = template.Original with
+        {
+            Open = template.Original.Open! with
+            {
+                Selection = template.Original.Open.Selection with { WorkspaceId = workspace }
+            }
+        };
+        return template with { Workspace = workspace, Original = original, LastCommand = original };
+    }
+
+    private static void RoundAdmissionReservesApplyAtTheLastSlot()
+    {
+        foreach (int manualCount in new[] { 6, 7 })
+            WithRoundJournal((path, journal) =>
+            {
+                for (int i = 0; i < manualCount; i++)
+                    RoundAssert(journal.Add(RoundCareerApplyIdentity(RoundCustodyForWorkspace("manual-" + i), RoundOwner), 0),
+                        "SETUP manual capacity failed.");
+                var before = File.ReadAllBytes(Path.Combine(path, CreationCompletionCustodyJournal.FileName));
+                var round = RoundCustody();
+                bool admitted = journal.BeginRound(round, out bool atCapacity);
+                RoundAssert(admitted == (manualCount == 6) && atCapacity == (manualCount == 7),
+                    "Paid admission failed to account for its later Apply slot.");
+                if (!admitted)
+                {
+                    RoundAssert(journal.ReadRoundsWithCapacity().AtCapacity
+                        && before.SequenceEqual(File.ReadAllBytes(Path.Combine(path, CreationCompletionCustodyJournal.FileName))),
+                        "Last-slot refusal wrote custody or disagreed with the capacity read.");
+                    return;
+                }
+                var paid = RoundDispatch(journal, round);
+                var settled = CompletionRoundSettlement.Observe(paid, RoundOwner, RoundSettled(paid));
+                var apply = RoundCareerApplyIdentity(paid, RoundOwner).WithCareerRound(settled);
+                RoundAssert(!journal.Add(apply with { CareerRound = null }, 0)
+                    && !journal.Add(apply, 1) && !journal.Add(apply, int.MaxValue) && !journal.Add(apply, -1),
+                    "Ambiguous or in-process custody borrowed the exact linked Apply reservation.");
+                var cold = CreationCompletionCustodyJournal.CreateForPrivateDirectory(() => path);
+                var draft = apply with { Draft = true, CareerRound = null };
+                var foreign = new OwnerContextStamp(new OwnerScope("foreign-round-owner"),
+                    RoundOwner.AuthorityInstanceId, RoundOwner.TransitionRevision);
+                var aba = new OwnerContextStamp(RoundOwner.Owner,
+                    RoundOwner.AuthorityInstanceId, RoundOwner.TransitionRevision + 1);
+                RoundAssert(!cold.Add(draft with { ContentRevision = draft.ContentRevision + 1 }, 0)
+                    && !cold.Add(RoundCareerApplyIdentity(paid, foreign) with { Draft = true }, 0)
+                    && !cold.Add(RoundCareerApplyIdentity(paid, aba) with { Draft = true }, 0)
+                    && cold.Add(draft, 0), "Matching Draft could not use reserved Apply capacity or accepted the wrong source.");
+                cold.Retire(draft);
+                RoundAssert(cold.ReadActiveRounds().Single() == paid,
+                    "Draft capacity accounting settled its paid fence without a witness.");
+                RoundAssert(cold.ReadRoundsWithCapacity().AtCapacity && cold.Add(apply, 0)
+                    && cold.Read().Length == 7 && cold.ReadActiveRounds().Single() == paid,
+                    "The last admitted paid round could not use its reserved Apply after restart.");
+            });
+
+        WithRoundJournal((path, journal) =>
+        {
+            var paidRounds = new List<CompletionRoundCustody>();
+            for (int i = 0; i < RunnerSessionCoordinator.PendingCreationCompletionCapacity / 2; i++)
+            {
+                var round = RoundCustodyForWorkspace("live-" + i);
+                RoundAssert(journal.BeginRound(round), "SETUP live admission failed.");
+                paidRounds.Add(RoundDispatch(journal, round));
+            }
+            byte[] before = File.ReadAllBytes(Path.Combine(path, CreationCompletionCustodyJournal.FileName));
+            RoundAssert(!journal.BeginRound(RoundCustody(), out bool capacity) && capacity
+                && !journal.Add(RoundCareerApplyIdentity(RoundCustody(), RoundOwner), 0)
+                && before.SequenceEqual(File.ReadAllBytes(Path.Combine(path, CreationCompletionCustodyJournal.FileName))),
+                "Another operation consumed a live round's reserved Apply slot.");
+            var cold = CreationCompletionCustodyJournal.CreateForPrivateDirectory(() => path);
+            foreach (var paid in paidRounds)
+            {
+                RoundAssert(CompletionRoundSettlement.Observe(paid, RoundOwner,
+                    RoundSettled(paid) with { Outcome = AndroidCompletionRoundOutcome.Uncertain }) is null,
+                    "An ambiguous response became settlement authority.");
+                var settled = CompletionRoundSettlement.Observe(paid, RoundOwner, RoundSettled(paid));
+                RoundAssert(cold.Add(RoundCareerApplyIdentity(paid, RoundOwner).WithCareerRound(settled), 0),
+                    "Reserved Apply failed at full live capacity.");
+            }
+            var reopened = CreationCompletionCustodyJournal.CreateForPrivateDirectory(() => path);
+            RoundAssert(reopened.Read().Length == 4 && reopened.ReadActiveRounds().SequenceEqual(paidRounds)
+                && reopened.ReadRoundsWithCapacity().AtCapacity,
+                "Full live custody dropped ambiguous records or forgot reservations on restart.");
+        });
+        Console.WriteLine("PASS live paid rounds reserve Apply capacity without borrowing ambiguous rows");
+    }
+
+    // Fixture of the exact old v1 encoding, including files the new admission
+    // policy would not create. No migration or eviction is allowed on read.
+    private static byte[] RoundHistoricalEnvelope(CompletionRoundCustody[] rounds, string? digest = null)
+        => JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            Schema = "chummer.android.completion-custody.v1",
+            Rows = Array.Empty<CompletionCustody>(),
+            Digest = CharacterCreationFinalizationDigest.Compute(Array.Empty<CompletionCustody>()),
+            Rounds = rounds,
+            RoundsDigest = digest ?? CharacterCreationFinalizationDigest.Compute(rounds)
+        });
+
+    private static void RoundLegacyActiveCapacityRemainsRecoverable()
         => WithRoundJournal((path, journal) =>
         {
-            for (int i = 1; i < RunnerSessionCoordinator.PendingCreationCompletionCapacity; i++)
-            {
-                var historical = RoundCareerFixture(journal);
-                RoundAssert(journal.RetireRound(historical.Settled, historical.Settled.Owner,
-                    CompletionRoundDisposition.Discarded), "SETUP Career capacity history failed.");
-            }
-            var fixture = RoundCareerFixture(journal);
-            var history = journal.ReadRounds();
-            RoundCareerRefusesWithoutWrite(path, () => journal.Add(fixture.Apply, 0),
-                "Career link bypassed capacity or evicted a historical paid fence.");
+            var legacy = Enumerable.Range(0, 8).Select(i => RoundCustodyForWorkspace("legacy-" + i)).ToArray();
+            for (int i = 0; i < legacy.Length; i++)
+                legacy[i] = legacy[i] with
+                {
+                    LastCommand = legacy[i].Original with { Open = null, Round = 2, ExpectedVersion = 3 }
+                };
+            string file = Path.Combine(path, CreationCompletionCustodyJournal.FileName);
+            byte[] bytes = RoundHistoricalEnvelope(legacy);
+            File.WriteAllBytes(file, bytes);
             var cold = CreationCompletionCustodyJournal.CreateForPrivateDirectory(() => path);
-            RoundAssert(cold.Read().Length == 0 && cold.ReadRounds().SequenceEqual(history)
-                && cold.ReadActiveRounds().Single() == fixture.Paid,
-                "Saturated Career admission changed retained history.");
-            Console.WriteLine("PASS linked Career admission preserves capacity and all paid history");
+            RoundAssert(cold.IsAvailable && cold.ReadActiveRounds().SequenceEqual(legacy)
+                && cold.ReadRoundsWithCapacity().AtCapacity && bytes.SequenceEqual(File.ReadAllBytes(file)),
+                "Old eight-active-round custody was rejected, rewritten or dropped.");
+            RoundAssert(!cold.BeginRound(RoundCustody(), out bool capacity) && capacity,
+                "Legacy active overcommit admitted more work.");
+            for (int i = 0; i < 5; i++)
+                RoundAssert(cold.RetireRound(CompletionRoundSettlement.Observe(legacy[i], RoundOwner, RoundSettled(legacy[i]))!,
+                    RoundOwner, CompletionRoundDisposition.Discarded), "Legacy active custody could not settle.");
+            var reopened = CreationCompletionCustodyJournal.CreateForPrivateDirectory(() => path);
+            RoundAssert(reopened.ReadRounds().Length == 8
+                && reopened.ReadActiveRounds().SequenceEqual(legacy.Skip(5))
+                && !reopened.ReadRoundsWithCapacity().AtCapacity && reopened.BeginRound(RoundCustody())
+                && reopened.ReadRounds().Length == 9,
+                "Settling legacy work lost ambiguous rows or did not release active capacity.");
+            Console.WriteLine("PASS old eight-active-round files recover without migration or eviction");
         });
+
+    private static void RoundHistoryStillValidatesEveryRecord()
+    {
+        foreach (string mutation in new[] { "digest", "duplicate", "active" })
+            WithRoundJournal((path, journal) =>
+            {
+                for (int i = 0; i < 9; i++)
+                {
+                    var fixture = RoundCareerFixture(journal);
+                    RoundAssert(journal.RetireRound(fixture.Settled, RoundOwner, CompletionRoundDisposition.Discarded),
+                        "SETUP long-history retirement failed.");
+                }
+                var history = journal.ReadRounds();
+                string? oldDigest = mutation == "digest" ? CharacterCreationFinalizationDigest.Compute(history) : null;
+                if (mutation == "digest")
+                    history[8] = history[8] with { Retirement = history[8].Retirement! with
+                        { Disposition = CompletionRoundDisposition.AppliedDraft } };
+                else if (mutation == "duplicate") history[8] = history[0];
+                else history = Enumerable.Range(0, 9).Select(i => RoundCustodyForWorkspace("invalid-live-" + i)).ToArray();
+                byte[] invalid = RoundHistoricalEnvelope(history, oldDigest);
+                string file = Path.Combine(path, CreationCompletionCustodyJournal.FileName);
+                File.WriteAllBytes(file, invalid);
+                var cold = CreationCompletionCustodyJournal.CreateForPrivateDirectory(() => path);
+                RoundAssert(!cold.IsAvailable && invalid.SequenceEqual(File.ReadAllBytes(file)),
+                    "History separation relaxed digest, duplicate-ID or physical active bounds.");
+            });
+        Console.WriteLine("PASS long history retains digest, duplicate-ID and physical active validation");
+    }
 
     private static void RoundCareerRetirementPreservesAtomicityOnFailure()
     {

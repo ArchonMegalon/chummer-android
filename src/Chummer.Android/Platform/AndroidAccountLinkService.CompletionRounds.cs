@@ -37,6 +37,8 @@ public sealed partial class AndroidAccountLinkService
     private const int CompletionRoundResponseBytes = 96 * 1024;
     // Signed operation reads share the Hub write limiter with other phone work.
     private static readonly TimeSpan CompletionPollInterval = TimeSpan.FromSeconds(5);
+    // Bound foreground observation, independently of hosted work and HTTP deadlines.
+    private static readonly TimeSpan CompletionObservationWindow = TimeSpan.FromMinutes(2);
     private TimeProvider _completionPollingTimeProvider = TimeProvider.System;
     private static readonly JsonSerializerOptions CompletionRoundJson = new(JsonSerializerDefaults.Web)
     {
@@ -118,9 +120,26 @@ public sealed partial class AndroidAccountLinkService
             string? operationId = CompletionHostedIdentity.OperationId(original);
             string wireAction = action == "operation-status" && operationId is null ? "status" : action;
             int limitedReads = 0;
+            TimeProvider pollingClock = _completionPollingTimeProvider;
+            long observationStarted = pollingClock.GetTimestamp();
+            bool ObservationExpired()
+                => pollingClock.GetElapsedTime(observationStarted) >= CompletionObservationWindow;
+            AndroidCompletionRoundResult ObservationExpiredResult()
+                => Failure(changesRemote && proofReleased
+                    ? AndroidCompletionRoundOutcome.Uncertain : AndroidCompletionRoundOutcome.Unavailable);
+            async Task<bool> WaitForObservationAsync(TimeSpan delay)
+            {
+                TimeSpan remaining = CompletionObservationWindow - pollingClock.GetElapsedTime(observationStarted);
+                // Ending observation before Retry-After never permits an early read.
+                if (remaining > TimeSpan.Zero)
+                    await Task.Delay(delay < remaining ? delay : remaining, pollingClock, ct).ConfigureAwait(false);
+                CheckCurrent();
+                return !ObservationExpired();
+            }
             while (true)
             {
                 CheckCurrent();
+                if (responseReceived && ObservationExpired()) return ObservationExpiredResult();
                 bool poll = wireAction == "operation-status";
                 bool preferAsync = wireAction is "open" or "round" or "quality-review" or "quality-confirm";
                 // Old complete requests without the quality consent schema stay
@@ -134,6 +153,7 @@ public sealed partial class AndroidAccountLinkService
                 // bearer, proof, or captured owner authority survives a restart.
                 StoredGrant grant = await ReadContinuationGrantAsync(expected, ct).ConfigureAwait(false);
                 CheckCurrent();
+                if (responseReceived && ObservationExpired()) return ObservationExpiredResult();
                 var authority = CreateContinuationAuthority(expected, grant, () => proofReleased = true);
                 string path = poll ? CompletionRoundRoot + "/operations/" + operationId : CompletionRoundRoot + "/" + wireAction;
                 using var response = await _httpTransport.PostJsonAsync(path, payload, authority, ct, preferAsync).ConfigureAwait(false);
@@ -149,8 +169,7 @@ public sealed partial class AndroidAccountLinkService
                     limitedReads = Math.Min(limitedReads + 1, 5);
                     TimeSpan delay = CompletionLimitDelay(response, limitedReads);
                     response.Dispose();
-                    await Task.Delay(delay, _completionPollingTimeProvider, ct).ConfigureAwait(false);
-                    CheckCurrent();
+                    if (!await WaitForObservationAsync(delay).ConfigureAwait(false)) return ObservationExpiredResult();
                     continue;
                 }
                 // An older synchronous server has no operation route. Fall back
@@ -198,8 +217,7 @@ public sealed partial class AndroidAccountLinkService
                         // Dispose response before waiting; leaving the page stops
                         // observation, not the accepted hosted work.
                         response.Dispose();
-                        await Task.Delay(retryAfter, _completionPollingTimeProvider, ct).ConfigureAwait(false);
-                        CheckCurrent();
+                        if (!await WaitForObservationAsync(retryAfter).ConfigureAwait(false)) return ObservationExpiredResult();
                         wireAction = "operation-status";
                         continue;
                     }

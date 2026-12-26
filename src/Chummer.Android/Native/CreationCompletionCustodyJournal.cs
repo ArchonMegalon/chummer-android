@@ -191,10 +191,13 @@ public sealed partial class CreationCompletionCustodyJournal
                 var rows = envelope.Rows;
                 Validate(row);
                 _ = RequireCareerRoundIndex(envelope, row, requireActive: true);
-                if (rows.Length + (envelope.Rounds?.Length ?? 0) + otherUnresolved >= RunnerSessionCoordinator.PendingCreationCompletionCapacity
+                var next = rows.Append(row).ToArray();
+                if (otherUnresolved < 0
+                    || (long)ActiveAdmissionSlots(next, envelope.Rounds) + otherUnresolved > RunnerSessionCoordinator.PendingCreationCompletionCapacity
+                    || !FitsAdmissionBytes(next, envelope.Rounds)
                     || rows.Any(x => x.Owner == row.Owner && x.LocalOwner == row.LocalOwner && x.Workspace == row.Workspace))
                     return false;
-                WriteLocked([.. rows, row], envelope.Rounds);
+                WriteLocked(next, envelope.Rounds);
                 return true;
             }
             catch { _faulted = true; throw; }

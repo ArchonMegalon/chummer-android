@@ -31,6 +31,18 @@ internal sealed class CompletionReadProgress
         if (!TryReport(initial)) throw new ArgumentException("Invalid progress state.", nameof(initial));
     }
 
+    // Only the owner of the verified proposal can make this handoff. Reports
+    // already queued by transport cannot switch the display back to waiting.
+    private bool _reviewingProposal;
+
+    public void BeginProposalReview()
+    {
+        if (RoundProgress is null) throw new InvalidOperationException("No hosted round is active.");
+        RoundProgress = null;
+        _reviewingProposal = true;
+        Deterministic = new(CompletionAnalysisStage.PreparingReview, 0, 2);
+    }
+
     public bool TryReport(CompletionAnalysisProgress status)
     {
         if (RoundProgress is not null || Deterministic is not { } previous
@@ -45,7 +57,7 @@ internal sealed class CompletionReadProgress
 
     public bool TryReport(CompletionRoundProgress status)
     {
-        if (!Enum.IsDefined(status.Phase) || status.Round < 0 || status.Sequence < 0
+        if (_reviewingProposal || !Enum.IsDefined(status.Phase) || status.Round < 0 || status.Sequence < 0
             || status.Phase is (CompletionRoundPhase.Observe or CompletionRoundPhase.Propose
                 or CompletionRoundPhase.CoreEvaluate or CompletionRoundPhase.Compare) && status.Round == 0
             || status.Phase == CompletionRoundPhase.Queued && !status.ServerQueueAdmitted

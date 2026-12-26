@@ -1225,7 +1225,9 @@ internal static partial class AfterRunAuthorityHarness
         Require(RunnerSessionCoordinator.PendingCreationCompletionCapacity == 8
             && journal.Read().Length == 0 && journal.ReadRounds().Length == 0,
             "SETUP: capacity regression requires an empty, eight-operation journal.");
-        for (int i = 0; i < RunnerSessionCoordinator.PendingCreationCompletionCapacity; i++)
+        // Each live operation must leave space for its future Apply record.
+        const int activeCount = RunnerSessionCoordinator.PendingCreationCompletionCapacity / 2;
+        for (int i = 0; i < activeCount; i++)
         {
             var template = RoundCustody();
             var original = template.Original with
@@ -1240,15 +1242,12 @@ internal static partial class AfterRunAuthorityHarness
                 Owner = owner.Owner.Value, Authority = owner.AuthorityInstanceId, Transition = owner.TransitionRevision,
                 Workspace = original.Open!.Selection.WorkspaceId, Original = original, LastCommand = original
             };
-            Require(journal.BeginRound(retained), "SETUP: historical operation admission failed.");
-            var dispatched = RoundDispatch(journal, retained);
-            var settled = CompletionRoundSettlement.Observe(dispatched, owner, RoundSettled(dispatched));
-            Require(settled is not null && journal.RetireRound(settled, owner, CompletionRoundDisposition.Discarded),
-                "SETUP: historical operation did not settle and retire through the journal.");
+            Require(journal.BeginRound(retained), "SETUP: active operation admission failed.");
+            RoundDispatch(journal, retained);
         }
         var history = journal.ReadRounds();
-        Require(journal.IsAvailable && history.Length == 8 && journal.ReadActiveRounds().Length == 0
-            && history.All(row => row.Retirement?.Disposition == CompletionRoundDisposition.Discarded
+        Require(journal.IsAvailable && history.Length == activeCount && journal.ReadActiveRounds().Length == activeCount
+            && history.All(row => row.Retirement is null
                 && row.Workspace != runtime.Id.Value)
             && journal.Read().Length == 0
             && runtime.Coordinator.ReadColdCompletionCustodyState() == RunnerSessionCoordinator.CompletionColdCustodyState.Empty
@@ -1318,11 +1317,11 @@ internal static partial class AfterRunAuthorityHarness
         var cold = CreationCompletionCustodyJournal.CreateForPrivateDirectory(
             () => Path.Combine(runtime.StateDirectory, "completion-private"));
         Require(journal.IsAvailable && before.SequenceEqual(File.ReadAllBytes(path))
-            && cold.IsAvailable && cold.Read().Length == 0 && cold.ReadActiveRounds().Length == 0
+            && cold.IsAvailable && cold.Read().Length == 0 && cold.ReadActiveRounds().Length == activeCount
             && JsonSerializer.Serialize(cold.ReadRounds()) == JsonSerializer.Serialize(history)
             && fixture.CompletionRequests == 0 && fixture.ContinuationRequests == 0,
             "Capacity refusal or guidance changed, evicted or replayed retained operations across restart.");
-        Console.WriteLine("PASS eight-round history: empty new-runner custody, dedicated manual guidance, no recovery/disclosure/eviction/send");
+        Console.WriteLine("PASS four active rounds reserve Apply: empty new-runner custody, dedicated manual guidance, no recovery/disclosure/eviction/send");
     }
 
     // AUTHORED, UNRUN. The selected books and house profile are fixed before
