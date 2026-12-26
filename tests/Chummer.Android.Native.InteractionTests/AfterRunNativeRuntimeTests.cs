@@ -160,6 +160,58 @@ public class AfterRunCalendarProjectionProxy : DispatchProxy
 
 internal static partial class AfterRunAuthorityHarness
 {
+    // Run in a separate process. Uncertain local ownership intentionally stays
+    // blocked for the rest of the process, including subsequent page appearances.
+    public static async Task RunCareerOwnerUnavailableAsync(string contentRoot)
+    {
+        using var ui = new IssuedPageUiContext();
+        await ui.RunAsync(async () =>
+        {
+            await using var runtime = new NativeRewardRuntime(contentRoot, beforeRunGear: true);
+            var coordinator = runtime.Coordinator;
+            await coordinator.InitializeAsync();
+            await runtime.LoadRunnerAsync();
+            await coordinator.SwitchWorkspaceAsync(coordinator.State.OpenWorkspaces.Single(x => x.Id == runtime.Id));
+
+            var entry = coordinator.CaptureBeforeRunEntry()
+                ?? throw new InvalidOperationException("Expected a saved Before Run entry.");
+            var frame = new Sr5BeforeRunGearFrame(entry.Owner, entry.Runner, null, null, null);
+            Require(coordinator.IsBeforeRunLoadoutIdentityCurrent(frame), "Expected an admitted loadout.");
+            var career = new Sr5CareerWizardPage(coordinator);
+            var navigation = new NavigationPage(career);
+            async Task AppearAsync(NativePageBase page)
+            {
+                await ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing"));
+                await ui.DrainDispatchedAsyncVoidAsync();
+            }
+
+            await AppearAsync(career);
+            Require(MinimalVisible(career).Any(v => v.AutomationId == "sr5-career-action-after-run"),
+                "Expected Career before storage failure.");
+            IssuedPageLifecycle(career, "OnDisappearing");
+            const string key = "sr5.career.owner.v1";
+            runtime.Settings.Set(key, "invalid-owner");
+            await AppearAsync(career);
+            Require(ReferenceEquals(navigation.CurrentPage, career)
+                && MinimalVisible(career).Any(v => v.AutomationId == "sr5-career-wizard-storage-unavailable")
+                && !MinimalVisible(career).Any(v => v.AutomationId is "sr5-career-wizard-retry" or "sr5-career-action-after-run"),
+                "Do not offer a same-process retry or the old action after owner read failure.");
+            IssuedPageLifecycle(career, "OnDisappearing");
+
+            var presets = new Sr5BeforeRunLoadoutsPage(coordinator, frame);
+            var presetsNavigation = new NavigationPage(presets);
+            await AppearAsync(presets);
+            Require(ReferenceEquals(presetsNavigation.CurrentPage, presets)
+                && MinimalVisible(presets).OfType<Label>().Any(l => l.Text == WizardStrings.CareerStorageUnavailable)
+                && !coordinator.IsBeforeRunLoadoutIdentityCurrent(frame) && !coordinator.IsBeforeRunEntryCurrent(entry)
+                && coordinator.CaptureCareerSocialEntry() is null && coordinator.CaptureBeforeRunEntry() is null
+                && runtime.Settings.Get(key, "") == "invalid-owner",
+                "Preset refresh must block the old frame and leave the saved owner untouched.");
+            IssuedPageLifecycle(presets, "OnDisappearing");
+            Console.WriteLine("PASS Career and loadout navigation block uncertain owner without replacing it.");
+        });
+    }
+
     public static async Task RunImplantRecoveryAsync(string contentRoot)
     {
         using var ui = new IssuedPageUiContext();

@@ -15,6 +15,11 @@ internal sealed record CareerLifestylesScreen(
 
 public sealed partial class RunnerSessionCoordinator
 {
+    private Sr5AfterRunRewardRunnerBinding? CaptureCareerNavigationBinding()
+        => PreferencesSr5CareerCheckpointOwnerAuthority.TryReadForNavigation() is Guid id
+            ? CaptureAfterRunRewardBinding(id)
+            : null;
+
     // Before-run navigation is independent of legacy action-probe errors (for
     // example a saved runner with no EDG attribute). Keep the error intact; this
     // admission is not mutation authority. Destinations must read their exact
@@ -22,16 +27,14 @@ public sealed partial class RunnerSessionCoordinator
     internal CareerSocialEntry? CaptureBeforeRunEntry()
     {
         if (State.DisplayOwnerContext is not { IsValid: true } owner) return null;
-        var runner = CaptureAfterRunRewardBinding(
-            new PreferencesSr5CareerCheckpointOwnerAuthority().CurrentOwnerId);
+        if (CaptureCareerNavigationBinding() is not { } runner) return null;
         var entry = new CareerSocialEntry(owner, runner);
         return IsBeforeRunEntryCurrent(entry) ? entry : null;
     }
 
     internal bool IsBeforeRunEntryCurrent(CareerSocialEntry entry, bool requireRevision = true)
     {
-        var current = CaptureAfterRunRewardBinding(
-            new PreferencesSr5CareerCheckpointOwnerAuthority().CurrentOwnerId);
+        if (CaptureCareerNavigationBinding() is not { } current) return false;
         return !_disposed && entry.Owner.IsValid
             && IsSavedBeforeRunSelection(entry.Runner) && IsSavedBeforeRunSelection(current)
             && current.SameSelection(entry.Runner)
@@ -51,16 +54,14 @@ public sealed partial class RunnerSessionCoordinator
     internal CareerSocialEntry? CaptureCareerSocialEntry()
     {
         if (State.DisplayOwnerContext is not { IsValid: true } owner) return null;
-        var runner = CaptureAfterRunRewardBinding(
-            new PreferencesSr5CareerCheckpointOwnerAuthority().CurrentOwnerId);
+        if (CaptureCareerNavigationBinding() is not { } runner) return null;
         var entry = new CareerSocialEntry(owner, runner);
         return IsCareerSocialEntryCurrent(entry) ? entry : null;
     }
 
     internal bool IsCareerSocialEntryCurrent(CareerSocialEntry entry)
     {
-        var current = CaptureAfterRunRewardBinding(
-            new PreferencesSr5CareerCheckpointOwnerAuthority().CurrentOwnerId);
+        if (CaptureCareerNavigationBinding() is not { } current) return false;
         return !_disposed && entry.Runner.IsCleanSavedSr5() && current.IsCleanSavedSr5()
             && current.SameSelection(entry.Runner)
             && current.ContentRevision == entry.Runner.ContentRevision

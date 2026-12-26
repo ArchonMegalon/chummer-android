@@ -260,6 +260,9 @@
   <data name="Creation.Dashboard.LifestylesRecovery" xml:space="preserve">
     <value>Lebensstil-Auswahl öffnen oder neu laden.</value>
   </data>
+  <data name="Career.StorageUnavailable" xml:space="preserve">
+    <value>Chummer konnte die lokalen Karrieredaten nicht prüfen. Schließe die App und öffne sie erneut, bevor du fortfährst.</value>
+  </data>
   <data name="Career.NavigationUnavailable" xml:space="preserve">
     <value>Öffne einen SR5-Charakter und löse bestehende Konflikte, um die Karriere zu öffnen.</value>
   </data>

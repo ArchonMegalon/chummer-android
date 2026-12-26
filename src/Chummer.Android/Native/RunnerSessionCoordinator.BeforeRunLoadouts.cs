@@ -15,8 +15,8 @@ public sealed partial class RunnerSessionCoordinator
             && IsSavedBeforeRunSelection(frame.Selection)
             && IsCareerNavigationOwnerCurrent(frame.Owner)
             && _shellPresenter.State.OwnerContext == frame.Owner
-            && CaptureAfterRunRewardBinding(new PreferencesSr5CareerCheckpointOwnerAuthority().CurrentOwnerId)
-                .SameSelection(frame.Selection);
+            && CaptureCareerNavigationBinding() is { } current
+            && current.SameSelection(frame.Selection);
 
     // Reuse the actual Gear catalog, owner/revision guards and original-command
     // journal. A preset never creates a second mutation owner or dispatch lane.

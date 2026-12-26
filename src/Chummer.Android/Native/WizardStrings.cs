@@ -14,6 +14,9 @@ public static class WizardStrings
         "Chummer.Android.Resources.Localization.WizardStrings",
         typeof(WizardStrings).Assembly);
 
+    internal static string CareerStorageUnavailable => Get("Career.StorageUnavailable",
+        "Chummer couldn’t verify the local Career data. Close and reopen the app before continuing.");
+
     public static string Get(string key, string fallback)
         => Get(key, fallback, CultureInfo.CurrentUICulture);
 

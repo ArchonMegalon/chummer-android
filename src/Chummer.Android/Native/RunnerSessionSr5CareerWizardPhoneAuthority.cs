@@ -431,16 +431,14 @@ public sealed partial class RunnerSessionCoordinator
     internal CareerSocialEntry? CaptureSr5CareerWizardNavigation()
     {
         if (State.DisplayOwnerContext is not { IsValid: true } owner) return null;
-        var runner = CaptureAfterRunRewardBinding(
-            new PreferencesSr5CareerCheckpointOwnerAuthority().CurrentOwnerId);
+        if (CaptureCareerNavigationBinding() is not { } runner) return null;
         var entry = new CareerSocialEntry(owner, runner);
         return IsSr5CareerWizardNavigationCurrent(entry) ? entry : null;
     }
 
     internal bool IsSr5CareerWizardNavigationCurrent(CareerSocialEntry entry)
     {
-        var current = CaptureAfterRunRewardBinding(
-            new PreferencesSr5CareerCheckpointOwnerAuthority().CurrentOwnerId);
+        if (CaptureCareerNavigationBinding() is not { } current) return false;
         return !_disposed && entry.Owner.IsValid && current.OwnerId != Guid.Empty
             && State.WorkspaceId is { } workspace && workspace == current.WorkspaceId
             && current.ActivationGeneration > 0 && current.Created && !current.IsBusy

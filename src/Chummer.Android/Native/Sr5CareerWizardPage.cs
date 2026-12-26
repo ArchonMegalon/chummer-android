@@ -87,6 +87,12 @@ public sealed class Sr5CareerWizardPage : NativePageBase
 
         if (_navigation is not { } entry || !Coordinator.IsSr5CareerWizardNavigationCurrent(entry))
         {
+            if (PreferencesSr5CareerCheckpointOwnerAuthority.IsUnavailable)
+            {
+                AddStatus(WizardStrings.CareerStorageUnavailable,
+                    "sr5-career-wizard-storage-unavailable", NativeTheme.Danger);
+                return;
+            }
             AddStatus(WizardStrings.Get("Career.NavigationUnavailable",
                 "Open an SR5 runner and resolve any conflict to open Career."),
                 "sr5-career-wizard-unavailable", NativeTheme.Danger);

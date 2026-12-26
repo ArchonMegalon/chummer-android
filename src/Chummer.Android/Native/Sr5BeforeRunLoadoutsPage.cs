@@ -91,7 +91,9 @@ public sealed class Sr5BeforeRunLoadoutsPage : NativePageBase
         if (!Coordinator.IsBeforeRunLoadoutIdentityCurrent(_frame))
         {
             ResetDraft();
-            _body.Add(NativeTheme.Body(Sr5CareerFlowStrings.Text("The runner or account changed. Return to Before the run and reopen gear.")));
+            _body.Add(NativeTheme.Body(PreferencesSr5CareerCheckpointOwnerAuthority.IsUnavailable
+                ? WizardStrings.CareerStorageUnavailable
+                : Sr5CareerFlowStrings.Text("The runner or account changed. Return to Before the run and reopen gear.")));
             return;
         }
         if (_working || _message is not null)
