@@ -1447,6 +1447,25 @@ internal static partial class AfterRunAuthorityHarness
         {
             var previous = screenField.GetValue(page);
             var finished = new HashSet<long>();
+            var busy = new Dictionary<string, HashSet<long>>
+            {
+                ["transfer"] = new(),
+                ["reload"] = new(),
+                ["history"] = new()
+            };
+            void CountBusyRender(object? sender, ElementEventArgs args)
+            {
+                if (args.Element is not ActivityIndicator { AutomationId: "sr5-healing-working" }
+                    || busyField.GetValue(page) is not true
+                    || previous is not NativeRecoveryScreen original
+                    || !runtime.Coordinator.IsNaturalRecoverySelectionCurrent(original.Entry)) return;
+                // This runner has saved wounds but no prior recovery result.
+                // The history read is required and must produce no extra render.
+                string phase = ReferenceEquals(screenField.GetValue(page), previous) ? "transfer"
+                    : body.Children.OfType<Label>().Any(label => label.AutomationId == "sr5-healing-saved-outcome")
+                        ? "history" : "reload";
+                busy[phase].Add((long)renderField.GetValue(page)!);
+            }
             void CountSettledRender(object? sender, ElementEventArgs args)
             {
                 // Match the existing rest-confirmation observation: one count per
@@ -1454,10 +1473,20 @@ internal static partial class AfterRunAuthorityHarness
                 if (busyField.GetValue(page) is false && screenField.GetValue(page) is NativeRecoveryScreen next
                     && !ReferenceEquals(next, previous)) finished.Add((long)renderField.GetValue(page)!);
             }
+            body.ChildAdded += CountBusyRender;
             body.ChildAdded += CountSettledRender;
             try { await TapAsync(id); }
-            finally { body.ChildAdded -= CountSettledRender; }
+            finally
+            {
+                body.ChildAdded -= CountBusyRender;
+                body.ChildAdded -= CountSettledRender;
+            }
             Check(finished.Count == 1, $"{id} rebuilt the settled screen {finished.Count} times instead of once.");
+            foreach (var (phase, renders) in busy)
+            {
+                int expected = phase == "history" ? 0 : 1;
+                Check(renders.Count == expected, $"{id} rendered {phase} {renders.Count} times, expected {expected}.");
+            }
         }
         async Task<(long Revision, int Physical, int Stun, string Saved, string Transfers, int Count)> SnapshotAsync()
         {
@@ -2384,7 +2413,13 @@ internal static partial class AfterRunAuthorityHarness
         probe.Session = new(true, condition, condition, CanonicalRevision: entry.Runner.SavedRevision);
         var clock = new DamageSaveFeedbackClock();
         DamageSaveFeedbackTimer? timer = null;
-        var page = new Sr5NaturalRecoveryPage(runtime.Coordinator, clock, () => timer = new DamageSaveFeedbackTimer());
+        TaskCompletionSource? warmProgressStarted = null;
+        var page = new Sr5NaturalRecoveryPage(runtime.Coordinator, clock, () =>
+        {
+            timer = new DamageSaveFeedbackTimer();
+            warmProgressStarted?.TrySetResult();
+            return timer;
+        });
         Label Progress() => IssuedElements(page).OfType<Label>().Single(x => x.AutomationId == "sr5-healing-status");
         var navigation = new NavigationPage(page);
         const string checkedCopy = "Reservation checked. The result is still unconfirmed.";
@@ -3288,6 +3323,49 @@ internal static partial class AfterRunAuthorityHarness
                         && reader.Reads == previousPlans && Issued().Session is null
                         && Buttons().Count(x => x.AutomationId == "sr5-healing-condition-recover") == 1,
                         "An unavailable original check must retain the exact transfer without a second submission.");
+
+                    // A same-selection busy transition denies a fresh screen. The
+                    // terminal notice still has to retire on a later Changed event.
+                    var clean = runtime.Presenter.State;
+                    var stateProperty = runtime.Presenter.GetType().GetProperty(nameof(runtime.Presenter.State))!;
+                    var contextField = typeof(Sr5NaturalRecoveryPage).GetField("_context", BindingFlags.Instance | BindingFlags.NonPublic)!;
+                    var notify = coordinatorType.GetMethod("NotifyChanged", BindingFlags.Instance | BindingFlags.NonPublic)!;
+                    const string unconfirmed = "Your Play save is unconfirmed.";
+                    foreach (var stale in new[]
+                    {
+                        entry with { Owner = new OwnerContextStamp(entry.Owner.Owner, Guid.NewGuid().ToString("N"), 1) },
+                        entry with { Runner = entry.Runner with { WorkspaceId = new(Guid.NewGuid().ToString("D")) } }
+                    })
+                    {
+                        IssuedPageLifecycle(page, "OnDisappearing");
+                        await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+                        int checks = probe.TransferLookups, sessionReads = probe.SessionReads;
+                        var pendingSelection = Issued().Entry;
+                        try
+                        {
+                            probe.DuringTransferLookup = () => stateProperty.SetValue(runtime.Presenter, clean with { IsBusy = true });
+                            await Tap("sr5-healing-condition-recover");
+                            Require(runtime.Presenter.State.IsBusy && screenField.GetValue(page) is null
+                                && Equals(contextField.GetValue(page), pendingSelection) && Copy().Contains(unconfirmed, StringComparison.Ordinal),
+                                "Unadmitted reload must keep the selection binding for the pending Play notice.");
+                        }
+                        finally
+                        {
+                            probe.DuringTransferLookup = null;
+                            stateProperty.SetValue(runtime.Presenter, clean);
+                        }
+                        // Model an old selection without invalidating the shared fixture.
+                        contextField.SetValue(page, stale);
+                        notify.Invoke(runtime.Coordinator, null);
+                        await JoinIssuedPageAsync(ui.DrainDispatchedAsyncVoidAsync());
+                        Require(!Copy().Contains(unconfirmed, StringComparison.Ordinal)
+                            && Copy().Contains("The selected runner or account changed.", StringComparison.Ordinal)
+                            && !Buttons().Any(x => x.AutomationId is "sr5-healing-condition-confirm" or "sr5-healing-condition-recover")
+                            && probe.TransferLookups == checks + 1 && probe.LastTransferOperation == transferPending.Review.OperationId
+                            && probe.SessionReads == sessionReads && reader.Reads == previousPlans && probe.Submits == previousSubmits
+                            && probe.UnexpectedCalls == previousUnexpected && transferPending.SameOriginal(journal.ReadTransfer(entry.Owner, runtime.Id)),
+                            "Queued owner or runner change must retire feedback without a second lookup, submission or journal change.");
+                    }
                 }
                 finally
                 {
@@ -3607,13 +3685,20 @@ internal static partial class AfterRunAuthorityHarness
             RequireRetained(replacement);
             await Open(pending);
 
-            // Interrupt an actual bridge lookup before it returns, then reopen.
+            // Reopen the same page while the interrupted bridge lookup still holds its gate.
             var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var lookupExited = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             using var release = new ManualResetEventSlim();
+            int interruptedRecoveries = probe.Recoveries;
+            var interruptedWrites = (probe.Submits, probe.AbsenceChecks, probe.ReservationResolutions, reader.Recoveries);
+            var interruptedReads = (probe.Reads, probe.SessionReads, reader.Reads);
+            string interruptedJournal = File.ReadAllText(journalPath);
             probe.DuringRecover = () =>
             {
                 entered.TrySetResult(true);
-                if (!release.Wait(TimeSpan.FromSeconds(30))) throw new TimeoutException("Pending lookup was not released.");
+                bool wasReleased = release.Wait(TimeSpan.FromSeconds(30));
+                lookupExited.TrySetResult(wasReleased);
+                if (!wasReleased) throw new TimeoutException("Pending lookup was not released.");
             };
             var check = Buttons().Single(x => x.AutomationId == "sr5-healing-recover");
             Task interrupted = ui.BeginAsyncVoid(() => ((IButtonController)check).SendClicked());
@@ -3627,10 +3712,57 @@ internal static partial class AfterRunAuthorityHarness
                 clock.Advance(10);
                 waiting.FireQueued();
                 Require(!waiting.IsRunning && waitingLabel.Text == initial, "Leaving must retire progress and ignore a queued tick.");
+
+                warmProgressStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                Task reopened = ui.AttachAsyncVoid(interrupted, () => IssuedPageLifecycle(page, "OnAppearing"));
+                await warmProgressStarted.Task.WaitAsync(TimeSpan.FromSeconds(30));
+                Require(ReferenceEquals(reopened, interrupted) && !reopened.IsCompleted && !release.IsSet,
+                    "Warm appearance must join the still-blocked lookup's actual callback group.");
+                Require(!lookupExited.Task.IsCompleted && owners.ActiveLeases == 1,
+                    "Reopening must show progress before the interrupted lookup releases its owner lease.");
+                var reopening = timer ?? throw new Exception("Missing warm appearance timer.");
+                var reopeningLabel = Progress();
+                string? loading = reopeningLabel.Text;
+                Require(!ReferenceEquals(reopening, waiting) && !ReferenceEquals(reopeningLabel, waitingLabel)
+                    && reopening.IsRunning && reopening.IsRepeating && reopening.Interval == TimeSpan.FromSeconds(5)
+                    && loading == "Loading saved play condition and recovery… You can go back while this is checked."
+                    && Buttons().Any(x => x.AutomationId == "sr5-healing-back")
+                    && Buttons().All(x => x.AutomationId == "sr5-healing-back"),
+                    "Warm return must show its own loading feedback and only Back while the old lookup holds the gate.");
+                clock.Advance(5);
+                reopening.Fire();
+                string? elapsed = reopeningLabel.Text;
+                Require(ReferenceEquals(Progress(), reopeningLabel) && elapsed == $"{loading}\nStill working. 5 s elapsed."
+                    && !reopened.IsCompleted && !release.IsSet,
+                    "The new appearance must update its own wait label before the old lookup is released.");
+                clock.Advance(5);
+                waiting.FireQueued();
+                Require(!waiting.IsRunning && waitingLabel.Text == initial && reopening.IsRunning
+                    && ReferenceEquals(Progress(), reopeningLabel) && reopeningLabel.Text == elapsed,
+                    "A queued old tick must leave both the retired label and the new appearance's label untouched.");
+                Require(!lookupExited.Task.IsCompleted && !release.IsSet
+                    && probe.Recoveries == interruptedRecoveries + 1
+                    && interruptedWrites == (probe.Submits, probe.AbsenceChecks, probe.ReservationResolutions, reader.Recoveries)
+                    && interruptedReads == (probe.Reads, probe.SessionReads, reader.Reads)
+                    && !Copy().Contains(checkedCopy, StringComparison.Ordinal),
+                    "Warm waiting and timer ticks must not start another lookup, read or command, or claim a completed check.");
+                RequireRetained(pending);
             }
-            finally { release.Set(); await JoinIssuedPageAsync(interrupted); probe.DuringRecover = null; }
-            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+            finally
+            {
+                release.Set();
+                // This exact task now tracks both the interrupted tap and the warm appearance.
+                try { await JoinIssuedPageAsync(interrupted); }
+                finally { probe.DuringRecover = null; warmProgressStarted = null; }
+            }
+            await JoinIssuedPageAsync(ui.DrainDispatchedAsyncVoidAsync());
             Require(!Copy().Contains(checkedCopy, StringComparison.Ordinal), "An interrupted lookup must not publish completed feedback after reopening.");
+            Require(lookupExited.Task.IsCompletedSuccessfully && lookupExited.Task.Result
+                && probe.Recoveries == interruptedRecoveries + 1
+                && interruptedWrites == (probe.Submits, probe.AbsenceChecks, probe.ReservationResolutions, reader.Recoveries)
+                && File.ReadAllText(journalPath) == interruptedJournal
+                && Buttons().Any(x => x.AutomationId == "sr5-healing-recover"),
+                "Both joined callbacks must retain the original request and check route without replaying a command or lookup.");
             RequireRetained(pending);
 
             // Queue a real tap, then change account before coordinator admission.
@@ -3721,6 +3853,7 @@ internal static partial class AfterRunAuthorityHarness
         internal int SessionReads { get; private set; }
         internal int TransferLookups { get; private set; }
         internal string? LastTransferOperation { get; private set; }
+        internal Action? DuringTransferLookup { get; set; }
         internal int Recoveries { get; private set; }
         internal int AbsenceChecks { get; private set; }
         internal int ReservationResolutions { get; private set; }
@@ -3742,6 +3875,7 @@ internal static partial class AfterRunAuthorityHarness
                 {
                     TransferLookups++;
                     LastTransferOperation = transferOperation;
+                    DuringTransferLookup?.Invoke();
                     return SessionApiResult<SessionConditionTransferReceipt>.Failed(
                         SessionPlayFailures.Unavailable("session_recovery_result_unknown"));
                 }

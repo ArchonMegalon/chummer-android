@@ -417,6 +417,20 @@ internal static partial class AfterRunAuthorityHarness
             if (_operations == 0) _callback.TrySetResult();
             return _callback.Task;
         }
+        public Task AttachAsyncVoid(Task pending, Action action)
+        {
+            var callback = _callback;
+            Require(ReferenceEquals(Current, this) && !IsDispatchRequired && _operations > 0
+                && !pending.IsCompleted && callback is not null && ReferenceEquals(callback.Task, pending),
+                "SETUP: attachment requires the exact pending async-void group on the managed UI pump.");
+            // Opt in to another real lifecycle entry without replacing the source;
+            // OperationCompleted joins the entire group when its last entry ends.
+            int previous = AsyncVoidStarts;
+            action();
+            Require(ReferenceEquals(_callback, callback) && AsyncVoidStarts > previous,
+                "SETUP: attachment replaced the callback source or did not enter actual async-void.");
+            return pending;
+        }
         public async Task DrainDispatchedAsyncVoidAsync()
         {
             Require(ReferenceEquals(Current, this), "SETUP: drain must run on the managed UI pump.");
