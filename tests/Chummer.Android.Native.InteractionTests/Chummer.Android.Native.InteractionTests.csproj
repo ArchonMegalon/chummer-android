@@ -121,6 +121,7 @@
     <Compile Include="CreationCompletionOwnerRuntimeTests.cs" />
     <Compile Include="CreationCompletionPageRuntimeTests.cs" />
     <Compile Include="CreationCompletionDraftRuntimeTests.cs" />
+    <Compile Include="CreationCompletionRiggerPreferencesTests.cs" />
     <Compile Include="CreationCompletionColdRuntimeTests.cs" />
     <Compile Include="CreationManualLoadoutRuntimeTests.cs" />
     <Compile Include="CreationAugmentationRuntimeTests.cs" />

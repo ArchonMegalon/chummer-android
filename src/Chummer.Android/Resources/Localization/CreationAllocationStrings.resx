@@ -1067,6 +1067,7 @@ Karma remaining: {1}</value></data>
   <data name="Completion.Progress.Round.Round" xml:space="preserve"><value>Current round: {0}. Total rounds and remaining time unknown.</value></data>
   <data name="Attributes.FoundationLockNotice" xml:space="preserve"><value>Attributes save automatically. Saving locks priorities, heritage and talent. Review them before changing an attribute.</value></data>
   <data name="Completion.VehiclePreference.Title" xml:space="preserve"><value>Vehicles and drones (optional)</value></data>
+  <data name="Completion.VehiclePreference.ReviewChanged" xml:space="preserve"><value>Vehicle and drone preferences are no longer current. Return to creation and review them again before requesting suggestions.</value></data>
   <data name="Completion.VehiclePreference.Help" xml:space="preserve"><value>Choose what this runner needs for this AI request, or skip. Existing choices stay unchanged.</value></data>
   <data name="Completion.VehiclePreference.Transport" xml:space="preserve"><value>Transport</value></data>
   <data name="Completion.VehiclePreference.Drones" xml:space="preserve"><value>Drone role</value></data>

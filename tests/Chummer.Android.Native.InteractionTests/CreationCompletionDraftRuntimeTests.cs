@@ -123,29 +123,6 @@ internal static partial class AfterRunAuthorityHarness
         Console.WriteLine("PASS Starter suggestions session isolation.");
     }
 
-    internal static Task RunRiggerPreferencesAsync(string contentRoot)
-    {
-        CheckSuggestionSession();
-        AssertTransitionToLocalReview(
-            new CompletionReadProgress(new CompletionRoundProgress(CompletionRoundPhase.Waiting, 0, 0)), 1);
-        var needs = new CharacterCreationVehicleRequirements(CharacterCreationMobilityRequirement.OwnedTransport,
-            CharacterCreationDroneRequirement.OwnedDrone, 3, 1, true);
-        var vehicle = Guid.NewGuid();
-        var offers = new[] { Guid.NewGuid(), Guid.NewGuid() }.Select(drone =>
-            new CompletionEquipmentVehicleOption(CharacterCreationFinalizationDigest.Compute(new[] { vehicle, drone }),
-                "Transport + drone", needs, [vehicle, drone], 9000m, 3, 1, 0)).ToArray();
-        var equipment = new CompletionEquipmentQuote(CharacterCreationFinalizationDigest.Compute(offers), [], offers, []);
-        Require(offers.Select(CreationCompletionPage.VehicleActionId).Distinct(StringComparer.Ordinal).Count() == 2,
-            "Two offers with the same transport and different drones need distinct controls.");
-        var first = CompletionEquipmentChoices.Choose(equipment, null, offers[0].Id);
-        var next = CompletionEquipmentChoices.Choose(equipment, first, offers[1].Id);
-        Require(CompletionEquipmentChoices.IsValid(next) && next.VehicleOptionId == offers[1].Id
-            && first.VehicleOptionId == offers[0].Id && next.ChoicesDigest == equipment.ChoicesDigest,
-            "Changing drones must select the complete, reviewed pair.");
-        return RunCreationCompletionHostedDraftSelectionAsync(contentRoot, deselectOptionalQuality: false,
-            checkRiggerPreferences: true);
-    }
-
     internal static async Task RunPreviewCustodyRecoveryAsync(string contentRoot)
     {
         await RunAttachedProposalStatusRecoveryAsync(contentRoot);
@@ -178,7 +155,8 @@ internal static partial class AfterRunAuthorityHarness
         HostedPreviewStopCleanupCase? stopCleanupCase = null, bool checkAttachedProposalValidationRecovery = false,
         bool checkSelectedDraftReviewRejection = false, bool expireCampaignReviewAdmission = false,
         bool checkColdPageRestart = false, bool checkColdPageUnavailable = false, bool checkColdPageOwnerChange = false,
-        bool checkRiggerPreferences = false)
+        bool checkRiggerPreferences = false,
+        RiggerPreferenceContinuationCase riggerContinuation = RiggerPreferenceContinuationCase.RenewedSession)
     {
         using var ui = new IssuedPageUiContext();
 
@@ -278,12 +256,53 @@ internal static partial class AfterRunAuthorityHarness
                     await PreconditionHostedColdPageOwnerSettingsAsync(runtime, fixture);
                 var ready = PrepareActualFinalizationReadyContext(runtime, stopBeforeAttributes: false);
                 CloneFinalizationRecordFixture(runtime, fixture.Owner.Capture().Owner, ready);
+                CharacterWorkspaceId? riggerOtherWorkspace = null;
+                // Both switches use the shell's real roster, which is loaded once on initialization.
+                if (checkRiggerPreferences && riggerContinuation is RiggerPreferenceContinuationCase.RunnerRoundTrip
+                    or RiggerPreferenceContinuationCase.ChangedRunner)
+                {
+                    var originalId = runtime.Id;
+                    try
+                    {
+                        var other = PrepareActualFinalizationReadyContext(runtime, stopBeforeAttributes: true,
+                            fixtureAlias: "Rigger pending-settings other runner");
+                        Require(other.Id != ready.Id, "SETUP: Rigger round trip needs a distinct runner.");
+                        CloneFinalizationRecordFixture(runtime, fixture.Owner.Capture().Owner, other);
+                        riggerOtherWorkspace = other.Id;
+                    }
+                    finally { runtime.Id = originalId; }
+                }
                 await runtime.Shell.InitializeAsync(default);
                 await runtime.Presenter.InitializeAsync(default);
                 await runtime.Presenter.LoadAsync(runtime.Id, default);
                 var coordinator = runtime.Coordinator;
                 var owners = fixture.Owner;
                 var owner = owners.Capture();
+                if (riggerOtherWorkspace is { } second)
+                {
+                    // Visit both runners before taking the unchanged-file snapshot. First selection
+                    // initializes per-runner leases and shell tab preferences. The suspended request
+                    // must not change any of those files, even when returning to the first runner.
+                    var records = RunnerRecords();
+                    Require(records.Count >= 2, "SETUP: both Rigger runners must have persisted records.");
+                    foreach (var target in new[] { second, runtime.Id })
+                    {
+                        await coordinator.SwitchWorkspaceAsync(coordinator.State.OpenWorkspaces
+                            .Single(row => row.Id == target));
+                        await ui.DrainDispatchedAsyncVoidAsync();
+                        var currentRecords = RunnerRecords();
+                        Require(owners.Capture() == owner && coordinator.State.WorkspaceId == target
+                            && coordinator.State.Session.ActiveWorkspaceId == target
+                            && currentRecords.Count == records.Count && records.All(pair =>
+                                currentRecords.TryGetValue(pair.Key, out var digest) && digest == pair.Value),
+                            "SETUP: initial selection must preserve both saved Rigger runners.");
+                    }
+
+                    Dictionary<string, string> RunnerRecords() => CompletionFiles(runtime)
+                        .Where(pair => Path.GetFileName(Path.GetDirectoryName(pair.Key)) == "workspaces"
+                            && pair.Key.EndsWith(".json", StringComparison.Ordinal))
+                        .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal);
+                }
                 using (var bundle = await ruleEnvironments!.ExportAsync(owner, runtime.Id, default))
                 {
                     var current = new WorkspaceContinuationExportService(runtime.Services.GetRequiredService<IWorkspaceStore>(), owners)
@@ -338,13 +357,14 @@ internal static partial class AfterRunAuthorityHarness
                 Depart(root);
                 long departed = IssuedPageField<long>(root, "_appearanceGeneration");
                 CharacterOverviewState? approvedPreviewDisplay = null;
+                bool acceptRiggerConsent = false;
                 using var alerts = new IssuedPageAlerts(page, window, confirmation =>
                 {
                     Require(confirmation.Title == CreationCompletionPage.Copy("Ai.ConsentTitle", "Send this Finish request?"),
                         "The hosted draft regression received an unexpected confirmation.");
                     if (checkPreviewCustodyRecovery && stopCleanupCase is null)
                         approvedPreviewDisplay = coordinator.State;
-                    confirmation.SetResult(!checkRiggerPreferences);
+                    confirmation.SetResult(!checkRiggerPreferences || acceptRiggerConsent);
                 });
                 await alerts.PreflightAsync();
                 await JoinAppearanceAsync(page, 0);
@@ -450,6 +470,32 @@ internal static partial class AfterRunAuthorityHarness
                         && CompletionPageControl<Button>(page, "creation-completion-ai-request").IsEnabled,
                         "Explicit Cancel must drop the form and return to manual choices.");
                     Console.WriteLine("PASS Rigger 3 seats, Pilot 1, purchases allowed, consent declined without dispatch.");
+                    try
+                    {
+                        acceptRiggerConsent = true; // Consent applies only to this fixture's synthetic HTTP peer.
+                        if (riggerContinuation == RiggerPreferenceContinuationCase.RealRefreshWhileEditing)
+                            await CheckRiggerRealRefreshWhileEditingAsync(ui, runtime, fixture, peer, service!, page,
+                                alerts, before, files, ClickHostedAsync);
+                        else if (riggerContinuation is RiggerPreferenceContinuationCase.ReloadedProfileConsent
+                            or RiggerPreferenceContinuationCase.RunnerRoundTrip)
+                            await CheckRiggerStalePreferenceContinuationAsync(ui, runtime, fixture, peer, service!, page,
+                                window, before, files, riggerContinuation, riggerOtherWorkspace, ClickHostedAsync);
+                        else
+                            await CheckRiggerPreferenceContinuationAsync(ui, runtime, fixture, peer, service!, page,
+                                alerts, before, files, riggerContinuation, riggerOtherWorkspace, ClickHostedAsync);
+                    }
+                    finally
+                    {
+                        Depart(page);
+                        Depart(root);
+                        await JoinHostedReviewAsync(ui.DrainDispatchedAsyncVoidAsync());
+                        var gate = (SemaphoreSlim)typeof(RunnerSessionCoordinator)
+                            .GetField("_workspaceActivationGate", BindingFlags.Instance | BindingFlags.NonPublic)!
+                            .GetValue(coordinator)!;
+                        Require(await gate.WaitAsync(TimeSpan.FromSeconds(CompletionRoundLimits.MaximumCompleteSeconds)),
+                            "Rigger continuation cleanup did not join the last owner-bound read.");
+                        gate.Release();
+                    }
                     return;
                 }
                 if (checkPreviewCustodyRecovery || checkAttachedProposalValidationRecovery || checkSelectedDraftReviewRejection

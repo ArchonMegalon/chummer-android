@@ -7,6 +7,8 @@ namespace Chummer.Android.Native;
 
 public sealed partial class CreationCompletionPage
 {
+    private const string VehiclePreferenceChanged = "completion-ui-vehicle-preference-changed";
+
     // Per-request UI state only. Never restored from old requests or remembered
     // across runners/appearances; Skip deliberately carries an actual null.
     private VehiclePreferenceReview? _vehiclePreferenceReview;
@@ -104,8 +106,16 @@ public sealed partial class CreationCompletionPage
            && Coordinator.Account is { IsLinked: true, IsLoading: false, IsPending: false }
            && review.Display.DisplayOwnerContext is { IsValid: true, Owner.IsLocalSingleUser: false } owner
            && Coordinator.State.DisplayOwnerContext == owner && Coordinator.State.Session.OwnerContext == owner
-           && ReferenceEquals(Coordinator.State.Session, review.Display.Session)
+           // Roster projection may renew the session without changing this runner.
+           // Selection generation, owner and profile authority still fence replacements.
+           && CompletionRunnerCurrent(review.Display)
            && Coordinator.IsCreationFinalizationDisplayCurrent(review.Display);
+
+    private void ReportVehiclePreferenceChanged()
+    {
+        if (!_blockers.Contains(VehiclePreferenceChanged, StringComparer.Ordinal))
+            _blockers = [.. _blockers, VehiclePreferenceChanged];
+    }
 
     private void CancelVehiclePreference(VehiclePreferenceReview review)
     {

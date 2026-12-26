@@ -394,7 +394,10 @@ public sealed partial class CreationCompletionPage : NativePageBase
         TryRefreshAccountLink(appearance);
         long render = ++_render;
         if (_vehiclePreferenceReview is { } pendingVehicle && !VehiclePreferenceCurrent(pendingVehicle))
+        {
             _vehiclePreferenceReview = null;
+            ReportVehiclePreferenceChanged();
+        }
         DetachReadProgress();
         _body.Clear();
         _footer.Clear();
@@ -573,7 +576,10 @@ public sealed partial class CreationCompletionPage : NativePageBase
         if (!InputsCurrent())
         {
             RetireAiRead();
-            _body.Add(NativeTheme.Body(Copy("Stale", "Your runner or account changed. Return to creation and open a fresh review."), NativeTheme.Danger));
+            if (_blockers.Contains(VehiclePreferenceChanged, StringComparer.Ordinal))
+                AddBlockers([VehiclePreferenceChanged]);
+            else
+                _body.Add(NativeTheme.Body(Copy("Stale", "Your runner or account changed. Return to creation and open a fresh review."), NativeTheme.Danger));
             return;
         }
         if (_vehiclePreferenceReview is { } vehicleReview)
@@ -1004,7 +1010,7 @@ public sealed partial class CreationCompletionPage : NativePageBase
         {
             if (_display is not { } display || _inputs is not { } inputs) return;
             var review = new VehiclePreferenceReview(display, inputs, appearance, version, _archetypeId);
-            if (!VehiclePreferenceCurrent(review)) return;
+            // Refresh validates the review and explains any incompatible change.
             _vehiclePreferenceReview = review;
             Refresh();
             return;
@@ -1200,6 +1206,11 @@ public sealed partial class CreationCompletionPage : NativePageBase
             if (vehicleReview is not null && CanStartHostedRequest() && VehiclePreferenceCurrent(vehicleReview))
             {
                 _vehiclePreferenceReview = vehicleReview;
+                Refresh();
+            }
+            else if (vehicleReview is not null && IsCurrentPage(appearance) && !VehiclePreferenceCurrent(vehicleReview))
+            {
+                ReportVehiclePreferenceChanged();
                 Refresh();
             }
             return;
@@ -2567,6 +2578,7 @@ public sealed partial class CreationCompletionPage : NativePageBase
             SuggestionValidationFailed => Copy("Recovery.ValidationFailed", "The app could not finish validating these suggestions. Review your choices manually in creation. If an original AI request is retained, check its status."),
             HostedRequestPreparationFailed => Copy("Ai.RequestPreparationFailed", "The app could not finish preparing this request. Return to creation and review your choices manually. No suggestion request was sent."),
             HostedRequestResultUnavailable or "completion-ui-load-failed" => HostedRequestFailureText(),
+            VehiclePreferenceChanged => VehicleCopy("ReviewChanged", "Vehicle and drone preferences are no longer current. Return to creation and review them again before requesting suggestions."),
             RunnerSessionCoordinator.QualityReviewRequired => Copy("Quality.ReviewUnavailable", "The original request is waiting for quality review. The quality choices and costs could not be displayed here."),
             RunnerSessionCoordinator.QualityReviewExpired => ConfirmedQualityExpiredText(),
             "physical-initiative-source-unavailable" => Copy("Ai.PhysicalInitiativeUnavailable", "The app could not verify this metatype’s physical initiative for suggestions. You can continue editing manually."),

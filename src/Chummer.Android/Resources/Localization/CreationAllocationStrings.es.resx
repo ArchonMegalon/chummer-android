@@ -1064,6 +1064,7 @@ Karma restante: {1}</value></data>
   <data name="Completion.Progress.Round.Round" xml:space="preserve"><value>Ronda actual: {0}. Total de rondas y tiempo restante desconocidos.</value></data>
   <data name="Attributes.FoundationLockNotice" xml:space="preserve"><value>Los Atributos se guardan automáticamente. Al guardarlos se bloquean las prioridades, la herencia y el talento. Revisa esas elecciones antes de cambiar un Atributo.</value></data>
   <data name="Completion.VehiclePreference.Title" xml:space="preserve"><value>Vehículos y drones (opcional)</value></data>
+  <data name="Completion.VehiclePreference.ReviewChanged" xml:space="preserve"><value>Las preferencias de vehículos y drones han cambiado. Vuelve a la creación del personaje y revísalas antes de solicitar sugerencias.</value></data>
   <data name="Completion.VehiclePreference.Help" xml:space="preserve"><value>Elige lo que necesita este runner para esta solicitud de IA, o sáltalo. Se mantienen las elecciones existentes.</value></data>
   <data name="Completion.VehiclePreference.Transport" xml:space="preserve"><value>Transporte</value></data>
   <data name="Completion.VehiclePreference.Drones" xml:space="preserve"><value>Función de los drones</value></data>
