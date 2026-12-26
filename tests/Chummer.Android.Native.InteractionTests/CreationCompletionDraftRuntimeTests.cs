@@ -78,6 +78,10 @@ internal static partial class AfterRunAuthorityHarness
         => RunCreationCompletionHostedDraftSelectionAsync(contentRoot, deselectOptionalQuality: false,
             checkColdPageRestart: true, checkColdPageUnavailable: true, checkColdPageOwnerChange: true);
 
+    internal static Task RunRiggerPreferencesAsync(string contentRoot)
+        => RunCreationCompletionHostedDraftSelectionAsync(contentRoot, deselectOptionalQuality: false,
+            checkRiggerPreferences: true);
+
     internal static async Task RunPreviewCustodyRecoveryAsync(string contentRoot)
     {
         await RunAttachedProposalStatusRecoveryAsync(contentRoot);
@@ -109,7 +113,8 @@ internal static partial class AfterRunAuthorityHarness
         bool reviewCashAfterCampaignRefusal = false, bool checkPreviewCustodyRecovery = false,
         HostedPreviewStopCleanupCase? stopCleanupCase = null, bool checkAttachedProposalValidationRecovery = false,
         bool checkSelectedDraftReviewRejection = false, bool expireCampaignReviewAdmission = false,
-        bool checkColdPageRestart = false, bool checkColdPageUnavailable = false, bool checkColdPageOwnerChange = false)
+        bool checkColdPageRestart = false, bool checkColdPageUnavailable = false, bool checkColdPageOwnerChange = false,
+        bool checkRiggerPreferences = false)
     {
         using var ui = new IssuedPageUiContext();
 
@@ -275,17 +280,96 @@ internal static partial class AfterRunAuthorityHarness
                         "The hosted draft regression received an unexpected confirmation.");
                     if (checkPreviewCustodyRecovery && stopCleanupCase is null)
                         approvedPreviewDisplay = coordinator.State;
-                    confirmation.SetResult(true);
+                    confirmation.SetResult(!checkRiggerPreferences);
                 });
                 await alerts.PreflightAsync();
                 await JoinAppearanceAsync(page, 0);
                 var archetype = CompletionPageControl<Picker>(page, "creation-completion-archetype");
                 archetype.SelectedIndex = archetype.ItemsSource.Cast<string>().ToList().IndexOf(
-                    CreationCompletionPage.Copy("Archetype.General", "General survivor"));
+                    checkRiggerPreferences ? CreationCompletionPage.Copy("Archetype.Rigger", "Rigger")
+                        : CreationCompletionPage.Copy("Archetype.General", "General survivor"));
                 // Leave the native-language picker alone. The hosted request must
                 // work without a mandatory manual language choice.
                 var request = CompletionPageControl<Button>(page, "creation-completion-ai-request");
                 Require(request.IsEnabled, "The current hosted request is unavailable before any manual language choice.");
+                if (checkRiggerPreferences)
+                {
+                    int beforeReview = alerts.Messages.Count; // The alert transport records its own preflight.
+                    await ClickHostedAsync(request);
+                    const string prefix = "creation-completion-vehicle-";
+                    T Field<T>(string id) where T : VisualElement => CompletionPageControl<T>(page, prefix + id);
+                    var accept = Field<Button>("continue");
+                    void ExpectHint(string key)
+                    {
+                        Require(!accept.IsEnabled && Field<Label>("validation").Text ==
+                            CreationAllocationStrings.Get("Completion.VehiclePreference." + key, "missing"),
+                            "Expected a disabled review with the field-specific hint " + key);
+                    }
+                    ExpectHint("NeedTransport");
+                    Field<Picker>("transport").SelectedIndex = 1;
+                    ExpectHint("NeedDrone");
+                    Field<Picker>("drones").SelectedIndex = 1;
+                    var seats = Field<Entry>("seats");
+                    var pilot = Field<Entry>("pilot");
+                    seats.Text = "";
+                    ExpectHint("InvalidSeats");
+                    seats.Text = "101";
+                    ExpectHint("InvalidSeats");
+                    // A change while the field is detached must do nothing.
+                    // The next live edit must re-read every attached value.
+                    var field = (VerticalStackLayout)seats.Parent!;
+                    int seatIndex = field.Children.IndexOf(seats);
+                    field.Children.RemoveAt(seatIndex);
+                    seats.Text = "3";
+                    ExpectHint("InvalidSeats");
+                    field.Children.Insert(seatIndex, seats);
+                    pilot.Text = "13";
+                    ExpectHint("InvalidPilot");
+                    pilot.Text = "1";
+                    Field<Switch>("purchases").IsToggled = true;
+                    Require(accept.IsEnabled && ReferenceEquals(accept, Field<Button>("continue")),
+                        "Three seats and drone Pilot 1 should enable a Rigger review.");
+
+                    int reads = fixture.StarterAiPreferenceReads;
+                    var checking = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    fixture.BeforeHttpResponse = () =>
+                    {
+                        if (fixture.StarterAiPreferenceReads == reads) return Task.CompletedTask;
+                        checking.TrySetResult();
+                        return release.Task;
+                    };
+                    Task tap = ClickHostedAsync(accept);
+                    try
+                    {
+                        await checking.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                        Require(!tap.IsCompleted && alerts.Titles.Count == 0 && peer.OpenCalls == 0
+                            && CompletionPageControl<ActivityIndicator>(page, "creation-completion-read-progress").IsRunning
+                            && CompletionPageControl<Label>(page, "creation-completion-read-status").Text ==
+                                CreationAllocationStrings.Get("Completion.Progress.CheckingPreference", "missing")
+                            && !MinimalVisible(page).Any(row => row.AutomationId is "creation-completion-vehicle-continue"
+                                or "creation-completion-ai-request" or "creation-completion-stage-count"),
+                            "The settings check must show progress with no second submission or false stage count.");
+                        ((IButtonController)accept).SendClicked();
+                    }
+                    finally
+                    {
+                        fixture.BeforeHttpResponse = null;
+                        release.TrySetResult();
+                        await tap;
+                    }
+                    Require(fixture.StarterAiPreferenceReads == reads + 1 && alerts.Titles.Count == 1
+                        && alerts.Messages.Count == beforeReview + 1
+                        && alerts.Messages[beforeReview].Contains("Minimum seats: 3", StringComparison.Ordinal)
+                        && alerts.Messages[beforeReview].Contains("Minimum drone Pilot: 1", StringComparison.Ordinal)
+                        && alerts.Messages[beforeReview].Contains("Allow vehicle and drone purchase suggestions: Yes", StringComparison.Ordinal)
+                        && peer.OpenCalls == 0 && peer.RoundCalls == 0
+                        && !MinimalVisible(page).Any(row => row.AutomationId == "creation-completion-read-busy")
+                        && !coordinator.TryGetPendingCreationCompletion(out _, out _, out _),
+                        "One settings read and one cancelled consent must leave no request or pending operation.");
+                    Console.WriteLine("PASS Rigger 3 seats, Pilot 1, purchases allowed, consent declined without dispatch.");
+                    return;
+                }
                 if (checkPreviewCustodyRecovery || checkAttachedProposalValidationRecovery || checkSelectedDraftReviewRejection
                     || checkColdPageRestart)
                 {

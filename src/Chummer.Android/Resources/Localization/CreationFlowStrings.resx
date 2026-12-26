@@ -134,6 +134,7 @@
   <data name="Priority.Choice.Changed" xml:space="preserve"><value>Your runner or rules changed. Return to Build method and reopen the choices.</value></data>
   <data name="Priority.Choice.Unavailable" xml:space="preserve"><value>This choice is unavailable with your current priorities.</value></data>
   <data name="Priority.Heritage.AiUnavailableNote" xml:space="preserve"><value>Data Trails lists A.I. at Heritage A, B and C. This wizard cannot create A.I. characters yet.</value></data>
+  <data name="Priority.Heritage.ElfVariantsUnavailableNote" xml:space="preserve"><value>Run Faster includes Elf variants. This wizard cannot apply all their traits yet, so only standard Elf is available.</value></data>
   <data name="Finalization.BeforeFinish" xml:space="preserve"><value>Before you can finish</value></data>
   <data name="Creation.RouteUnavailable" xml:space="preserve"><value>This creation step is not available yet.</value></data>
   <data name="Purchases.SavedReopen" xml:space="preserve"><value>Saved. Reopen the character to refresh this view.</value></data>

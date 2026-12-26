@@ -65,6 +65,8 @@ internal static partial class AfterRunAuthorityHarness
             string LeafId(string id) => "creation-prerequisite-heritage-option-" + Token(id);
             const string aiNoteId = "creation-prerequisite-heritage-ai-unavailable-note";
             const string aiNoteKey = "Priority.Heritage.AiUnavailableNote";
+            const string elfNoteId = "creation-prerequisite-heritage-elf-variants-unavailable-note";
+            const string elfNoteKey = "Priority.Heritage.ElfVariantsUnavailableNote";
             void AssertAiNote(Page page, string? expected, string checkpoint)
             {
                 var notes = MinimalVisible(page).Where(view => view.AutomationId == aiNoteId).ToArray();
@@ -79,6 +81,13 @@ internal static partial class AfterRunAuthorityHarness
                     + $"creationResourceMatches={expected is not null && CreationFlowStrings.Get(aiNoteKey, string.Empty) == expected}; "
                     + $"wizardResourcePresent={WizardStrings.Get(aiNoteKey, string.Empty).Length > 0}; "
                     + $"neutralTextMatches={label is not null && label.Text == CreationFlowStrings.Get(aiNoteKey, string.Empty, System.Globalization.CultureInfo.InvariantCulture)}.");
+            }
+            void AssertElfNote(Page page, string? expected)
+            {
+                var notes = MinimalVisible(page).Where(view => view.AutomationId == elfNoteId).ToArray();
+                Require(expected is null ? notes.Length == 0
+                        : notes.Length == 1 && notes[0] is Label label && label.Text == expected,
+                    "Elf guidance must be one localized label confined to the unavailable-variant Elf family.");
             }
             Button FindButton(Page page, string id) => MinimalVisible(page).OfType<Button>()
                 .Single(button => button.AutomationId == id);
@@ -110,6 +119,7 @@ internal static partial class AfterRunAuthorityHarness
             async Task AssertGroups(CreationPriorityDetailPage page,
                 IReadOnlyList<CharacterCreationPriorityHeritageOptionProjection> projected)
             {
+                AssertElfNote(page, null);
                 foreach (var group in projected.GroupBy(option => option.MetatypeName, StringComparer.Ordinal))
                 {
                     var parent = MinimalVisible(page).OfType<Button>()
@@ -122,6 +132,7 @@ internal static partial class AfterRunAuthorityHarness
                     if (!legal) continue;
                     var leaf = await OpenGroup(page, group.Key);
                     AssertAiNote(leaf, null, "group-leaf");
+                    if (group.Key != "Elf") AssertElfNote(leaf, null);
                     MinimalRequireNoMachineValues(leaf);
                     foreach (var option in projected)
                     {
@@ -135,6 +146,7 @@ internal static partial class AfterRunAuthorityHarness
                                 "A hidden rejected Heritage choice bypassed Core admission.");
                     }
                     Back(leaf, page);
+                    AssertElfNote(page, null);
                     var stack = navigation.Navigation.NavigationStack.ToArray();
                     string? selection = Selection();
                     await Click(parent!);
@@ -171,6 +183,7 @@ internal static partial class AfterRunAuthorityHarness
                     + $"currentPage={currentPage}; currentWorkspace={currentWorkspace}; matchingDraft={matchingDraft}; "
                     + $"matchingRank={matchingRank}; matchingCulture={matchingCulture}.");
                 AssertAiNote(page, expected, "family-appearance");
+                AssertElfNote(page, null);
                 Require(!MinimalVisible(page).Any(view => view.AutomationId == GroupId("A.I.")
                         || view.AutomationId == "creation-prerequisite-detail-blockers"
                         || ai.Any(option => view.AutomationId == LeafId(option.SelectionId))),
@@ -180,10 +193,12 @@ internal static partial class AfterRunAuthorityHarness
                         "A.I. guidance bypassed exact Core admission.");
                 MinimalRender(page);
                 AssertAiNote(page, expected, "family-refresh");
+                AssertElfNote(page, null);
                 await OpenGroup(page, projected.First(option => option.IsEnabled && option.Blockers.Count == 0).MetatypeName);
                 AssertAiNote(page, null, "guidance-leaf");
                 Back(page, page);
                 AssertAiNote(page, expected, "family-return");
+                AssertElfNote(page, null);
                 var currentAssignments = draft.Assignments(state, runtime.Coordinator.State);
                 Require(Selection() == selection && currentAssignments.Count == assignments.Count
                     && assignments.All(pair => currentAssignments.TryGetValue(pair.Key, out string? value) && value == pair.Value),
@@ -191,20 +206,72 @@ internal static partial class AfterRunAuthorityHarness
                 Depart(page);
                 await navigation.PopAsync(animated: false);
             }
+            async Task CheckElfGuidance(string expected)
+            {
+                Require(draft.TrySelect(state, runtime.Coordinator.State, CharacterCreationPriorityCategoryIds.Heritage, "D"),
+                    "SETUP: Heritage D unavailable for Elf guidance.");
+                var projected = draft.HeritageOptions(state, runtime.Coordinator.State);
+                var elf = projected.Single(option => option.MetatypeName == "Elf"
+                    && option.Kind == CharacterCreationPriorityChildKinds.Metatype
+                    && option.MetavariantSourceId is null && option.MetavariantName is null
+                    && option.IsEnabled && option.Blockers.Count == 0);
+                var variants = projected.Where(option => option.MetatypeName == "Elf"
+                    && option.Kind == CharacterCreationPriorityChildKinds.Metavariant).ToArray();
+                Require(variants.Length > 0 && variants.All(option => !option.IsEnabled || option.Blockers.Count != 0),
+                    "SETUP: real Core Heritage D must include blocked Elf variants and no usable variant.");
+                var assignments = draft.Assignments(state, runtime.Coordinator.State);
+                string? selection = Selection();
+                var page = new CreationPriorityDetailPage(runtime.Coordinator, draft, state,
+                    CharacterCreationPriorityCategoryIds.Heritage);
+                await navigation.PushAsync(page, animated: false);
+                await Appear(page);
+                AssertElfNote(page, null);
+                await OpenGroup(page, "Human");
+                AssertElfNote(page, null);
+                Back(page, page);
+                await OpenGroup(page, elf.MetatypeName);
+                AssertElfNote(page, expected);
+                MinimalRender(page);
+                AssertElfNote(page, expected);
+                MinimalRequireNoMachineValues(page);
+                foreach (var variant in variants)
+                    Require(!MinimalVisible(page).Any(view => view.AutomationId == LeafId(variant.SelectionId))
+                        && !draft.TrySelectHeritage(state, runtime.Coordinator.State, variant.SelectionId),
+                        "Elf guidance exposed a blocked variant or bypassed exact Core admission.");
+                Require(FindButton(page, LeafId(elf.SelectionId)).IsEnabled,
+                    "Elf guidance disabled the standard Core Elf choice.");
+                Back(page, page);
+                AssertElfNote(page, null);
+                var currentAssignments = draft.Assignments(state, runtime.Coordinator.State);
+                Require(Selection() == selection && currentAssignments.Count == assignments.Count
+                    && assignments.All(pair => currentAssignments.TryGetValue(pair.Key, out string? value) && value == pair.Value),
+                    "Elf guidance changed the Heritage selection or assigned ranks.");
+                await OpenGroup(page, elf.MetatypeName);
+                await Click(FindButton(page, LeafId(elf.SelectionId)));
+                Require(navigation.Navigation.NavigationStack.Count == 1 && Selection() == elf.SelectionId,
+                    "Elf guidance broke exact standard Elf selection or return to the overview.");
+                Depart(page);
+            }
             try
             {
-                foreach (var (locale, aiNote) in new[]
+                foreach (var (locale, aiNote, elfNote) in new[]
                 {
-                    ("en-GB", "Data Trails lists A.I. at Heritage A, B and C. This wizard cannot create A.I. characters yet."),
-                    ("de-AT", "Data Trails führt A.I. unter Herkunft A, B und C auf. Dieser Assistent kann noch keine A.I.-Charaktere erstellen."),
-                    ("es-MX", "Data Trails incluye A.I. en Herencia A, B y C. Este asistente aún no permite crear personajes A.I.")
+                    ("en-GB", "Data Trails lists A.I. at Heritage A, B and C. This wizard cannot create A.I. characters yet.",
+                        "Run Faster includes Elf variants. This wizard cannot apply all their traits yet, so only standard Elf is available."),
+                    ("de-AT", "Data Trails führt A.I. unter Herkunft A, B und C auf. Dieser Assistent kann noch keine A.I.-Charaktere erstellen.",
+                        "Run Faster enthält Elfenvarianten. Dieser Assistent kann noch nicht alle ihre Eigenschaften anwenden, daher ist nur der Standardelf verfügbar."),
+                    ("es-MX", "Data Trails incluye A.I. en Herencia A, B y C. Este asistente aún no permite crear personajes A.I.",
+                        "Run Faster incluye variantes de elfo. Este asistente aún no puede aplicar todos sus rasgos, así que solo está disponible el elfo estándar.")
                 })
                 {
                     System.Globalization.CultureInfo.CurrentUICulture = System.Globalization.CultureInfo.GetCultureInfo(locale);
                     Require(CreationFlowStrings.Get(aiNoteKey, "missing") == aiNote,
                         "Missing explicit localized A.I. guidance: " + locale);
+                    Require(CreationFlowStrings.Get(elfNoteKey, "missing") == elfNote,
+                        "Missing explicit localized Elf guidance: " + locale);
                     foreach (string rank in new[] { "A", "B", "C", "D", "E" })
                         await CheckAiGuidance(locale, rank, rank is "A" or "B" or "C" ? aiNote : null);
+                    await CheckElfGuidance(elfNote);
                     Require(draft.TrySelect(state, runtime.Coordinator.State, CharacterCreationPriorityCategoryIds.Heritage, "A"),
                         "SETUP: restore Heritage A after guidance checks.");
                     var page = new CreationPriorityDetailPage(runtime.Coordinator, draft, state,
@@ -392,7 +459,7 @@ internal static partial class AfterRunAuthorityHarness
             Require(PrerequisiteColdRows(runtime).All(pair => pair.Value.Digest == before[pair.Key].Digest),
                 "Hierarchy navigation or local draft selection changed saved runner data.");
             ui.AssertHealthy();
-            Console.WriteLine("PASS actual Core/native Heritage choices: EN/DE/ES A.I. guidance at A/B/C only, compact family/leaf taps, Dwarf/Troll A/B, overview return, current selection, rank C, stale render/rank/owner/navigation callbacks, rejected admission, exact diagnostics, unchanged storage");
+            Console.WriteLine("PASS actual Core/native Heritage choices: EN/DE/ES A.I. guidance at A/B/C only, Elf D family guidance, compact family/leaf taps, Dwarf/Troll A/B, overview return, current selection, rank C, stale render/rank/owner/navigation callbacks, rejected admission, exact diagnostics, unchanged storage");
         });
     }
 

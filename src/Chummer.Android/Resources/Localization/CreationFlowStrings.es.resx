@@ -134,6 +134,7 @@
   <data name="Priority.Choice.Changed" xml:space="preserve"><value>Tu personaje o las reglas han cambiado. Vuelve al método de creación y abre las opciones de nuevo.</value></data>
   <data name="Priority.Choice.Unavailable" xml:space="preserve"><value>Esta opción no está disponible con tus prioridades actuales.</value></data>
   <data name="Priority.Heritage.AiUnavailableNote" xml:space="preserve"><value>Data Trails incluye A.I. en Herencia A, B y C. Este asistente aún no permite crear personajes A.I.</value></data>
+  <data name="Priority.Heritage.ElfVariantsUnavailableNote" xml:space="preserve"><value>Run Faster incluye variantes de elfo. Este asistente aún no puede aplicar todos sus rasgos, así que solo está disponible el elfo estándar.</value></data>
   <data name="Purchases.SavedReopen" xml:space="preserve"><value>Guardado. Vuelve a abrir el personaje para actualizar esta vista.</value></data>
   <data name="Purchases.OutcomeUnknown" xml:space="preserve"><value>No se pudo verificar el resultado. Vuelve a abrir el personaje antes de realizar otra compra.</value></data>
   <data name="Qualities.Loading" xml:space="preserve"><value>Cargando ventajas y desventajas…</value></data>

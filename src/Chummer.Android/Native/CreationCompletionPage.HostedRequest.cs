@@ -58,9 +58,14 @@ public sealed partial class CreationCompletionPage
         if (!Current()) return null;
         bool checkingPreference = true;
         _busy = _confirming = true;
-        Refresh();
+        var checking = BeginReadAnalysis(new(CompletionAnalysisStage.LoadingChoices, 0, 1), Current, token);
+        checking.IndeterminateStatus = CreationAllocationStrings.Get("Completion.Progress.CheckingPreference",
+            "Checking your AI settings… No suggestion request has been sent.");
         try
         {
+            Refresh();
+            await Task.Yield();
+            if (!Current()) return null;
             // Read the existing account preference for this exact owner/appearance.
             // This read sends no character data and never enables AI implicitly.
             var preference = Coordinator.CreateAiPreferenceSession(WorkerCurrent);
@@ -128,6 +133,7 @@ public sealed partial class CreationCompletionPage
         }
         finally
         {
+            EndReadAnalysis(checking);
             _confirming = false;
             if (IsCurrentAppearanceGeneration(appearance)) { _busy = false; Refresh(); }
         }

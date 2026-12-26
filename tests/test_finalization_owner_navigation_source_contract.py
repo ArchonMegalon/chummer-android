@@ -233,9 +233,9 @@ class FinalizationOwnerNavigationSourceContractTests(unittest.TestCase):
         self.assertIn("await RequestSuggestionsAsync();", ai)
         build = source.split("private async Task RequestSuggestionsAsync(", 1)[1].split("private void RenderProposal()", 1)[0]
         invocation = build.index("await Coordinator.LoadCreationCompletionStartingCashAsync(proposal, readToken)")
-        token = build.index("CancellationToken readToken = _aiReads.Token;")
-        self.assertLess(build.index("await ConfirmHostedRequestAsync("), build.index("if (intent is null) return;"))
-        self.assertLess(build.index("if (intent is null) return;"), token)
+        token = build.index("CancellationToken readToken = aiReads.Token;")
+        self.assertLess(build.index("await ConfirmHostedRequestAsync("), build.index("if (intent is null || !CanStartHostedRequest()) return;"))
+        self.assertLess(build.index("if (intent is null || !CanStartHostedRequest()) return;"), token)
         self.assertLess(account.index("await preference.ReadAsync()"), account.index("RefreshSuggestedLanguage(inputs);"))
         self.assertLess(account.index("RefreshSuggestedLanguage(inputs);"), account.index("var intent = capture();"))
         self.assertLess(account.index("intent.NativeLanguageSourceId"), account.index("await DisplayAlertAsync("))
@@ -243,32 +243,48 @@ class FinalizationOwnerNavigationSourceContractTests(unittest.TestCase):
         self.assertIn("CanRetainLanguage(previousDisplay, display, languageInputs, inputs.SnapshotDigest)", source)
         self.assertIn("selected.Any(row => row.IsNativeLanguage)", source)
         self.assertIn("Current() && preference.IsCurrent && Bound()", account)
-        self.assertLess(build.index("_aiReads = CancellationTokenSource.CreateLinkedTokenSource(ReadToken);"), token)
+        linked = build.index("var aiReads = CancellationTokenSource.CreateLinkedTokenSource(ReadToken);")
+        self.assertLess(linked, build.index("_aiReads = aiReads;"))
+        self.assertLess(build.index("_aiReads = aiReads;"), token)
         self.assertLess(token, build.index("var result = await Coordinator.BuildCreationCompletionAiProposalAsync("))
         self.assertLess(token, invocation)
-        self.assertIn("WorkerPageCurrent, analysis.ReportRound, readToken)", build)
+        self.assertIn("WorkerPageCurrent, analysis.ReportRound, readToken, attempt)", build)
         self.assertNotIn("BuildCreationCompletionProposalAsync", source)
-        self.assertIn("bool WorkerPageCurrent() => !readToken.IsCancellationRequested && Interlocked.Read(ref _inputVersion) == version;", build)
-        self.assertLess(build.index("if (!CurrentInput(appearance, version)) return;"), invocation)
+        normalized = " ".join(build.split())
+        self.assertIn("bool WorkerPageCurrent() => !readToken.IsCancellationRequested && Interlocked.Read(ref _inputVersion) == version && Coordinator.SaveFeedbackContext.Selection == selection;", normalized)
+        proposal_guard = "if (!CurrentInput(appearance, version) || result.Value is { } candidate && !Coordinator.IsCreationCompletionProposalCurrent(candidate)) return;"
+        self.assertLess(normalized.index(proposal_guard), normalized.index("_proposal = result.Value;"))
         self.assertLess(build.index("_proposal = result.Value;"), invocation)
         before = build[:invocation]
         self.assertLess(before.index("var candidateCashSources = _cashSources;"), before.index("_cashSources = [];"))
         self.assertIn("_cashDigest = null;", before)
         after = build[invocation:]
-        current = after.index("if (!CurrentInput(appearance, version) || !ReferenceEquals(_proposal, proposal)) return;")
-        accepted = after.index("_cashDigest = source.AuthorityDigest;")
-        self.assertLess(current, accepted)
-        success = after.split("Outcome: CharacterCreationFoundationOutcomes.Success, Value: { } source, Blockers.Count: 0", 1)[1]
-        success = success.split("else", 1)[0]
+        self.assertIn("ReferenceEquals(_proposal, proposal) && InputsCurrent() && Coordinator.IsCreationCompletionProposalCurrent(proposal);", " ".join(source.split()))
+        guard = "if (!CurrentInput(appearance, version) || !ProposalCurrent(proposal)) return;"
+        self.assertLess(before.index("_cashDigest = null;"), before.index("if (TryReuseDraftStartingCash(candidateCashSources))"))
+        self.assertLess(before.index(guard), before.index("if (TryReuseDraftStartingCash(candidateCashSources))"))
+        reuse = after.split("private bool TryReuseDraftStartingCash(", 1)[1].split("private void AdoptStartingCashSource(", 1)[0]
+        self.assertIn("_excludedGroups != StarterGroup.None", reuse)
+        self.assertIn("!Coordinator.IsCreationCompletionDraftReviewCurrent(draft)", reuse)
+        self.assertIn("Coordinator.GetCreationCompletionDraftStartingCash(draft) is not { } source) return false;", reuse)
+        adopt = "AdoptStartingCashSource(source, candidateCashSources);"
+        self.assertLess(reuse.index("return false;"), reuse.index(adopt))
+        admitted = after.index("Outcome: CharacterCreationFoundationOutcomes.Success, Value: { } source, Blockers.Count: 0")
+        self.assertLess(after.index(guard), admitted)
+        self.assertLess(admitted, after.index(adopt))
+        success = after.split("private void AdoptStartingCashSource(", 1)[1]
         self.assertIn("_cashSources = candidateCashSources.Any(row => row.AuthorityDigest == source.AuthorityDigest)", success)
         self.assertIn("? candidateCashSources.Select(row => row.AuthorityDigest == source.AuthorityDigest ? source : row).ToArray()", success)
         self.assertIn(": [source];", success)
         self.assertIn("_cashDigest = source.AuthorityDigest;", success)
-        self.assertIn("_cashSources = [];", after[accepted:])
-        self.assertIn("_cashDigest = null;", after[accepted:])
-        self.assertIn(".. cash.Blockers", after[accepted:])
-        self.assertNotIn("_cashSources =", build.split("catch (OperationCanceledException)", 1)[1])
-        self.assertNotIn("_cashDigest =", build.split("catch (OperationCanceledException)", 1)[1])
+        failure = after.split(adopt, 1)[1].split("catch (OperationCanceledException)", 1)[0]
+        self.assertIn("else", failure)
+        self.assertIn("_proposalNeedingStatus = proposal;", failure)
+        self.assertIn(".. cash.Blockers", failure)
+        remaining = after.split(adopt, 1)[1].split("private bool TryReuseDraftStartingCash(", 1)[0]
+        self.assertNotIn("_cashSources =", remaining)
+        self.assertNotIn("_cashDigest =", remaining)
+        self.assertNotIn(adopt, remaining)
         self.assertIn('_roll = string.Empty;', build)
         self.assertNotIn("LoadCreationFinalizationInBackground", build)
         current_input = source.split("private bool CurrentInput(", 1)[1].split(";", 1)[0]

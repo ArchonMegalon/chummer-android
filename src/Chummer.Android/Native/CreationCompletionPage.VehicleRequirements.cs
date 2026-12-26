@@ -25,7 +25,7 @@ public sealed partial class CreationCompletionPage
         public string Pilot { get; set; } = "1";
         public bool PermitPurchases { get; set; }
 
-        public CharacterCreationVehicleRequirements? Requirements()
+        public CharacterCreationVehicleRequirements? Requirements(out string? error)
         {
             var mobility = TransportIndex switch
             {
@@ -39,11 +39,32 @@ public sealed partial class CreationCompletionPage
                 1 => CharacterCreationDroneRequirement.OwnedDrone,
                 _ => CharacterCreationDroneRequirement.Unspecified
             };
+            if (mobility == CharacterCreationMobilityRequirement.Unspecified)
+            {
+                error = VehicleCopy("NeedTransport", "Choose a transport option.");
+                return null;
+            }
+            if (drones == CharacterCreationDroneRequirement.Unspecified)
+            {
+                error = VehicleCopy("NeedDrone", "Choose a drone role.");
+                return null;
+            }
             int seats = 0, pilot = 0;
             if (mobility == CharacterCreationMobilityRequirement.OwnedTransport
-                && !int.TryParse(Seats.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out seats)) return null;
+                && (!int.TryParse(Seats.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out seats)
+                    || seats is < 1 or > 100))
+            {
+                error = VehicleCopy("InvalidSeats", "Enter a whole number from 1 to 100 for minimum seats.");
+                return null;
+            }
             if (drones == CharacterCreationDroneRequirement.OwnedDrone
-                && !int.TryParse(Pilot.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out pilot)) return null;
+                && (!int.TryParse(Pilot.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out pilot)
+                    || pilot is < 1 or > 12))
+            {
+                error = VehicleCopy("InvalidPilot", "Enter a whole number from 1 to 12 for minimum drone Pilot.");
+                return null;
+            }
+            error = null;
             var requirements = new CharacterCreationVehicleRequirements(mobility, drones, seats, pilot, PermitPurchases);
             return requirements.IsValid() ? requirements : null;
         }
@@ -137,12 +158,13 @@ public sealed partial class CreationCompletionPage
         purchaseRow.Add(purchaseText, 1);
         panel.Add(purchaseRow);
         panel.Add(NativeTheme.Body(VehicleCopy("PurchaseHelp", "Off by default. Suggested purchases must fit the remaining budget and rules. Nothing changes until Apply."), NativeTheme.Muted));
-        var validation = NativeTheme.Body(VehicleCopy("Validation", "Choose both roles and enter valid whole-number minimums where needed, or skip."), NativeTheme.Muted);
+        string validationHelp = VehicleCopy("Validation", "Choose both roles and enter valid whole-number minimums where needed, or skip.");
+        var validation = NativeTheme.Body(validationHelp, NativeTheme.Muted);
         validation.AutomationId = "creation-completion-vehicle-validation";
         panel.Add(validation);
 
         Button accept = AddAction(_footer, VehicleCopy("Continue", "Use preferences and continue"),
-            "creation-completion-vehicle-continue", () => ContinueAsync(skip: false), review.Appearance, render);
+            "creation-completion-vehicle-continue", () => ContinueAsync(skip: false), review.Appearance, render, enabled: false);
         AddAction(_footer, VehicleCopy("Skip", "Skip vehicle preferences"),
             "creation-completion-vehicle-skip", () => ContinueAsync(skip: true), review.Appearance, render);
         AddAction(_footer, VehicleCopy("Cancel", "Cancel AI request"), "creation-completion-vehicle-cancel", () =>
@@ -151,11 +173,11 @@ public sealed partial class CreationCompletionPage
             return Task.CompletedTask;
         }, review.Appearance, render);
 
-        transport.SelectedIndexChanged += (_, _) => Update(() => review.TransportIndex = transport.SelectedIndex);
-        drones.SelectedIndexChanged += (_, _) => Update(() => review.DroneIndex = drones.SelectedIndex);
-        seats.Input.TextChanged += (_, _) => Update(() => review.Seats = seats.Input.Text ?? string.Empty);
-        pilot.Input.TextChanged += (_, _) => Update(() => review.Pilot = pilot.Input.Text ?? string.Empty);
-        purchases.Toggled += (_, _) => Update(() => review.PermitPurchases = purchases.IsToggled);
+        transport.SelectedIndexChanged += (_, _) => UpdateAvailability();
+        drones.SelectedIndexChanged += (_, _) => UpdateAvailability();
+        seats.Input.TextChanged += (_, _) => UpdateAvailability();
+        pilot.Input.TextChanged += (_, _) => UpdateAvailability();
+        purchases.Toggled += (_, _) => UpdateAvailability();
         UpdateAvailability();
 
         bool ControlsCurrent() => ReferenceEquals(_vehiclePreferenceReview, review)
@@ -164,23 +186,33 @@ public sealed partial class CreationCompletionPage
             && ReferenceEquals(seats.Input.Parent, seats.Field) && ReferenceEquals(seats.Field.Parent, panel)
             && ReferenceEquals(pilot.Input.Parent, pilot.Field) && ReferenceEquals(pilot.Field.Parent, panel)
             && ReferenceEquals(purchases.Parent, purchaseRow) && ReferenceEquals(purchaseRow.Parent, panel);
-        void Update(Action change)
+        // Read a single live form on each edit and again at confirmation.
+        // An event missed during a transient refresh must not leave the
+        // displayed minimums different from what the player approves.
+        void ReadForm()
         {
-            if (!ControlsCurrent()) return;
-            change();
-            UpdateAvailability();
+            review.TransportIndex = transport.SelectedIndex;
+            review.DroneIndex = drones.SelectedIndex;
+            review.Seats = seats.Input.Text ?? string.Empty;
+            review.Pilot = pilot.Input.Text ?? string.Empty;
+            review.PermitPurchases = purchases.IsToggled;
         }
         void UpdateAvailability()
         {
+            if (!ControlsCurrent()) return;
+            ReadForm();
             seats.Field.IsVisible = review.TransportIndex == 1;
             pilot.Field.IsVisible = review.DroneIndex == 1;
-            accept.IsEnabled = ControlsCurrent() && review.Requirements() is not null;
-            validation.IsVisible = !accept.IsEnabled;
+            var requirements = review.Requirements(out string? error);
+            accept.IsEnabled = requirements is not null;
+            validation.IsVisible = requirements is null;
+            if (requirements is null) validation.Text = error ?? validationHelp;
         }
         async Task ContinueAsync(bool skip)
         {
             if (!ControlsCurrent()) return;
-            CharacterCreationVehicleRequirements? requirements = skip ? null : review.Requirements();
+            ReadForm();
+            CharacterCreationVehicleRequirements? requirements = skip ? null : review.Requirements(out _);
             if (!skip && requirements is null) return;
             await RequestSuggestionsAsync(review, requirements);
         }

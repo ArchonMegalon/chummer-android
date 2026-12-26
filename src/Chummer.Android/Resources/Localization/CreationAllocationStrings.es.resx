@@ -1075,6 +1075,11 @@ Karma restante: {1}</value></data>
   <data name="Completion.VehiclePreference.Pilot" xml:space="preserve"><value>Piloto mínimo del dron</value></data>
   <data name="Completion.VehiclePreference.PermitPurchases" xml:space="preserve"><value>Permitir sugerencias de compra de vehículos y drones</value></data>
   <data name="Completion.VehiclePreference.PurchaseHelp" xml:space="preserve"><value>Desactivado por defecto. Las compras sugeridas deben respetar el presupuesto restante y las reglas. Nada cambia hasta Aplicar.</value></data>
+  <data name="Completion.Progress.CheckingPreference" xml:space="preserve"><value>Comprobando tus ajustes de IA… Aún no se ha enviado ninguna solicitud de sugerencias.</value></data>
+  <data name="Completion.VehiclePreference.NeedTransport" xml:space="preserve"><value>Elige una opción de transporte.</value></data>
+  <data name="Completion.VehiclePreference.NeedDrone" xml:space="preserve"><value>Elige una función para el dron.</value></data>
+  <data name="Completion.VehiclePreference.InvalidSeats" xml:space="preserve"><value>Indica el mínimo de plazas con un número entero del 1 al 100.</value></data>
+  <data name="Completion.VehiclePreference.InvalidPilot" xml:space="preserve"><value>Indica el nivel mínimo de Piloto del dron con un número entero del 1 al 12.</value></data>
   <data name="Completion.VehiclePreference.Validation" xml:space="preserve"><value>Elige ambas funciones e introduce mínimos enteros válidos donde corresponda, o sáltalo.</value></data>
   <data name="Completion.VehiclePreference.Continue" xml:space="preserve"><value>Usar preferencias y continuar</value></data>
   <data name="Completion.VehiclePreference.Skip" xml:space="preserve"><value>Saltar preferencias de vehículos</value></data>
