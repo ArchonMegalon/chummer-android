@@ -284,6 +284,7 @@ namespace Chummer.Android.Native
 
     public static class NativeTheme
     {
+        internal static bool TechnicalDetailsEnabled { get; set; }
         public static Color Surface { get; } = Colors.Black;
         public static Color Text { get; } = Colors.White;
         public static Color Danger { get; } = Colors.Red;
