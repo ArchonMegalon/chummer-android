@@ -1,7 +1,9 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 using System.Text.Json;
 using System.Xml.Linq;
 using Chummer.Android.Native;
+using Chummer.Application.Owners;
 using Chummer.Application.Workspaces;
 using Chummer.Contracts.Workspaces;
 using Chummer.Infrastructure.Workspaces;
@@ -9,6 +11,7 @@ using Chummer.Presentation;
 using Chummer.Presentation.Overview;
 using Chummer.Presentation.Shell;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Maui.Controls;
 
 // Real local Core writes and cold partition reads. The controlled owner and
 // Changed subscriber model interruption timing, not deployed account authority.
@@ -34,6 +37,244 @@ internal static partial class AfterRunAuthorityHarness
         }
         Console.WriteLine("DAMAGE_SAVE_RECEIPT_SUMMARY total=4 passed=4 failed=0 notRun=0");
         await RunDamageCheckpointRefreshCasesAsync(contentRoot);
+        await RunDamageLostCheckpointRecoveryAsync(contentRoot);
+    }
+
+    private static async Task RunDamageLostCheckpointRecoveryAsync(string contentRoot)
+    {
+        using var ui = new IssuedPageUiContext();
+        await ui.RunAsync(async () =>
+        {
+            var owners = new ControlledLinkedOwner();
+            owners.Set(ContactsOwnerA);
+            var admission = new DamageNonblockingOwner(owners);
+            await using var runtime = new NativeRewardRuntime(contentRoot,
+                linkedOwners: admission, retainedRuleSources: true);
+            await runtime.Coordinator.InitializeAsync();
+            await AccountStartupTask(runtime.Coordinator).WaitAsync(TimeSpan.FromSeconds(10));
+            await SeedJournalAccountRuntimeAsync(runtime, owners, contentRoot);
+            var original = runtime.Coordinator.State;
+            var owner = owners.Capture();
+            var before = PersistencePartitionSnapshots(new FileWorkspaceStore(runtime.StateDirectory), runtime.Id);
+            var initial = new FileWorkspaceStore(runtime.StateDirectory).Get(ContactsOwnerA, runtime.Id).Value!;
+            var store = JournalAccountStore(ContactsOwnerA, runtime.Id);
+            var journalBackend = JournalAccountBackend(ContactsOwnerA, runtime.Id);
+            var reservationBackend = new PreferencesSr5CareerMutationOwnerBackend();
+            var mutationOwners = Sr5CareerMutationOwnerStore.CreateDefault();
+            var wizard = new Sr5PlaytimeDamageWizardPage(runtime.Coordinator, JournalAccountTrack, runtime.Id, store);
+            var navigation = new NavigationPage(wizard);
+            var window = new Window(navigation);
+            using var wizardAlerts = new IssuedPageAlerts(wizard, window);
+            var pages = new List<NativePageBase> { wizard };
+
+            // Source-derived condition edits dispatch through the typed wizard
+            // client. Lose that real reply before the presenter sees the receipt.
+            var client = DispatchProxy.Create<IAfterRunCalendarProjectionClient, DamageLostCheckpointClient>();
+            var writes = (DamageLostCheckpointClient)(object)client;
+            writes.Inner = runtime.Client;
+            writes.ExpectedOwner = owner;
+            writes.ExpectedId = runtime.Id;
+            writes.BeforeResponseLoss = () => Require(OriginalCleanProjection()
+                    && runtime.Presenter.WizardMutationDispatched && owners.ActiveLeases == 0,
+                "SETUP: lost checkpoint response was already published, undispatched, or retained its Core owner lease. "
+                    + Observation());
+            var presenterClient = typeof(CharacterOverviewPresenter).GetField("_client", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            var coordinatorClient = typeof(RunnerSessionCoordinator).GetField("_client", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            object? priorPresenterClient = presenterClient.GetValue(runtime.Presenter);
+            object? priorCoordinatorClient = coordinatorClient.GetValue(runtime.Coordinator);
+            presenterClient.SetValue(runtime.Presenter, client);
+            coordinatorClient.SetValue(runtime.Coordinator, client);
+            try
+            {
+                await AppearAsync(wizard);
+                IssuedElements(wizard).OfType<Picker>().Single().SelectedIndex = 3;
+                await ClickAsync(wizard, "sr5-playtime-damage-physical-open-review");
+                var review = navigation.CurrentPage as Sr5PlaytimeDamageReviewPage
+                    ?? throw new InvalidOperationException("SETUP: real damage review did not open.");
+                pages.Add(review);
+                IssuedPageLifecycle(wizard, "OnDisappearing");
+                Button issuedConfirm;
+                using (var reviewAlerts = new IssuedPageAlerts(review, window))
+                {
+                    await AppearAsync(review);
+                    issuedConfirm = IssuedElements(review).OfType<Button>().Single(button =>
+                        button.AutomationId == "sr5-playtime-damage-physical-confirm");
+                    await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)issuedConfirm).SendClicked()));
+                    // The real presenter publishes the transport error. That
+                    // gates projection and suppresses review outcome feedback;
+                    // it does not prove that the committed edit was rolled back.
+                    Require(writes.LostResponses == 1 && writes.Applies == 1
+                        && writes.Saves == 0 && writes.LegacyWrites == 0
+                        && writes.Receipt is { PreviousRevision: 1, CommittedRevision: 2 }
+                        && runtime.Presenter.WizardMutationDispatched
+                        && runtime.Presenter.LastWizardMutationResult?.Outcome == WorkspaceWizardOutcome.Unknown
+                        && runtime.Coordinator.State.ContentRevision == original.ContentRevision
+                        && runtime.Coordinator.State.SavedRevision == original.SavedRevision
+                        && !runtime.Coordinator.State.IsDirty && !runtime.Coordinator.State.IsBusy
+                        && runtime.Coordinator.State.Error == DamageLostCheckpointClient.ResponseLossError
+                        && ReferenceEquals(runtime.Coordinator.State.ActiveConditionMonitor, original.ActiveConditionMonitor)
+                        && Sr5PlaytimeDamageWizardPage.ProjectForOriginalOwner(runtime.Coordinator, owner,
+                            runtime.Id, JournalAccountTrack) is null
+                        && reviewAlerts.Messages.Count == 0 && owners.ActiveLeases == 0,
+                        "SETUP: real typed commit response loss did not leave the stale presenter error-gated with an unknown outcome. "
+                            + Observation() + $" reviewAlerts={reviewAlerts.Messages.Count}");
+                }
+                Require(store.TryRead(out var applying, out var blocker)
+                        && applying is { Phase: Sr5PlaytimeDamageTransactionPhase.Applying },
+                    "Committed response loss did not retain Applying: " + blocker);
+                Sr5CareerMutationOwner? pendingOwner = null;
+                Require(mutationOwners.TryInspectCurrent(current =>
+                    {
+                        pendingOwner = current;
+                        return (current is not null, string.Empty);
+                    }, out blocker) && pendingOwner is not null,
+                    "Committed response loss did not retain its shared reservation: " + blocker);
+                string applyingBytes = journalBackend.Read(), reservationBytes = reservationBackend.Read();
+                var committed = PersistencePartitionSnapshots(new FileWorkspaceStore(runtime.StateDirectory), runtime.Id);
+                var row = new FileWorkspaceStore(runtime.StateDirectory).Get(ContactsOwnerA, runtime.Id).Value!;
+                var expectedXml = XDocument.Parse(initial.Document.Content);
+                expectedXml.Root!.Element("physicalcmfilled")!.Value = "3";
+                Require(row.ContentRevision == 2 && row.SavedRevision == 2
+                        && XDocument.Parse(row.Document.Content).ToString(SaveOptions.DisableFormatting)
+                            == expectedXml.ToString(SaveOptions.DisableFormatting)
+                        && row.Document.AuxiliaryState.WorkspaceWizardReceipts?.Count(receipt => receipt == writes.Receipt) == 1
+                        && committed[ContactsOwnerA] != before[ContactsOwnerA]
+                        && committed.Where(pair => pair.Key != ContactsOwnerA).All(pair => pair.Value == before[pair.Key]),
+                    "Lost response did not follow exactly one real original-owner damage checkpoint.");
+
+                // Use the real user error-clear path after leaving review. It
+                // clears feedback without loading the committed runner. The
+                // resulting clean-looking but stale projection must not release
+                // Applying or make the old confirm button actionable again.
+                IssuedPageLifecycle(review, "OnDisappearing");
+                await runtime.Coordinator.CloseDialogAsync();
+                Require(OriginalCleanProjection()
+                        && runtime.Presenter.LastWizardMutationResult?.Outcome == WorkspaceWizardOutcome.Unknown
+                        && journalBackend.Read() == applyingBytes && reservationBackend.Read() == reservationBytes
+                        && writes.Applies == 1 && writes.Saves == 0 && writes.LegacyWrites == 0
+                        && owners.ActiveLeases == 0,
+                    "SETUP: user error dismissal did not preserve the stale original projection and pending commit. " + Observation());
+                await navigation.PopAsync(animated: false);
+                Require(ReferenceEquals(navigation.CurrentPage, wizard), "SETUP: review departure did not return to the wizard.");
+                await AppearAsync(wizard);
+                // MAUI suppresses Clicked on a disabled button. A stale tap
+                // must leave the page idle, with no second mutation.
+                int startsBeforeStaleTap = ui.AsyncVoidStarts;
+                Require(!issuedConfirm.IsEnabled, "Closed review still allows confirmation.");
+                ((IButtonController)issuedConfirm).SendClicked();
+                Require(ui.AsyncVoidStarts == startsBeforeStaleTap, "Disabled confirmation started another action.");
+                RequirePending(wizard);
+
+                // The explicit recovery route carries the exact pending owner and
+                // journal, just as the injuries view does; it cannot trust stale UI.
+                var recovery = new Sr5PlaytimeDamageWizardPage(runtime.Coordinator, JournalAccountTrack,
+                    runtime.Id, store, preserveDraftOnContextChange: true,
+                    recoveryOwner: pendingOwner, recoveryJournal: applying);
+                pages.Add(recovery);
+                IssuedPageLifecycle(wizard, "OnDisappearing");
+                await navigation.PushAsync(recovery, animated: false);
+                using var recoveryAlerts = new IssuedPageAlerts(recovery, window);
+                await AppearAsync(recovery);
+                RequirePending(recovery);
+
+                // A real owner-bound reload publishes the canonical saved track.
+                // No presenter/journal state assignment stands in for recovery.
+                IssuedPageLifecycle(recovery, "OnDisappearing");
+                await ((IOwnerBoundWorkspaceRefreshPresenter)runtime.Presenter).LoadAsync(owner, runtime.Id, default);
+                await OpenJournalAccountMonitorAsync(runtime);
+                await AppearAsync(recovery);
+                Require(store.TryRead(out var applied, out blocker)
+                        && applied is { Phase: Sr5PlaytimeDamageTransactionPhase.Applied, Receipt: { } receipt }
+                        && receipt.IsExact() && applied.Quote == applying!.Quote
+                        && receipt.ExpectedWorkspaceRevision == 1 && receipt.AppliedWorkspaceRevision == 2
+                        && receipt.FilledBefore == 2 && receipt.FilledAfter == 3
+                        && reservationBackend.Read().Length == 0
+                        && IssuedElements(recovery).Any(element => element.AutomationId == "sr5-playtime-damage-physical-receipt")
+                        && runtime.Coordinator.State is { ContentRevision: 2, SavedRevision: 2, IsDirty: false }
+                        && writes.Applies == 1 && writes.Saves == 0 && writes.LegacyWrites == 0
+                        && writes.LostResponses == 1 && owners.ActiveLeases == 0,
+                    "Fresh canonical reload did not resolve the original receipt without another write: " + blocker + " " + Observation());
+                var after = PersistencePartitionSnapshots(new FileWorkspaceStore(runtime.StateDirectory), runtime.Id);
+                Require(committed.All(pair => after[pair.Key] == pair.Value) && owners.Capture() == owner,
+                    "Departure/recovery/reload changed canonical bytes, partitions or the original owner.");
+                Console.WriteLine("PASS damage checkpoint response lost before presenter publication: stale return and explicit recovery retain Applying; canonical reload resolves without replay");
+
+                void RequirePending(Sr5PlaytimeDamageWizardPage page)
+                {
+                    Require(journalBackend.Read() == applyingBytes && reservationBackend.Read() == reservationBytes
+                            && store.TryRead(out var retained, out _) && retained == applying
+                            && OriginalCleanProjection()
+                            && runtime.Presenter.LastWizardMutationResult?.Outcome == WorkspaceWizardOutcome.Unknown
+                            && writes.Applies == 1 && writes.Saves == 0 && writes.LegacyWrites == 0 && writes.LostResponses == 1
+                            && IssuedElements(page).OfType<Label>().Any(label =>
+                                label.AutomationId == "sr5-playtime-damage-physical-applying-conflict"
+                                && label.Text == Sr5PlaytimeDamageWizardPage.UnconfirmedSaveNotice())
+                            && !IssuedElements(page).Any(element => element is Picker
+                                || element.AutomationId is "sr5-playtime-damage-physical-open-review" or "sr5-playtime-damage-physical-resume")
+                            && owners.ActiveLeases == 0,
+                        "Stale page recovery released Applying, lost uncertainty, or offered/sent duplicate damage. " + Observation());
+                }
+            }
+            finally
+            {
+                foreach (var page in pages)
+                    if (IssuedPageField<int>(page, "_subscribed") != 0) IssuedPageLifecycle(page, "OnDisappearing");
+                presenterClient.SetValue(runtime.Presenter, priorPresenterClient);
+                coordinatorClient.SetValue(runtime.Coordinator, priorCoordinatorClient);
+            }
+
+            bool OriginalCleanProjection()
+                => runtime.Coordinator.State.ContentRevision == original.ContentRevision
+                    && runtime.Coordinator.State.SavedRevision == original.SavedRevision
+                    && runtime.Coordinator.State is { IsDirty: false, IsBusy: false, Error: null, ConflictState: null }
+                    && ReferenceEquals(runtime.Coordinator.State.ActiveConditionMonitor, original.ActiveConditionMonitor)
+                    && Sr5PlaytimeDamageWizardPage.ProjectForOriginalOwner(runtime.Coordinator, owner,
+                        runtime.Id, JournalAccountTrack) is { Filled: 2, WorkspaceRevision: 1 };
+
+            // Only fixture counters, revisions and classifications; no owner IDs,
+            // workspace payloads, operation IDs, receipts or raw error text.
+            string Observation()
+            {
+                var state = runtime.Coordinator.State;
+                return JsonSerializer.Serialize(new
+                {
+                    writes.Applies, writes.Saves, writes.LegacyWrites, writes.LostResponses,
+                    committedRevision = writes.Receipt?.CommittedRevision,
+                    state.ContentRevision, state.SavedRevision, state.IsDirty, state.IsBusy,
+                    error = state.Error is null ? "none"
+                        : state.Error == DamageLostCheckpointClient.ResponseLossError ? "injected-response-loss" : "other",
+                    conflict = state.ConflictState is not null,
+                    originalMonitor = ReferenceEquals(state.ActiveConditionMonitor, original.ActiveConditionMonitor),
+                    originalOwner = owners.Capture() == owner,
+                    runtime.Presenter.WizardMutationDispatched,
+                    outcome = runtime.Presenter.LastWizardMutationResult?.Outcome.ToString(),
+                    owners.ActiveLeases
+                });
+            }
+
+            Task AppearAsync(NativePageBase page)
+                => JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+            Task ClickAsync(NativePageBase page, string id)
+                => JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)IssuedElements(page)
+                    .OfType<Button>().Single(button => button.AutomationId == id)).SendClicked()));
+        });
+    }
+
+    // Same exact owner/stamp and synchronous lease disposal as the existing
+    // fixture, but ordinary admission refuses contention instead of waiting.
+    private sealed class DamageNonblockingOwner(ControlledLinkedOwner inner) : IOwnerContextLeaseAccessor
+    {
+        private readonly object _gate = typeof(ControlledLinkedOwner).GetField("_gate",
+            BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(inner)!;
+        public Chummer.Contracts.Owners.OwnerScope Current => inner.Current;
+        public OwnerContextStamp Capture() => inner.Capture();
+        public bool TryAcquire(OwnerContextStamp expected, [NotNullWhen(true)] out IOwnerContextLease? lease)
+        {
+            lease = null;
+            if (!Monitor.TryEnter(_gate)) return false;
+            try { return inner.TryAcquire(expected, out lease); }
+            finally { Monitor.Exit(_gate); }
+        }
     }
 
     private static async Task RunDamageCheckpointRefreshCasesAsync(string contentRoot)
@@ -322,5 +563,53 @@ public class DamageCheckpointPresenterProbe : CorrectionPresenterProbe
         CheckpointReady.TrySetResult();
         await ContinueCheckpoint.Task;
         return result;
+    }
+}
+
+public class DamageLostCheckpointClient : CorrectionClientProbe
+{
+    public const string ResponseLossError = "Synthetic checkpoint response loss before presenter publication.";
+    public int Applies, Saves, LegacyWrites, LostResponses;
+    public WorkspaceWizardReceipt? Receipt;
+    public Action? BeforeResponseLoss;
+
+    protected override object? Invoke(MethodInfo? method, object?[]? args)
+    {
+        bool damage = method!.DeclaringType == typeof(IWorkspaceWizardMutationClient)
+            && method.Name == nameof(IWorkspaceWizardMutationClient.ApplyWizardMutationAsync);
+        WorkspaceWizardRequest? issued = null;
+        if (damage)
+        {
+            Applies++;
+            if (args is not [OwnerContextStamp owner, WorkspaceWizardRequest request, Action _, CancellationToken _]
+                || owner != ExpectedOwner || request.WorkspaceId != ExpectedId
+                || request.ExpectedContentRevision != 1 || request.Action is not WorkspaceConditionCorrection)
+                throw new InvalidOperationException("Damage checkpoint lost its issued owner, workspace, revision or condition action.");
+            issued = request;
+        }
+        if (method.Name == "SaveAsync") Saves++;
+        if (method.Name == "ReplaceWorkspaceDocumentAsync") LegacyWrites++;
+        object? response = base.Invoke(method, args);
+        return damage && Applies == 1
+            ? LoseResponseAsync((Task<WorkspaceWizardResult>)response!, issued!) : response;
+    }
+
+    private async Task<WorkspaceWizardResult> LoseResponseAsync(
+        Task<WorkspaceWizardResult> response, WorkspaceWizardRequest request)
+    {
+        var result = await response;
+        if (result.Outcome != WorkspaceWizardOutcome.Applied
+            || result.Receipt is not { PreviousRevision: 1, CommittedRevision: 2 } committed
+            || committed.WorkspaceId != ExpectedId || committed.OwnerId != ExpectedOwner.Owner.NormalizedValue
+            || committed.OperationId != request.OperationId
+            || committed.CommandDigest != WorkspaceWizardTransaction.RequestDigest(request)
+            || !WorkspaceWizardTransaction.ValidLedger(ExpectedId, committed.CommittedRevision, [committed]))
+            throw new InvalidOperationException($"SETUP: real typed damage checkpoint did not return its exact committed receipt. "
+                + $"outcome={result.Outcome} receiptPresent={result.Receipt is not null} "
+                + $"previousRevision={result.Receipt?.PreviousRevision} committedRevision={result.Receipt?.CommittedRevision}");
+        Receipt = committed;
+        BeforeResponseLoss?.Invoke();
+        LostResponses++;
+        throw new IOException(ResponseLossError);
     }
 }

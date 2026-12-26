@@ -131,8 +131,18 @@ Assert(!store.TryBeginApplying(restarted!, out _, out _),
 
 Assert(Sr5PlaytimeDamageIntegrity.Observe(applying, physical, out _)
        == Sr5PlaytimeDamageRecoveryObservation.Original,
-    "same-revision exact state proves that mutation did not run");
-Assert(store.TryReturnToReview(applying, out Sr5PlaytimeDamageJournal recovered, out blocker), blocker);
+    "same-revision state should be classified as the original projection");
+long beforeExecution = Sr5CareerMutationOwnerStore.CaptureIdleExecutionGeneration()!.Value;
+using (await store.AcquireApplyingLeaseAsync(applying, CancellationToken.None))
+{
+    Assert(Sr5CareerMutationOwnerStore.CaptureIdleExecutionGeneration() is null,
+        "an executing save must prevent recovery from starting");
+}
+Assert(!store.TryReturnToReview(applying, beforeExecution, out _, out _)
+       && store.TryRead(out var stillPending, out _) && stillPending == applying,
+    "a save that finished after the read began must invalidate that read even if the journal is unchanged");
+long afterExecution = Sr5CareerMutationOwnerStore.CaptureIdleExecutionGeneration()!.Value;
+Assert(store.TryReturnToReview(applying, afterExecution, out Sr5PlaytimeDamageJournal recovered, out blocker), blocker);
 Assert(store.TryBeginApplying(recovered, out applying, out blocker), blocker);
 
 ConditionMonitorEditorState afterEditor = Editor(physical: 4, stun: 2);
@@ -340,7 +350,7 @@ Assert(hostileBackend.Payload == applyingBytes && sharedBackend.Payload == reser
 Assert(!wrongBound.TryRead(out _, out blocker) && !string.IsNullOrWhiteSpace(blocker)
        && !wrongBound.TryBeginApplying(boundReview, out _, out _)
        && !wrongBound.TryComplete(boundApplying!, observed, out _, out _)
-       && !wrongBound.TryReturnToReview(boundApplying!, out _, out _)
+       && !wrongBound.TryReturnToReview(boundApplying!, Sr5CareerMutationOwnerStore.ExecutionGeneration, out _, out _)
        && !wrongBound.TryDiscardReview(boundReview, out _)
        && !wrongBound.TryWriteReview(quote, ownerId, out _, out _)
        && hostileBackend.Payload == applyingBytes && sharedBackend.Payload == reservationBytes,

@@ -32,11 +32,26 @@ namespace Chummer.Android.Native
     public sealed class RunnerSessionCoordinator
     {
         private CharacterOverviewState _state = new();
+        private long _notifications;
+        public (long Notifications, long Selection, long Authority) SaveFeedbackContext => (_notifications, 0, 0);
+        public required Func<long> ReadSavedRevision { get; init; }
+        public sealed record SavedDamageAuthority(string WorkspaceId, long ContentRevision, long SavedRevision);
+        internal Task<SavedDamageAuthority?> CaptureSr5CareerWizardWorkspaceAuthorityAsync(
+            CancellationToken token, OwnerContextStamp? expectedOwner)
+        {
+            token.ThrowIfCancellationRequested();
+            if (Leases != 0) throw new InvalidOperationException("Owner lease crossed the recovery read.");
+            if (State.WorkspaceId is not { } id || expectedOwner is not { IsValid: true }
+                || State.DisplayOwnerContext != expectedOwner || State.Session.OwnerContext != expectedOwner)
+                return Task.FromResult<SavedDamageAuthority?>(null);
+            long revision = ReadSavedRevision();
+            return Task.FromResult<SavedDamageAuthority?>(new(id.Value, revision, revision));
+        }
         public event EventHandler? Changed;
         public CharacterOverviewState State
         {
             get => _state;
-            set { _state = value; Changed?.Invoke(this, EventArgs.Empty); }
+            set { _state = value; _notifications++; Changed?.Invoke(this, EventArgs.Empty); }
         }
         public Func<ConditionMonitorEditRequest, Task<WorkspaceSaveReceipt?>>? Dispatch { get; set; }
         public int Calls { get; private set; }
@@ -71,6 +86,8 @@ namespace Chummer.Android.Native
         protected RunnerSessionCoordinator Coordinator { get; } = coordinator;
         private long _appearance = 1;
         private bool _busy;
+        protected bool IsPageActionRunning => _busy;
+        protected virtual void OnPageActionAvailabilityChanged() { }
         public Task LastAction { get; private set; } = Task.CompletedTask;
         public List<string> Alerts { get; } = [];
         public List<string> Messages { get; } = [];
@@ -84,12 +101,13 @@ namespace Chummer.Android.Native
         {
             if (_busy) return Task.CompletedTask;
             _busy = true;
+            OnPageActionAvailabilityChanged();
             return LastAction = Run();
             async Task Run()
             {
                 try { await action(); }
                 catch (Exception e) { Alerts.Add(e.Message); }
-                finally { _busy = false; Refresh(); }
+                finally { _busy = false; OnPageActionAvailabilityChanged(); Refresh(); }
             }
         }
         protected new Task DisplayAlertAsync(string title, string message, string cancel)
