@@ -245,6 +245,26 @@ public sealed class Sr5PlaytimeDamageWizardPage : NativePageBase
             LoadedDamage loaded = await Task.Run(() => ReadLatest(cancellationToken), cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
             if (!IsCurrentAppearanceGeneration(appearance)) return;
+            if (loaded.Journal is { Phase: Sr5PlaytimeDamageTransactionPhase.Applying } pending
+                && loaded.Snapshot == pending.Quote.Original
+                && Sr5CareerMutationOwnerStore.CaptureIdleExecutionGeneration() is { } generation)
+            {
+                // A committed response can be lost before presenter publication.
+                // An unchanged display alone cannot make that action retryable.
+                // Read canonical storage without resending or holding an owner lease
+                // across the await, then recheck the exact journal and projection.
+                var authority = await Coordinator.CaptureSr5CareerWizardWorkspaceAuthorityAsync(
+                    cancellationToken, _originalOwner);
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!IsCurrentAppearanceGeneration(appearance)) return;
+                if (authority is not null
+                    && authority.WorkspaceId == pending.Quote.Original.WorkspaceId.Value
+                    && authority.ContentRevision == pending.Quote.Original.WorkspaceRevision
+                    && authority.SavedRevision == pending.Quote.Original.SavedRevision)
+                    loaded = await Task.Run(() => ReadLatest(cancellationToken, (pending, generation)), cancellationToken);
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!IsCurrentAppearanceGeneration(appearance)) return;
+            }
             if (loaded.Original is null || ProjectCurrent() != loaded.Original)
             {
                 _snapshot = null;
@@ -279,7 +299,8 @@ public sealed class Sr5PlaytimeDamageWizardPage : NativePageBase
         }
     }
 
-    private LoadedDamage ReadLatest(CancellationToken cancellationToken)
+    private LoadedDamage ReadLatest(CancellationToken cancellationToken,
+        (Sr5PlaytimeDamageJournal Journal, long Generation)? verifiedOriginal = null)
     {
         Sr5PlaytimeDamageSnapshot? original = null, snapshot = null;
         Sr5PlaytimeDamageJournal? journalResult = null;
@@ -333,7 +354,9 @@ public sealed class Sr5PlaytimeDamageWizardPage : NativePageBase
                     Sr5PlaytimeDamageRecoveryObservation observation =
                         Sr5PlaytimeDamageIntegrity.Observe(journal, snapshot, out _);
                     if (observation == Sr5PlaytimeDamageRecoveryObservation.Original
-                        && _store.TryReturnToReview(journal, out Sr5PlaytimeDamageJournal review, out blocker))
+                        && verifiedOriginal is { } verified && journal == verified.Journal
+                        && _store.TryReturnToReview(journal, verified.Generation,
+                            out Sr5PlaytimeDamageJournal review, out blocker))
                     {
                         journal = review;
                         notice = Text("This damage change was not saved. Review it before confirming.");
