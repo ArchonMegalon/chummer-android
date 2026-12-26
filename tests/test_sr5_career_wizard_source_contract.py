@@ -184,10 +184,12 @@ def test_advancement_review_and_receipt_put_technical_details_after_primary_acti
         review, receipt = review.split(f"public sealed class Sr5Career{name}ReceiptPage", 1)
         assert review.index("body.Add(_apply);") < review.index(
             f'NativeTheme.TechnicalDetails(technical, "sr5-career-{route}-review-details")')
-        next_button = "_done" if name == "Specialization" else "acknowledge"
-        assert receipt.index(f"body.Add({next_button});") < receipt.index(
+        # Follow the primary Continue button through its local or field name.
+        assigned = receipt.split(' = NativeTheme.PrimaryButton(Text("Continue"));', 1)
+        assert len(assigned) == 2, route
+        next_button = assigned[0].split()[-1]
+        assert assigned[1].index(f"body.Add({next_button});") < assigned[1].index(
             f'NativeTheme.TechnicalDetails(technical, "sr5-career-{route}-receipt-details")')
-        assert 'NativeTheme.PrimaryButton(Text("Continue"))' in receipt
         # No GUID-bearing metric may be returned to the ordinary summary card.
         for line in (review + receipt).splitlines():
             if 'ToString("D")' in line and "NativeTheme.Metric" in line:
@@ -239,7 +241,14 @@ def test_shared_action_boundary_has_route_idempotency_and_fail_closed_crash_reco
     assert "Sr5CareerCheckpointPhase.Applying" in page
     assert "ResolveCheckpointAsync" in page
     assert "do not retry" in model.lower()
-    assert "Preferences.Default.Set" in store
+    owner = store.split("class PreferencesSr5CareerCheckpointOwnerAuthority", 1)[1].split(
+        "class PreferencesSr5CareerCheckpointBackend", 1)[0]
+    assert "Preferences.Default" not in owner
+    assert owner.index("Sr5DurablePreferences.Set(OwnerStorageKey, candidatePayload)") < owner.index(
+        "readBack = Sr5DurablePreferences.Get(OwnerStorageKey, string.Empty)") < owner.index(
+        "string.Equals(readBack, candidatePayload, StringComparison.Ordinal)") < owner.index(
+        "CurrentOwnerId = candidate;")
+    assert "if (!editor.Commit())" in owner_store
     assert "JsonSerializer.Serialize" in store
     assert "TryBeginApply" in store
     assert "TryRecordAuthoritativeResolution" in store
@@ -342,9 +351,15 @@ def test_active_skill_deep_return_reloads_durable_recovery_before_routing() -> N
 
     refresh = page.split("private void RefreshEnabledState()", maxsplit=1)[1]
     refresh = refresh.split("private async Task OpenReviewAsync()", maxsplit=1)[0]
-    assert "_resolve.IsEnabled = _resolve.IsVisible" in refresh
-    assert "_checkpoint is not null" in refresh
-    assert "_reviewedAuthority.OwnsCurrentRunner(_checkpoint)" in refresh
+    assert "_resolve.IsVisible = canCheck;" in refresh
+    assert "_resolve.IsEnabled = canCheck;" in refresh
+    check = refresh.split("bool canCheck =", 1)[1].split(";", 1)[0]
+    assert "Phase: Sr5CareerCheckpointPhase.Applying or Sr5CareerCheckpointPhase.Applied" in check
+    assert "&& sr5 && Coordinator.State.WorkspaceId?.Value == prior.WorkspaceId" in check
+    assert "&& (_reviewedAuthority.OwnsCurrentRunner(prior) || CanInspectLaterSave(prior))" in check
+    later = page.split("private bool CanInspectLaterSave(", 1)[1].split(";", 1)[0]
+    assert "live.MatchesAccount(checkpoint) && live.CurrentOwnerId == checkpoint.OwnerId" in later
+    assert "Coordinator.State.ContentRevision > checkpoint.ExpectedContentRevision + 1" in later
 
 
 def test_creation_budget_ribbon_uses_typed_skill_budget_ids() -> None:
