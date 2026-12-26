@@ -1,8 +1,11 @@
 using System.Collections.Concurrent;
+using Chummer.Android.Native;
 using Chummer.Android.Platform;
 
 internal static class Program
 {
+    private const int CharacterImportLimit = 8 * 1024 * 1024;
+
     private static async Task Main()
     {
         ImageDecodeRequiresPremultiplicationOnlyForAlpha();
@@ -11,7 +14,239 @@ internal static class Program
         await CancellationReachesProviderWorkAndRunsCleanupAsync();
         await PreCancelledWorkNeverTouchesTheProviderAsync();
         await DocumentRequestOwnerAndCancellationAreScopedAsync();
-        Console.WriteLine("Android document-provider boundary tests passed: 6");
+        await CharacterReadsPreserveBytesWithinTheLimitAsync();
+        await CharacterReadsRejectOversizeAfterOneProbeAsync();
+        await JavaProviderFailuresAreTranslatedOnlyForCharacterImportsAsync();
+        await ManagedProviderFailuresRemainUnchangedAsync();
+        await CharacterReadCancellationDisposesTheStreamAsync();
+        await PreCancelledCharacterReadDoesNotTouchTheStreamAsync();
+        Console.WriteLine("Android document-provider boundary tests passed: 12");
+    }
+
+    private static async Task CharacterReadsPreserveBytesWithinTheLimitAsync()
+    {
+        Require(AndroidCharacterDocumentReader.MaxDocumentBytes == CharacterImportLimit,
+            "The character import limit changed from 8 MiB.");
+        foreach (int length in new[] { 0, 70_003, CharacterImportLimit })
+        {
+            // A non-seekable provider returns short chunks; Length is unavailable.
+            var source = new ProviderReadStream(length, maximumChunk: 10_007);
+            AndroidDocument document = await PickDocumentAsync(_ => source)
+                ?? throw new InvalidOperationException("The selected document was lost.");
+            Require(document.Content.Length == length, "The character read changed the byte count.");
+            for (int index = 0; index < length; index++)
+                if (document.Content[index] != ProviderReadStream.ByteAt(index))
+                    throw new InvalidOperationException($"The character read changed byte {index}.");
+            Require(source.BytesRead == length && source.ReadCalls > 0,
+                "The character read did not consume the provider to EOF.");
+            Require(source.MaximumRequestedBytes <= 32 * 1024,
+                "The character reader requested an unbounded provider chunk.");
+            Require(source.IsDisposed, "A successful import leaked its provider stream.");
+            if (length == CharacterImportLimit)
+                Require(source.LastRequestedBytes == 1, "An exact-limit file did not get a one-byte EOF probe.");
+        }
+    }
+
+    private static async Task CharacterReadsRejectOversizeAfterOneProbeAsync()
+    {
+        // Supply a longer tail so a whole extra provider chunk would be observable.
+        var source = new ProviderReadStream(CharacterImportLimit + 64 * 1024);
+        await RequireThrowsAsync<AndroidCharacterDocumentTooLargeException>(PickDocumentAsync(_ => source));
+        Require(source.BytesRead == CharacterImportLimit + 1,
+            "The character reader consumed more than the limit plus one probe byte.");
+        Require(source.LastRequestedBytes == 1, "The oversize probe requested more than one byte.");
+        Require(source.MaximumRequestedBytes <= 32 * 1024,
+            "The oversize read requested an unbounded provider chunk.");
+        Require(source.IsDisposed, "An oversize import leaked its provider stream.");
+    }
+
+    private static async Task JavaProviderFailuresAreTranslatedOnlyForCharacterImportsAsync()
+    {
+        foreach (Exception providerError in new Exception[]
+                 { new Java.IO.IOException(), new Java.Lang.SecurityException() })
+        foreach (bool portable in new[] { false, true })
+        foreach (bool failOnOpen in new[] { false, true })
+        {
+            var source = new ProviderReadStream(1) { ReadFailure = providerError };
+            Task<AndroidDocument?> work = PickDocumentAsync(
+                _ => failOnOpen ? throw providerError : source, portable);
+            if (portable)
+            {
+                Exception actual = await RequireThrowsAsync<Exception>(work);
+                Require(ReferenceEquals(actual, providerError),
+                    "A portable import changed its provider exception.");
+            }
+            else
+            {
+                IOException actual = await RequireThrowsAsync<IOException>(work);
+                Require(actual.GetType() == typeof(IOException)
+                    && ReferenceEquals(actual.InnerException, providerError),
+                    "A character import did not translate and retain its Java provider exception.");
+            }
+
+            Require(source.IsDisposed == !failOnOpen,
+                "A failed provider read leaked its stream or disposed an unopened stream.");
+        }
+    }
+
+    private static async Task ManagedProviderFailuresRemainUnchangedAsync()
+    {
+        foreach (Exception providerError in new Exception[]
+                 { new IOException("Provider read failed."), new InvalidDataException("Invalid provider data.") })
+        {
+            var source = new ProviderReadStream(1) { ReadFailure = providerError };
+            Exception actual = await RequireThrowsAsync<Exception>(PickDocumentAsync(_ => source));
+            Require(ReferenceEquals(actual, providerError), "A managed provider exception was replaced.");
+            Require(source.IsDisposed, "A managed provider failure leaked its stream.");
+        }
+    }
+
+    private static async Task CharacterReadCancellationDisposesTheStreamAsync()
+    {
+        // Include EOF: a provider may ignore cancellation and return zero instead.
+        foreach (int length in new[] { 0, 17 })
+        {
+            using var cancellation = new CancellationTokenSource();
+            var source = new ProviderReadStream(length)
+            {
+                BeforeRead = async _ =>
+                {
+                    await Task.Yield();
+                    cancellation.Cancel();
+                }
+            };
+            await RequireCancelledAsync(
+                PickDocumentAsync(_ => source, cancellationToken: cancellation.Token), cancellation.Token);
+            Require(source.ReadCalls == 1 && source.BytesRead == length,
+                "Cancellation did not stop after the provider's first result.");
+            Require(source.ObservedToken == cancellation.Token, "The provider received the wrong cancellation token.");
+            Require(source.IsDisposed, "A canceled character import leaked its provider stream.");
+        }
+
+        using var providerCancellation = new CancellationTokenSource();
+        var providerError = new OperationCanceledException(providerCancellation.Token);
+        var throwingSource = new ProviderReadStream(1)
+        {
+            BeforeRead = _ =>
+            {
+                providerCancellation.Cancel();
+                return ValueTask.CompletedTask;
+            },
+            ReadFailure = providerError
+        };
+        OperationCanceledException actual = await RequireThrowsAsync<OperationCanceledException>(
+            PickDocumentAsync(_ => throwingSource, cancellationToken: providerCancellation.Token));
+        Require(ReferenceEquals(actual, providerError) && actual.CancellationToken == providerCancellation.Token,
+            "A provider cancellation was translated or lost its token.");
+        Require(throwingSource.IsDisposed, "A provider-thrown cancellation leaked its stream.");
+    }
+
+    private static async Task PreCancelledCharacterReadDoesNotTouchTheStreamAsync()
+    {
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+        using var source = new ProviderReadStream(1);
+        await RequireCancelledAsync(
+            AndroidCharacterDocumentReader.ReadAsync(source, cancellation.Token), cancellation.Token);
+        Require(source.ReadCalls == 0, "A pre-canceled character read touched its provider stream.");
+    }
+
+    private static async Task<AndroidDocument?> PickDocumentAsync(
+        Func<Android.Net.Uri, Stream?> openInputStream,
+        bool portable = false,
+        CancellationToken cancellationToken = default)
+    {
+        Android.App.Activity? previousActivity = Microsoft.Maui.ApplicationModel.Platform.CurrentActivity;
+        var activity = new Android.App.Activity
+        {
+            ContentResolver = new Android.Content.ContentResolver { OpenInputStreamHandler = openInputStream }
+        };
+        Microsoft.Maui.ApplicationModel.Platform.CurrentActivity = activity;
+        try
+        {
+            var service = new AndroidDocumentService();
+            Task<AndroidDocument?> work = portable
+                ? service.OpenPortableRunnerAsync(cancellationToken)
+                : service.OpenAsync(cancellationToken);
+            DocumentIntentBroker.Complete(
+                activity, DocumentIntentBroker.OpenRequestCode, Android.App.Result.Ok, new Android.Net.Uri());
+            return await work.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+        finally
+        {
+            DocumentIntentBroker.Cancel(activity);
+            Microsoft.Maui.ApplicationModel.Platform.CurrentActivity = previousActivity;
+        }
+    }
+
+    private sealed class ProviderReadStream(int length, int maximumChunk = int.MaxValue) : Stream
+    {
+        public Exception? ReadFailure { get; init; }
+        public Func<CancellationToken, ValueTask>? BeforeRead { get; init; }
+        public int BytesRead { get; private set; }
+        public int ReadCalls { get; private set; }
+        public int LastRequestedBytes { get; private set; }
+        public int MaximumRequestedBytes { get; private set; }
+        public CancellationToken ObservedToken { get; private set; }
+        public bool IsDisposed { get; private set; }
+
+        public static byte ByteAt(int position) => (byte)(position % 251);
+
+        public override async ValueTask<int> ReadAsync(
+            Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            Require(!IsDisposed, "The provider stream was read after disposal.");
+            ReadCalls++;
+            LastRequestedBytes = buffer.Length;
+            MaximumRequestedBytes = Math.Max(MaximumRequestedBytes, buffer.Length);
+            ObservedToken = cancellationToken;
+            if (BeforeRead is not null)
+                await BeforeRead(cancellationToken);
+            if (ReadFailure is not null)
+                throw ReadFailure;
+
+            // Deliberately ignore cancellation to exercise the production post-read check.
+            int count = Math.Min(Math.Min(buffer.Length, maximumChunk), length - BytesRead);
+            for (int index = 0; index < count; index++)
+                buffer.Span[index] = ByteAt(BytesRead + index);
+            BytesRead += count;
+            return count;
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            IsDisposed = true;
+            base.Dispose(disposing);
+        }
+
+        public override bool CanRead => !IsDisposed;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position
+        {
+            get => throw new NotSupportedException();
+            set => throw new NotSupportedException();
+        }
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override void Flush() => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+
+    private static async Task<TException> RequireThrowsAsync<TException>(Task task)
+        where TException : Exception
+    {
+        try
+        {
+            await task.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+        catch (TException exception)
+        {
+            return exception;
+        }
+        throw new InvalidOperationException($"Expected {typeof(TException).Name}.");
     }
 
     private static void ImageDecodeRequiresPremultiplicationOnlyForAlpha()
