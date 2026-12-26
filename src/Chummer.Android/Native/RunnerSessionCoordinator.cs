@@ -5986,7 +5986,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
                 "The governed After Run proposal catalog and atomic workspace adapter are not composed in this build. No fallback mutation is available.");
         }
 
-        Sr5AfterRunProposalCatalogResult projected = await Task.Run(
+        Sr5AfterRunProposalCatalogResult projected = await ReadAfterRunCatalogAsync(
             () => catalog.Load(workspaceId),
             cancellationToken).ConfigureAwait(false);
         if (projected is null
@@ -6050,7 +6050,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         foreach (Sr5AfterRunProposalCatalogEntry entry in projected.Entries)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            CharacterAfterRunSettlementQuoteResult quoted = await Task.Run(
+            CharacterAfterRunSettlementQuoteResult quoted = await ReadAfterRunCatalogAsync(
                 () => service.Quote(new CharacterAfterRunSettlementQuoteRequest(
                     workspaceId,
                     entry.Identity)),
@@ -6111,6 +6111,31 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
                 "The After Run editor projection failed exact identity and digest validation.");
         }
         return editor;
+    }
+
+    private static async Task<T> ReadAfterRunCatalogAsync<T>(Func<T> read, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        Task<T> pending = Task.Run(read, cancellationToken);
+        try
+        {
+            // Catalog/quote reads are synchronous and may ignore cancellation once
+            // started. Retire this appearance's wait so its hub gate can release;
+            // the abandoned read has no continuation that can publish page state.
+            T result = await pending.WaitAsync(cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            return result;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // WaitAsync detaches on cancellation. Observe a later fault even when
+            // the caller and page have already returned; do not capture either.
+            _ = pending.ContinueWith(static failed => { _ = failed.Exception; },
+                CancellationToken.None,
+                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
+            throw;
+        }
     }
 
     public bool SupportsManualAfterRunProposalEntry

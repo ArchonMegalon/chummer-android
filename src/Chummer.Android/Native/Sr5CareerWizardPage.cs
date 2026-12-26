@@ -21,6 +21,7 @@ public sealed class Sr5CareerWizardPage : NativePageBase
     private string? _afterRunEntryBlocker;
     private long _loadVersion;
     private bool _loading;
+    private bool _preparingAfterRun;
 
     public Sr5CareerWizardPage(RunnerSessionCoordinator coordinator) : base(coordinator)
     {
@@ -35,6 +36,7 @@ public sealed class Sr5CareerWizardPage : NativePageBase
         _loadLifetime?.Cancel();
         _loadLifetime?.Dispose();
         _loadLifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        _preparingAfterRun = false;
         await LoadLatestAsync(_loadLifetime.Token);
         cancellationToken.ThrowIfCancellationRequested();
     }
@@ -46,6 +48,7 @@ public sealed class Sr5CareerWizardPage : NativePageBase
         _loadLifetime = null;
         Interlocked.Increment(ref _loadVersion);
         _loading = false;
+        _preparingAfterRun = false;
         base.OnDisappearing();
     }
 
@@ -124,6 +127,13 @@ public sealed class Sr5CareerWizardPage : NativePageBase
 
         // Keep the run sequence together even when the runner has many specialist actions.
         AddFamily(Sr5CareerWizardPhoneCatalog.RequireFamily(Sr5CareerWizardFamilyIds.Table));
+        string? afterRunProgress = _preparingAfterRun ? WizardStrings.Get("Career.PreparingAction",
+            "Loading current choices and checking sources… You can go back to cancel.") : null;
+        if (afterRunProgress is not null)
+        {
+            _body.Add(new ActivityIndicator { IsRunning = true, AutomationId = "sr5-career-after-run-loading" });
+            AddStatus(afterRunProgress, "sr5-career-after-run-progress", NativeTheme.Muted);
+        }
         RunnerSessionSr5AfterRunSettlementPresenter afterRunPresenter = new(Coordinator);
         bool canOpenAfterRun = Sr5AfterRunSettlementEntryGuard.TryValidate(
             afterRunPresenter.Binding,
@@ -138,9 +148,9 @@ public sealed class Sr5CareerWizardPage : NativePageBase
         _afterRunEntryBlocker = canOpenAfterRun ? null : afterRunBlocker;
         _body.Add(NativeTheme.NavigationRow(
             Sr5CareerFlowStrings.Text("After the run"),
-            PhoneStrings.Get("AfterRunEntryDetail", "Record rewards or settle the run. Resolve any pending changes first."),
-            () => Current() ? RunAsync(() => OpenAfterRunSettlementAsync(Current)) : Task.CompletedTask,
-            enabled: canOpenAfterRun,
+            afterRunProgress ?? PhoneStrings.Get("AfterRunEntryDetail", "Record rewards or settle the run. Resolve any pending changes first."),
+            () => !_preparingAfterRun && Current() ? RunAsync(() => OpenAfterRunSettlementAsync(Current)) : Task.CompletedTask,
+            enabled: canOpenAfterRun && !_preparingAfterRun,
             automationId: "sr5-career-action-after-run"));
         if (reload is null && !string.IsNullOrWhiteSpace(_afterRunEntryBlocker))
         {
@@ -159,9 +169,9 @@ public sealed class Sr5CareerWizardPage : NativePageBase
 
         _body.Add(NativeTheme.NavigationRow(
             PhoneStrings.Get("AfterRunGovernedEntryTitle", "Recorded run result"),
-            PhoneStrings.Get("AfterRunGovernedEntryDetail", "Advanced: review an existing run proposal or enter its exact recorded IDs and approvals. Pending transactions take priority; this does not grant rewards again."),
-            () => Current() ? RunAsync(() => OpenAfterRunSettlementAsync(Current, requestGovernedProposal: true)) : Task.CompletedTask,
-            enabled: canOpenAfterRun,
+            afterRunProgress ?? PhoneStrings.Get("AfterRunGovernedEntryDetail", "Advanced: review an existing run proposal or enter its exact recorded IDs and approvals. Pending transactions take priority; this does not grant rewards again."),
+            () => !_preparingAfterRun && Current() ? RunAsync(() => OpenAfterRunSettlementAsync(Current, requestGovernedProposal: true)) : Task.CompletedTask,
+            enabled: canOpenAfterRun && !_preparingAfterRun,
             automationId: "sr5-career-action-after-run-governed"));
 
         _body.Add(NativeTheme.NavigationRow(
@@ -357,7 +367,16 @@ public sealed class Sr5CareerWizardPage : NativePageBase
 
     private async Task OpenAfterRunSettlementAsync(Func<bool> current, bool requestGovernedProposal = false)
     {
-        if (!current()) return;
+        if (!current() || _preparingAfterRun || _loadLifetime is not { IsCancellationRequested: false } lifetime) return;
+        CancellationToken token = lifetime.Token;
+        long version = Volatile.Read(ref _loadVersion);
+        long appearance = CaptureAppearanceGeneration();
+        bool Current() => !token.IsCancellationRequested && ReferenceEquals(_loadLifetime, lifetime)
+            && version == Volatile.Read(ref _loadVersion) && current();
+        void RequireCurrent()
+        {
+            if (!Current()) throw new OperationCanceledException(token);
+        }
         RunnerSessionSr5AfterRunSettlementPresenter presenter = new(Coordinator);
         if (!Sr5AfterRunSettlementEntryGuard.TryValidate(
                 presenter.Binding,
@@ -370,40 +389,51 @@ public sealed class Sr5CareerWizardPage : NativePageBase
         Sr5AfterRunSettlementCoordinator authority = new(
             presenter,
             new PreferencesSr5CareerCheckpointOwnerAuthority());
-        Sr5AfterRunSettlementEditorState editor;
+        _preparingAfterRun = true;
         try
         {
-            editor = await authority.PrepareAsync();
-        }
-        catch (InvalidOperationException)
-        {
-            if (!current()) return;
-            if (Sr5AfterRunSettlementEntryGuard.TryValidate(
-                    presenter.Binding,
-                    out blocker))
+            Refresh();
+            await Task.Yield(); // Paint feedback before catalog and recovery reads.
+            RequireCurrent();
+            Sr5AfterRunSettlementEditorState editor;
+            try
             {
-                throw;
+                editor = await authority.PrepareAsync(token);
+            }
+            catch (InvalidOperationException)
+            {
+                RequireCurrent();
+                if (Sr5AfterRunSettlementEntryGuard.TryValidate(presenter.Binding, out blocker))
+                    throw;
+                _afterRunEntryBlocker = blocker;
+                return;
             }
 
-            _afterRunEntryBlocker = blocker;
-            return;
-        }
-
-        if (!current()) return;
-        _afterRunEntryBlocker = null;
-        Page destination;
-        try
-        {
-            destination = await Sr5AfterRunSettlementWizardPage
-                .CreateEntryDestinationAsync(Coordinator, editor,
+            RequireCurrent();
+            _afterRunEntryBlocker = null;
+            Page destination = await Sr5AfterRunSettlementWizardPage
+                .CreateEntryDestinationAsync(Coordinator, editor, token,
                     requestGovernedProposal: requestGovernedProposal);
+            RequireCurrent();
+            await Navigation.PushAsync(destination);
         }
-        catch (InvalidOperationException) when (!current())
+        catch (Exception) when (!Current())
         {
-            return;
+            // A covered page or changed selection can be stale without a new
+            // appearance. Do not let RunAsync show its late error or dialog.
+            throw new OperationCanceledException(token);
         }
-        if (!current()) return;
-        await Navigation.PushAsync(destination);
+        finally
+        {
+            if (ReferenceEquals(_loadLifetime, lifetime) && version == Volatile.Read(ref _loadVersion))
+            {
+                _preparingAfterRun = false;
+                if (IsCurrentAppearanceGeneration(appearance)
+                    && Navigation.ModalStack.Count == 0
+                    && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this))
+                    Refresh();
+            }
+        }
     }
 
     internal static string LaneToken(Sr5CareerWizardLane lane)
@@ -454,6 +484,7 @@ public sealed class Sr5CareerWizardPage : NativePageBase
         // Those phases belong to the selected action's fresh preparation.
         _navigation = Coordinator.CaptureSr5CareerWizardNavigation();
         _loading = false;
+        _preparingAfterRun = false;
         using var refreshTiming = RecoveryPhaseMeasurement.Begin(RecoveryPhase.CareerRefresh);
         Refresh();
         refreshTiming?.Returned();

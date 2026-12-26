@@ -761,6 +761,11 @@ if (args.Length == 3 && args[0] == "--before-run-contacts-cloned-local")
             await AfterRunAuthorityHarness.RunLocalRunnerAdoptionAsync(args[1]);
             return;
         }
+        if (args is ["--after-run-page-cases"])
+        {
+            await AfterRunAuthorityHarness.RunNativePageCasesAsync();
+            return;
+        }
         if (args.Length == 1 && args[0] == "--settlement-apply-feedback")
         {
             await AfterRunAuthorityHarness.RunSettlementApplyFeedbackAsync();

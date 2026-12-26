@@ -126,6 +126,41 @@ public sealed class PhonePlayPage : NativePageBase
     }
 }
 
+internal sealed class Sr5AfterRunEntryFeedback : VerticalStackLayout
+{
+    private readonly View _entry;
+    private readonly Func<View> _pendingEntry;
+    private readonly string _automationId;
+
+    internal Sr5AfterRunEntryFeedback(string title, string detail, Func<Task> selected, string automationId)
+    {
+        _automationId = automationId;
+        Spacing = 8;
+        Task SelectAsync() => IsPreparing ? Task.CompletedTask : selected();
+        _entry = NativeTheme.NavigationRow(title, detail, SelectAsync, automationId: automationId);
+        _pendingEntry = () => NativeTheme.NavigationRow(title, PreparingText(), SelectAsync,
+            enabled: false, automationId: automationId);
+        Add(_entry);
+    }
+
+    internal bool IsPreparing { get; private set; }
+
+    private static string PreparingText() => WizardStrings.Get("Career.PreparingAction",
+        "Loading current choices and sources… You can go back to cancel.");
+
+    internal void SetPreparing(bool preparing)
+    {
+        IsPreparing = preparing;
+        Clear();
+        Add(preparing ? _pendingEntry() : _entry);
+        if (!preparing) return;
+        Add(new ActivityIndicator { IsRunning = true, AutomationId = _automationId + "-loading" });
+        Label progress = NativeTheme.Body(PreparingText(), NativeTheme.Muted);
+        progress.AutomationId = _automationId + "-progress";
+        Add(progress);
+    }
+}
+
 /// <summary>
 /// Phone table-use-case chooser. It exposes only currently typed SR5 authorities: the typed
 /// Before Run Edge flow, atomic After Run flow, governed Downtime Calendar flow, and typed
@@ -197,46 +232,64 @@ public sealed class PhoneTablePage : NativePageBase
         long appearance = CaptureAppearanceGeneration();
         // Navigation selection only; checkpoint ownership is read inside RunAsync.
         var afterRunRunner = Coordinator.CaptureAfterRunRewardBinding(Guid.Empty);
-        bool AfterRunEntryCurrent() => IsCurrentAppearanceGeneration(appearance)
+        CancellationToken afterRunCancellation = _reloadLifetime?.Token ?? new CancellationToken(canceled: true);
+        bool AfterRunEntryCurrent() => !afterRunCancellation.IsCancellationRequested
+            && IsCurrentAppearanceGeneration(appearance)
             && Coordinator.IsCreationFinalizationDisplayCurrent(original)
             && Coordinator.CaptureAfterRunRewardBinding(Guid.Empty).SameSelection(afterRunRunner)
             && Navigation.ModalStack.Count == 0
             && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this);
-        View afterRun = NativeTheme.NavigationRow(
+        Sr5AfterRunEntryFeedback afterRun = null!;
+        afterRun = new Sr5AfterRunEntryFeedback(
             Text("After Run"),
             Text("Record rewards and settle the run."),
             () => RunWithConditionalRefreshAsync(async () =>
             {
-                if (!AfterRunEntryCurrent()) return false;
+                if (!AfterRunEntryCurrent()) throw new OperationCanceledException(afterRunCancellation);
                 Sr5AfterRunSettlementCoordinator authority = new(
                     new RunnerSessionSr5AfterRunSettlementPresenter(Coordinator),
                     new PreferencesSr5CareerCheckpointOwnerAuthority());
-                Sr5AfterRunSettlementEditorState editor;
+                afterRun.SetPreparing(true);
                 try
                 {
-                    editor = await authority.PrepareAsync();
-                }
-                catch (InvalidOperationException) when (
-                    Coordinator.State.DisplayOwnerContext != original.DisplayOwnerContext
-                    || Coordinator.State.Session.OwnerContext != original.Session.OwnerContext)
-                {
-                    // An owner switch invalidates the old projection during the catalog read.
+                    await Task.Yield(); // Paint feedback before catalog and recovery reads.
+                    if (!AfterRunEntryCurrent()) throw new OperationCanceledException(afterRunCancellation);
+                    Sr5AfterRunSettlementEditorState editor;
+                    try
+                    {
+                        editor = await authority.PrepareAsync(afterRunCancellation);
+                    }
+                    catch (InvalidOperationException) when (
+                        Coordinator.State.DisplayOwnerContext != original.DisplayOwnerContext
+                        || Coordinator.State.Session.OwnerContext != original.Session.OwnerContext)
+                    {
+                        // An owner switch invalidates the old projection during the catalog read.
+                        throw new OperationCanceledException(afterRunCancellation);
+                    }
+                    if (!AfterRunEntryCurrent()) throw new OperationCanceledException(afterRunCancellation);
+                    Page destination;
+                    try
+                    {
+                        destination = await Sr5AfterRunSettlementWizardPage
+                            .CreateEntryDestinationAsync(Coordinator, editor, afterRunCancellation);
+                    }
+                    catch (InvalidOperationException) when (!AfterRunEntryCurrent())
+                    {
+                        throw new OperationCanceledException(afterRunCancellation);
+                    }
+                    if (!AfterRunEntryCurrent()) throw new OperationCanceledException(afterRunCancellation);
+                    await Navigation.PushAsync(destination);
                     return false;
                 }
-                if (!AfterRunEntryCurrent()) return false;
-                Page destination;
-                try
+                catch (Exception) when (!AfterRunEntryCurrent())
                 {
-                    destination = await Sr5AfterRunSettlementWizardPage
-                        .CreateEntryDestinationAsync(Coordinator, editor);
+                    throw new OperationCanceledException(afterRunCancellation);
                 }
-                catch (InvalidOperationException) when (!AfterRunEntryCurrent())
+                finally
                 {
-                    return false;
+                    // This feedback belongs only to this row, including after replacement.
+                    afterRun.SetPreparing(false);
                 }
-                if (!AfterRunEntryCurrent()) return false;
-                await Navigation.PushAsync(destination);
-                return AfterRunEntryCurrent();
             }),
             automationId: "phone-table-after-run");
         afterRun.IsEnabled = hasExactSr5CareerAuthority;

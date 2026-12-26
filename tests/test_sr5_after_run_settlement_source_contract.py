@@ -32,20 +32,110 @@ def test_phone_surface_has_every_governed_stage_and_two_entry_points() -> None:
     assert "RunnerSessionSr5AfterRunSettlementPresenter" in career
     assert 'automationId: "sr5-career-action-after-run"' in career
     assert 'automationId: "sr5-career-action-after-run-governed"' in career
-    assert "OpenAfterRunSettlementAsync(requestGovernedProposal: true)" in career
-    assert "OpenAfterRunSettlementAsync(requestGovernedProposal: false)" in career
-    assert "() => Current() ? RunAsync(OpenAfterRunSettlementAsync) : Task.CompletedTask" in career
-    assert "enabled: canOpenAfterRun" in career
+    # The ordinary row relies on the default. The recorded proposal row must opt in.
+    assert "OpenAfterRunSettlementAsync(Func<bool> current, bool requestGovernedProposal = false)" in career
+    for route, arguments in (
+        ("after-run", "Current"),
+        ("after-run-governed", "Current, requestGovernedProposal: true"),
+    ):
+        row = career.split(f'automationId: "sr5-career-action-{route}"', 1)[0].rsplit(
+            "NativeTheme.NavigationRow(", 1
+        )[-1]
+        assert f"!_preparingAfterRun && Current() ? RunAsync(() => OpenAfterRunSettlementAsync({arguments}))" in row
+        assert "enabled: canOpenAfterRun && !_preparingAfterRun" in row
+    assert "authority.PrepareAsync(token)" in career
+    assert "CreateEntryDestinationAsync(Coordinator, editor, token," in career
+    assert "requestGovernedProposal: requestGovernedProposal" in career
     assert 'blocker.AutomationId = "sr5-career-after-run-unavailable"' in career
     assert "Sr5AfterRunSettlementEntryGuard.TryValidate" in career
     assert 'automationId: "phone-table-after-run"' in table
     assert "Sr5AfterRunSettlementWizardPage" in table
     for surface in (career, table, read("BuildPage.cs")):
         assert "CreateEntryDestinationAsync(Coordinator, editor" in surface
-        assert "Page destination = await Sr5AfterRunSettlementWizardPage" in surface
+        assert "destination = await Sr5AfterRunSettlementWizardPage" in surface
+        assert "await Navigation.PushAsync(destination)" in surface
         assert "editor.Status == Sr5AfterRunCatalogStatus.Missing" not in surface
     assert "TryReadOwnedRecovery" in page
     assert "GenericQuickEdit" not in career + table
+
+
+def test_build_and_table_preparation_keeps_feedback_local_and_passes_lifetime() -> None:
+    table = read("PhoneShellPages.cs")
+    feedback = table.split("internal sealed class Sr5AfterRunEntryFeedback", 1)[1].split(
+        "public sealed class PhoneTablePage", 1
+    )[0]
+    assert 'WizardStrings.Get("Career.PreparingAction"' in feedback
+    assert "IsPreparing ? Task.CompletedTask : selected()" in feedback
+    assert "enabled: false, automationId: automationId" in feedback
+    assert 'IsRunning = true, AutomationId = _automationId + "-loading"' in feedback
+    assert 'progress.AutomationId = _automationId + "-progress"' in feedback
+    for surface, lifetime, entry_id in (
+        (read("BuildPage.cs"), "_creationDashboardRouteReadyLifetime", "build-career-after-run-settlement"),
+        (table, "_reloadLifetime", "phone-table-after-run"),
+    ):
+        entry = surface.split("var afterRunRunner =", 1)[1].split(f'automationId: "{entry_id}"', 1)[0]
+        assert f"CancellationToken afterRunCancellation = {lifetime}?.Token" in entry
+        assert "!afterRunCancellation.IsCancellationRequested" in entry
+        assert "IsCurrentAppearanceGeneration(appearance)" in entry
+        assert "Coordinator.IsCreationFinalizationDisplayCurrent(original)" in entry
+        assert "SameSelection(afterRunRunner)" in entry
+        assert "Navigation.ModalStack.Count == 0" in entry
+        assert "ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this)" in entry
+        assert "new Sr5AfterRunEntryFeedback(" in entry
+        assert "RunWithConditionalRefreshAsync(async () =>" in entry
+        assert entry.index("afterRun.SetPreparing(true)") < entry.index("await Task.Yield()") < entry.index("authority.PrepareAsync(afterRunCancellation)")
+        assert "CreateEntryDestinationAsync(Coordinator, editor, afterRunCancellation)" in entry
+        assert "catch (Exception) when (!AfterRunEntryCurrent())" in entry
+        assert "throw new OperationCanceledException(afterRunCancellation)" in entry
+        assert "afterRun.SetPreparing(false)" in entry.split("finally", 1)[1]
+        assert "Refresh();" not in entry
+        assert "return AfterRunEntryCurrent();" not in entry
+
+
+def test_catalog_departure_detaches_only_read_waits_and_observes_abandoned_faults() -> None:
+    runner = read("RunnerSessionCoordinator.cs")
+    prepare = runner.split("public async Task<Sr5AfterRunSettlementEditorState> PrepareAfterRunSettlementAsync(", 1)[1].split(
+        "public bool SupportsManualAfterRunProposalEntry", 1
+    )[0]
+    projection, wait = prepare.split("private static async Task<T> ReadAfterRunCatalogAsync<T>", 1)
+    assert projection.count("await ReadAfterRunCatalogAsync(") == 2
+    assert "() => catalog.Load(workspaceId)" in projection
+    assert "() => service.Quote(" in projection
+    assert "Task<T> pending = Task.Run(read, cancellationToken)" in wait
+    assert "await pending.WaitAsync(cancellationToken).ConfigureAwait(false)" in wait
+    assert wait.index("cancellationToken.ThrowIfCancellationRequested()") < wait.index("Task.Run(")
+    assert wait.index("await pending.WaitAsync(") < wait.rindex("cancellationToken.ThrowIfCancellationRequested()")
+    assert "catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)" in wait
+    assert "pending.ContinueWith(static failed => { _ = failed.Exception; }" in wait
+    assert "CancellationToken.None" in wait
+    assert "TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously" in wait
+    assert "TaskScheduler.Default" in wait
+    # Publish and settlement retain their admission/serialization and full awaits.
+    mutations = runner.split("public bool SupportsManualAfterRunProposalEntry", 1)[1]
+    assert "ReadAfterRunCatalogAsync(" not in mutations
+    assert "Sr5AfterRunManualProposalPublishResult result = await Task.Run(" in mutations
+    assert "CharacterAfterRunSettlementResult result = await Task.Run(" in mutations
+
+
+def test_actual_hubs_reenter_before_releasing_the_old_runner_catalog() -> None:
+    harness = (ROOT / "tests/Chummer.Android.Native.InteractionTests/AfterRunPageInteractionTests.cs").read_text(encoding="utf-8")
+    cases = harness.split("private static async Task NativeSettlementEntriesKeepOriginalAppearanceAsync()", 1)[1].split(
+        "private static async Task NativeSettlementEntryCaseAsync(", 1
+    )[0]
+    assert 'foreach (string route in new[] { "build", "table", "career", "governed" })' in cases
+    assert "foreach (bool lateFault in new[] { false, true })" in cases
+    assert "await NativeSettlementEntryReentersWhileOldCatalogBlockedAsync(ui, route, lateFault)" in cases
+    reentry = harness.split("private static async Task NativeSettlementEntryReentersWhileOldCatalogBlockedAsync(", 1)[1].split(
+        "private static async Task PrepareSettlementEntryAppearanceAsync(", 1
+    )[0]
+    assert "DepartSettlementEntry(page)" in reentry
+    assert "Program.NewCreationOverview(runnerB," in reentry
+    assert "AdmitSettlementEntryAppearance(page)" in reentry
+    assert "((IButtonController)replacement).SendClicked()" in reentry
+    assert reentry.index("await reopen.WaitAsync(") < reentry.index("releaseOld.Set()")
+    assert "!oldExited.Task.IsCompleted && oldReads == 1 && newReads == 1" in reentry
+    assert "pendingRows.SequenceEqual(" in reentry
+    assert "fixture.RewardBackend.Writes == 0" in reentry
 
 
 def test_rewards_are_attested_context_not_a_second_character_mutation() -> None:
