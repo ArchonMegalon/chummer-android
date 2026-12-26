@@ -2213,7 +2213,7 @@ internal static partial class AfterRunAuthorityHarness
             var statusResponse = fixture.CompletionResponse!;
             var statusDisplay = DraftPageField<CharacterOverviewState>(page, "_display");
             var statusBlockers = DraftPageField<IReadOnlyList<string>>(page, "_blockers");
-            Require(page.Suggestions.Observed is { } beforeSwitch && ReferenceEquals(beforeSwitch.Display, statusDisplay)
+            Require(page.Suggestions.Observed is { } observedBeforeSwitch && ReferenceEquals(observedBeforeSwitch.Display, statusDisplay)
                 && page.Suggestions.HasOriginal, "Setup requires the original on this exact display.");
             long statusAppearance = IssuedPageField<long>(page, "_appearanceGeneration");
             long statusRecoveryRead;
