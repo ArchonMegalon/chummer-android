@@ -40,7 +40,7 @@ public sealed partial class CreationCompletionPage
     }
 
     private bool SourceRecoveryCurrent(long appearance)
-        => !_busy && !_confirming && !_applyStarted && !_aiRunning && !_aiRecovering
+        => !_busy && !_confirming && !_applyStarted && Suggestions.Pending is null && !Suggestions.Recovering
             && IsCurrentPage(appearance) && _display is { } display
             && display.DisplayOwnerContext is { IsValid: true } owner && !owner.Owner.IsLocalSingleUser
             && Coordinator.Account is { IsLinked: true, IsLoading: false, IsPending: false }

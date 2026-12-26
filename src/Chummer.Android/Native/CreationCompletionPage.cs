@@ -36,18 +36,13 @@ public sealed partial class CreationCompletionPage : NativePageBase
     private ActivityIndicator? _draftOpenSpinner;
     private Label? _draftOpenStatus;
     private CharacterCreationFoundationResult<CharacterCreationFinalizationReceipt>? _completion;
-    private CancellationTokenSource? _reads, _aiReads;
-    private RunnerSessionCoordinator.CompletionAiAttempt? _aiAttempt;
+    private CancellationTokenSource? _reads;
+    internal CompletionSuggestionSession Suggestions { get; } = new();
     private TaskCompletionSource<bool>? _appearanceNavigation;
-    private bool _aiRunning, _aiRecoveryAvailable, _aiRecovering, _discarding;
-    private bool _aiRecoveryChecked;
+    private bool _discarding;
     private bool _preparationDeferredForRecovery;
     private bool _localHistoryUnavailable;
-    private RunnerSessionCoordinator.CompletionAiCustodyState _aiCustodyState;
-    private CharacterOverviewState? _aiRecoveryDisplay;
-    private long _aiRecoveryAppearance, _aiRecoveryReadVersion;
     private long _completionSelectionGeneration;
-    private bool _confirmedQualityRecoveryAvailable;
     private string _archetypeId = string.Empty, _roll = string.Empty;
     private string? _cashDigest, _nativeLanguageId, _idempotencyKey;
     private bool _languagePickedByPlayer;
@@ -119,7 +114,8 @@ public sealed partial class CreationCompletionPage : NativePageBase
 
     protected override void OnDisappearing()
     {
-        RetireAiRead(requestRemoteCancel: false);
+        Suggestions.ForgetObservation();
+        RetireAiRead();
         if (!_applyStarted && !_localHistoryUnavailable && _proposal is { } proposal)
             Coordinator.DiscardCreationCompletion(proposal);
         _visible = false;
@@ -194,9 +190,7 @@ public sealed partial class CreationCompletionPage : NativePageBase
         _draftReview = null;
         _cashSources = [];
         _blockers = [];
-        _aiRecoveryAvailable = false;
-        _aiRecoveryChecked = false;
-        _confirmedQualityRecoveryAvailable = false;
+        Suggestions.ForgetObservation();
         _preparationDeferredForRecovery = false;
         if (!AiRecoveryReadScopeCurrent(original, appearance) || cancellationToken.IsCancellationRequested) return;
         // The first appearance may precede navigation-stack publication. Await
@@ -209,7 +203,7 @@ public sealed partial class CreationCompletionPage : NativePageBase
         if (!await RefreshAiRecoveryAsync(original, appearance, cancellationToken)) return;
         if (!AiRecoveryScopeCurrent(original, appearance) || cancellationToken.IsCancellationRequested) return;
         if (AiRecoveryUnavailable() || AiRoundCapacityReached()) { _busy = false; return; }
-        if (_aiRecoveryAvailable)
+        if (Suggestions.HasOriginal)
         {
             // Positively observed custody needs only the original-request actions.
             // Acquire inputs on explicit recovery; do not prepare a new preview here.
@@ -238,7 +232,7 @@ public sealed partial class CreationCompletionPage : NativePageBase
                 _display = display;
                 if (!await RefreshAiRecoveryAsync(display, appearance, cancellationToken)) return;
                 if (!CurrentLoad() || AiRecoveryUnavailable() || AiRoundCapacityReached()) return;
-                if (_aiRecoveryAvailable) { _preparationDeferredForRecovery = true; return; }
+                if (Suggestions.HasOriginal) { _preparationDeferredForRecovery = true; return; }
                 observedInputs = null;
                 stage = "completion-inputs-retry";
                 Observe();
@@ -396,11 +390,7 @@ public sealed partial class CreationCompletionPage : NativePageBase
     {
         long appearance = CaptureAppearanceGeneration();
         RetireStaleProposal(appearance);
-        if (!AiRecoveryCurrent())
-        {
-            _aiRecoveryAvailable = false;
-            _confirmedQualityRecoveryAvailable = false;
-        }
+        if (Suggestions.Observed is not null && !AiRecoveryObservationCurrent()) Suggestions.ForgetObservation();
         TryRefreshAccountLink(appearance);
         long render = ++_render;
         if (_vehiclePreferenceReview is { } pendingVehicle && !VehiclePreferenceCurrent(pendingVehicle))
@@ -485,7 +475,7 @@ public sealed partial class CreationCompletionPage : NativePageBase
             AddReturnToCreation(appearance, render, requireUnlinked: true);
             return;
         }
-        if (AiRoundCapacityReached() && !_aiRunning && !_aiRecovering && _proposal is null
+        if (AiRoundCapacityReached() && Suggestions.Pending is null && !Suggestions.Recovering && _proposal is null
             && !HasUnresolvedHostedResult(_blockers))
         {
             var status = NativeTheme.Body(AiRoundCapacityText, NativeTheme.Muted);
@@ -501,7 +491,7 @@ public sealed partial class CreationCompletionPage : NativePageBase
         if (_busy && _analysis?.IndeterminateStatus is not null) return;
         RenderSourceRecovery(appearance, render);
         if (_accountLinkDisplay is not null) AddAccountLink(appearance, render);
-        if (_aiRunning && !_aiRecovering)
+        if (Suggestions.Pending is not null && !Suggestions.Recovering)
         {
             // Cancellation must bypass RunAsync's single-action gate while the
             // long-running AI action owns it, just like the existing Discard.
@@ -509,20 +499,20 @@ public sealed partial class CreationCompletionPage : NativePageBase
             stop.AutomationId = "creation-completion-ai-cancel";
             stop.Clicked += async (_, _) =>
             {
-                if (IsCurrentPage(appearance) && render == _render && !_aiRecovering)
+                if (IsCurrentPage(appearance) && render == _render && !Suggestions.Recovering)
                     await RecoverAiAsync(cancel: true);
             };
             _footer.Add(stop);
         }
         AddAttachedProposalStatus(appearance, render);
-        if (AiRecoveryCurrent() && _aiRecoveryAvailable && !_busy && !_aiRecovering
+        if (AiRecoveryCurrent() && Suggestions.HasOriginal && !_busy && !Suggestions.Recovering
             && _proposal is null && !HasInvalidConfirmedQualityResponse()
             && Coordinator.CanResumeCreationCompletionAi())
             AddAction(_footer, Copy("Ai.ResumeOriginal", "Continue original request"), "creation-completion-ai-resume",
                 () => RecoverAiAsync(cancel: false, resumeInterrupted: true), appearance, render);
-        if (AiRecoveryCurrent() && _aiRecoveryAvailable && _proposal is null && !Coordinator.CanDiscardRecoveredCreationCompletionAi()
+        if (AiRecoveryCurrent() && Suggestions.HasOriginal && _proposal is null && !Coordinator.CanDiscardRecoveredCreationCompletionAi()
             && RenderQualityChoices(appearance, render)) return;
-        if (_aiRecoveryAvailable && !_busy && _proposal is null)
+        if (Suggestions.HasOriginal && !_busy && _proposal is null)
         {
             bool settled = Coordinator.CanDiscardRecoveredCreationCompletionAi();
             _body.Add(NativeTheme.Body(settled
@@ -577,7 +567,7 @@ public sealed partial class CreationCompletionPage : NativePageBase
         }
         if (!InputsCurrent())
         {
-            RetireAiRead(requestRemoteCancel: false);
+            RetireAiRead();
             _body.Add(NativeTheme.Body(Copy("Stale", "Your runner or account changed. Return to creation and open a fresh review."), NativeTheme.Danger));
             return;
         }
@@ -955,7 +945,7 @@ public sealed partial class CreationCompletionPage : NativePageBase
     {
         // A stale choice control cannot resolve the outcome of an earlier request.
         if (_applyStarted || HasUnresolvedHostedResult(_blockers)) return;
-        RetireAiRead(requestRemoteCancel: false);
+        RetireAiRead();
         if (_proposal is { } proposal) Coordinator.DiscardCreationCompletion(proposal);
         _inputVersion++;
         _groupProposal = null;
@@ -970,8 +960,7 @@ public sealed partial class CreationCompletionPage : NativePageBase
 
     private async Task BuildAiAsync()
     {
-        if (!CanStartHostedRequest() || _vehiclePreferenceReview is not null || _aiRecoveryAvailable || _aiRunning
-            || _aiRecovering || _applyStarted || !CurrentInput(CaptureAppearanceGeneration(), _inputVersion)) return;
+        if (!CanStartHostedRequest() || _vehiclePreferenceReview is not null) return;
         if (!Coordinator.Account.IsLinked)
         {
             _blockers = ["completion.android.link-required"];
@@ -1018,19 +1007,15 @@ public sealed partial class CreationCompletionPage : NativePageBase
         await RequestSuggestionsAsync();
     }
 
-    private void RetireAiRead(bool requestRemoteCancel)
+    private void RetireAiRead()
     {
         _vehiclePreferenceReview = null;
         Coordinator.RetireCreationCompletionAdvice();
-        _aiReads?.Cancel();
-        // Historical custody alone is not a request to cancel a settled job.
-        if (requestRemoteCancel && _aiRunning && AiRecoveryCurrent() && _aiRecoveryAvailable)
-            _ = Coordinator.RecoverCreationCompletionAiAsync(cancel: true);
+        // Page retirement only cancels local work. Remote Stop needs an explicit gesture.
+        Suggestions.Pending?.Cancel();
     }
 
-    // Roster refresh renews Session without changing the loaded runner. The
-    // coordinator's selection generation fences switches (including A -> B -> A)
-    // while the original owner stamp still fences account/session transitions.
+    // Roster refresh renews the session. Selection generation still fences A -> B -> A.
     private bool CompletionRunnerCurrent(CharacterOverviewState display)
         => Coordinator.SaveFeedbackContext.Selection == _completionSelectionGeneration
            && display.Session.OwnerContext == display.DisplayOwnerContext
@@ -1050,19 +1035,19 @@ public sealed partial class CreationCompletionPage : NativePageBase
         => IsCurrentPage(appearance) && AiRecoveryReadScopeCurrent(display, appearance);
 
     private bool AiRecoveryObservationCurrent()
-        => _aiRecoveryChecked && _aiRecoveryDisplay is { } display
-           && AiRecoveryScopeCurrent(display, _aiRecoveryAppearance);
+        => Suggestions.Observed is { } observed
+           && AiRecoveryScopeCurrent(observed.Display, observed.Appearance);
 
     private bool AiRecoveryCurrent()
-        => AiRecoveryObservationCurrent() && _aiCustodyState != RunnerSessionCoordinator.CompletionAiCustodyState.Unavailable;
+        => AiRecoveryObservationCurrent() && Suggestions.Observed?.State != RunnerSessionCoordinator.CompletionAiCustodyState.Unavailable;
 
     private bool AiRecoveryUnavailable()
-        => AiRecoveryObservationCurrent() && _aiCustodyState == RunnerSessionCoordinator.CompletionAiCustodyState.Unavailable;
+        => AiRecoveryObservationCurrent() && Suggestions.Observed?.State == RunnerSessionCoordinator.CompletionAiCustodyState.Unavailable;
 
     private bool CanCheckAttachedProposalStatus(CompletionAssistantProposal proposal)
         => ReferenceEquals(_proposal, proposal) && ReferenceEquals(_proposalNeedingStatus, proposal)
-           && !_busy && !_confirming && !_discarding && !_aiRunning && !_aiRecovering
-           && AiRecoveryCurrent() && _aiRecoveryAvailable && Navigation.ModalStack.Count == 0;
+           && !_busy && !_confirming && !_discarding && Suggestions.Pending is null && !Suggestions.Recovering
+           && AiRecoveryCurrent() && Suggestions.HasOriginal && Navigation.ModalStack.Count == 0;
 
     private void AddAttachedProposalStatus(long appearance, long render)
     {
@@ -1074,67 +1059,38 @@ public sealed partial class CreationCompletionPage : NativePageBase
             appearance, render);
     }
 
-    private async Task<bool> RefreshAiRecoveryAsync(CharacterOverviewState display, long appearance,
+    private Task<bool> RefreshAiRecoveryAsync(CharacterOverviewState display, long appearance,
         CancellationToken cancellationToken)
-    {
-        if (!AiRecoveryScopeCurrent(display, appearance) || cancellationToken.IsCancellationRequested) return false;
-        long read = ++_aiRecoveryReadVersion;
-        _aiRecoveryChecked = false;
-        _aiRecoveryAvailable = false;
-        _confirmedQualityRecoveryAvailable = false;
-        bool Current() => read == _aiRecoveryReadVersion && !cancellationToken.IsCancellationRequested
-            && AiRecoveryScopeCurrent(display, appearance);
-        var custody = RunnerSessionCoordinator.CompletionAiCustodyState.Unavailable;
-        bool confirmed = false;
-        try
-        {
-            custody = await Coordinator.ReadCreationCompletionAiCustodyAsync(cancellationToken);
-            if (!Current()) return false;
-            confirmed = custody == RunnerSessionCoordinator.CompletionAiCustodyState.Retained
-                && await Coordinator.HasConfirmedCreationCompletionQualityAsync(cancellationToken);
-        }
-        catch (OperationCanceledException) { return false; }
-        // An unresolved local read blocks Send; it does not invent a failed request.
-        catch (Exception error) when (error is not OutOfMemoryException)
-        { custody = RunnerSessionCoordinator.CompletionAiCustodyState.Unavailable; }
-        if (!Current()) return false;
-        _aiCustodyState = custody;
-        _aiRecoveryAvailable = custody == RunnerSessionCoordinator.CompletionAiCustodyState.Retained;
-        _confirmedQualityRecoveryAvailable = _aiRecoveryAvailable && confirmed
-            && Coordinator.IsCreationFinalizationDisplayCurrent(display);
-        _aiRecoveryDisplay = display;
-        _aiRecoveryAppearance = appearance;
-        _aiRecoveryChecked = true;
-        return true;
-    }
+        => Suggestions.ReadAsync(Coordinator, display, appearance,
+            () => AiRecoveryScopeCurrent(display, appearance), cancellationToken);
 
     private async Task DiscardRecoveredAiAsync()
     {
         long appearance = CaptureAppearanceGeneration();
-        if (!AiRecoveryCurrent() || !_aiRecoveryAvailable || _display is not { } display || _aiRecovering || _busy
+        if (!AiRecoveryCurrent() || !Suggestions.HasOriginal || _display is not { } display || _busy
             || !Coordinator.CanDiscardRecoveredCreationCompletionAi()) return;
-        _aiRecovering = true;
+        if (!Suggestions.StartRecovery()) return;
         _busy = true;
         ++_inputVersion;
-        RetireAiRead(requestRemoteCancel: false);
+        RetireAiRead();
         Refresh();
         try
         {
             bool Current() => AiRecoveryScopeCurrent(display, appearance);
             await RefreshAiRecoveryAsync(display, appearance, ReadToken);
-            if (!Current() || !AiRecoveryCurrent() || !_aiRecoveryAvailable) return;
+            if (!Current() || !AiRecoveryCurrent() || !Suggestions.HasOriginal) return;
             bool retired = await Coordinator.DiscardRecoveredCreationCompletionAiAsync(Current, ReadToken);
             if (!Current()) return;
             _blockers = retired ? [] : ["completion.android.original-recovery-required"];
-            if (retired) { _confirmedQualityRecoveryAvailable = false; _qualityDraft = null; }
+            if (retired) { Suggestions.ForgetObservation(); _qualityDraft = null; }
             await RefreshAiRecoveryAsync(display, appearance, ReadToken);
-            if (retired && Current() && AiRecoveryCurrent() && !_aiRecoveryAvailable)
+            if (retired && Current() && AiRecoveryCurrent() && !Suggestions.HasOriginal)
                 await PrepareForAppearanceRefreshAsync(ReadToken);
         }
         catch (OperationCanceledException) { }
         finally
         {
-            _aiRecovering = false;
+            Suggestions.EndRecovery();
             if (IsCurrentAppearanceGeneration(appearance)) { _busy = false; Refresh(); }
         }
     }
@@ -1142,10 +1098,10 @@ public sealed partial class CreationCompletionPage : NativePageBase
     private async Task RecoverAiAsync(bool cancel, bool resumeInterrupted = false)
     {
         long appearance = CaptureAppearanceGeneration();
-        if (_display is not { } display || !AiRecoveryScopeCurrent(display, appearance) || _aiRecovering
-            || AiRecoveryUnavailable() || !AiRecoveryCurrent() && !_aiRunning) return;
-        var cancelAttempt = cancel && _aiRunning ? _aiAttempt : null;
-        _aiRecovering = true;
+        if (_display is not { } display || !AiRecoveryScopeCurrent(display, appearance)
+            || AiRecoveryUnavailable() || !AiRecoveryCurrent() && Suggestions.Pending is null) return;
+        var cancelAttempt = cancel ? Suggestions.Pending?.Attempt : null;
+        if (!Suggestions.StartRecovery()) return;
         long version = ++_inputVersion;
         long selection = _completionSelectionGeneration;
         var token = ReadToken;
@@ -1156,7 +1112,7 @@ public sealed partial class CreationCompletionPage : NativePageBase
         bool RecoveryCurrent() => !token.IsCancellationRequested
             && Interlocked.Read(ref _inputVersion) == version
             && Coordinator.SaveFeedbackContext.Selection == selection;
-        RetireAiRead(requestRemoteCancel: false);
+        RetireAiRead();
         if (_proposal is { } proposal) Coordinator.DiscardCreationCompletion(proposal);
         _groupProposal = null;
         _excludedGroups = StarterGroup.None;
@@ -1174,7 +1130,7 @@ public sealed partial class CreationCompletionPage : NativePageBase
             // Send can publish custody after this Empty snapshot was taken. Only
             // its explicit Stop may recheck under the gate, for that exact attempt.
             if (!Current() || !AiRecoveryCurrent()) return;
-            if (!_aiRecoveryAvailable && cancelAttempt is null)
+            if (!Suggestions.HasOriginal && cancelAttempt is null)
             {
                 if (_preparationDeferredForRecovery) await PrepareForAppearanceRefreshAsync(token);
                 return;
@@ -1196,7 +1152,7 @@ public sealed partial class CreationCompletionPage : NativePageBase
             if (Current())
             {
                 await RefreshAiRecoveryAsync(display, appearance, token);
-                if (Current() && AiRecoveryCurrent() && !_aiRecoveryAvailable && _proposal is null)
+                if (Current() && AiRecoveryCurrent() && !Suggestions.HasOriginal && _proposal is null)
                     await PrepareForAppearanceRefreshAsync(token);
             }
         }
@@ -1204,7 +1160,7 @@ public sealed partial class CreationCompletionPage : NativePageBase
         finally
         {
             EndReadAnalysis(analysis);
-            _aiRecovering = false;
+            Suggestions.EndRecovery();
             if (IsCurrentAppearanceGeneration(appearance)) { _busy = false; Refresh(); }
         }
     }
@@ -1233,14 +1189,10 @@ public sealed partial class CreationCompletionPage : NativePageBase
         var intent = await ConfirmHostedRequestAsync(inputs, () => CreateBuildIntent(inputs, owner, vehicleRequirements),
             appearance, version);
         if (intent is null || !CanStartHostedRequest()) return;
+        var send = Suggestions.StartSend(ReadToken);
+        if (send is null) return;
         _busy = true;
-        _aiRunning = true;
-        var attempt = new RunnerSessionCoordinator.CompletionAiAttempt();
-        _aiAttempt = attempt;
-        _aiRecoveryChecked = false;
-        var aiReads = CancellationTokenSource.CreateLinkedTokenSource(ReadToken);
-        _aiReads = aiReads;
-        CancellationToken readToken = aiReads.Token;
+        CancellationToken readToken = send.Token;
         long selection = _completionSelectionGeneration;
         // Worker guard reads only a token and an atomic generation. UI dispatch
         // separately checks appearance/controls before publishing any result.
@@ -1258,7 +1210,7 @@ public sealed partial class CreationCompletionPage : NativePageBase
         {
             Observe("proposal-start");
             var result = await Coordinator.BuildCreationCompletionAiProposalAsync(inputs, intent, true,
-                WorkerPageCurrent, analysis.ReportRound, readToken, attempt);
+                WorkerPageCurrent, analysis.ReportRound, readToken, send.Attempt);
             Observe("proposal-returned", result.Outcome);
             readToken.ThrowIfCancellationRequested();
             if (!CurrentInput(appearance, version)
@@ -1336,7 +1288,7 @@ public sealed partial class CreationCompletionPage : NativePageBase
             // Use this appearance's lifetime, never replay or admit the stale proposal.
             // Explicit recovery owns its custody reads while canceling Send; cleanup
             // must not supersede that read and prevent the requested cancellation.
-            if (!_aiRecovering) await RefreshAiRecoveryAsync(display, appearance, ReadToken);
+            if (!Suggestions.Recovering) await RefreshAiRecoveryAsync(display, appearance, ReadToken);
             if (previewFailed && !readToken.IsCancellationRequested && CurrentInput(appearance, version))
             {
                 if (validatingProposal) _proposalNeedingStatus = _proposal;
@@ -1344,16 +1296,10 @@ public sealed partial class CreationCompletionPage : NativePageBase
                     : [HostedRequestResultUnavailable];
             }
             EndReadAnalysis(analysis);
-            aiReads.Dispose();
-            if (ReferenceEquals(_aiReads, aiReads))
-            {
-                _aiRunning = false;
-                _aiReads = null;
-                _aiAttempt = null;
-            }
+            Suggestions.EndSend(send);
             if (IsCurrentAppearanceGeneration(appearance))
             {
-                if (!_aiRecovering) _busy = false;
+                if (!Suggestions.Recovering) _busy = false;
                 Refresh();
             }
             Observe("callback-finished");
@@ -2385,7 +2331,7 @@ public sealed partial class CreationCompletionPage : NativePageBase
     {
         _leaving = true;
         button.IsEnabled = false;
-        RetireAiRead(requestRemoteCancel: false);
+        RetireAiRead();
         _reads?.Cancel();
         EndReadAnalysis(_analysis);
         try { await Navigation.PopAsync(); }
@@ -2462,7 +2408,7 @@ public sealed partial class CreationCompletionPage : NativePageBase
         }, appearance, render, enabled: CanLink());
 
         bool CanLink() => !_busy && !_linkingAccount && !_leaving && !_confirming && !_applyStarted
-            && !_aiRunning && !_aiRecovering && !_discarding && !_aiRecoveryAvailable
+            && Suggestions.Pending is null && !Suggestions.Recovering && !_discarding && !Suggestions.HasOriginal
             && !ReadToken.IsCancellationRequested && IsCurrentPage(appearance)
             && !account.IsLoading && !account.IsPending && !account.IsLinked
             && ReferenceEquals(Coordinator.Account, account) && ReferenceEquals(_display, display)
