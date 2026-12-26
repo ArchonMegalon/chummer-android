@@ -3344,6 +3344,37 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
     public async Task<NativeWorkspaceActivationReceipt?> OpenLocalAsync(
         CancellationToken cancellationToken = default)
     {
+        using var importCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _lifetime.Token);
+        cancellationToken = importCancellation.Token;
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!TryCaptureWorkspaceOwner(out var pickerOwner)) return null;
+        CharacterOverviewState original = State;
+        bool IsImportOwnerCurrent()
+            => !_disposed && TryCaptureWorkspaceOwner(out var currentOwner) && currentOwner == pickerOwner;
+        bool IsImportViewCurrent(CharacterOverviewState expected)
+        {
+            CharacterOverviewState current = State;
+            return IsImportOwnerCurrent()
+                && current.WorkspaceId == expected.WorkspaceId
+                && current.Session.ActiveWorkspaceId == expected.Session.ActiveWorkspaceId
+                && current.DisplayOwnerContext == expected.DisplayOwnerContext
+                && current.Session.OwnerContext == expected.Session.OwnerContext
+                && current.ContentRevision == expected.ContentRevision
+                && current.SavedRevision == expected.SavedRevision;
+        }
+
+        NativeWorkspaceActivationReceipt? RejectLocalFile(string reasonCode, string recovery)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!IsImportViewCurrent(original)) return null;
+            _notice = $"Could not open this character file. {recovery} No local copy was created. Keep the original file. Support code: {reasonCode}.";
+#if CHUMMER_API36_PROOF_INSTRUMENTATION
+            Api36ProofStatePublisher.TryRecordDocumentImportFailure(reasonCode);
+#endif
+            NotifyChanged();
+            return null;
+        }
+
         await _workspaceActivationGate.WaitAsync(cancellationToken);
         AndroidDocument? document = null;
         NativeWorkspaceActivationReceipt? activation = null;
@@ -3351,18 +3382,66 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         NativeWorkspaceAuthoritySnapshot? verifiedAuthority = null;
         try
         {
-            document = await _documents.OpenAsync(cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!IsImportViewCurrent(original)) return null;
+            try
+            {
+                document = await _documents.OpenAsync(cancellationToken);
+            }
+            catch (AndroidCharacterDocumentTooLargeException)
+            {
+                return RejectLocalFile("import-file-too-large", LocalCharacterImportTooLargeRecovery);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                return RejectLocalFile("import-file-unreadable",
+                    "Android could not read the selected file. Make it available offline, check access in Files, then select it again.");
+            }
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!IsImportViewCurrent(original)) return null;
             if (document is null)
             {
                 return null;
             }
             if (Chummer.Presentation.WorkspacePortableRunnerFile.HasHeader(document.Content)
                 || document.DisplayName.EndsWith(Chummer.Presentation.WorkspacePortableRunnerFile.Extension, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException("Use Import portable runner (.chummer-runner) to review the runner and its frozen rules before opening it.");
+            {
+                _notice = "Use Import portable runner (.chummer-runner) to review the runner and its frozen rules before opening it.";
+                NotifyChanged();
+                return null;
+            }
             // Raw file-byte evidence remains at AndroidDocumentService's stream boundary.
             // Authority/source commitments bind UTF-8 of the exact stored text, not its file encoding.
-            string importedText = AndroidCharacterDocumentReader.Decode(document.Content);
-            string expectedPayloadSha256 = Sha256Hex(importedText);
+            WorkspaceImportDocument importDocument;
+            string expectedPayloadSha256;
+            try
+            {
+                // Await the worker itself: the finally below must not clear its
+                // input while decoding/parsing/hashing still owns those bytes.
+                (importDocument, expectedPayloadSha256) = await Task.Run(() =>
+                {
+                    var imported = ReadLocalImportDocument(document.Content, cancellationToken, out var digest);
+                    return (imported, digest);
+                }, cancellationToken);
+            }
+            catch (AndroidCharacterDocumentTooLargeException)
+            {
+                return RejectLocalFile("import-file-too-large", LocalCharacterImportTooLargeRecovery);
+            }
+            catch (Exception exception) when (exception is InvalidDataException or DecoderFallbackException
+                or System.Xml.XmlException or System.Text.Json.JsonException or InvalidOperationException)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!IsImportViewCurrent(original)) return null;
+                _notice = "Could not open this character file. Choose an original XML character or a JSON export containing its native character payload. No local copy was created. Keep the original file. Support code: import-file-invalid-document.";
+#if CHUMMER_API36_PROOF_INSTRUMENTATION
+                Api36ProofStatePublisher.TryRecordDocumentImportFailure("import-file-invalid-document");
+#endif
+                NotifyChanged();
+                return null;
+            }
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!IsImportViewCurrent(original)) return null;
             _notice = null;
             AdvanceAfterRunRewardSelection();
             WorkspaceImportFailure? importFailure = null;
@@ -3380,18 +3459,24 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
             try
             {
                 await _presenter.ImportAsync(
-                    new WorkspaceImportDocument(importedText, string.Empty, WorkspaceDocumentFormat.NativeXml),
+                    importDocument,
                     cancellationToken);
             }
             finally
             {
                 _presenter.StateChanged -= captureImportFailure;
             }
+            // After a write, retain the presenter's committed-copy recovery even
+            // when its token was cancelled, but never publish to a different owner.
+            if (!IsImportOwnerCurrent()) return null;
+            CharacterOverviewState importedState = State;
+
             // The presenter reports import failures in State.Error instead of throwing.
             // Home renders Notice, so preserve a recoverable message before shell sync
             // can refresh that state. Never issue an activation for a failed import.
             if (importFailure is not null || !string.IsNullOrWhiteSpace(_presenter.State.Error))
             {
+                if (importFailure?.LocalCopyCreated != true && !IsImportViewCurrent(original)) return null;
                 WorkspaceImportFailure? failure = importFailure ?? _presenter.State.ImportFailure;
                 _notice = failure is not null
                     ? $"Could not open this character file. {failure.RecoveryMessage} Support code: {failure.ReasonCode}."
@@ -3407,6 +3492,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
             }
             else if (!State.ImportCommitted)
             {
+                if (!IsImportViewCurrent(original)) return null;
                 // A modeled conflict/unsaved-work guard may leave the old workspace
                 // active, even with the exact same payload. It is not this import's
                 // receipt and must not acquire the newly picked document's locator.
@@ -3422,7 +3508,9 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
                 NativeWorkspaceAuthoritySnapshot? authority = await TryRefreshWorkspaceAuthorityAsync(
                     importedWorkspaceId,
                     expectedPayloadSha256,
-                    cancellationToken);
+                    cancellationToken,
+                    expectedOwner: pickerOwner);
+                if (!IsImportViewCurrent(importedState)) return null;
                 if (authority is not null)
                 {
 #if CHUMMER_API36_PROOF_INSTRUMENTATION
@@ -3452,6 +3540,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
             }
 #endif
             await SyncShellAsync(cancellationToken);
+            if (!IsImportViewCurrent(importedState)) return null;
             RestorePlayState();
             if (activatedWorkspaceId is { } stableWorkspaceId
                 && verifiedAuthority?.Matches(State) == true
@@ -3484,6 +3573,45 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
 
         NotifyChanged();
         return activation;
+    }
+
+    private const string LocalCharacterImportTooLargeRecovery =
+        "The selected file exceeds the 8 MiB phone import limit. JSON can be larger than its native XML payload. For a phone round trip, use Download original file on the original native character (the native XML export option) and select an XML file no larger than 8 MiB.";
+
+    private static WorkspaceImportDocument ReadLocalImportDocument(
+        byte[] bytes, CancellationToken cancellationToken, out string expectedPayloadSha256)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        string text = AndroidCharacterDocumentReader.Decode(bytes);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (text.AsSpan().TrimStart().StartsWith("<", StringComparison.Ordinal))
+        {
+            expectedPayloadSha256 = Sha256Hex(text);
+            cancellationToken.ThrowIfCancellationRequested();
+            return new WorkspaceImportDocument(text, string.Empty, WorkspaceDocumentFormat.NativeXml);
+        }
+
+        using System.Text.Json.JsonDocument json = System.Text.Json.JsonDocument.Parse(text);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (json.RootElement.ValueKind != System.Text.Json.JsonValueKind.Object
+            || !json.RootElement.TryGetProperty(nameof(DataExportBundle.NativeWorkspace), out var native)
+            || native.ValueKind != System.Text.Json.JsonValueKind.Object
+            || !native.TryGetProperty(nameof(WorkspacePayloadEnvelope.RulesetId), out var ruleset)
+            || ruleset.ValueKind != System.Text.Json.JsonValueKind.String
+            || string.IsNullOrWhiteSpace(ruleset.GetString())
+            || !native.TryGetProperty(nameof(WorkspacePayloadEnvelope.Payload), out var payload)
+            || payload.ValueKind != System.Text.Json.JsonValueKind.String
+            || string.IsNullOrWhiteSpace(payload.GetString()))
+            throw new InvalidDataException("The JSON export must contain a native character payload and ruleset.");
+
+        // This is transport routing and an expected-payload commitment, not admission.
+        // Pass the entire unmodified bundle to Core, which rejects duplicate/unknown
+        // fields and validates the envelope, edition and native codec before storage.
+        // An explicit envelope ruleset also prevents presenter fallback to the current
+        // workspace's edition. Core stores the inner XML, not the outer JSON provenance.
+        expectedPayloadSha256 = Sha256Hex(payload.GetString()!);
+        cancellationToken.ThrowIfCancellationRequested();
+        return new WorkspaceImportDocument(text, ruleset.GetString()!, WorkspaceDocumentFormat.Json);
     }
 
     private static bool WorkspaceIsActive(
@@ -7272,6 +7400,17 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
            && State.DisplayOwnerContext == original.DisplayOwnerContext
            && IsNativePersistenceOwnerCurrent(original.DisplayOwnerContext);
 
+    internal const string CharacterJsonPhoneRoundTripGuidance =
+        "To reopen JSON on this phone, it must contain the native character payload and the whole file must be no larger than 8 MiB. For native characters, Download original file is the native XML export option for a phone round trip; XML must also fit 8 MiB. Projection-only JSON cannot be opened as a character.";
+
+    public async Task DownloadOriginalCharacterAsync(CancellationToken cancellationToken = default)
+    {
+        // Download retains the stored format. A projection stays JSON; it is
+        // never converted or advertised as a native character.
+        await _presenter.ExecuteCommandAsync("save_character_as", cancellationToken);
+        await ProcessPendingOutputsAsync(cancellationToken);
+    }
+
     public async Task ExportAsync(CancellationToken cancellationToken = default)
     {
         await _presenter.ExportAsync(cancellationToken);
@@ -8526,7 +8665,8 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
                         WorkspaceDownloadReceipt download => await SaveBoundOutputAsync(download.FileName,
                             MimeType(download.Format), download.ContentBase64, IsCurrent, deliveryToken),
                         WorkspaceExportReceipt export => await SaveBoundOutputAsync(export.FileName,
-                            MimeType(export.Format), export.ContentBase64, IsCurrent, deliveryToken),
+                            MimeType(export.Format), export.ContentBase64, IsCurrent, deliveryToken,
+                            characterJson: export.Format == WorkspaceDocumentFormat.Json),
                         WorkspacePrintReceipt print => await _system.PrintPdfAsync(print.FileName,
                             print.ContentBase64, print.Title, IsCurrent, deliveryToken)
                             ? "Print dialog opened." : "Printing is not available on this device.",
@@ -8564,7 +8704,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         => binding.Matches(State, receipt) && IsNativePersistenceOwnerCurrent(binding.OriginalOwner);
 
     private async Task<string> SaveBoundOutputAsync(string fileName, string mediaType, string contentBase64,
-        Func<bool> isCurrent, CancellationToken ct)
+        Func<bool> isCurrent, CancellationToken ct, bool characterJson = false)
     {
         if (!isCurrent()) throw new OperationCanceledException("The original output context changed.");
         byte[] bytes = Convert.FromBase64String(contentBase64);
@@ -8572,7 +8712,11 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         {
             await using MemoryStream stream = new(bytes, writable: false);
             bool saved = await _documents.SaveAsAsync(fileName, mediaType, stream, isCurrent, ct);
-            return saved ? $"Saved {Path.GetFileName(fileName)}." : "Save cancelled.";
+            if (!saved) return "Save cancelled.";
+            string notice = $"Saved {Path.GetFileName(fileName)}.";
+            if (characterJson && bytes.Length > AndroidCharacterDocumentReader.MaxDocumentBytes)
+                notice += " This JSON exceeds the 8 MiB phone import limit. For a phone round trip, use Download original file on the original native character (the native XML export option) and an XML file no larger than 8 MiB. Keep this JSON export.";
+            return notice;
         }
         finally { CryptographicOperations.ZeroMemory(bytes); }
     }
