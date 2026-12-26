@@ -2,11 +2,20 @@ using Chummer.Application.Characters;
 using Chummer.Contracts.Characters;
 using Chummer.Presentation.Creation;
 using Chummer.Presentation.Overview;
+using Chummer.Run.Contracts.Completion;
 
 namespace Chummer.Android.Native;
 
 public sealed partial class CreationCompletionPage
 {
+    internal static string VehicleActionId(CompletionEquipmentVehicleOption option)
+        => option.PurchaseSourceIds.Count switch
+        {
+            0 => "completion-equipment-no-purchase-" + option.Id,
+            1 => "completion-equipment-vehicle-" + option.PurchaseSourceIds[0].ToString("D"),
+            _ => "completion-equipment-bundle-" + option.Id
+        };
+
     private CompletionQualityChoiceDraft? _qualityDraft;
     private string _qualityFilter = string.Empty;
     private int _qualityPage;
@@ -148,13 +157,14 @@ public sealed partial class CreationCompletionPage
                 }
             }
             if (equipment.Vehicles.Count > 0)
-                _body.Add(NativeTheme.Body(Copy("Equipment.Transport", "Transport and drones — select a requirement; buying nothing is allowed.")));
+                _body.Add(NativeTheme.Body(equipment.Vehicles.Any(option => option.PurchaseSourceIds.Count == 0)
+                    ? Copy("Equipment.Transport", "Transport and drones — select a requirement; buying nothing is allowed.")
+                    : Copy("Equipment.Purchase", "Choose a vehicle or drone offer to review. Nothing is purchased yet.")));
             foreach (var option in equipment.Vehicles)
             {
                 bool selected = draft.Selection.Equipment?.VehicleOptionId == option.Id;
                 AddAction(_body, (selected ? "✓ " : "") + option.Name + $" · {option.Cost} ¥ · seats {option.Seats} · pilot {option.Pilot} · slots {option.ModificationSlots}",
-                    option.PurchaseSourceIds.Count == 0 ? "completion-equipment-no-purchase-" + option.Id
-                        : "completion-equipment-vehicle-" + option.PurchaseSourceIds[0].ToString("D"),
+                    VehicleActionId(option),
                     () => { if (CurrentEditor() && draft.ChooseEquipment(option.Id)) Refresh(); return Task.CompletedTask; },
                     appearance, render, draft.CanEdit);
             }
@@ -275,10 +285,13 @@ public sealed partial class CreationCompletionPage
             && Coordinator.SaveFeedbackContext.Selection == selection;
         _busy = true;
         // Quality submission has no provider round; active round phases require one.
-        var progress = BeginRoundAnalysis(new(CompletionRoundPhase.Waiting, 0, 0), Current, ReadToken);
-        Refresh();
+        var progress = BeginRoundAnalysis(new(CompletionRoundPhase.Waiting, 0, 0), Current, token);
+        progress.IndeterminateStatus = Copy("Ai.ReviewingChoices", "Checking your choices against the rules…");
         try
         {
+            Refresh();
+            await Task.Yield();
+            if (!Current()) return;
             var result = await Coordinator.SubmitCreationCompletionQualityAsync(draft.Snapshot.Identity,
                 draft.Selection, confirm, WorkerCurrent, token);
             if (!Current()) return;

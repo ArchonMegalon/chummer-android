@@ -3788,6 +3788,9 @@
   <data name="Completion.Ai.Retained" xml:space="preserve"><value>An earlier AI request is still on record. Check its status; no new request will be sent.</value></data>
   <data name="Completion.Ai.SelectionUnavailable" xml:space="preserve"><value>The current online runner could not be verified. Check your connection and refresh online runners. If its online copy is missing or older, save and synchronize this runner. Nothing has been changed.</value></data>
   <data name="Completion.Ai.Status" xml:space="preserve"><value>Check original AI request</value></data>
+  <data name="Completion.Equipment.Transport" xml:space="preserve"><value>Transport and drones — select a requirement; buying nothing is allowed.</value></data>
+  <data name="Completion.Equipment.Purchase" xml:space="preserve"><value>Choose a vehicle or drone offer to review. Nothing is purchased yet.</value></data>
+  <data name="Completion.Ai.ReviewingChoices" xml:space="preserve"><value>Checking your choices against the rules…</value></data>
   <data name="Completion.Ai.CheckingOriginal" xml:space="preserve"><value>Checking the original request and reviewing its suggestions. This may take a while…</value></data>
   <data name="Completion.Ai.LocalHistoryUnavailable" xml:space="preserve"><value>Local completion history is unavailable. Try restarting the app once. If this keeps happening, return to manual Creation. Keep your app data and don’t send another request.</value></data>
   <data name="Completion.Ai.StorageUnavailable" xml:space="preserve"><value>AI recovery storage is unavailable. Keep the app's data and reopen the app before trying again.</value></data>

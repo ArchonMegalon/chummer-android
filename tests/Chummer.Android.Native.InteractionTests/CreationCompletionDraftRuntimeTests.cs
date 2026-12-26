@@ -79,8 +79,24 @@ internal static partial class AfterRunAuthorityHarness
             checkColdPageRestart: true, checkColdPageUnavailable: true, checkColdPageOwnerChange: true);
 
     internal static Task RunRiggerPreferencesAsync(string contentRoot)
-        => RunCreationCompletionHostedDraftSelectionAsync(contentRoot, deselectOptionalQuality: false,
+    {
+        var needs = new CharacterCreationVehicleRequirements(CharacterCreationMobilityRequirement.OwnedTransport,
+            CharacterCreationDroneRequirement.OwnedDrone, 3, 1, true);
+        var vehicle = Guid.NewGuid();
+        var offers = new[] { Guid.NewGuid(), Guid.NewGuid() }.Select(drone =>
+            new CompletionEquipmentVehicleOption(CharacterCreationFinalizationDigest.Compute(new[] { vehicle, drone }),
+                "Transport + drone", needs, [vehicle, drone], 9000m, 3, 1, 0)).ToArray();
+        var equipment = new CompletionEquipmentQuote(CharacterCreationFinalizationDigest.Compute(offers), [], offers, []);
+        Require(offers.Select(CreationCompletionPage.VehicleActionId).Distinct(StringComparer.Ordinal).Count() == 2,
+            "Two offers with the same transport and different drones need distinct controls.");
+        var first = CompletionEquipmentChoices.Choose(equipment, null, offers[0].Id);
+        var next = CompletionEquipmentChoices.Choose(equipment, first, offers[1].Id);
+        Require(CompletionEquipmentChoices.IsValid(next) && next.VehicleOptionId == offers[1].Id
+            && first.VehicleOptionId == offers[0].Id && next.ChoicesDigest == equipment.ChoicesDigest,
+            "Changing drones must select the complete, reviewed pair.");
+        return RunCreationCompletionHostedDraftSelectionAsync(contentRoot, deselectOptionalQuality: false,
             checkRiggerPreferences: true);
+    }
 
     internal static async Task RunPreviewCustodyRecoveryAsync(string contentRoot)
     {
