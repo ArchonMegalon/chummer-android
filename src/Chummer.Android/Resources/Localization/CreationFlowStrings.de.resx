@@ -2564,6 +2564,9 @@
   <data name="Completion.Ai.Retained" xml:space="preserve"><value>Ein früherer KI-Auftrag ist noch vermerkt. Prüfe seinen Status; kein neuer Auftrag wird gesendet.</value></data>
   <data name="Completion.Ai.SelectionUnavailable" xml:space="preserve"><value>Die aktuelle Online-Spielerfigur konnte nicht geprüft werden. Prüfe deine Verbindung und aktualisiere die Online-Spielerfiguren. Fehlt die Online-Kopie oder ist sie älter, speichere und synchronisiere diese Figur. Es wurde nichts verändert.</value></data>
   <data name="Completion.Ai.Status" xml:space="preserve"><value>Ursprünglichen KI-Auftrag prüfen</value></data>
+  <data name="Completion.Equipment.Transport" xml:space="preserve"><value>Wähle die Anforderungen an Transport und Drohnen. Du kannst auch auf einen Kauf verzichten.</value></data>
+  <data name="Completion.Equipment.Purchase" xml:space="preserve"><value>Wähle ein Angebot für Fahrzeuge oder Drohnen zur Prüfung. Es wird noch nichts gekauft.</value></data>
+  <data name="Completion.Ai.ReviewingChoices" xml:space="preserve"><value>Deine Auswahl wird mit den Regeln abgeglichen…</value></data>
   <data name="Completion.Ai.CheckingOriginal" xml:space="preserve"><value>Der ursprüngliche Auftrag und seine Vorschläge werden geprüft. Das kann etwas dauern…</value></data>
   <data name="Completion.Ai.LocalHistoryUnavailable" xml:space="preserve"><value>Der lokale Abschlussverlauf ist nicht verfügbar. Starte die App einmal neu. Wenn das Problem weiterhin besteht, kehre zur manuellen Erstellung zurück. Lösche keine App-Daten und sende keine weitere Anfrage.</value></data>
   <data name="Completion.Ai.StorageUnavailable" xml:space="preserve"><value>Der Speicher zur KI-Wiederaufnahme ist nicht verfügbar. Behalte die App-Daten und öffne die App erneut, bevor du es wieder versuchst.</value></data>
