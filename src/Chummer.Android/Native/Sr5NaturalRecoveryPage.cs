@@ -1029,7 +1029,7 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
                 ? Coordinator.IsNaturalRecoveryEntryCurrent(result.Entry) ? ai ? Text("Core and Home damage checked. Recovery is unavailable for this runner.") : Text("Play condition checked. Review natural recovery below.")
                     : Text("The saved runner changed. Reload to view current condition.")
                 : PendingPlaySaveNotice();
-            await ReloadAsync(generation, token);
+            await ReloadAsync(generation, token, refreshWhenComplete: false);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         { if (Current(generation)) { _transferReview = null; _screen = null; _notice = PendingPlaySaveNotice() + " " + Text("Reload to check the original saved result."); } }

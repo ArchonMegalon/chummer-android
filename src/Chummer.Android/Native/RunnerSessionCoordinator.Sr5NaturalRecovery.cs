@@ -181,8 +181,17 @@ public sealed partial class RunnerSessionCoordinator
                 return (retained, retainedTransfer, liveView);
             });
             token.ThrowIfCancellationRequested();
-            if (!current() || !IsNaturalRecoveryEntryCurrent(entry)
-                || session.CanonicalRevision is { } revision && revision != entry.Runner.SavedRevision) return null;
+            if (!current() || !IsNaturalRecoveryEntryCurrent(entry)) return null;
+            if (session.CanonicalRevision is { } revision && revision != entry.Runner.SavedRevision)
+            {
+                // A Play save can advance the store before its reply reaches the phone.
+                // Never display that other revision or authorize a new action from it.
+                // Only expose the owner-checked journal's original receipt lookup.
+                if (transfer is null || pending is not null || verifiedReadback is not null) return null;
+                var lookup = new Sr5RecoveryScreen(entry.Runner.WorkspaceId, entry.Runner.SavedRevision,
+                    "", "", [], [], [], PendingPlayReadOnlyNotice);
+                return new NativeRecoveryScreen(entry, lookup, null, TransferPending: transfer);
+            }
             Sr5RecoveryScreen? state;
             // A pending Start can only look up its original operation. Keep
             // the live condition read above, but skip planning another action
