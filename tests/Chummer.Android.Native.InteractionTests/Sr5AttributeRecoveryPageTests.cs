@@ -375,17 +375,47 @@ internal static partial class AfterRunAuthorityHarness
     {
         using var f = new AttributeRecoveryFixture(edge,
             receipt ? Sr5CareerCheckpointPhase.Applied : Sr5CareerCheckpointPhase.Reviewed);
-        NativePageBase page = receipt
-            ? new Sr5CareerAttributeReceiptPage(f.Coordinator, f.Receipt, f.Checkpoint, f.Store, f.Authority)
-            : new Sr5CareerAttributeReviewPage(f.Coordinator, f.Draft, f.Checkpoint, new(f.Presenter, f.Authority), f.Store, f.Authority);
         string kind = receipt ? "receipt" : "review";
+        string actionId = receipt ? "receipt-acknowledge" : "apply";
+        NativePageBase CreatePage()
+        {
+            NativePageBase created = receipt
+                ? new Sr5CareerAttributeReceiptPage(f.Coordinator, f.Receipt, f.Checkpoint, f.Store, f.Authority)
+                : new Sr5CareerAttributeReviewPage(f.Coordinator, f.Draft, f.Checkpoint, new(f.Presenter, f.Authority), f.Store, f.Authority);
+            Require(AttributePageElement<View>(created, kind + "-summary").IsVisible,
+                "Technical details mode removed the attribute summary or its automation identity.");
+            return created;
+        }
+        if (!busy)
+        {
+            string retainedJournal = f.Journal.Payload;
+            string retainedRunner = f.CharacterState;
+            string[] expectedValues =
+            [
+                receipt ? f.Receipt.Identity.Abbreviation : f.Draft.Quote.DisplayName,
+                $"{f.Draft.Quote.EffectiveValue} → {f.Draft.Quote.TargetValue}",
+                receipt ? $"{f.Receipt.CharacterKarmaBefore} → {f.Receipt.CharacterKarmaAfter}"
+                    : $"{f.Draft.Quote.AvailableKarma} → {f.Draft.Plan.SavedCharacterKarma}",
+                (receipt ? f.Receipt.ExpenseAmount : f.Draft.Quote.KarmaCost).ToString(CultureInfo.InvariantCulture)
+            ];
+            if (edge)
+                expectedValues = [.. expectedValues, $"{f.Draft.Quote.BurnedEdgePoints} → {f.Draft.Plan.SavedBurnedEdgePoints}"];
+            // This helper also enumerates hidden elements, rejecting the former empty details wrapper.
+            RequireCareerDetailsModes(CreatePage, "sr5-career-attribute-" + kind + "-details",
+                "sr5-career-attribute-" + actionId,
+                (receipt ? f.Receipt.TransactionId : f.Draft.Plan.ExpenseId).ToString("D"), expectedValues);
+            Require(f.Journal.Payload == retainedJournal && f.CharacterState == retainedRunner
+                && f.Presenter.Dispatches == 0 && f.Presenter.Lookups == 0,
+                "Attribute disclosure changed the runner or checkpoint, dispatched advancement or looked up recovery.");
+        }
+        NativePageBase page = CreatePage();
         var navigation = new ResultCheckNavigation(page);
         ((NavigationProxy)page.Navigation).Inner = navigation;
         AttributeRecoveryFixture.Admit(page);
         await AttributePageCallAsync(page, "PrepareForAppearanceRefreshAsync", CancellationToken.None);
         var summary = AttributePageElement<View>(page, kind + "-summary");
         var details = AttributePageElement<View>(page, kind + "-details");
-        var action = AttributePageElement<Button>(page, receipt ? "receipt-acknowledge" : "apply");
+        var action = AttributePageElement<Button>(page, actionId);
         Require(summary.IsVisible && details.IsVisible && action.IsEnabled, "The issuing account cannot see its private page.");
         ((IButtonController)AttributePageElement<Button>(page, kind + "-details-toggle")).SendClicked();
         var hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

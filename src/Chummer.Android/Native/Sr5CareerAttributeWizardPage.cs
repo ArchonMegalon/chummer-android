@@ -642,7 +642,7 @@ public sealed class Sr5CareerAttributeReviewPage : NativePageBase
     private readonly Button _apply;
     private readonly Label _blocker;
     private readonly View _privateSummary;
-    private readonly View _privateDetails;
+    private readonly View? _privateDetails;
     private readonly bool _hasPrivateDetails;
     private int _attempted;
 
@@ -693,17 +693,6 @@ public sealed class Sr5CareerAttributeReviewPage : NativePageBase
         _privateSummary = NativeTheme.Card(diff);
         _privateSummary.AutomationId = "sr5-career-attribute-review-summary";
         body.Add(_privateSummary);
-        VerticalStackLayout technical = new() { Spacing = 8 };
-        technical.Add(NativeTheme.Metric(Text("Attribute Karma points"),
-            $"{_draft.Quote.KarmaPoints} → {_draft.Plan.SavedAttributeKarmaPoints}"));
-        technical.Add(NativeTheme.Metric(
-            Text("Burned Edge"),
-            $"{_draft.Quote.BurnedEdgePoints} → {_draft.Plan.SavedBurnedEdgePoints}"));
-        technical.Add(NativeTheme.Metric(Text("Natural maximum"), _draft.Quote.NaturalMaximum.ToString(CultureInfo.InvariantCulture)));
-        technical.Add(NativeTheme.Metric(Text("Expense"), _draft.Plan.ExpenseReason));
-        technical.Add(NativeTheme.Metric(Text("Expense identity"), _draft.Plan.ExpenseId.ToString("D")));
-        technical.Add(NativeTheme.Metric(Text("Date"), _draft.Plan.ExpenseDateLocal.ToString("O", CultureInfo.InvariantCulture)));
-        technical.Add(NativeTheme.Metric(Text("Undo"), $"{_draft.Plan.KarmaUndoType} · {_draft.Plan.UndoObjectId}"));
         _blocker = NativeTheme.Body(string.Empty, NativeTheme.Danger);
         _blocker.AutomationId = "sr5-career-attribute-apply-status";
         body.Add(_blocker);
@@ -718,12 +707,26 @@ public sealed class Sr5CareerAttributeReviewPage : NativePageBase
             }
         };
         body.Add(_apply);
-        technical.Add(NativeTheme.Body(
-            Text("The exact checkpoint moves to Applying before mutation. Success is shown only after atomic save and a fresh recoverable receipt projection match the reviewed identity, costs and digests."),
-            NativeTheme.Muted));
-        _privateDetails = NativeTheme.TechnicalDetails(technical, "sr5-career-attribute-review-details");
-        _hasPrivateDetails = _privateDetails.IsVisible;
-        body.Add(_privateDetails);
+        if (NativeTheme.TechnicalDetailsEnabled)
+        {
+            VerticalStackLayout technical = new() { Spacing = 8 };
+            technical.Add(NativeTheme.Metric(Text("Attribute Karma points"),
+                $"{_draft.Quote.KarmaPoints} → {_draft.Plan.SavedAttributeKarmaPoints}"));
+            technical.Add(NativeTheme.Metric(
+                Text("Burned Edge"),
+                $"{_draft.Quote.BurnedEdgePoints} → {_draft.Plan.SavedBurnedEdgePoints}"));
+            technical.Add(NativeTheme.Metric(Text("Natural maximum"), _draft.Quote.NaturalMaximum.ToString(CultureInfo.InvariantCulture)));
+            technical.Add(NativeTheme.Metric(Text("Expense"), _draft.Plan.ExpenseReason));
+            technical.Add(NativeTheme.Metric(Text("Expense identity"), _draft.Plan.ExpenseId.ToString("D")));
+            technical.Add(NativeTheme.Metric(Text("Date"), _draft.Plan.ExpenseDateLocal.ToString("O", CultureInfo.InvariantCulture)));
+            technical.Add(NativeTheme.Metric(Text("Undo"), $"{_draft.Plan.KarmaUndoType} · {_draft.Plan.UndoObjectId}"));
+            technical.Add(NativeTheme.Body(
+                Text("The exact checkpoint moves to Applying before mutation. Success is shown only after atomic save and a fresh recoverable receipt projection match the reviewed identity, costs and digests."),
+                NativeTheme.Muted));
+            _privateDetails = NativeTheme.TechnicalDetails(technical, "sr5-career-attribute-review-details");
+            _hasPrivateDetails = _privateDetails.IsVisible;
+            body.Add(_privateDetails);
+        }
         Content = new ScrollView { Content = body };
         RefreshEnabledState();
     }
@@ -734,7 +737,8 @@ public sealed class Sr5CareerAttributeReviewPage : NativePageBase
 
     protected override void OnAppearing()
     {
-        _privateSummary.IsVisible = _privateDetails.IsVisible = false;
+        if (_privateDetails is not null) _privateDetails.IsVisible = false;
+        _privateSummary.IsVisible = false;
         base.OnAppearing();
     }
 
@@ -750,7 +754,9 @@ public sealed class Sr5CareerAttributeReviewPage : NativePageBase
     protected override void OnDisappearing()
     {
         Coordinator.Changed -= OnPrivacyContextChanged;
-        _privateSummary.IsVisible = _privateDetails.IsVisible = _apply.IsEnabled = false;
+        _apply.IsEnabled = false;
+        if (_privateDetails is not null) _privateDetails.IsVisible = false;
+        _privateSummary.IsVisible = false;
         base.OnDisappearing();
     }
 
@@ -775,7 +781,7 @@ public sealed class Sr5CareerAttributeReviewPage : NativePageBase
             && _checkpointAuthority.OwnsReviewed(_checkpoint);
         bool attempted = Volatile.Read(ref _attempted) != 0;
         _privateSummary.IsVisible = current;
-        _privateDetails.IsVisible = current && _hasPrivateDetails;
+        if (_privateDetails is not null) _privateDetails.IsVisible = current && _hasPrivateDetails;
         _apply.IsEnabled = current && !attempted && !IsPageActionRunning;
         // A confirmed action cannot still be Reviewed once its save begins.
         // Progress never makes the preview actionable or restores private data.
@@ -888,7 +894,7 @@ public sealed class Sr5CareerAttributeReceiptPage : NativePageBase
     private readonly ISr5CareerAttributeCheckpointAuthority _checkpointAuthority;
     private readonly Label _durability;
     private readonly View _privateSummary;
-    private readonly View _privateDetails;
+    private readonly View? _privateDetails;
     private readonly bool _hasPrivateDetails;
     private readonly Button _acknowledge;
 
@@ -931,22 +937,8 @@ public sealed class Sr5CareerAttributeReceiptPage : NativePageBase
         _privateSummary = NativeTheme.Card(details);
         _privateSummary.AutomationId = "sr5-career-attribute-receipt-summary";
         body.Add(_privateSummary);
-        VerticalStackLayout technical = new() { Spacing = 8 };
-        technical.Add(NativeTheme.Metric(Text("Attribute Karma"), $"{receipt.AttributeKarmaBefore} → {receipt.AttributeKarmaAfter}"));
-        technical.Add(NativeTheme.Metric(Text("Transaction"), receipt.TransactionId.ToString("D")));
-        technical.Add(NativeTheme.Metric(
-            Text("Saved revision"),
-            checked(checkpoint.Draft.ExpectedContentRevision + 1).ToString(CultureInfo.InvariantCulture)));
         _durability = NativeTheme.Body(string.Empty, NativeTheme.Muted);
         body.Add(_durability);
-        technical.Add(NativeTheme.Body(
-            Format(
-                "receipt {0} · reviewed source {1} · rule {2} · owner {3}",
-                receipt.ReceiptDigest,
-                receipt.SourceRevision,
-                receipt.RuleDigest,
-                checkpoint.Draft.OwnerId.ToString("D")),
-            NativeTheme.Muted));
         _acknowledge = NativeTheme.PrimaryButton(Text("Continue"));
         var retainTrainingReceipt = Sr5TrainingReceiptRetention.Capture(coordinator,
             (plans, owner, current) => plans.RetainReceipt(owner, current, checkpoint, receipt));
@@ -971,9 +963,26 @@ public sealed class Sr5CareerAttributeReceiptPage : NativePageBase
             await Navigation.PopToRootAsync();
         });
         body.Add(_acknowledge);
-        _privateDetails = NativeTheme.TechnicalDetails(technical, "sr5-career-attribute-receipt-details");
-        _hasPrivateDetails = _privateDetails.IsVisible;
-        body.Add(_privateDetails);
+        if (NativeTheme.TechnicalDetailsEnabled)
+        {
+            VerticalStackLayout technical = new() { Spacing = 8 };
+            technical.Add(NativeTheme.Metric(Text("Attribute Karma"), $"{receipt.AttributeKarmaBefore} → {receipt.AttributeKarmaAfter}"));
+            technical.Add(NativeTheme.Metric(Text("Transaction"), receipt.TransactionId.ToString("D")));
+            technical.Add(NativeTheme.Metric(
+                Text("Saved revision"),
+                checked(checkpoint.Draft.ExpectedContentRevision + 1).ToString(CultureInfo.InvariantCulture)));
+            technical.Add(NativeTheme.Body(
+                Format(
+                    "receipt {0} · reviewed source {1} · rule {2} · owner {3}",
+                    receipt.ReceiptDigest,
+                    receipt.SourceRevision,
+                    receipt.RuleDigest,
+                    checkpoint.Draft.OwnerId.ToString("D")),
+                NativeTheme.Muted));
+            _privateDetails = NativeTheme.TechnicalDetails(technical, "sr5-career-attribute-receipt-details");
+            _hasPrivateDetails = _privateDetails.IsVisible;
+            body.Add(_privateDetails);
+        }
         Content = new ScrollView { Content = body };
         Refresh();
     }
@@ -982,7 +991,8 @@ public sealed class Sr5CareerAttributeReceiptPage : NativePageBase
 
     protected override void OnAppearing()
     {
-        _privateSummary.IsVisible = _privateDetails.IsVisible = false;
+        if (_privateDetails is not null) _privateDetails.IsVisible = false;
+        _privateSummary.IsVisible = false;
         base.OnAppearing();
     }
 
@@ -998,7 +1008,9 @@ public sealed class Sr5CareerAttributeReceiptPage : NativePageBase
     protected override void OnDisappearing()
     {
         Coordinator.Changed -= OnPrivacyContextChanged;
-        _privateSummary.IsVisible = _privateDetails.IsVisible = _acknowledge.IsEnabled = false;
+        _acknowledge.IsEnabled = false;
+        if (_privateDetails is not null) _privateDetails.IsVisible = false;
+        _privateSummary.IsVisible = false;
         base.OnDisappearing();
     }
 
@@ -1017,7 +1029,7 @@ public sealed class Sr5CareerAttributeReceiptPage : NativePageBase
     {
         bool owned = _checkpointAuthority.OwnsCurrentRunner(_checkpoint);
         _privateSummary.IsVisible = owned;
-        _privateDetails.IsVisible = owned && _hasPrivateDetails;
+        if (_privateDetails is not null) _privateDetails.IsVisible = owned && _hasPrivateDetails;
         _acknowledge.IsEnabled = owned && !IsPageActionRunning;
         if (!owned)
         {
