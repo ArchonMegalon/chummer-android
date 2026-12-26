@@ -802,6 +802,20 @@ internal static partial class AfterRunAuthorityHarness
                             && Presenter().Screen.Pending is not null && Presenter().Screen.Frame is null,
                             "Unavailable readback cleared custody or authorized new effects.");
                         Require(Find(play, "sr5-local-play-recover").IsEnabled, "Pending recovery cannot be checked again.");
+                        var savedChanges = Find(play, "sr5-local-play-save-condition");
+                        Require(savedChanges.IsVisible && savedChanges.IsEnabled,
+                            "Pending Play blocked the saved-change recovery entry.");
+                        string[] recoveryCheckLabels = ["Check reservation", "Check rest start", "Check roll result",
+                            "Check recovery completion", "Check cancellation", "Check recovery result"];
+                        foreach (string language in new[] { "en-US", "de-DE", "es-ES" })
+                        {
+                            var culture = CultureInfo.GetCultureInfo(language);
+                            string guidance = Sr5CareerFlowStrings.Text(RunnerSessionCoordinator.NaturalRecoveryPendingPlayBlock, culture);
+                            Require(guidance.Contains(Sr5CareerFlowStrings.Text(savedChanges.Text!, culture), StringComparison.Ordinal)
+                                && !recoveryCheckLabels.Any(label => guidance.Contains(
+                                    Sr5CareerFlowStrings.Text(label, culture), StringComparison.OrdinalIgnoreCase)),
+                                "Natural-recovery Play guidance must name the recovery entry without guessing a check label (" + language + ").");
+                        }
                     }
                     else
                     {

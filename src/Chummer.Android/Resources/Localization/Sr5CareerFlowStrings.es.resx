@@ -2359,8 +2359,8 @@ Estado: {6}
   <data name="An earlier Play save needs checking. Choose Review or recover saved Play changes, then Check original Play save result. Read-only Play remains available." xml:space="preserve">
     <value>Hay que comprobar un guardado anterior de la partida. Elige Revisar los cambios guardados en la partida y después Comprobar el resultado del guardado original de juego. La partida sigue disponible en modo de solo lectura.</value>
   </data>
-  <data name="A natural recovery action needs checking. Choose Review or recover saved Play changes, then Check recovery result. Read-only Play remains available." xml:space="preserve">
-    <value>Hay que comprobar una acción de recuperación natural. Elige Revisar los cambios guardados en la partida y después Comprobar resultado de recuperación. La partida sigue disponible en modo de solo lectura.</value>
+  <data name="A natural recovery action needs checking. Choose Review or recover saved Play changes, then check the original result on the recovery page. Read-only Play remains available." xml:space="preserve">
+    <value>Hay que comprobar una acción de recuperación natural. Elige Revisar los cambios guardados en la partida y comprueba el resultado original en la página de recuperación. La partida sigue disponible en modo de solo lectura.</value>
   </data>
   <data name="An earlier RCC setup needs checking. Open RCC setup or recover original outcome. Read-only Play remains available." xml:space="preserve">
     <value>Hay que comprobar una configuración anterior del RCC. Elige Abrir configuración del RCC o comprobar resultado original. La partida sigue disponible en modo de solo lectura.</value>
