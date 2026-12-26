@@ -234,6 +234,20 @@ internal sealed class PreferencesSr5CareerMutationOwnerBackend(Sr5CareerCheckpoi
 internal sealed class Sr5CareerMutationOwnerStore
 {
     private static readonly SemaphoreSlim ProcessGate = new(1, 1);
+    private static long _executionGeneration;
+
+    // Recovery must not hold the mutation gate over a workspace read. A lease
+    // that finishes during that read can leave the same durable owner behind
+    // when its response was lost. Compare again inside TryComplete's callback.
+    internal static long ExecutionGeneration => Interlocked.Read(ref _executionGeneration);
+
+    internal static long? CaptureIdleExecutionGeneration()
+    {
+        if (!ProcessGate.Wait(0)) return null;
+        try { return ExecutionGeneration; }
+        finally { ProcessGate.Release(); }
+    }
+
     private readonly ISr5CareerCheckpointBackend _backend;
 
     public Sr5CareerMutationOwnerStore(ISr5CareerCheckpointBackend backend)
@@ -648,6 +662,7 @@ internal sealed class Sr5CareerMutationOwnerStore
         {
             if (Interlocked.Exchange(ref _disposed, 1) == 0)
             {
+                Interlocked.Increment(ref _executionGeneration);
                 ProcessGate.Release();
             }
         }

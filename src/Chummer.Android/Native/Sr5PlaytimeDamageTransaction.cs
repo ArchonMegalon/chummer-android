@@ -860,6 +860,7 @@ public sealed class Sr5PlaytimeDamageJournalStore
 
     public bool TryReturnToReview(
         Sr5PlaytimeDamageJournal applying,
+        long observedGeneration,
         out Sr5PlaytimeDamageJournal review,
         out string blocker)
     {
@@ -873,7 +874,7 @@ public sealed class Sr5PlaytimeDamageJournalStore
             blocker = exception.Message;
             return false;
         }
-        return CompleteOwner(applying, review, out blocker);
+        return CompleteOwner(applying, review, out blocker, observedGeneration);
     }
 
     public bool TryComplete(
@@ -904,7 +905,8 @@ public sealed class Sr5PlaytimeDamageJournalStore
     private bool CompleteOwner(
         Sr5PlaytimeDamageJournal applying,
         Sr5PlaytimeDamageJournal resolution,
-        out string blocker)
+        out string blocker,
+        long? observedGeneration = null)
     {
         if (!HasBinding(applying.Quote.Original) || !HasBinding(resolution.Quote.Original))
         {
@@ -915,6 +917,9 @@ public sealed class Sr5PlaytimeDamageJournalStore
             Owner(applying),
             () =>
             {
+                if (observedGeneration is { } generation
+                    && generation != Sr5CareerMutationOwnerStore.ExecutionGeneration)
+                    return (false, "The damage save changed during recovery. Check the original save again.");
                 lock (Gate)
                 {
                     if (!TryRequireLocked(applying, out string casBlocker))
