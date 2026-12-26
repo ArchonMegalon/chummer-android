@@ -99,6 +99,22 @@ internal sealed class PreferencesSr5CareerCheckpointOwnerAuthority :
     private static readonly object OwnerGate = new();
     private static bool _uncertain;
 
+    // Navigation probes run from refresh and async event handlers. A storage
+    // failure disables the route. Write callers still require the strict owner.
+    internal static Guid? TryReadForNavigation()
+    {
+        try { return new PreferencesSr5CareerCheckpointOwnerAuthority().CurrentOwnerId; }
+        catch (Exception error) when (error is not OutOfMemoryException && _uncertain)
+        {
+            return null;
+        }
+    }
+
+    internal static bool IsUnavailable
+    {
+        get { lock (OwnerGate) return _uncertain; }
+    }
+
     public PreferencesSr5CareerCheckpointOwnerAuthority()
     {
         lock (OwnerGate)

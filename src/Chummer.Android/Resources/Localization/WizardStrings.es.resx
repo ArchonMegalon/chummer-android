@@ -260,6 +260,9 @@
   <data name="Creation.Dashboard.LifestylesRecovery" xml:space="preserve">
     <value>Abre o recarga las opciones de estilo de vida.</value>
   </data>
+  <data name="Career.StorageUnavailable" xml:space="preserve">
+    <value>Chummer no pudo verificar los datos locales de carrera. Cierra la aplicación y vuelve a abrirla antes de continuar.</value>
+  </data>
   <data name="Career.NavigationUnavailable" xml:space="preserve">
     <value>Abre un personaje SR5 y resuelve los conflictos para abrir Carrera.</value>
   </data>

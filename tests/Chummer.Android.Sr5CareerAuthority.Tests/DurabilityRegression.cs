@@ -65,7 +65,9 @@ internal static partial class Program
                 disk.PersistSetup();
                 if (mode == "preserve")
                 {
-                    Require(new PreferencesSr5CareerCheckpointOwnerAuthority().CurrentOwnerId == prior
+                    Require(PreferencesSr5CareerCheckpointOwnerAuthority.TryReadForNavigation() == prior
+                        && !PreferencesSr5CareerCheckpointOwnerAuthority.IsUnavailable
+                        && new PreferencesSr5CareerCheckpointOwnerAuthority().CurrentOwnerId == prior
                         && new PreferencesSr5CareerCheckpointOwnerAuthority().CurrentOwnerId == prior,
                         "An existing nonempty owner was not preserved.");
                 }
@@ -135,6 +137,9 @@ internal static partial class Program
 
     private static void RequireCheckpointOwnerDenied()
     {
+        Require(PreferencesSr5CareerCheckpointOwnerAuthority.TryReadForNavigation() is null
+            && PreferencesSr5CareerCheckpointOwnerAuthority.IsUnavailable,
+            "A navigation probe must report an unavailable owner without throwing.");
         try { _ = new PreferencesSr5CareerCheckpointOwnerAuthority(); }
         catch (InvalidOperationException) { return; }
         catch (IOException) { return; }

@@ -260,6 +260,9 @@
   <data name="Creation.Dashboard.LifestylesRecovery" xml:space="preserve">
     <value>Open or reload lifestyle choices.</value>
   </data>
+  <data name="Career.StorageUnavailable" xml:space="preserve">
+    <value>Chummer couldn’t verify the local Career data. Close and reopen the app before continuing.</value>
+  </data>
   <data name="Career.NavigationUnavailable" xml:space="preserve">
     <value>Open an SR5 runner and resolve any conflict to open Career.</value>
   </data>
