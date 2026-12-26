@@ -66,6 +66,6 @@ public static class CurrentPhoneWizardScope
     public static string ContainsExperimentalRoutes(string detail)
         => WizardStrings.Format(
             "CurrentPhoneWizard.ContainsExperimentalRoutes",
-            "{0} · Includes Experimental options that are not fully tested.",
+            "{0} · Includes experimental options.",
             detail);
 }

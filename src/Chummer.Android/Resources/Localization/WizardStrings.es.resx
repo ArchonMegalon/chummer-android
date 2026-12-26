@@ -11,7 +11,7 @@
   <data name="Common.OK" xml:space="preserve"><value>Aceptar</value></data>
   <data name="Common.PreviewBlockers" xml:space="preserve"><value>Bloqueos de vista previa</value></data>
   <data name="CurrentPhoneWizard.CareerHubDetail" xml:space="preserve"><value>Elige tu siguiente acción. Las funciones experimentales están marcadas.</value></data>
-  <data name="CurrentPhoneWizard.ContainsExperimentalRoutes" xml:space="preserve"><value>{0} · Contiene rutas experimentales no cubiertas por la autoridad de la vista previa actual.</value></data>
+  <data name="CurrentPhoneWizard.ContainsExperimentalRoutes" xml:space="preserve"><value>{0} · Incluye opciones experimentales.</value></data>
   <data name="CurrentPhoneWizard.ExperimentalRoute" xml:space="preserve"><value>{0} · Experimental — aún no verificado por completo.</value></data>
   <data name="Creation.Dashboard.PartialLoading" xml:space="preserve"><value>Cargando opciones ({0}). Puedes abrir cualquier paso disponible.</value></data>
   <data name="Common.Rank" xml:space="preserve"><value>Rango {0}</value></data>

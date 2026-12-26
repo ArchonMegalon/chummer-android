@@ -11,7 +11,7 @@
   <data name="Common.OK" xml:space="preserve"><value>OK</value></data>
   <data name="Common.PreviewBlockers" xml:space="preserve"><value>Preview blockers</value></data>
   <data name="CurrentPhoneWizard.CareerHubDetail" xml:space="preserve"><value>Choose your next action. Experimental features are marked.</value></data>
-  <data name="CurrentPhoneWizard.ContainsExperimentalRoutes" xml:space="preserve"><value>{0} · Includes Experimental options that are not fully tested.</value></data>
+  <data name="CurrentPhoneWizard.ContainsExperimentalRoutes" xml:space="preserve"><value>{0} · Includes experimental options.</value></data>
   <data name="CurrentPhoneWizard.ExperimentalRoute" xml:space="preserve"><value>{0} · Experimental — not fully tested.</value></data>
   <data name="Creation.Dashboard.PartialLoading" xml:space="preserve"><value>Loading choices ({0} left). You can open any available step.</value></data>
   <data name="Common.Rank" xml:space="preserve"><value>Rank {0}</value></data>
