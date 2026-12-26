@@ -157,7 +157,12 @@ internal static partial class AfterRunAuthorityHarness
                 await navigation.PopAsync(animated: false);
                 Require(ReferenceEquals(navigation.CurrentPage, wizard), "SETUP: review departure did not return to the wizard.");
                 await AppearAsync(wizard);
-                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)issuedConfirm).SendClicked()));
+                // MAUI suppresses Clicked on a disabled button. A stale tap
+                // must leave the page idle, with no second mutation.
+                int startsBeforeStaleTap = ui.AsyncVoidStarts;
+                Require(!issuedConfirm.IsEnabled, "Closed review still allows confirmation.");
+                ((IButtonController)issuedConfirm).SendClicked();
+                Require(ui.AsyncVoidStarts == startsBeforeStaleTap, "Disabled confirmation started another action.");
                 RequirePending(wizard);
 
                 // The explicit recovery route carries the exact pending owner and
