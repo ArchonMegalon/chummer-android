@@ -1067,6 +1067,7 @@ Verbleibendes Karma: {1}</value></data>
   <data name="Completion.Progress.Round.Round" xml:space="preserve"><value>Aktuelle Runde: {0}. Gesamtzahl der Runden und verbleibende Zeit unbekannt.</value></data>
   <data name="Attributes.FoundationLockNotice" xml:space="preserve"><value>Attribute werden automatisch gespeichert. Das Speichern sperrt Prioritäten, Herkunft und Talent. Prüfe diese Auswahl, bevor du ein Attribut änderst.</value></data>
   <data name="Completion.VehiclePreference.Title" xml:space="preserve"><value>Fahrzeuge und Drohnen (optional)</value></data>
+  <data name="Completion.VehiclePreference.ReviewChanged" xml:space="preserve"><value>Die Fahrzeug- und Drohneneinstellungen sind nicht mehr aktuell. Kehre zur Charaktererstellung zurück und prüfe sie, bevor du Vorschläge anforderst.</value></data>
   <data name="Completion.VehiclePreference.Help" xml:space="preserve"><value>Wähle den Bedarf dieses Runners für diese KI-Anfrage oder überspringe den Schritt. Bestehende Entscheidungen bleiben erhalten.</value></data>
   <data name="Completion.VehiclePreference.Transport" xml:space="preserve"><value>Transport</value></data>
   <data name="Completion.VehiclePreference.Drones" xml:space="preserve"><value>Drohnenbedarf</value></data>

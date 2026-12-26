@@ -44,6 +44,7 @@
     <Compile Include="SavedOwnedRuntimeFixture.cs" />
     <Compile Include="SavedDrugDosePageTests.cs" />
     <Compile Include="SavedHealingOutcomeTests.cs" />
+    <Compile Include="ReservationProofFeedbackTests.cs" />
     <Compile Include="SavedDrugDoseRetryTests.cs" />
     <Compile Include="DrugDosePlayDisplayTests.cs" />
     <Compile Include="BeforeRunGearRecoveryTests.cs" />
@@ -121,6 +122,7 @@
     <Compile Include="CreationCompletionOwnerRuntimeTests.cs" />
     <Compile Include="CreationCompletionPageRuntimeTests.cs" />
     <Compile Include="CreationCompletionDraftRuntimeTests.cs" />
+    <Compile Include="CreationCompletionRiggerPreferencesTests.cs" />
     <Compile Include="CreationCompletionColdRuntimeTests.cs" />
     <Compile Include="CreationManualLoadoutRuntimeTests.cs" />
     <Compile Include="CreationAugmentationRuntimeTests.cs" />

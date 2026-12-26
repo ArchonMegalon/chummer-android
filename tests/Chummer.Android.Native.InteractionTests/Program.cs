@@ -27,6 +27,12 @@ internal static class Program
             return;
         }
 
+        if (args is ["--first-saved-rest-after-restart-page", var restartedRestContentRoot])
+        {
+            await AfterRunAuthorityHarness.RunFirstSavedRestAfterRestartPageRouteAsync(restartedRestContentRoot);
+            return;
+        }
+
         NativeTheme.TechnicalDetailsEnabled = true;
 
         if (args is ["--career-autosoft-same-name-reload", var autosoftReloadContentRoot, var autosoftReloadEvidence])
@@ -375,6 +381,13 @@ if (args is ["--pdf-runner-retry", var pdfRunnerRoot])
 if (args is ["--saved-healing-outcome", var healingRoot])
 {
     await AfterRunAuthorityHarness.RunSavedHealingOutcomeAsync(healingRoot);
+    await AfterRunAuthorityHarness.RunReservationProofFeedbackAsync(healingRoot);
+    return;
+}
+
+if (args is ["--reservation-proof-feedback", var reservationRoot])
+{
+    await AfterRunAuthorityHarness.RunReservationProofFeedbackAsync(reservationRoot);
     return;
 }
 

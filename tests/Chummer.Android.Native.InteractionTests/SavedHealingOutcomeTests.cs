@@ -160,7 +160,14 @@ internal static partial class AfterRunAuthorityHarness
 
     // Managed MAUI route (--first-saved-rest-page). Native acceptance is separate.
     // Core supplies the roll: this fixture has no injected entropy source. Never reroll for coverage.
-    public static async Task RunFirstSavedRestPageRouteAsync(string contentRoot)
+    public static Task RunFirstSavedRestPageRouteAsync(string contentRoot)
+        => RunFirstSavedRestPageRouteAsync(contentRoot, restartBeforeFirstReservation: false);
+
+    // Managed MAUI route (--first-saved-rest-after-restart-page): one Reserve, no Start or roll.
+    public static Task RunFirstSavedRestAfterRestartPageRouteAsync(string contentRoot)
+        => RunFirstSavedRestPageRouteAsync(contentRoot, restartBeforeFirstReservation: true);
+
+    private static async Task RunFirstSavedRestPageRouteAsync(string contentRoot, bool restartBeforeFirstReservation)
     {
         using var ui = new IssuedPageUiContext();
         await ui.RunAsync(async () =>
@@ -168,13 +175,15 @@ internal static partial class AfterRunAuthorityHarness
             var culture = CultureInfo.CurrentUICulture;
             CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo("en-US");
             string directory = Directory.CreateTempSubdirectory("chummer-first-rest-page-").FullName;
+            string marker = restartBeforeFirstReservation ? "FIRST_SAVED_REST_AFTER_RESTART_PAGE" : "FIRST_SAVED_REST_PAGE";
+            int expectedPhysical = restartBeforeFirstReservation ? 0 : 3;
             string stage = "setup";
             void Progress(string next)
             {
                 stage = next;
-                Console.WriteLine($"FIRST_SAVED_REST_PAGE stage={stage}");
+                Console.WriteLine($"{marker} stage={stage}");
             }
-            void Check(bool success, string message) => Require(success, $"FIRST_SAVED_REST_PAGE stage={stage}: {message}");
+            void Check(bool success, string message) => Require(success, $"{marker} stage={stage}: {message}");
             try
             {
                 using var account = new ActualAccountFixture();
@@ -222,9 +231,9 @@ internal static partial class AfterRunAuthorityHarness
                         && screen.State.UnavailableReason is null && screen.State.Calendar.Count == 1,
                         "Recovery is unavailable or unconfirmed; no operation will be retried.");
                     var saved = await SavedAsync(runtime);
-                    Check(screen!.Session!.Canonical is { Physical: 3 } damage && damage.Stun == saved.Stun
+                    Check(screen!.Session!.Canonical is { } damage && damage.Physical == expectedPhysical && damage.Stun == saved.Stun
                         && screen.Session.Live == damage && screen.Session.CanonicalRevision == saved.Revision
-                        && saved.Physical == 3, "Live recovery and the actual saved damage disagree.");
+                        && saved.Physical == expectedPhysical, "Live recovery and the actual saved damage disagree.");
                     if (screen.State.Activities.Count == 1)
                         Check(saved.LatestActivityDigest == SessionPlayEncoding.Digest(screen.State.Activities.Single()),
                             "The active recovery differs from the latest saved session receipt.");
@@ -253,10 +262,10 @@ internal static partial class AfterRunAuthorityHarness
                         using var timer = new CancellationTokenSource();
                         var warning = Task.Delay(TimeSpan.FromSeconds(30), timer.Token);
                         if (await Task.WhenAny(callback, warning) == warning && !callback.IsCompleted)
-                            Console.WriteLine($"FIRST_SAVED_REST_PAGE stage={stage} confirmationPendingMs={clock.ElapsedMilliseconds}");
+                            Console.WriteLine($"{marker} stage={stage} confirmationPendingMs={clock.ElapsedMilliseconds}");
                         timer.Cancel();
                         await callback.WaitAsync(TimeSpan.FromSeconds(60));
-                        Console.WriteLine($"FIRST_SAVED_REST_PAGE stage={stage} confirmationMs={clock.ElapsedMilliseconds}");
+                        Console.WriteLine($"{marker} stage={stage} confirmationMs={clock.ElapsedMilliseconds}");
                     }
                     else
                         await JoinIssuedPageAsync(callback);
@@ -379,6 +388,140 @@ internal static partial class AfterRunAuthorityHarness
                         && state.SavedRevision == expected.Revision, "Normal offline startup did not restore the saved runner.");
                     runtime.Id = workspaceId; // Test handle only; startup selected the runner from persisted preferences.
                     Check(await SavedAsync(runtime) == expected, "Fresh runtime startup changed the saved recovery or damage.");
+                }
+
+                if (restartBeforeFirstReservation)
+                {
+                    CharacterWorkspaceId savedId;
+                    SavedRestPageSnapshot beforeReserve;
+                    Progress("prepare-first-week-before-restart");
+                    await using (var fresh = CreateRuntime())
+                    {
+                        await PrepareFirstSavedRestAsync(fresh, account, Check, Progress, includePhysicalDamage: false);
+                        savedId = fresh.Id;
+                        beforeReserve = await SavedAsync(fresh);
+                        Check(beforeReserve is { Physical: 0, Stun: 2, OperationCount: 0 },
+                            "The fresh finalized runner must have only two saved Stun boxes and no recovery history.");
+                    }
+
+                    // The first recovery page and plan are opened only after the entire runtime is disposed.
+                    NativeRecoveryReview originalReview;
+                    Sr5RecoveryActivity reserved;
+                    SavedRestPageSnapshot reservedSave;
+                    async Task CheckOriginalReservationAsync(NativeRewardRuntime runtime)
+                    {
+                        var before = await SavedAsync(runtime);
+                        var owner = account.Owner.Capture();
+                        var command = originalReview.Review.Command with { ExplicitlyConfirmed = true };
+                        var bridge = runtime.Services.GetRequiredService<ISr5SessionRecoveryBridge>();
+                        Check(bridge is Sr5SessionRecoveryBridge, "Original-result lookup must use the production bridge.");
+                        var recovered = await Task.Run(() =>
+                        {
+                            var owners = (IOwnerContextLeaseAccessor)account.Owner;
+                            if (!owners.TryAcquire(owner, out var lease))
+                                throw new InvalidOperationException("Original reservation owner lease unavailable.");
+                            using (lease) return bridge.Recover(owner, lease!, runtime.Id.Value, command.Request.OperationId);
+                        });
+                        Check(recovered.Failure is null && recovered.Payload is { } receipt
+                            && receipt.Intent.Command == command && receipt.Operation.Command == command
+                            && receipt.Operation.CommandDigest == CharacterSr5NaturalRecoveryTransaction.Digest(command)
+                            && receipt.Operation.RecordedRevision == beforeReserve.Revision
+                            && receipt.Condition == originalReview.Screen.Session!.Canonical
+                            && SessionPlayEncoding.Digest(receipt.Intent.Review) == SessionPlayEncoding.Digest(originalReview.SessionReview)
+                            && SessionPlayEncoding.Digest(receipt.Operation.Activity) == SessionPlayEncoding.Digest(reserved),
+                            "Original-ID lookup did not return the exact reserved command, review, activity and unchanged damage.");
+                        Check(await SavedAsync(runtime) == before,
+                            "Checking the original reservation changed saved damage or history, or queued another request.");
+                    }
+
+                    Progress("restart-before-first-plan");
+                    await using (var reopened = CreateRuntime())
+                    {
+                        await ReopenAsync(reopened, savedId, beforeReserve);
+                        var initial = await ReadAsync(reopened);
+                        Check(initial.State.Activities.Count == 0
+                            && initial.State.Tracks.Single(t => t.Track == CharacterSr5HealingTrack.Stun).Quote is
+                                { CanPlan: true, DamageBoxesBefore: 2, DicePool: 7 },
+                            "The reopened first week did not admit the original Stun reservation.");
+                        var (page, navigation) = await OpenAsync(reopened);
+                        try
+                        {
+                            var starts = initial.State.Calendar.Single().Start;
+                            IssuedElements(page).OfType<DatePicker>().Single(p => p.AutomationId == "sr5-healing-date").Date = starts.UtcDateTime.Date;
+                            IssuedElements(page).OfType<TimePicker>().Single(p => p.AutomationId == "sr5-healing-time").Time = starts.UtcDateTime.TimeOfDay;
+                            Progress("page-review-original-reserve");
+                            await TapAsync(page, "sr5-healing-plan-Stun");
+                            originalReview = typeof(Sr5NaturalRecoveryPage).GetField("_review", BindingFlags.Instance | BindingFlags.NonPublic)!
+                                .GetValue(page) as NativeRecoveryReview
+                                ?? throw new InvalidOperationException("Original reservation review unavailable.");
+                            var command = originalReview.Review.Command with { ExplicitlyConfirmed = true };
+                            Check(originalReview.SessionReview is not null && !originalReview.Review.Command.ExplicitlyConfirmed
+                                && originalReview.Screen.Entry.Owner == account.Owner.Capture()
+                                && command.Request.WorkspaceId == savedId && command.WorkspaceRevision == beforeReserve.Revision
+                                && command.Request.Action == Sr5RecoveryAction.Reserve && command.Request.Track == CharacterSr5HealingTrack.Stun
+                                && command.Request.OperationId != Guid.Empty && command.Request.ActivityId != Guid.Empty
+                                && Buttons(page).Any(b => b.AutomationId == "sr5-healing-confirm")
+                                && Copy(page).Contains("No currency cost.", StringComparison.Ordinal),
+                                "The visible page did not issue an explicit original Stun reservation review.");
+                            Check(await SavedAsync(reopened) == beforeReserve, "Planning or review wrote recovery history or damage.");
+
+                            Progress("page-confirm-original-reserve-once");
+                            await TapAsync(page, "sr5-healing-confirm");
+                            var pending = new Sr5NaturalRecoveryJournal(Path.Combine(directory, "natural-recovery"))
+                                .Read(account.Owner.Capture(), savedId);
+                            if (pending is not null)
+                            {
+                                Check(pending.IsValid && pending.Matches(account.Owner.Capture(), savedId)
+                                    && pending.Command == command && pending.CommandDigest == CharacterSr5NaturalRecoveryTransaction.Digest(command)
+                                    && pending.SessionReview is not null
+                                    && SessionPlayEncoding.Digest(pending.SessionReview) == SessionPlayEncoding.Digest(originalReview.SessionReview)
+                                    && Buttons(page).Any(b => b.AutomationId == "sr5-healing-recover" && b.Text == "Check reservation")
+                                    && Buttons(page).All(b => b.AutomationId is "sr5-healing-recover" or "sr5-healing-reload" or "sr5-healing-back"),
+                                    "An unconfirmed reservation lost its original identity or offered another write.");
+                                Progress("page-check-original-reservation-once");
+                                await TapAsync(page, "sr5-healing-recover"); // Lookup only; never confirm or send Reserve again.
+                            }
+
+                            Progress("verify-single-reservation");
+                            reserved = await ActivityAsync(reopened, Sr5RecoveryPhase.Reserved);
+                            reservedSave = await SavedAsync(reopened);
+                            Check(reserved.Quote.ActivityId == command.Request.ActivityId && reserved.Roll is null
+                                && reserved.Reservation.Plan.StartsAtUtc == starts
+                                && reservedSave is { Physical: 0, Stun: 2, OperationCount: 1 }
+                                && reservedSave.Revision == beforeReserve.Revision
+                                && Buttons(page).Any(b => b.AutomationId == "sr5-healing-start")
+                                && !Buttons(page).Any(b => b.AutomationId is "sr5-healing-confirm" or "sr5-healing-recover"
+                                    or "sr5-healing-plan-Stun" or "sr5-healing-roll" or "sr5-healing-complete"),
+                                "Reserve did not persist exactly one original activity with unchanged damage and the next legal action.");
+                            Progress("lookup-original-reservation");
+                            await CheckOriginalReservationAsync(reopened);
+                        }
+                        finally { IssuedPageLifecycle(page, "OnDisappearing"); GC.KeepAlive(navigation); }
+                    }
+
+                    Progress("cold-reservation-readback");
+                    await using (var cold = CreateRuntime())
+                    {
+                        await ReopenAsync(cold, savedId, reservedSave);
+                        await CheckOriginalReservationAsync(cold);
+                        var (page, navigation) = await OpenAsync(cold);
+                        try
+                        {
+                            Progress("reload-without-replay");
+                            await TapAsync(page, "sr5-healing-reload");
+                            var retained = await ActivityAsync(cold, Sr5RecoveryPhase.Reserved);
+                            Check(await SavedAsync(cold) == reservedSave
+                                && SessionPlayEncoding.Digest(retained) == SessionPlayEncoding.Digest(reserved)
+                                && Buttons(page).Any(b => b.AutomationId == "sr5-healing-start")
+                                && !Buttons(page).Any(b => b.AutomationId is "sr5-healing-confirm" or "sr5-healing-recover"
+                                    or "sr5-healing-plan-Stun" or "sr5-healing-roll" or "sr5-healing-complete"),
+                                "Cold reopen or reload replayed the reservation, changed saved Stun or replaced the original activity.");
+                        }
+                        finally { IssuedPageLifecycle(page, "OnDisappearing"); GC.KeepAlive(navigation); }
+                    }
+                    ui.AssertHealthy();
+                    Progress("passed");
+                    return;
                 }
 
                 CharacterWorkspaceId id;
@@ -528,7 +671,9 @@ internal static partial class AfterRunAuthorityHarness
             }
             catch (Exception error)
             {
-                Console.WriteLine($"FIRST_SAVED_REST_PAGE stage={stage} failed={error.GetType().Name}");
+                Console.WriteLine($"{marker} stage={stage} failed={error.GetType().Name}");
+                if (restartBeforeFirstReservation)
+                    throw new InvalidOperationException($"{marker} stage={stage} failed={error.GetType().Name}");
                 throw;
             }
             finally
@@ -544,7 +689,7 @@ internal static partial class AfterRunAuthorityHarness
 
     // Shared canonical setup: keep the original first-reservation assertions and request path intact.
     private static async Task PrepareFirstSavedRestAsync(NativeRewardRuntime runtime, ActualAccountFixture account,
-        Action<bool, string> Check, Action<string> Progress)
+        Action<bool, string> Check, Action<string> Progress, bool includePhysicalDamage = true)
     {
         var coordinator = runtime.Coordinator;
         await coordinator.InitializeAsync();
@@ -602,6 +747,7 @@ internal static partial class AfterRunAuthorityHarness
         foreach (var (track, filled) in new[]
             { (WorkspaceConditionMonitorTrack.Physical, 3), (WorkspaceConditionMonitorTrack.Stun, 2) })
         {
+            if (track == WorkspaceConditionMonitorTrack.Physical && !includePhysicalDamage) continue;
             Progress("save-injury-" + track);
             await OpenJournalAccountMonitorAsync(runtime);
             var original = coordinator.State;

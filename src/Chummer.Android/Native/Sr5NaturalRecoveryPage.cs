@@ -33,6 +33,7 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
     private NativePlayOpeningProgress? _progress;
     private long? _elapsedSeconds;
     private Sr5NaturalRecoveryPending? _checkedReservation;
+    private bool _reservationResultUnavailable;
     private readonly Sr5NaturalRecoveryCampaignTime _campaignTime = new();
     private readonly Sr5CareerMutationOwnerStore _mutations = Sr5CareerMutationOwnerStore.CreateDefault();
     public Sr5NaturalRecoveryPage(RunnerSessionCoordinator coordinator)
@@ -120,7 +121,9 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
         if (CurrentRecoveryResolution()?.Result.Outcome == Sr5RecoveryOutcome.NotFound)
             return Text("The original action was not applied.") + (unavailable
                 ? " " + Text("Recovery options could not be loaded. Choose Reload saved recovery to continue.") : "");
-        return PendingRecoveryNotice(_recoveryAttempt?.Action) + (unavailable
+        return (_recoveryAttempt is { Action: Sr5RecoveryAction.Reserve,
+            Resolution: { Pending: true, OriginalResultUnavailable: true } }
+            ? UnavailableReservationNotice() : PendingRecoveryNotice(_recoveryAttempt?.Action)) + (unavailable
             ? " " + Text("Choose Reload saved recovery to check the original result. Do not repeat the action.") : "");
     }
 
@@ -510,7 +513,8 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
         bool canDismiss = CanCheckReservationAbsence(pending);
         bool checkedReservation = canDismiss && _checkedReservation?.SameOriginal(pending) == true;
         _body.Add(NativeTheme.Body(checkedReservation
-            ? Text("Reservation checked. The result is still unconfirmed.")
+            ? (_reservationResultUnavailable ? UnavailableReservationNotice()
+                : Text("Reservation checked. The result is still unconfirmed."))
             : PendingRecoveryNotice(pending.Command.Request.Action)));
         if (canDismiss)
             _body.Add(NativeTheme.Body(Text("Chummer will dismiss this request only if it can confirm that no time was reserved.")));
@@ -770,11 +774,11 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
             bool dismissed = await Coordinator.DismissUncommittedRecoveryReservationAsync(screen, () => Current(generation), token);
             if (!Current(generation)) return;
             _notice = dismissed ? Text("The unapplied reservation was dismissed. Review a new reservation when ready.")
-                : Text("The reservation is still unconfirmed. Check its original result.");
+                : Text("The reservation could not be proven unapplied. It remains retained; check its original result.");
             await ReloadAsync(generation, token);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
-        { if (Current(generation)) _notice = Text("The reservation is still unconfirmed. Check its original result."); }
+        { if (Current(generation)) _notice = Text("The reservation could not be proven unapplied. It remains retained; check its original result."); }
         finally { if (Current(generation)) { _busy = false; Refresh(); } }
     }
 
@@ -845,14 +849,18 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
             // reconciled. Keep progress and the verified receipt visible until then.
             await ReloadAsync(generation, token, refreshWhenComplete: false, preparedScreen: result?.PreparedScreen,
                 attemptedCommand: result is { Pending: false } ? null : attemptedCommand);
-            // A completed lookup is feedback, never proof of absence. Bind it only
-            // to the same retained request on the current, reloaded screen.
-            if (Current(generation) && recover && result is { Pending: true }
-                && CanCheckReservationAbsence(pending) && _screen is { TransferPending: null }
+            // A completed or interrupted lookup is feedback, never proof of absence.
+            // Bind it only to the same retained request on the current, reloaded screen.
+            var checkedPending = recover ? pending
+                : result is { OriginalResultUnavailable: true } ? _screen?.Pending : null;
+            if (Current(generation) && result is { Pending: true }
+                && CanCheckReservationAbsence(checkedPending) && _screen is { TransferPending: null }
                 && _screen.Entry.Owner == result.Entry.Owner
-                && pending!.SameOriginal(_screen.Pending))
+                && checkedPending!.SameOriginal(_screen.Pending)
+                && (recover || attemptedCommand == checkedPending.Command))
             {
-                _checkedReservation = pending;
+                _checkedReservation = checkedPending;
+                _reservationResultUnavailable = result.OriginalResultUnavailable;
                 _notice = null;
             }
         }
@@ -927,6 +935,9 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
         Sr5RecoveryAction.Cancel => "You asked to cancel recovery. The result is unconfirmed. Check whether recovery was cancelled.",
         _ => "A recovery action was requested. The result is unconfirmed. Check for the original saved result."
     });
+    private static string UnavailableReservationNotice()
+        => Text("The original reservation result could not be confirmed.") + " "
+            + Text("The original reservation remains retained. Check its result.");
     private static string PendingRecoveryCheckLabel(Sr5RecoveryAction action) => Text(action switch
     {
         Sr5RecoveryAction.Reserve => "Check reservation",

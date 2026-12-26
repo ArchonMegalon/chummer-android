@@ -1,0 +1,658 @@
+using Chummer.Android.Platform;
+using System.Globalization;
+using System.Reflection;
+using System.Security.Cryptography;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Chummer.Android.Native;
+using Chummer.Application.Characters;
+using Chummer.Contracts.Characters;
+using Chummer.Application.Owners;
+using Chummer.Application.Workspaces;
+using Chummer.Contracts.Owners;
+using Chummer.Contracts.Workspaces;
+using Chummer.Desktop.Runtime;
+using Chummer.Infrastructure.Files;
+using Chummer.Infrastructure.Workspaces;
+using Chummer.Infrastructure.Xml;
+using Chummer.Presentation.Creation;
+using Chummer.Presentation.Overview;
+using Chummer.Run.Contracts.Completion;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Maui.Controls;
+
+internal static partial class AfterRunAuthorityHarness
+{
+    private enum RiggerPreferenceContinuationCase
+    {
+        RunnerRoundTrip, RealRefreshWhileEditing,
+        RenewedSession, ChangedRunner, ChangedOwner, ReloadedProfileConsent
+    }
+
+    internal static async Task RunRiggerPreferencesAsync(string contentRoot)
+    {
+        CheckSuggestionSession();
+        AssertTransitionToLocalReview(
+            new CompletionReadProgress(new CompletionRoundProgress(CompletionRoundPhase.Waiting, 0, 0)), 1);
+        var needs = new CharacterCreationVehicleRequirements(CharacterCreationMobilityRequirement.OwnedTransport,
+            CharacterCreationDroneRequirement.OwnedDrone, 3, 1, true);
+        var vehicle = Guid.NewGuid();
+        var offers = new[] { Guid.NewGuid(), Guid.NewGuid() }.Select(drone =>
+            new CompletionEquipmentVehicleOption(CharacterCreationFinalizationDigest.Compute(new[] { vehicle, drone }),
+                "Transport + drone", needs, [vehicle, drone], 9000m, 3, 1, 0)).ToArray();
+        var equipment = new CompletionEquipmentQuote(CharacterCreationFinalizationDigest.Compute(offers), [], offers, []);
+        Require(offers.Select(CreationCompletionPage.VehicleActionId).Distinct(StringComparer.Ordinal).Count() == 2,
+            "Two offers with the same transport and different drones need distinct controls.");
+        var first = CompletionEquipmentChoices.Choose(equipment, null, offers[0].Id);
+        var next = CompletionEquipmentChoices.Choose(equipment, first, offers[1].Id);
+        Require(CompletionEquipmentChoices.IsValid(next) && next.VehicleOptionId == offers[1].Id
+            && first.VehicleOptionId == offers[0].Id && next.ChoicesDigest == equipment.ChoicesDigest,
+            "Changing drones must select the complete, reviewed pair.");
+        foreach (var continuation in Enum.GetValues<RiggerPreferenceContinuationCase>())
+            await RunCreationCompletionHostedDraftSelectionAsync(contentRoot, deselectOptionalQuality: false,
+                checkRiggerPreferences: true, riggerContinuation: continuation);
+    }
+
+    private static async Task CheckRiggerStalePreferenceContinuationAsync(IssuedPageUiContext ui,
+        NativeRewardRuntime runtime, ContinuationAccountFixture fixture, NativeQualityPeerCounters peer,
+        CompletionServiceProbe service, CreationCompletionPage page, Window window,
+        WorkspaceStoredDocument saved, IReadOnlyDictionary<string, string> files,
+        RiggerPreferenceContinuationCase scenario, CharacterWorkspaceId? otherWorkspace, Func<Button, Task> clickAsync)
+    {
+        var coordinator = runtime.Coordinator;
+        var owner = fixture.Owner.Capture();
+        var original = coordinator.State;
+        long selection = coordinator.SaveFeedbackContext.Selection;
+        long appearance = IssuedPageField<long>(page, "_appearanceGeneration");
+        var timeout = TimeSpan.FromSeconds(CompletionRoundLimits.MaximumCompleteSeconds);
+        bool reload = scenario == RiggerPreferenceContinuationCase.ReloadedProfileConsent;
+        var checking = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseSettings = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var consentShown = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Action<bool>? consentReply = null;
+        bool cleaningUp = false;
+        using var alerts = new IssuedPageAlerts(page, window, confirmation =>
+        {
+            Require(confirmation.Title == CreationCompletionPage.Copy("Ai.ConsentTitle", "Send this Finish request?"),
+                "The stale Rigger continuation received an unexpected confirmation.");
+            if (reload && !cleaningUp)
+            {
+                consentReply = accepted => confirmation.SetResult(accepted);
+                consentShown.TrySetResult();
+            }
+            else confirmation.SetResult(!cleaningUp);
+        });
+        await alerts.PreflightAsync();
+
+        // These cases invalidate real profile or runner authority without controlled session renewal.
+        const string prefix = "creation-completion-vehicle-";
+        T Field<T>(string id) where T : VisualElement => CompletionPageControl<T>(page, prefix + id);
+        var request = CompletionPageControl<Button>(page, "creation-completion-ai-request");
+        await clickAsync(request).WaitAsync(timeout);
+        var transport = Field<Picker>("transport");
+        var drones = Field<Picker>("drones");
+        transport.SelectedIndex = drones.SelectedIndex = 1;
+        var seats = Field<Entry>("seats");
+        var pilot = Field<Entry>("pilot");
+        var purchases = Field<Switch>("purchases");
+        seats.Text = "3";
+        pilot.Text = "1";
+        purchases.IsToggled = true;
+        var accept = Field<Button>("continue");
+        var skip = Field<Button>("skip");
+        var cancel = Field<Button>("cancel");
+        var inputs = DraftPageField<CharacterCreationCompletionReviewInputs>(page, "_inputs");
+        Require(accept.IsEnabled && coordinator.IsCreationCompletionInputsCurrent(inputs),
+            "SETUP: the original runner must have current, editable Rigger preferences.");
+        int preferenceReads = fixture.StarterAiPreferenceReads, requests = fixture.CompletionRequests;
+        string custody = JsonSerializer.Serialize(runtime.CompletionCustody.ReadActiveRounds(), RoundTestJson);
+        var custodyFiles = CustodyFiles();
+        if (!reload)
+            fixture.BeforeHttpResponse = () =>
+            {
+                if (fixture.StarterAiPreferenceReads == preferenceReads) return Task.CompletedTask;
+                checking.TrySetResult();
+                return releaseSettings.Task;
+            };
+
+        Task? sending = null;
+        try
+        {
+            sending = clickAsync(accept);
+            Task held = reload ? consentShown.Task : checking.Task;
+            if (await Task.WhenAny(held, sending).WaitAsync(timeout) == sending)
+            {
+                await sending;
+                throw new InvalidOperationException("The Rigger settings or consent gate was never reached.");
+            }
+            await held;
+            Require(!sending.IsCompleted && fixture.StarterAiPreferenceReads == preferenceReads + 1
+                && alerts.Titles.Count == (reload ? 1 : 0),
+                "SETUP: the Rigger send must wait at the intended consent or settings gate.");
+            fixture.BeforeHttpResponse = null;
+            if (reload)
+            {
+                await runtime.Presenter.LoadAsync(saved.Id, default).WaitAsync(timeout);
+                Require(!ReferenceEquals(coordinator.State.Profile, original.Profile)
+                    && coordinator.SaveFeedbackContext.Selection == selection
+                    && coordinator.State.ContentRevision == saved.ContentRevision
+                    && coordinator.State.SavedRevision == saved.SavedRevision,
+                    "SETUP: real profile reload must replace the profile at the same saved runner and selection.");
+            }
+            else
+            {
+                Require(otherWorkspace is not null, "SETUP: the round-trip runner must be seeded before shell initialization.");
+                await coordinator.SwitchWorkspaceAsync(coordinator.State.OpenWorkspaces.Single(row => row.Id == otherWorkspace))
+                    .WaitAsync(timeout);
+                long otherSelection = coordinator.SaveFeedbackContext.Selection;
+                Require(coordinator.State.WorkspaceId == otherWorkspace
+                    && coordinator.State.Session.ActiveWorkspaceId == otherWorkspace && otherSelection != selection,
+                    "SETUP: real A to B switch must retire the original selection.");
+                await coordinator.SwitchWorkspaceAsync(coordinator.State.OpenWorkspaces.Single(row => row.Id == saved.Id))
+                    .WaitAsync(timeout);
+                Require(coordinator.SaveFeedbackContext.Selection != selection
+                    && coordinator.SaveFeedbackContext.Selection != otherSelection && !releaseSettings.Task.IsCompleted,
+                    "SETUP: real B to A return must finish with a new selection while settings remain held.");
+            }
+            Require(fixture.Owner.Capture() == owner && coordinator.Account.IsLinked
+                && coordinator.State.DisplayOwnerContext == owner && coordinator.State.Session.OwnerContext == owner
+                && coordinator.State.WorkspaceId == saved.Id && coordinator.State.Session.ActiveWorkspaceId == saved.Id
+                && IssuedPageField<long>(page, "_appearanceGeneration") == appearance,
+                "SETUP: invalidation must retain the linked owner, original runner and page appearance.");
+            RequireNoDispatch();
+            if (reload)
+            {
+                Require(consentReply is not null && !sending.IsCompleted,
+                    "SETUP: the original positive consent must arrive only after profile reload.");
+                var reply = consentReply!;
+                consentReply = null;
+                reply(true);
+            }
+            else releaseSettings.TrySetResult();
+            await sending.WaitAsync(timeout);
+            await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(timeout);
+            RequireRejected();
+
+            // Exercise the detached field handlers as well as late Send/Skip/Cancel gestures.
+            transport.SelectedIndex = drones.SelectedIndex = 0;
+            seats.Text = "4";
+            pilot.Text = "2";
+            purchases.IsToggled = false;
+            RequireRejected();
+            foreach (var stale in new[] { accept, skip, cancel, request })
+            {
+                ((IButtonController)stale).SendClicked();
+                await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(timeout);
+                RequireRejected();
+            }
+            ui.AssertHealthy();
+            Console.WriteLine($"PASS Rigger stale continuation rejected after {scenario}, without dispatch, custody changes or restored preferences.");
+        }
+        finally
+        {
+            cleaningUp = true;
+            fixture.BeforeHttpResponse = null;
+            releaseSettings.TrySetResult();
+            consentReply?.Invoke(false);
+            if (sending is not null) await sending.WaitAsync(timeout);
+        }
+
+        Dictionary<string, string> CustodyFiles()
+            => Directory.EnumerateFiles(runtime.StateDirectory, "*", SearchOption.AllDirectories)
+                .Where(path => Path.GetRelativePath(runtime.StateDirectory, path)
+                    .StartsWith("completion-private" + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+                .ToDictionary(path => Path.GetRelativePath(runtime.StateDirectory, path),
+                    path => Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path))), StringComparer.Ordinal);
+
+        void RequireNoDispatch()
+        {
+            var actualCustodyFiles = CustodyFiles();
+            Require(fixture.CompletionRequests == requests && peer.OpenCalls == 0 && peer.RoundCalls == 0
+                && peer.Reviews == 0 && peer.QualityConfirmCalls == 0
+                && JsonSerializer.Serialize(runtime.CompletionCustody.ReadActiveRounds(), RoundTestJson) == custody
+                && actualCustodyFiles.Count == custodyFiles.Count && custodyFiles.All(pair =>
+                    actualCustodyFiles.TryGetValue(pair.Key, out string? digest) && digest == pair.Value)
+                && service.DraftApplyCalls == 0 && service.ApplyCalls == 0
+                && !coordinator.TryGetPendingCreationCompletion(out _, out _, out _),
+                "Stale Rigger work must not dispatch suggestions, change custody or prepare/apply a draft.");
+            var actual = CompletionFiles(runtime);
+            var delta = files.Keys.Union(actual.Keys, StringComparer.Ordinal)
+                .Where(key => !files.TryGetValue(key, out string? before)
+                    || !actual.TryGetValue(key, out string? after) || before != after)
+                .Select(key => (files.ContainsKey(key) ? actual.ContainsKey(key) ? "modified" : "removed" : "added")
+                    + " " + Classify(key)).ToArray();
+            Require(delta.Length == 0,
+                "A saved file changed while a Rigger request was suspended. " + string.Join(", ", delta));
+
+            string Classify(string key)
+            {
+                string name = Path.GetFileName(key);
+                bool workspace = Path.GetFileName(Path.GetDirectoryName(key)) == "workspaces";
+                if (workspace && otherWorkspace is { } second && name == second.Value + ".json.lock")
+                    return "second workspace lease";
+                if (workspace && name == saved.Id.Value + ".json.lock") return "first workspace lease";
+                if (workspace) return "workspace record";
+                if (key.StartsWith("continuation-remote-seen-v1" + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+                    return "last remote revision";
+                return key.EndsWith(".lock", StringComparison.Ordinal) ? "other lease" : "other state";
+            }
+        }
+
+        void RequireRejected()
+        {
+            RequireNoDispatch();
+            Require(fixture.StarterAiPreferenceReads == preferenceReads + 1 && alerts.Titles.Count == (reload ? 1 : 0)
+                && page.Suggestions.Pending is null && DraftPageField<object>(page, "_busy") is false
+                && DraftPageFieldOrNull<object>(page, "_vehiclePreferenceReview") is null
+                && DraftPageFieldOrNull<CompletionAssistantProposal>(page, "_proposal") is null
+                && DraftPageFieldOrNull<CharacterCreationCompletionDraftReview>(page, "_draftReview") is null
+                && !MinimalVisible(page).Any(row => row.AutomationId?.StartsWith(prefix, StringComparison.Ordinal) == true),
+                "Stale consent/settings and detached controls must not restore old Rigger preferences or start another read.");
+        }
+    }
+
+    private static async Task CheckRiggerRealRefreshWhileEditingAsync(IssuedPageUiContext ui,
+        NativeRewardRuntime runtime, ContinuationAccountFixture fixture, NativeQualityPeerCounters peer,
+        CompletionServiceProbe service, CreationCompletionPage page, IssuedPageAlerts alerts,
+        WorkspaceStoredDocument saved, IReadOnlyDictionary<string, string> files, Func<Button, Task> clickAsync)
+    {
+        var coordinator = runtime.Coordinator;
+        var owner = fixture.Owner.Capture();
+        long selection = coordinator.SaveFeedbackContext.Selection;
+        long appearance = IssuedPageField<long>(page, "_appearanceGeneration");
+        var timeout = TimeSpan.FromSeconds(CompletionRoundLimits.MaximumCompleteSeconds);
+        int preferenceReads = fixture.StarterAiPreferenceReads, requests = fixture.CompletionRequests;
+        int consentCount = alerts.Titles.Count;
+        string custody = JsonSerializer.Serialize(runtime.CompletionCustody.ReadActiveRounds(), RoundTestJson);
+        var custodyFiles = CustodyFiles();
+
+        const string prefix = "creation-completion-vehicle-";
+        T Field<T>(string id) where T : VisualElement => CompletionPageControl<T>(page, prefix + id);
+        var request = CompletionPageControl<Button>(page, "creation-completion-ai-request");
+        await clickAsync(request).WaitAsync(timeout);
+        var transport = Field<Picker>("transport");
+        var drones = Field<Picker>("drones");
+        transport.SelectedIndex = drones.SelectedIndex = 1;
+        var seats = Field<Entry>("seats");
+        var pilot = Field<Entry>("pilot");
+        var purchases = Field<Switch>("purchases");
+        seats.Text = "3";
+        pilot.Text = "1";
+        purchases.IsToggled = true;
+        var accept = Field<Button>("continue");
+        var skip = Field<Button>("skip");
+        var cancel = Field<Button>("cancel");
+        var editing = coordinator.State;
+        var inputs = DraftPageField<CharacterCreationCompletionReviewInputs>(page, "_inputs");
+        VisualElement[] oldControls = [transport, drones, seats, pilot, purchases, accept, skip, cancel, request];
+        Require(accept.IsEnabled && editing.Profile?.Created == false
+            && coordinator.IsCreationFinalizationDisplayCurrent(editing)
+            && coordinator.IsCreationCompletionInputsCurrent(inputs)
+            && DraftPageFieldOrNull<object>(page, "_vehiclePreferenceReview") is not null,
+            "SETUP: real refresh needs the ordinary draft's current, editable three-seat/Pilot 1 Rigger form.");
+
+        // Exercise the real roster path without installing a retained rule environment
+        // or replacing any presenter state. This ordinary draft reloads its profile.
+        await coordinator.RefreshLocalRunnersAsync().WaitAsync(timeout);
+        await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(timeout);
+        var refreshed = coordinator.State;
+        Require(!ReferenceEquals(refreshed.Profile, editing.Profile) && refreshed.Profile?.Created == false
+            && fixture.Owner.Capture() == owner && coordinator.Account.IsLinked
+            && refreshed.DisplayOwnerContext == owner && refreshed.Session.OwnerContext == owner
+            && refreshed.WorkspaceId == saved.Id && refreshed.Session.ActiveWorkspaceId == saved.Id
+            && refreshed.ContentRevision == saved.ContentRevision && refreshed.SavedRevision == saved.SavedRevision
+            && coordinator.SaveFeedbackContext.Selection == selection
+            && IssuedPageField<long>(page, "_appearanceGeneration") == appearance
+            && !coordinator.IsCreationFinalizationDisplayCurrent(editing)
+            && !coordinator.IsCreationCompletionInputsCurrent(inputs),
+            "Real roster refresh must reload this ordinary draft's profile and invalidate its prior issued inputs.");
+        RequireRejected();
+
+        // Detached native field handlers and late gestures cannot revive the old review.
+        transport.SelectedIndex = drones.SelectedIndex = 0;
+        seats.Text = "4";
+        pilot.Text = "2";
+        purchases.IsToggled = false;
+        RequireRejected();
+        foreach (var stale in new[] { accept, skip, cancel, request })
+        {
+            ((IButtonController)stale).SendClicked();
+            await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(timeout);
+            RequireRejected();
+        }
+        ui.AssertHealthy();
+        Console.WriteLine("PASS real roster refresh while editing Rigger preferences: profile inputs retired, vehicle guidance visible, no settings/dispatch/custody consumption.");
+
+        Dictionary<string, string> CustodyFiles()
+            => Directory.EnumerateFiles(runtime.StateDirectory, "*", SearchOption.AllDirectories)
+                .Where(path => Path.GetRelativePath(runtime.StateDirectory, path)
+                    .StartsWith("completion-private" + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+                .ToDictionary(path => Path.GetRelativePath(runtime.StateDirectory, path),
+                    path => Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path))), StringComparer.Ordinal);
+
+        void RequireRejected()
+        {
+            var actualCustodyFiles = CustodyFiles();
+            var elements = IssuedElements(page).ToArray();
+            var visible = MinimalVisible(page).ToArray();
+            Require(fixture.StarterAiPreferenceReads == preferenceReads && alerts.Titles.Count == consentCount
+                && fixture.CompletionRequests == requests && peer.OpenCalls == 0 && peer.RoundCalls == 0
+                && peer.Reviews == 0 && peer.QualityConfirmCalls == 0
+                && JsonSerializer.Serialize(runtime.CompletionCustody.ReadActiveRounds(), RoundTestJson) == custody
+                && actualCustodyFiles.Count == custodyFiles.Count && custodyFiles.All(pair =>
+                    actualCustodyFiles.TryGetValue(pair.Key, out string? digest) && digest == pair.Value)
+                && service.DraftApplyCalls == 0 && service.ApplyCalls == 0
+                && !coordinator.TryGetPendingCreationCompletion(out _, out _, out _)
+                && page.Suggestions.Pending is null && DraftPageField<object>(page, "_busy") is false
+                && !coordinator.IsCreationCompletionInputsCurrent(inputs)
+                && DraftPageFieldOrNull<object>(page, "_vehiclePreferenceReview") is null
+                && DraftPageFieldOrNull<CompletionAssistantProposal>(page, "_proposal") is null
+                && DraftPageFieldOrNull<CharacterCreationCompletionDraftReview>(page, "_draftReview") is null
+                && oldControls.All(control => !elements.Any(element => ReferenceEquals(element, control)))
+                && !visible.Any(row => row.AutomationId?.StartsWith(prefix, StringComparison.Ordinal) == true),
+                "Real refresh and detached Rigger controls must not consume settings/custody, dispatch or restore stale preferences.");
+            Require(visible.OfType<Label>().Any(label => label.Text == CreationAllocationStrings.Get(
+                    "Completion.VehiclePreference.ReviewChanged",
+                    "Vehicle and drone preferences are no longer current. Return to creation and review them again before requesting suggestions.")),
+                "Real refresh must visibly explain that vehicle and drone preferences need review, even when profile inputs are stale.");
+            AssertCompletionFilesUnchanged(runtime, files);
+        }
+    }
+
+    private static async Task CheckRiggerPreferenceContinuationAsync(IssuedPageUiContext ui,
+        NativeRewardRuntime runtime, ContinuationAccountFixture fixture, NativeQualityPeerCounters peer,
+        CompletionServiceProbe service, CreationCompletionPage page, IssuedPageAlerts alerts,
+        WorkspaceStoredDocument saved, IReadOnlyDictionary<string, string> files,
+        RiggerPreferenceContinuationCase scenario, CharacterWorkspaceId? otherWorkspace, Func<Button, Task> clickAsync)
+    {
+        var coordinator = runtime.Coordinator;
+        var owner = fixture.Owner.Capture();
+        long selection = coordinator.SaveFeedbackContext.Selection;
+        long appearance = IssuedPageField<long>(page, "_appearanceGeneration");
+        var timeout = TimeSpan.FromSeconds(CompletionRoundLimits.MaximumCompleteSeconds);
+        var requirements = new CharacterCreationVehicleRequirements(CharacterCreationMobilityRequirement.OwnedTransport,
+            CharacterCreationDroneRequirement.OwnedDrone, 3, 1, true);
+        if (scenario == RiggerPreferenceContinuationCase.ChangedRunner)
+        {
+            Require(otherWorkspace is not null && otherWorkspace != saved.Id
+                && coordinator.State.OpenWorkspaces.Any(row => row.Id == otherWorkspace),
+                "SETUP: Rigger isolation requires a distinct runner in the current roster.");
+        }
+
+        const string prefix = "creation-completion-vehicle-";
+        T Field<T>(string id) where T : VisualElement => CompletionPageControl<T>(page, prefix + id);
+        var request = CompletionPageControl<Button>(page, "creation-completion-ai-request");
+        await clickAsync(request);
+        Require(Field<Picker>("transport").SelectedIndex == -1 && Field<Picker>("drones").SelectedIndex == -1
+            && !Field<Switch>("purchases").IsToggled,
+            "Cancel must discard the previous request's vehicle roles and purchase permission.");
+        Field<Picker>("transport").SelectedIndex = 1;
+        Field<Picker>("drones").SelectedIndex = 1;
+        Field<Entry>("seats").Text = "2";
+        Field<Entry>("pilot").Text = "1";
+        Field<Switch>("purchases").IsToggled = true;
+        var beforeRefresh = Field<Button>("continue");
+        var editing = coordinator.State;
+        var inputs = DraftPageField<CharacterCreationCompletionReviewInputs>(page, "_inputs");
+        Require(beforeRefresh.IsEnabled && coordinator.IsCreationCompletionInputsCurrent(inputs),
+            "SETUP: the Rigger form must be editable before controlled session renewal.");
+        // Controlled session renewal: replace only the session reference. The ordinary
+        // draft's real roster refresh reloads profile authority; it is covered separately.
+        SetLoadoutState10819(runtime, editing with { Session = editing.Session with { } });
+        IssuedPageLifecycle(page, "Refresh");
+        await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(timeout);
+        var renewed = coordinator.State;
+        Require(!ReferenceEquals(renewed.Session, editing.Session) && ReferenceEquals(renewed.Profile, editing.Profile)
+            && fixture.Owner.Capture() == owner && coordinator.Account.IsLinked
+            && renewed.DisplayOwnerContext == owner && renewed.Session.OwnerContext == owner
+            && renewed.WorkspaceId == saved.Id && renewed.Session.ActiveWorkspaceId == saved.Id
+            && renewed.ContentRevision == saved.ContentRevision && renewed.SavedRevision == saved.SavedRevision
+            && renewed.Profile?.Created == false && coordinator.SaveFeedbackContext.Selection == selection
+            && IssuedPageField<long>(page, "_appearanceGeneration") == appearance
+            && coordinator.IsCreationFinalizationDisplayCurrent(editing)
+            && coordinator.IsCreationCompletionInputsCurrent(inputs)
+            && ReferenceEquals(DraftPageField<CharacterCreationCompletionReviewInputs>(page, "_inputs"), inputs),
+            "Controlled session renewal must preserve this runner's original profile and issued input authority.");
+        Require(Field<Picker>("transport").SelectedIndex == 1 && Field<Picker>("drones").SelectedIndex == 1
+            && Field<Entry>("seats").Text == "2" && Field<Entry>("pilot").Text == "1"
+            && Field<Switch>("purchases").IsToggled && Field<Button>("continue").IsEnabled
+            && !ReferenceEquals(beforeRefresh, Field<Button>("continue")),
+            "Same-runner session renewal dropped or reset the editable Rigger preferences.");
+        Field<Entry>("seats").Text = "3";
+        var accept = Field<Button>("continue");
+        Require(accept.IsEnabled, "Editing the renewed Rigger form must enable three seats and Pilot 1.");
+        AssertCompletionFilesUnchanged(runtime, files);
+
+        int preferenceReads = fixture.StarterAiPreferenceReads, consentCount = alerts.Titles.Count;
+        var checking = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseSettings = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var replyHeld = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseReply = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var commands = new List<(string Path, CompletionRoundRequest Command, JsonObject Body)>();
+        var respond = fixture.CompletionResponse!;
+        fixture.BeforeHttpResponse = () =>
+        {
+            if (fixture.StarterAiPreferenceReads == preferenceReads) return Task.CompletedTask;
+            checking.TrySetResult();
+            return releaseSettings.Task;
+        };
+        fixture.CompletionResponse = (path, body) =>
+        {
+            var command = body.Deserialize<CompletionRoundRequest>(RoundTestJson)!;
+            commands.Add((path, command, (JsonObject)body.DeepClone()));
+            if (path.Contains("/operations/", StringComparison.Ordinal))
+                return new(System.Net.HttpStatusCode.NotFound);
+            if (path.EndsWith("/status", StringComparison.Ordinal))
+                return CompletionRaw("{\"code\":\"completion.round.unavailable\"}", System.Net.HttpStatusCode.ServiceUnavailable);
+            var response = respond(path, body);
+            if (path.EndsWith("/round", StringComparison.Ordinal))
+            {
+                // Deliberately uncertain mock result: exercise original-only recovery
+                // without the quality peer's unrelated external-transport candidate.
+                Require(command.Round == 1, "The unavailable Rigger round must not be replayed or advanced.");
+                response.Dispose();
+                return CompletionRaw("{\"code\":\"completion.round.unavailable\"}", System.Net.HttpStatusCode.ServiceUnavailable);
+            }
+            Require(path.EndsWith("/open", StringComparison.Ordinal), "Unexpected Rigger fixture mutation.");
+            string json = response.Content.ReadAsStringAsync().GetAwaiter().GetResult();
+            response.Content.Dispose();
+            response.Content = new RunnerGrantsWaitContent(async () =>
+            {
+                replyHeld.TrySetResult();
+                await releaseReply.Task.WaitAsync(timeout);
+            }, json);
+            return response;
+        };
+        Task? sending = null;
+        try
+        {
+            ((IButtonController)beforeRefresh).SendClicked();
+            Require(fixture.StarterAiPreferenceReads == preferenceReads && commands.Count == 0,
+                "A control detached by session renewal started a settings read or request.");
+            sending = clickAsync(accept);
+            await checking.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            // Only the already-started settings read stays held; allow owner linking.
+            fixture.BeforeHttpResponse = null;
+            Require(!sending.IsCompleted && fixture.StarterAiPreferenceReads == preferenceReads + 1
+                && alerts.Titles.Count == consentCount && commands.Count == 0 && peer.OpenCalls == 0
+                && CompletionPageControl<ActivityIndicator>(page, "creation-completion-read-progress").IsRunning
+                && CompletionPageControl<Label>(page, "creation-completion-read-status").Text ==
+                    CreationAllocationStrings.Get("Completion.Progress.CheckingPreference", "missing")
+                && !MinimalVisible(page).Any(row => row.AutomationId is "creation-completion-vehicle-continue"
+                    or "creation-completion-ai-request" or "creation-completion-stage-count"),
+                "Renewed Rigger Send must visibly wait for settings without consent, dispatch or duplicate controls.");
+            ((IButtonController)accept).SendClicked();
+            ((IButtonController)request).SendClicked();
+
+            if (scenario == RiggerPreferenceContinuationCase.ChangedRunner)
+            {
+                await coordinator.SwitchWorkspaceAsync(coordinator.State.OpenWorkspaces.Single(row => row.Id == otherWorkspace))
+                    .WaitAsync(timeout);
+                Require(fixture.Owner.Capture() == owner && coordinator.State.WorkspaceId == otherWorkspace
+                    && coordinator.State.Session.ActiveWorkspaceId == otherWorkspace
+                    && coordinator.SaveFeedbackContext.Selection != selection,
+                    "SETUP: the real runner switch did not retire the Rigger selection.");
+            }
+            else if (scenario == RiggerPreferenceContinuationCase.ChangedOwner)
+            {
+                await fixture.LinkAsync("rigger-other-subject", "rigger-other-grant").WaitAsync(timeout);
+                Require(fixture.Owner.Capture() != owner && fixture.Owner.Capture().Owner != owner.Owner
+                    && coordinator.Account.IsLinked,
+                    "SETUP: the real linked-account change did not replace the Rigger owner.");
+            }
+            releaseSettings.TrySetResult();
+            if (scenario != RiggerPreferenceContinuationCase.RenewedSession)
+            {
+                await sending;
+                await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(timeout);
+                RequireRejectedContinuation();
+                if (scenario == RiggerPreferenceContinuationCase.ChangedRunner)
+                {
+                    await coordinator.SwitchWorkspaceAsync(coordinator.State.OpenWorkspaces.Single(row => row.Id == saved.Id))
+                        .WaitAsync(timeout);
+                    await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(timeout);
+                    Require(coordinator.State.WorkspaceId == saved.Id && coordinator.SaveFeedbackContext.Selection != selection,
+                        "Returning to the original runner must not restore the retired selection generation.");
+                }
+                ((IButtonController)beforeRefresh).SendClicked();
+                ((IButtonController)accept).SendClicked();
+                ((IButtonController)request).SendClicked();
+                await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(timeout);
+                RequireRejectedContinuation();
+                var persisted = runtime.Services.GetRequiredService<IWorkspaceStore>().Get(owner.Owner, saved.Id);
+                Require(persisted.Success && persisted.Value is not null
+                    && JsonSerializer.Serialize(persisted.Value, RoundTestJson) == JsonSerializer.Serialize(saved, RoundTestJson),
+                    "Rejected Rigger continuation changed the original owner's saved runner.");
+                ui.AssertHealthy();
+                Console.WriteLine($"PASS Rigger held-settings continuation rejected after {scenario}, including delayed controls.");
+                return;
+            }
+
+            // The held Open cannot finish before release. If the callback
+            // settles early, surface its failure rather than waiting on an
+            // unreachable fixture signal for the entire review timeout.
+            if (await Task.WhenAny(replyHeld.Task, sending).WaitAsync(timeout) == sending)
+            {
+                await sending;
+                var codes = DraftPageField<IReadOnlyList<string>>(page, "_blockers");
+                var stages = page.PreviewObservations.Select(stage =>
+                    $"{stage.Stage}@{stage.ElapsedMilliseconds}ms/{stage.Outcome}");
+                throw new InvalidOperationException($"Rigger Send settled before Open was held (consents={alerts.Titles.Count - consentCount}, requests={commands.Count}, attempts={fixture.CompletionRequests}, custody={runtime.CompletionCustody.ReadActiveRounds().Length}). "
+                    + $"Blockers {string.Join(",", codes)}. Stages {string.Join(", ", stages)}.");
+            }
+            await replyHeld.Task;
+            var opened = commands.Single();
+            var held = runtime.CompletionCustody.ReadActiveRounds().Single();
+            Require(!sending.IsCompleted && opened.Path == RoundRoute + "/open"
+                && opened.Command.Open is { } open && open.Intent.ArchetypeId == CompletionAssistantRules.Rigger
+                && open.Intent.VehicleRequirements == requirements
+                && held.SameOwner(owner) && held.CanRead(owner) && held.Workspace == saved.Id.Value
+                && held.InputsDigest == inputs.SnapshotDigest
+                && JsonSerializer.Serialize(held.Original, RoundTestJson) == JsonSerializer.Serialize(opened.Command, RoundTestJson)
+                && peer.OpenCalls == 1 && peer.RoundCalls == 0 && alerts.Titles.Count == consentCount + 1
+                && fixture.StarterAiPreferenceReads == preferenceReads + 1
+                && alerts.Messages.Last().Contains("Minimum seats: 3", StringComparison.Ordinal)
+                && alerts.Messages.Last().Contains("Minimum drone Pilot: 1", StringComparison.Ordinal)
+                && alerts.Messages.Last().Contains("Allow vehicle and drone purchase suggestions: Yes", StringComparison.Ordinal)
+                && coordinator.IsCreationFinalizationDisplayCurrent(editing)
+                && coordinator.IsCreationCompletionInputsCurrent(inputs)
+                // Open has no confirmed round yet. Show the wait and its exit,
+                // without claiming that the provider is analyzing the runner.
+                && CompletionPageControl<Label>(page, "creation-completion-read-status").Text ==
+                    CreationAllocationStrings.Get("Completion.Progress.Round.Waiting", "missing")
+                && CompletionPageControl<Label>(page, "creation-completion-stage-count").Text ==
+                    CreationAllocationStrings.Get("Completion.Progress.Round.Unknown", "missing")
+                && CompletionPageControl<Button>(page, "creation-completion-ai-cancel").IsEnabled
+                && !MinimalVisible(page).Any(row => row.AutomationId is "creation-completion-vehicle-continue"
+                    or "creation-completion-ai-request" or "creation-completion-read-progress"
+                    or "creation-completion-stage-progress"),
+                "One consented, typed Rigger Open must retain exact requirements and show progress while its mock reply is held.");
+            ((IButtonController)accept).SendClicked();
+            ((IButtonController)request).SendClicked();
+            releaseReply.TrySetResult();
+            await sending;
+            await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(timeout);
+            Require(commands.Count == 2 && commands[1].Path == RoundRoute + "/round"
+                && commands[1].Command.Round == 1 && commands[1].Command.OpenId == opened.Command.OpenId
+                && peer.OpenCalls == 1 && peer.RoundCalls == 1,
+                "Releasing the Rigger Open must issue only its first round, with no replay after the unavailable result.");
+            var retained = runtime.CompletionCustody.ReadActiveRounds().Single();
+            string identity = JsonSerializer.Serialize(retained, RoundTestJson);
+            Require(retained.Original.Open?.Intent.VehicleRequirements == requirements
+                && JsonSerializer.Serialize(retained.Original, RoundTestJson) == JsonSerializer.Serialize(opened.Command, RoundTestJson)
+                && JsonSerializer.Serialize(retained.LastCommand, RoundTestJson) == JsonSerializer.Serialize(commands[1].Command, RoundTestJson),
+                "Rigger recovery lost the typed original request or its exact dispatched round.");
+            var status = RequireRecovery();
+            ((IButtonController)beforeRefresh).SendClicked();
+            ((IButtonController)accept).SendClicked();
+            ((IButtonController)request).SendClicked();
+            await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(timeout);
+            Require(commands.Count == 2, "Delayed Rigger taps replayed work after the mock result settled.");
+            RequireRecovery();
+            await clickAsync(status);
+            var recovery = commands.Skip(2).ToArray();
+            string expectedRead = JsonSerializer.Serialize(retained.LastCommand with
+                { Open = null, Round = null, ExpectedVersion = null, Quality = null }, RoundTestJson);
+            Require(recovery.Length == 2
+                && recovery[0].Path == RoundRoute + "/operations/" + CompletionHostedIdentity.OperationId(retained.LastCommand)
+                && recovery[1].Path == RoundRoute + "/status"
+                && recovery.All(row => JsonSerializer.Serialize(row.Command, RoundTestJson) == expectedRead
+                    && JsonNode.DeepEquals(row.Body, JsonNode.Parse(expectedRead))),
+                "Rigger Check original must read only the retained operation and status, preserving every request selector.");
+            RequireRecovery();
+            ui.AssertHealthy();
+            Console.WriteLine("PASS controlled session-renewal Rigger edit: held settings/Open, one typed request, original-only recovery and no delayed replay.");
+
+            Button RequireRecovery()
+            {
+                var visible = MinimalVisible(page).ToArray();
+                var status = visible.OfType<Button>().SingleOrDefault(button => button.AutomationId == "creation-completion-ai-status");
+                Require(status is { IsEnabled: true }
+                    && status.Text == CreationCompletionPage.Copy("Ai.Status", "Check original AI request")
+                    && DraftPageField<object>(page, "_busy") is false && page.Suggestions.Pending is null
+                    && fixture.Owner.Capture() == owner && coordinator.Account.IsLinked
+                    && coordinator.State.DisplayOwnerContext == owner && coordinator.State.Session.OwnerContext == owner
+                    && coordinator.State.WorkspaceId == saved.Id && coordinator.State.Session.ActiveWorkspaceId == saved.Id
+                    && coordinator.SaveFeedbackContext.Selection == selection
+                    && IssuedPageField<long>(page, "_appearanceGeneration") == appearance
+                    && coordinator.IsCreationFinalizationDisplayCurrent(editing)
+                    && DraftPageFieldOrNull<CompletionAssistantProposal>(page, "_proposal") is null
+                    && DraftPageFieldOrNull<CharacterCreationCompletionDraftReview>(page, "_draftReview") is null
+                    && !visible.Any(row => row.AutomationId is "creation-completion-ai-request" or "creation-completion-ai-resume"
+                        or "creation-completion-vehicle-continue" or "creation-completion-read-busy"
+                        or "creation-completion-apply-draft" or "creation-completion-draft-apply" or "creation-completion-apply")
+                    && runtime.CompletionCustody.ReadActiveRounds() is [var current]
+                    && JsonSerializer.Serialize(current, RoundTestJson) == identity
+                    && peer.OpenCalls == 1 && peer.RoundCalls == 1 && peer.Reviews == 0 && peer.QualityConfirmCalls == 0
+                    && alerts.Titles.Count == consentCount + 1 && fixture.StarterAiPreferenceReads == preferenceReads + 1
+                    && service.DraftApplyCalls == 0 && service.ApplyCalls == 0
+                    && !coordinator.TryGetPendingCreationCompletion(out _, out _, out _),
+                    "Rigger recovery must remain actionable, original-only, owner-bound and free of replay or Apply work.");
+                AssertCompletionFilesUnchanged(runtime, files);
+                MinimalRequireNoMachineValues(page);
+                return status!;
+            }
+        }
+        finally
+        {
+            fixture.BeforeHttpResponse = null;
+            releaseSettings.TrySetResult();
+            releaseReply.TrySetResult();
+            try { if (sending is not null) await sending; }
+            finally { fixture.CompletionResponse = respond; }
+        }
+
+        void RequireRejectedContinuation()
+        {
+            Require(commands.Count == 0 && peer.OpenCalls == 0 && peer.RoundCalls == 0
+                && fixture.StarterAiPreferenceReads == preferenceReads + 1 && alerts.Titles.Count == consentCount
+                && page.Suggestions.Pending is null && DraftPageField<object>(page, "_busy") is false
+                && runtime.CompletionCustody.ReadActiveRounds().Length == 0
+                && service.DraftApplyCalls == 0 && service.ApplyCalls == 0
+                && !coordinator.TryGetPendingCreationCompletion(out _, out _, out _)
+                && !MinimalVisible(page).Any(row => row.AutomationId is "creation-completion-vehicle-continue"
+                    or "creation-completion-ai-request" or "creation-completion-ai-status" or "creation-completion-ai-resume"),
+                "A changed runner or owner must reject the held continuation without consent, dispatch, custody or inherited controls.");
+        }
+    }
+}
