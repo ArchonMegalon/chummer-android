@@ -1286,8 +1286,9 @@ internal static partial class AfterRunAuthorityHarness
             {
                 CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(culture.Name);
                 var page = new CreationCompletionPage(runtime.Coordinator);
-                var body = IssuedPageField<VerticalStackLayout>(page, "_body");
-                var footer = IssuedPageField<VerticalStackLayout>(page, "_footer");
+                var layout = (Grid)page.Content!;
+                var body = (VerticalStackLayout)layout.Children.OfType<ScrollView>().Single().Content!;
+                var footer = layout.Children.OfType<VerticalStackLayout>().Single();
                 body.Clear();
                 typeof(CreationCompletionPage).GetMethod("AddBlockers", BindingFlags.Instance | BindingFlags.NonPublic)!
                     .Invoke(page, [new[] { blocker, blocker }]);
