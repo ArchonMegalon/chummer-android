@@ -2,7 +2,6 @@ using System.Text.Json;
 using System.Security.Cryptography;
 using System.Text;
 using Chummer.Contracts.Characters;
-using Microsoft.Maui.Storage;
 
 namespace Chummer.Android.Native;
 
@@ -98,27 +97,49 @@ internal sealed class PreferencesSr5CareerCheckpointOwnerAuthority :
 {
     private const string OwnerStorageKey = "sr5.career.owner.v1";
     private static readonly object OwnerGate = new();
+    private static bool _uncertain;
 
     public PreferencesSr5CareerCheckpointOwnerAuthority()
     {
         lock (OwnerGate)
         {
-            string payload = Preferences.Default.Get(OwnerStorageKey, string.Empty);
-            if (Guid.TryParse(payload, out Guid existing) && existing != Guid.Empty)
-            {
-                CurrentOwnerId = existing;
-                return;
-            }
-
-            Guid candidate = Guid.NewGuid();
-            Preferences.Default.Set(OwnerStorageKey, candidate.ToString("D"));
-            string readBack = Preferences.Default.Get(OwnerStorageKey, string.Empty);
-            if (!Guid.TryParse(readBack, out Guid stored) || stored != candidate)
-            {
+            if (_uncertain)
                 throw new InvalidOperationException(
-                    "The local Career checkpoint owner identity was not durable.");
+                    "The local Career checkpoint owner identity is uncertain. Reopen the app to recover it.");
+
+            try
+            {
+                string payload = Sr5DurablePreferences.Get(OwnerStorageKey, string.Empty);
+                if (Guid.TryParse(payload, out Guid existing) && existing != Guid.Empty)
+                {
+                    CurrentOwnerId = existing;
+                    return;
+                }
+
+                // Only an absent key permits creation; an explicitly empty value
+                // is invalid too. Two defaults distinguish absence without changing
+                // the existing preference store or key.
+                if (payload.Length != 0
+                    || Sr5DurablePreferences.Get(OwnerStorageKey, "missing") != "missing")
+                    throw new InvalidOperationException(
+                        "The saved local Career checkpoint owner identity is invalid.");
+
+                Guid candidate = Guid.NewGuid();
+                string candidatePayload = candidate.ToString("D");
+                Sr5DurablePreferences.Set(OwnerStorageKey, candidatePayload);
+                string readBack = Sr5DurablePreferences.Get(OwnerStorageKey, string.Empty);
+                if (!string.Equals(readBack, candidatePayload, StringComparison.Ordinal))
+                    throw new InvalidOperationException(
+                        "The local Career checkpoint owner identity was not durable.");
+                CurrentOwnerId = candidate;
             }
-            CurrentOwnerId = stored;
+            catch
+            {
+                // A failed commit or read-back may still leave a plausible cached
+                // GUID. Racing constructors must not adopt it or mint a replacement.
+                _uncertain = true;
+                throw;
+            }
         }
     }
 

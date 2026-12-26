@@ -47,6 +47,14 @@ public static class MauiProgram
 
     private static IServiceProvider CreateRuntimeServices()
     {
+        // AndroidStartupServices runs this on its existing worker before pages
+        // are created, keeping the first owner's disk commit off the UI path.
+        try { _ = new PreferencesSr5CareerCheckpointOwnerAuthority(); }
+        catch
+        {
+            // Owner-dependent operations remain blocked, but the app can open.
+            System.Diagnostics.Trace.TraceError("The local Career checkpoint owner could not be prepared.");
+        }
         var problemLog = new NativeProblemLog(
             Path.Combine(FileSystem.AppDataDirectory, "diagnostics"),
             $"{AppInfo.Current.VersionString}+{AppInfo.Current.BuildString}");

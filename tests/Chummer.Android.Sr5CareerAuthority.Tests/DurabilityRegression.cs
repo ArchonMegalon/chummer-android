@@ -19,10 +19,137 @@ internal static partial class Program
         return Task.CompletedTask;
     }
 
+    // Run each checkpoint-owner mode in a fresh process, like the other disk
+    // fence cases. Production uncertainty intentionally has no reset API.
+    private static async Task CheckCheckpointOwnerAsync(string mode)
+    {
+        const string key = "sr5.career.owner.v1";
+        var disk = global::Android.Preferences.PreferenceManager.Store;
+        Guid prior = Guid.Parse("d97d549c-520f-49a2-881a-bef2bc4cbb21");
+        if (mode == "reopen")
+        {
+            string payload = disk.Disk[key];
+            Guid owner = new PreferencesSr5CareerCheckpointOwnerAuthority().CurrentOwnerId;
+            Require(owner != Guid.Empty && owner == Guid.Parse(payload)
+                && disk.Disk[key] == payload && disk.CommitCount == 0 && disk.ApplyCount == 0,
+                "Fresh-process owner recovery replaced or rewrote the persisted identity.");
+        }
+        else
+        {
+            Require(disk.Memory.Count == 0, "Use a fresh empty model path for each owner case except reopen.");
+            if (mode is "create" or "race")
+            {
+                Guid[] owners = await Task.WhenAll(Enumerable.Range(0, mode == "race" ? 16 : 1)
+                    .Select(_ => Task.Run(() => new PreferencesSr5CareerCheckpointOwnerAuthority().CurrentOwnerId)));
+                string payload = owners[0].ToString("D");
+                Require(owners[0] != Guid.Empty && owners.All(owner => owner == owners[0])
+                    && disk.Memory[key] == payload && disk.Disk[key] == payload
+                    && disk.CommitCount == 1 && disk.ApplyCount == 0,
+                    "Constructors did not share one exactly read-back, disk-committed owner.");
+                Require(new PreferencesSr5CareerCheckpointOwnerAuthority().CurrentOwnerId == owners[0]
+                    && disk.CommitCount == 1 && disk.ApplyCount == 0,
+                    "Hot-path owner construction rewrote the durable identity.");
+            }
+            else if (mode == "preserve" || mode.StartsWith("invalid-", StringComparison.Ordinal))
+            {
+                string payload = mode switch
+                {
+                    "preserve" => prior.ToString("B").ToUpperInvariant(),
+                    "invalid-empty" => string.Empty,
+                    "invalid-whitespace" => " ",
+                    "invalid-guid" => Guid.Empty.ToString("D"),
+                    "invalid-text" => "invalid-owner",
+                    _ => throw new ArgumentOutOfRangeException(nameof(mode))
+                };
+                disk.Memory[key] = payload;
+                disk.PersistSetup();
+                if (mode == "preserve")
+                {
+                    Require(new PreferencesSr5CareerCheckpointOwnerAuthority().CurrentOwnerId == prior
+                        && new PreferencesSr5CareerCheckpointOwnerAuthority().CurrentOwnerId == prior,
+                        "An existing nonempty owner was not preserved.");
+                }
+                else
+                {
+                    RequireCheckpointOwnerDenied();
+                    RequireCheckpointOwnerDenied();
+                }
+                Require(disk.Memory[key] == payload && disk.Disk[key] == payload
+                    && disk.CommitCount == 0 && disk.ApplyCount == 0,
+                    "Reading a retained owner replaced or normalized its saved payload.");
+            }
+            else if (mode == "shared-uncertain")
+            {
+                disk.Memory[key] = prior.ToString("D");
+                disk.PersistSetup();
+                disk.BeforeCommit = (_, _) => false;
+                bool rejected = false;
+                try { Sr5DurablePreferences.Set("sr5.career.mutation-owner.v1", "uncertain-test-write"); }
+                catch (InvalidOperationException) { rejected = true; }
+                Require(rejected, "The modeled shared storage failure was not observed.");
+                RequireCheckpointOwnerDenied();
+                Require(disk.Disk[key] == prior.ToString("D") && disk.CommitCount == 1 && disk.ApplyCount == 0,
+                    "The owner bypassed shared storage uncertainty or replaced its saved identity.");
+            }
+            else
+            {
+                if (mode is not ("commit-false" or "commit-throw" or "readback-missing"
+                    or "readback-different" or "readback-equivalent"))
+                    throw new ArgumentOutOfRangeException(nameof(mode));
+                string? candidate = null;
+                disk.BeforeCommit = (changedKey, remove) =>
+                {
+                    Require(changedKey == key && !remove, "Owner initialization changed another preference.");
+                    candidate = disk.Memory[key];
+                    Require(Guid.TryParse(candidate, out Guid value) && value != Guid.Empty,
+                        "Owner initialization did not write a nonempty GUID.");
+                    if (mode == "commit-false") return false;
+                    if (mode == "commit-throw") throw new IOException("Modeled owner disk failure.");
+                    if (mode == "readback-missing") disk.Memory.Remove(key);
+                    else disk.Memory[key] = mode == "readback-equivalent"
+                        ? value.ToString("B") : Guid.Empty.ToString("D");
+                    return true;
+                };
+                await Task.Run(RequireCheckpointOwnerDenied);
+                Require(candidate is not null && disk.CommitCount == 1 && disk.ApplyCount == 0,
+                    "Owner initialization did not use the synchronous disk fence exactly once.");
+                var retained = new Dictionary<string, string>(disk.Disk);
+                if (mode is "commit-false" or "commit-throw")
+                    Require(!disk.Disk.ContainsKey(key), "A failed commit unexpectedly persisted an owner.");
+
+                // Even a plausible cached candidate cannot rescue an uncertain
+                // initialization, and missing cache cannot authorize replacement.
+                disk.BeforeCommit = null;
+                disk.Memory[key] = candidate!;
+                await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => Task.Run(RequireCheckpointOwnerDenied)));
+                disk.Memory.Remove(key);
+                RequireCheckpointOwnerDenied();
+                Require(disk.CommitCount == 1 && disk.ApplyCount == 0
+                    && disk.Disk.Count == retained.Count
+                    && retained.All(pair => disk.Disk.TryGetValue(pair.Key, out string? value) && value == pair.Value),
+                    "An uncertain owner was adopted, replaced or retried by another constructor.");
+            }
+        }
+        Console.WriteLine($"PASS checkpoint-owner {mode}: production authority under the managed disk/cache model");
+    }
+
+    private static void RequireCheckpointOwnerDenied()
+    {
+        try { _ = new PreferencesSr5CareerCheckpointOwnerAuthority(); }
+        catch (InvalidOperationException) { return; }
+        catch (IOException) { return; }
+        throw new InvalidOperationException("Invalid or uncertain storage exposed a checkpoint owner.");
+    }
+
     private static async Task CheckDurabilityAsync(string feature, string mode, string path)
     {
         var disk = global::Android.Preferences.PreferenceManager.Store;
         disk.Open(path);
+        if (feature == "checkpoint-owner")
+        {
+            await CheckCheckpointOwnerAsync(mode);
+            return;
+        }
         if (mode == "review-remove-no-lease" && feature != "group")
             throw new ArgumentException("Only Skill Group ordinary review removal requires owner-lease admission; Active Skill and Knowledge use it for superseded discard.");
         if (mode == "review-remove-stale-account" && feature is not ("skill" or "knowledge" or "group"))
