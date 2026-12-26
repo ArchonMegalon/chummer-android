@@ -3738,10 +3738,10 @@ internal static partial class AfterRunAuthorityHarness
                 if (method?.Name == nameof(ISr5SessionRecoveryBridge.Read) && args is [_, _, string id] && id == current.Runner.WorkspaceId.Value)
                 { SessionReads++; DuringSessionRead?.Invoke(); return Session; }
                 if (method?.Name == nameof(ISr5SessionRecoveryBridge.RecoverTransfer)
-                    && args is [_, _, string runner, string operation] && runner == current.Runner.WorkspaceId.Value)
+                    && args is [_, _, string runner, string transferOperation] && runner == current.Runner.WorkspaceId.Value)
                 {
                     TransferLookups++;
-                    LastTransferOperation = operation;
+                    LastTransferOperation = transferOperation;
                     return SessionApiResult<SessionConditionTransferReceipt>.Failed(
                         SessionPlayFailures.Unavailable("session_recovery_result_unknown"));
                 }
