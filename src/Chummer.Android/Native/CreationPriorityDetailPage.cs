@@ -196,6 +196,22 @@ public sealed class CreationPriorityDetailPage : NativePageBase
         CharacterCreationPriorityHeritageOptionProjection[] leaves = options
             .Where(option => string.Equals(option.MetatypeName, _heritageMetatypeName, StringComparison.Ordinal))
             .ToArray();
+        if (string.Equals(_heritageMetatypeName, "Elf", StringComparison.Ordinal)
+            && leaves.Any(option => option.Kind == CharacterCreationPriorityChildKinds.Metatype
+                && option.MetavariantSourceId is null && option.MetavariantName is null
+                && option.IsEnabled && option.Blockers.Count == 0)
+            && leaves.Any(option => option.Kind == CharacterCreationPriorityChildKinds.Metavariant
+                && (!option.IsEnabled || option.Blockers.Count != 0))
+            && !leaves.Any(option => option.Kind == CharacterCreationPriorityChildKinds.Metavariant
+                && option.IsEnabled && option.Blockers.Count == 0))
+        {
+            Label note = NativeTheme.Body(CreationFlowStrings.Get(
+                "Priority.Heritage.ElfVariantsUnavailableNote",
+                "Run Faster includes Elf variants. This wizard cannot apply all their traits yet, so only standard Elf is available."),
+                NativeTheme.Muted);
+            note.AutomationId = "creation-prerequisite-heritage-elf-variants-unavailable-note";
+            _body.Add(note);
+        }
         foreach (CharacterCreationPriorityHeritageOptionProjection option in leaves)
         {
             // Keep Core's rejected choices in diagnostics, not in the selectable list.

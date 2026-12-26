@@ -529,6 +529,11 @@ if (args.Length == 3 && args[0] == "--before-run-contacts-cloned-local")
             await AfterRunAuthorityHarness.RunHostedCampaignRefusalAsync(args[1]);
             return;
         }
+        if (args is ["--verify-rigger-preferences", var riggerRoot])
+        {
+            await AfterRunAuthorityHarness.RunRiggerPreferencesAsync(riggerRoot);
+            return;
+        }
         if (args is ["--verify-ownership-cold", var coldOwnerRoot])
         {
             await AfterRunAuthorityHarness.RunHostedColdPageOwnerChangeAsync(coldOwnerRoot);
