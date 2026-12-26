@@ -35,6 +35,23 @@ public sealed partial class RunnerSessionCoordinator
     // not grant transfer or healing authority: each Core read/review/write and
     // the original-operation journals below still admit the operation afresh.
     internal CareerSocialEntry? CaptureNaturalRecoveryEntry() => CaptureBeforeRunEntry();
+
+    internal Task<CareerSocialEntry?> CaptureNaturalRecoveryOpeningAsync(CancellationToken token)
+    {
+        // An interrupted lookup may still own the account lease. Even State
+        // captures that lease's owner synchronously. Wait for the operation
+        // before admission. The presenter snapshot can only veto a switch.
+        var expected = _presenter.State;
+        long selection = Volatile.Read(ref _afterRunRewardSelectionGeneration);
+        return WithWorkspaceActivationGateAsync<CareerSocialEntry?>(() =>
+        {
+            token.ThrowIfCancellationRequested();
+            var entry = CaptureNaturalRecoveryEntry();
+            return Task.FromResult(entry is not null && entry.Owner == expected.DisplayOwnerContext
+                && entry.Runner.WorkspaceId == expected.WorkspaceId
+                && selection == Volatile.Read(ref _afterRunRewardSelectionGeneration) ? entry : null);
+        }, token);
+    }
     internal bool IsNaturalRecoveryEntryCurrent(CareerSocialEntry entry) => IsBeforeRunEntryCurrent(entry);
 
     private bool RecoveryIdentityCurrent(CareerSocialEntry entry) => !_disposed && IsCareerNavigationOwnerCurrent(entry.Owner)
@@ -670,9 +687,21 @@ public sealed partial class RunnerSessionCoordinator
                 || SessionPlayEncoding.Digest(original.Canonical.Intent.Review) != SessionPlayEncoding.Digest(pending.Review)
                 || _presenter is not IOwnerBoundWorkspaceRefreshPresenter refresh
                 || !CaptureAfterRunRewardBinding(entry.Runner.OwnerId).CanReloadSavedSr5()) return unknown;
+            var beforeRefresh = State;
             await refresh.LoadBeforeShellSyncAsync(entry.Owner, entry.Runner.WorkspaceId, token);
             if (!current() || !RecoveryIdentityCurrent(entry) || token.IsCancellationRequested || CaptureNaturalRecoveryEntry() is not { } fresh) return unknown;
-            await SyncShellAsync(token);
+            // A direct wound checkpoint leaves navigation and commands unchanged.
+            // Reuse the shell only when the existing gate also matches the entire
+            // roster and the owner. Reopen, later saves and other transfers keep
+            // full synchronization. Always verify the live and saved wounds below.
+            if (pending.Review is { Condition: not null, AiCondition: null, Ammunition: null }
+                && pending.Review.Canonical.SavedRevision == entry.Runner.SavedRevision
+                && beforeRefresh.ContentRevision == entry.Runner.SavedRevision
+                && beforeRefresh.SavedRevision == beforeRefresh.ContentRevision
+                && original.Canonical.RecordedRevision == fresh.Runner.SavedRevision)
+                await RefreshShellAfterCareerNonstructuralSaveAsync(beforeRefresh, token);
+            else
+                await SyncShellAsync(token);
             if (!current() || !RecoveryIdentityCurrent(entry) || !IsNaturalRecoveryEntryCurrent(fresh) || token.IsCancellationRequested) return unknown;
             bool cleared = await Task.Run(() => WithRecoveryOwner(fresh, true, lease =>
             {

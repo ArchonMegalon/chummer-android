@@ -20,6 +20,8 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
     private Sr5RecoveryActivity? _savedOutcome;
     private sealed record RecoveryAttempt(CareerSocialEntry Entry, Sr5RecoveryAction? Action, NativeRecoveryResolution? Resolution = null);
     private RecoveryAttempt? _recoveryAttempt;
+    private sealed record TransferAttempt(CareerSocialEntry Entry, long Generation);
+    private TransferAttempt? _transferAttempt;
     private NativeRecoveryReview? _review;
     private NativeConditionTransferReview? _transferReview;
     private CareerSocialEntry? _context;
@@ -45,15 +47,46 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
     }
     protected override async Task PrepareForAppearanceRefreshAsync(CancellationToken cancellationToken)
     {
+        _transferAttempt = null;
         StopRecoveryProgress();
         _lifetime?.Cancel(); _lifetime?.Dispose();
         _lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         // NativePageBase renders after preparation; keep the intermediate
         // loading/receipt views without rendering the completed screen twice.
-        ++_generation; await ReloadAsync(_generation, _lifetime.Token, refreshWhenComplete: false, openingPage: true);
+        long generation = ++_generation;
+        var token = _lifetime.Token;
+        var admission = Coordinator.CaptureNaturalRecoveryOpeningAsync(token);
+        bool waiting = !admission.IsCompleted;
+        try
+        {
+            if (waiting)
+            {
+                // A normal Refresh checks the previous campaign selection.
+                // Keep this view independent of the owner until admission.
+                _busy = true;
+                long render = ++_render;
+                _body.Clear();
+                _body.Add(NativeTheme.Title(Text("After Run · Play changes and recovery")));
+                AddWorking();
+                AddBack(render);
+                StartRecoveryProgress(generation, token);
+            }
+            var entry = await admission;
+            if (generation != _generation || token.IsCancellationRequested) return;
+            await ReloadAsync(generation, token, refreshWhenComplete: false, openingPage: true, openingEntry: entry);
+        }
+        finally
+        {
+            if (waiting && generation == _generation)
+            {
+                StopRecoveryProgress();
+                _busy = false;
+            }
+        }
     }
     protected override void OnDisappearing()
     {
+        _transferAttempt = null;
         StopRecoveryProgress();
         ++_generation; _lifetime?.Cancel(); _lifetime?.Dispose(); _lifetime = null;
         if (_review is not null) Coordinator.DiscardNaturalRecoveryReview(_review);
@@ -65,7 +98,9 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
     }
     private bool Current(long generation) => generation == _generation && _lifetime is { IsCancellationRequested: false }
         && (_context is null || Coordinator.IsNaturalRecoverySelectionCurrent(_context))
-        && (_recoveryAttempt is null || Coordinator.IsNaturalRecoverySelectionCurrent(_recoveryAttempt.Entry));
+        && (_recoveryAttempt is null || Coordinator.IsNaturalRecoverySelectionCurrent(_recoveryAttempt.Entry))
+        && (_transferAttempt is not { } transfer || transfer.Generation == generation
+            && Coordinator.IsNaturalRecoverySelectionCurrent(transfer.Entry));
 
     // The coordinator's completed readback is the proof. A prior receipt or an
     // operation attached to a still-pending result is not proof of this action.
@@ -103,14 +138,15 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
             && _campaignTime.Bind(null);
     }
     private async Task ReloadAsync(long generation, CancellationToken token, bool refreshWhenComplete = true,
-        NativeRecoveryScreen? preparedScreen = null, Sr5RecoveryCommand? attemptedCommand = null, bool openingPage = false)
+        NativeRecoveryScreen? preparedScreen = null, Sr5RecoveryCommand? attemptedCommand = null, bool openingPage = false,
+        CareerSocialEntry? openingEntry = null)
     {
         _checkedReservation = null;
         if (_recoveryAttempt is { Resolution: { PlanFailure: not null } previous } attempt)
             _recoveryAttempt = attempt with { Resolution = previous with { PlanFailure = null } };
         if (_review is not null) Coordinator.DiscardNaturalRecoveryReview(_review);
         if (_transferReview is not null) Coordinator.DiscardConditionTransferReview(_transferReview);
-        var next = Coordinator.CaptureNaturalRecoveryEntry();
+        var next = openingPage ? openingEntry : Coordinator.CaptureNaturalRecoveryEntry();
         // This binding survives disappearance; _context belongs only to the current load.
         // A manual reload replaces the previous phase with fresh history.
         // Leave unresolved action prompts and read failures in place.
@@ -191,6 +227,7 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
     {
         BindCampaignTime(null);
         if (_recoveryAttempt is { } attempt && !Coordinator.IsNaturalRecoverySelectionCurrent(attempt.Entry)
+            || _transferAttempt is { } transfer && !Coordinator.IsNaturalRecoverySelectionCurrent(transfer.Entry)
             || _context is { } context && (!Coordinator.IsNaturalRecoverySelectionCurrent(context)
                 || _savedOutcome is not null && !Coordinator.IsNaturalRecoveryEntryCurrent(context))
             || _screen is { } issued && !_busy && !Coordinator.IsNaturalRecoveryEntryCurrent(issued.Entry))
@@ -203,6 +240,7 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
             _recoveryStatus = null;
             _checkedReservation = null;
             _recoveryAttempt = null;
+            _transferAttempt = null;
             _notice = Text("The selected runner or account changed. Reopen recovery for the current runner.");
         }
         long render = ++_render;
@@ -254,18 +292,7 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
             saved.AutomationId = "sr5-healing-saved-outcome";
             _body.Add(saved);
         }
-        if (_busy)
-        {
-            _body.Add(new ActivityIndicator { IsRunning = true, AutomationId = "sr5-healing-working" });
-            var status = NativeTheme.Body(RecoveryProgressText());
-            status.AutomationId = "sr5-healing-status";
-            _body.Add(status);
-            _recoveryStatusLabel = status;
-            if (_recoveryStatus is not null)
-            {
-                _body.Add(NativeTheme.Body(Text("If interrupted, reopen this runner’s Play changes and recovery with the same account and check the original result. Do not repeat the action.")));
-            }
-        }
+        if (_busy) AddWorking();
         if (_transferReview is { } transferReview)
         {
             if (transferReview.Review.AiCondition is { } ai)
@@ -434,6 +461,24 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
                 : Text("Reload saved recovery to check which actions are available.")));
         }
         AddButton(Text("Reload saved recovery"), "sr5-healing-reload", () => ReloadAsync(_generation, _lifetime?.Token ?? new CancellationToken(true)));
+        AddBack(render);
+    }
+
+    private void AddWorking()
+    {
+        _body.Add(new ActivityIndicator { IsRunning = true, AutomationId = "sr5-healing-working" });
+        var status = NativeTheme.Body(RecoveryProgressText());
+        status.AutomationId = "sr5-healing-status";
+        _body.Add(status);
+        _recoveryStatusLabel = status;
+        if (_recoveryStatus is not null)
+        {
+            _body.Add(NativeTheme.Body(Text("If interrupted, reopen this runner’s Play changes and recovery with the same account and check the original result. Do not repeat the action.")));
+        }
+    }
+
+    private void AddBack(long render)
+    {
         var back = new Button { Text = Text("Back"), AutomationId = "sr5-healing-back" };
         back.Clicked += async (_, _) => { if (render == _render && _lifetime is not null) await Navigation.PopAsync(); }; _body.Add(back);
     }
@@ -733,12 +778,13 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
         finally { if (Current(generation)) { _busy = false; Refresh(); } }
     }
 
-    // ExecuteAsync publishes the accepted receipt and renders the finished
-    // screen itself. Do not queue a second redraw for that same selection.
+    // Both execution paths render their own busy/result views. A transfer may
+    // defer only for its live generation and original owner/selection, even
+    // when ReloadAsync replaces or clears the transient load context.
     // Account or runner changes must still retire the old view immediately.
     protected override bool TryDeferCoordinatorRefresh()
-        => _busy && _recoveryAttempt is { } attempt
-            && Coordinator.IsNaturalRecoverySelectionCurrent(attempt.Entry);
+        => _busy && (_transferAttempt is { } transfer ? Current(transfer.Generation)
+            : _recoveryAttempt is { } attempt && Coordinator.IsNaturalRecoverySelectionCurrent(attempt.Entry));
 
     private Task ConfirmAsync() => ExecuteAsync(recover: false);
     private Task RecoverAsync() => ExecuteAsync(recover: true);
@@ -1016,9 +1062,12 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
     {
         if (_busy || _screen is null || _lifetime is null || !recover && _transferReview is null) return;
         long generation = _generation; var token = _lifetime.Token;
-        _busy = true; _notice = recover ? Text("Checking the original condition save…") : Text("Saving the reviewed live condition…"); Refresh();
+        var attempt = new TransferAttempt(_screen.Entry, generation);
+        _transferAttempt = attempt;
         try
         {
+            _busy = true; _notice = recover ? Text("Checking the original condition save…") : Text("Saving the reviewed live condition…");
+            Refresh();
             var result = recover
                 ? await Coordinator.RecoverRecoveryConditionTransferAsync(_screen, () => Current(generation), token)
                 : await Coordinator.ConfirmRecoveryConditionTransferAsync(_transferReview!, () => Current(generation), token);
@@ -1033,7 +1082,21 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         { if (Current(generation)) { _transferReview = null; _screen = null; _notice = PendingPlaySaveNotice() + " " + Text("Reload to check the original saved result."); } }
-        finally { if (Current(generation)) { _busy = false; Refresh(); } }
+        finally
+        {
+            // A retired completion must neither clear a reopened page's attempt
+            // nor publish into it. Keep a stale selection for the queued
+            // Refresh to retire even when reload admitted no entry.
+            if (ReferenceEquals(_transferAttempt, attempt) && Current(generation))
+            {
+                // A busy or unsaved runner can prevent reload from issuing a screen.
+                // Keep the notice tied to its selection until the next refresh.
+                _context ??= attempt.Entry;
+                _transferAttempt = null;
+                _busy = false;
+                Refresh();
+            }
+        }
     }
 
 }
