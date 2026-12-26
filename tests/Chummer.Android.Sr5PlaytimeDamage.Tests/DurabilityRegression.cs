@@ -36,7 +36,10 @@ internal static class DamageDurabilityRegression
             ? JsonSerializer.Deserialize<Runner>(File.ReadAllText(path + ".runner"))! : new();
         void SaveRunner() => File.WriteAllText(path + ".runner", JsonSerializer.Serialize(runner));
         SaveRunner();
-        var session = new RunnerSessionCoordinator();
+        var session = new RunnerSessionCoordinator
+        {
+            ReadSavedRevision = () => JsonSerializer.Deserialize<Runner>(File.ReadAllText(path + ".runner"))!.Revision
+        };
         void Hydrate() => session.State = new CharacterOverviewState
         {
             WorkspaceId = Workspace, DisplayOwnerContext = Stamp, Session = new(Stamp),
