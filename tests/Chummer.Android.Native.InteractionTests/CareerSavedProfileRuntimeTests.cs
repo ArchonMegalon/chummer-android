@@ -23,7 +23,25 @@ internal static partial class AfterRunAuthorityHarness
         using var ui = new IssuedPageUiContext();
         await ui.RunAsync(async () =>
         {
-            var owners = new ControlledLinkedOwner();
+            // Group quoting borrows the coordinator's same-operation lease through
+            // the concrete Android accessor. Keep this saved-profile route on that
+            // production boundary, including the credential writer used for owner ABA.
+            var account = new Chummer.Android.Platform.AndroidAccountLinkService(null!, null!, null!, null!);
+            var owners = new AndroidAccountOwnerContextAccessor(account);
+            var credentials = (SemaphoreSlim)account.GetType()
+                .GetField("_credentialCommitGate", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(account)!;
+            void SwitchAccount(bool local)
+            {
+                Require(credentials.Wait(0), "Cannot change the saved-profile owner while an operation holds its lease.");
+                try
+                {
+                    if (local) account.OwnerAuthority.PublishLocal();
+                    else account.OwnerAuthority.PublishLinked("fixture", "saved-profile-grant", "family-navigation-other",
+                        DateTimeOffset.UtcNow.AddHours(1));
+                }
+                finally { credentials.Release(); }
+            }
+            SwitchAccount(local: true);
             ObservedCareerQualityWorkspace? quality = null;
             await using var runtime = new NativeRewardRuntime(contentRoot,
                 linkedOwners: owners,
@@ -144,8 +162,12 @@ internal static partial class AfterRunAuthorityHarness
             // Equal account names after an intervening owner are not the same
             // navigation authority, even if stale overview IDs still match.
             OwnerScope originalOwner = owners.Current;
-            owners.Set(new OwnerScope("family-navigation-other"));
-            owners.Set(originalOwner);
+            var originalStamp = owners.Capture();
+            SwitchAccount(local: false);
+            Require(owners.Current != originalOwner, "The saved-profile owner did not change.");
+            SwitchAccount(local: true);
+            Require(owners.Current == originalOwner && owners.Capture() != originalStamp,
+                "The original saved-profile owner must return with a different authority stamp.");
             await MinimalPrepareAsync(family);
             Require(quality.Reads == reads + 2 && quality.Writes == 0
                 && MinimalVisible(family).OfType<Label>().Any(x => x.AutomationId == "sr5-career-family-stale")
