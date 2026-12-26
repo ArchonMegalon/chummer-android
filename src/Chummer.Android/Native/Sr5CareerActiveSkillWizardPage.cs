@@ -854,14 +854,6 @@ public sealed class Sr5CareerActiveSkillReviewPage : NativePageBase
         diff.Add(NativeTheme.Metric(Text("Karma"), $"{_draft.Quote.AvailableKarma} → {_draft.Plan.SavedCharacterKarma}"));
         diff.Add(NativeTheme.Metric(Text("Karma cost"), _draft.Quote.KarmaCost.ToString(CultureInfo.InvariantCulture)));
         body.Add(NativeTheme.Card(diff));
-        VerticalStackLayout technical = new() { Spacing = 8 };
-        technical.Add(NativeTheme.Metric(Text("Expense"), _draft.Plan.ExpenseReason));
-        technical.Add(NativeTheme.Metric(Text("Date"), _draft.Plan.ExpenseDateLocal.ToString("O", CultureInfo.InvariantCulture)));
-        technical.Add(NativeTheme.Metric(Text("Undo type"), _draft.Plan.KarmaUndoType));
-        technical.Add(NativeTheme.Metric(Text("Skill identity"), _draft.Quote.Identity.SkillId.ToString("D")));
-        technical.Add(NativeTheme.Metric(Text("Source identity"), _draft.Quote.Identity.SourceSkillId.ToString("D")));
-        technical.Add(NativeTheme.Metric(Text("Expense identity"), _draft.Plan.ExpenseId.ToString("D")));
-
         _blocker = NativeTheme.Body(string.Empty, NativeTheme.Danger);
         body.Add(_blocker);
         _apply = NativeTheme.PrimaryButton(Text("Confirm advancement"));
@@ -875,12 +867,27 @@ public sealed class Sr5CareerActiveSkillReviewPage : NativePageBase
             }
         };
         body.Add(_apply);
-        technical.Add(NativeTheme.Body(
-            Text("Before mutation, the exact owner/action checkpoint moves from Reviewed to Applying by CAS. A receipt appears only after fresh typed skill and expense reloads match every reviewed identity and value."),
-            NativeTheme.Muted));
-        body.Add(NativeTheme.TechnicalDetails(technical, "sr5-career-active-skill-review-details"));
+        if (NativeTheme.TechnicalDetailsEnabled)
+        {
+            AddTechnicalDetails();
+        }
         Content = new ScrollView { Content = body };
         RefreshEnabledState();
+
+        void AddTechnicalDetails()
+        {
+            VerticalStackLayout technical = new() { Spacing = 8 };
+            technical.Add(NativeTheme.Metric(Text("Expense"), _draft.Plan.ExpenseReason));
+            technical.Add(NativeTheme.Metric(Text("Date"), _draft.Plan.ExpenseDateLocal.ToString("O", CultureInfo.InvariantCulture)));
+            technical.Add(NativeTheme.Metric(Text("Undo type"), _draft.Plan.KarmaUndoType));
+            technical.Add(NativeTheme.Metric(Text("Skill identity"), _draft.Quote.Identity.SkillId.ToString("D")));
+            technical.Add(NativeTheme.Metric(Text("Source identity"), _draft.Quote.Identity.SourceSkillId.ToString("D")));
+            technical.Add(NativeTheme.Metric(Text("Expense identity"), _draft.Plan.ExpenseId.ToString("D")));
+            technical.Add(NativeTheme.Body(
+                Text("Before mutation, the exact owner/action checkpoint moves from Reviewed to Applying by CAS. A receipt appears only after fresh typed skill and expense reloads match every reviewed identity and value."),
+                NativeTheme.Muted));
+            body.Add(NativeTheme.TechnicalDetails(technical, "sr5-career-active-skill-review-details"));
+        }
     }
 
     protected override void Refresh() => RefreshEnabledState();
@@ -1037,33 +1044,8 @@ public sealed class Sr5CareerActiveSkillReceiptPage : NativePageBase
         details.Add(NativeTheme.Metric(Text("Karma spent"), receipt.KarmaCost.ToString(CultureInfo.InvariantCulture)));
         details.Add(NativeTheme.Metric(Text("Saved Karma"), receipt.SavedKarma.ToString(CultureInfo.InvariantCulture)));
         body.Add(NativeTheme.Card(details));
-        VerticalStackLayout technical = new() { Spacing = 8 };
-        technical.Add(NativeTheme.Metric(Text("Saved revision"), receipt.SavedContentRevision.ToString(CultureInfo.InvariantCulture)));
-        technical.Add(NativeTheme.Metric(Text("Expense identity"), receipt.ExpenseId.ToString("D")));
-        technical.Add(NativeTheme.Metric(Text("Expense date"), receipt.ExpenseDateLocal.ToString("O", CultureInfo.InvariantCulture)));
-        technical.Add(NativeTheme.Metric(Text("Expense reason"), receipt.ExpenseReason));
-        technical.Add(NativeTheme.Metric(Text("Expense type"), receipt.ExpenseType));
-        technical.Add(NativeTheme.Metric(Text("Refund"), receipt.ExpenseRefund.ToString(CultureInfo.InvariantCulture)));
-        technical.Add(NativeTheme.Metric(Text("Career visible"), receipt.ExpenseForceCareerVisible.ToString(CultureInfo.InvariantCulture)));
-        technical.Add(NativeTheme.Metric(Text("Karma undo type"), receipt.KarmaUndoType));
-        technical.Add(NativeTheme.Metric(Text("Nuyen undo type"), receipt.NuyenUndoType));
-        technical.Add(NativeTheme.Metric(Text("Undo object"), receipt.UndoObjectId));
-        technical.Add(NativeTheme.Metric(Text("Undo quantity"), receipt.UndoQuantity.ToString(CultureInfo.InvariantCulture)));
-        technical.Add(NativeTheme.Metric(Text("Undo extra"), receipt.UndoExtra));
         _durability = NativeTheme.Body(string.Empty, NativeTheme.Muted);
         body.Add(_durability);
-        technical.Add(NativeTheme.Body(
-            Format(
-                "skill {0} · source {1} · source digest {2} · reviewed rule {3} · loaded rule {4} · loaded quote {5} · owner {6} · action {7}",
-                receipt.SkillId.ToString("D"),
-                receipt.SourceSkillId.ToString("D"),
-                receipt.SourceRevision,
-                receipt.ReviewedRuleDigest,
-                receipt.RuleDigest,
-                receipt.LogicalRevision,
-                receipt.OwnerId.ToString("D"),
-                receipt.ActionId.ToString("D")),
-            NativeTheme.Muted));
 
         Button acknowledge = NativeTheme.PrimaryButton(Text("Continue"));
         var retainTrainingReceipt = Sr5TrainingReceiptRetention.Capture(coordinator,
@@ -1092,9 +1074,42 @@ public sealed class Sr5CareerActiveSkillReceiptPage : NativePageBase
             await Navigation.PopToRootAsync();
         });
         body.Add(acknowledge);
-        body.Add(NativeTheme.TechnicalDetails(technical, "sr5-career-active-skill-receipt-details"));
+        if (NativeTheme.TechnicalDetailsEnabled)
+        {
+            AddTechnicalDetails();
+        }
         Content = new ScrollView { Content = body };
         Refresh();
+
+        void AddTechnicalDetails()
+        {
+            VerticalStackLayout technical = new() { Spacing = 8 };
+            technical.Add(NativeTheme.Metric(Text("Saved revision"), receipt.SavedContentRevision.ToString(CultureInfo.InvariantCulture)));
+            technical.Add(NativeTheme.Metric(Text("Expense identity"), receipt.ExpenseId.ToString("D")));
+            technical.Add(NativeTheme.Metric(Text("Expense date"), receipt.ExpenseDateLocal.ToString("O", CultureInfo.InvariantCulture)));
+            technical.Add(NativeTheme.Metric(Text("Expense reason"), receipt.ExpenseReason));
+            technical.Add(NativeTheme.Metric(Text("Expense type"), receipt.ExpenseType));
+            technical.Add(NativeTheme.Metric(Text("Refund"), receipt.ExpenseRefund.ToString(CultureInfo.InvariantCulture)));
+            technical.Add(NativeTheme.Metric(Text("Career visible"), receipt.ExpenseForceCareerVisible.ToString(CultureInfo.InvariantCulture)));
+            technical.Add(NativeTheme.Metric(Text("Karma undo type"), receipt.KarmaUndoType));
+            technical.Add(NativeTheme.Metric(Text("Nuyen undo type"), receipt.NuyenUndoType));
+            technical.Add(NativeTheme.Metric(Text("Undo object"), receipt.UndoObjectId));
+            technical.Add(NativeTheme.Metric(Text("Undo quantity"), receipt.UndoQuantity.ToString(CultureInfo.InvariantCulture)));
+            technical.Add(NativeTheme.Metric(Text("Undo extra"), receipt.UndoExtra));
+            technical.Add(NativeTheme.Body(
+                Format(
+                    "skill {0} · source {1} · source digest {2} · reviewed rule {3} · loaded rule {4} · loaded quote {5} · owner {6} · action {7}",
+                    receipt.SkillId.ToString("D"),
+                    receipt.SourceSkillId.ToString("D"),
+                    receipt.SourceRevision,
+                    receipt.ReviewedRuleDigest,
+                    receipt.RuleDigest,
+                    receipt.LogicalRevision,
+                    receipt.OwnerId.ToString("D"),
+                    receipt.ActionId.ToString("D")),
+                NativeTheme.Muted));
+            body.Add(NativeTheme.TechnicalDetails(technical, "sr5-career-active-skill-receipt-details"));
+        }
     }
 
     protected override void Refresh()

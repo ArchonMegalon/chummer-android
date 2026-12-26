@@ -752,6 +752,14 @@ internal static partial class AfterRunAuthorityHarness
         }
         Require(navigation.CurrentPage is Sr5CareerActiveSkillReviewPage, "Skill review did not advance.");
         var reviewPage = (Sr5CareerActiveSkillReviewPage)navigation.CurrentPage;
+        RequireCareerDetailsModes(() => new Sr5CareerActiveSkillReviewPage(runtime.Coordinator,
+                CareerPageField<Sr5CareerActiveSkillDraft>(reviewPage, "_draft"),
+                CareerPageField<Sr5CareerDraftCheckpoint>(reviewPage, "_checkpoint"),
+                CareerPageField<Sr5CareerActiveSkillCoordinator>(reviewPage, "_authority"),
+                CareerPageField<Sr5CareerDraftCheckpointStore>(reviewPage, "_store"),
+                CareerPageField<ISr5CareerReviewedCheckpointAuthority>(reviewPage, "_reviewedAuthority")),
+            "sr5-career-active-skill-review-details", "sr5-career-active-skill-apply",
+            skill.Identity.SkillId.ToString("D"), "Computer", "5 → 6", "22 → 10", "12");
         using (var alerts = new IssuedPageAlerts(reviewPage, window))
         {
             await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(reviewPage, "OnAppearing")));
@@ -797,6 +805,13 @@ internal static partial class AfterRunAuthorityHarness
             IssuedPageLifecycle(reopened, "OnDisappearing");
         }
         receiptPage = (Sr5CareerActiveSkillReceiptPage)recovery.CurrentPage;
+        RequireCareerDetailsModes(() => new Sr5CareerActiveSkillReceiptPage(runtime.Coordinator,
+                CareerPageField<Sr5CareerActiveSkillReceipt>(receiptPage, "_receipt"),
+                CareerPageField<Sr5CareerDraftCheckpoint>(receiptPage, "_checkpoint"),
+                CareerPageField<Sr5CareerDraftCheckpointStore>(receiptPage, "_store"),
+                CareerPageField<ISr5CareerReviewedCheckpointAuthority>(receiptPage, "_checkpointAuthority")),
+            "sr5-career-active-skill-receipt-details", "sr5-career-active-skill-receipt-acknowledge",
+            skill.Identity.SkillId.ToString("D"), "Computer", "5 → 6", "12", "10");
         using (var alerts = new IssuedPageAlerts(receiptPage, recoveryWindow))
         {
             await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(receiptPage, "OnAppearing")));
@@ -839,6 +854,39 @@ internal static partial class AfterRunAuthorityHarness
         public string CacheDirectory => throw new NotSupportedException();
         public Task<Stream> OpenAppPackageFileAsync(string filename) => throw new NotSupportedException();
         public Task<bool> AppPackageFileExistsAsync(string filename) => throw new NotSupportedException();
+    }
+
+    private static T CareerPageField<T>(ContentPage page, string name)
+        => (T)page.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page)!;
+
+    private static void RequireCareerDetailsModes(Func<ContentPage> createPage,
+        string detailsId, string primaryId, string exactIdentity, params string[] expectedVisibleValues)
+    {
+        bool prior = NativeTheme.TechnicalDetailsEnabled;
+        try
+        {
+            NativeTheme.TechnicalDetailsEnabled = false;
+            var compact = createPage();
+            Require(!IssuedElements(compact).Any(x => x.AutomationId == detailsId),
+                $"Disabled diagnostics constructed {detailsId}, including hidden elements.");
+            Require(MinimalVisible(compact).OfType<Button>().Single(x => x.AutomationId == primaryId).IsEnabled,
+                "Disabled diagnostics removed or disabled the ordinary confirmation/Continue action.");
+            MinimalRequireNoMachineValues(compact);
+            var compactLabels = MinimalVisible(compact).OfType<Label>().Select(x => x.Text).ToArray();
+            Require(expectedVisibleValues.All(value => compactLabels.Contains(value)),
+                "Disabled diagnostics lost the expected saved skill name, rating, cost or Karma.");
+            NativeTheme.TechnicalDetailsEnabled = true;
+            var diagnostic = createPage();
+            Require(MinimalVisible(compact).OfType<Label>().Select(x => x.Text)
+                    .SequenceEqual(MinimalVisible(diagnostic).OfType<Label>().Select(x => x.Text))
+                && MinimalVisible(compact).OfType<Button>().Select(x => (x.AutomationId, x.Text, x.IsEnabled))
+                    .SequenceEqual(MinimalVisible(diagnostic).OfType<Button>()
+                        .Where(x => x.AutomationId != detailsId + "-toggle")
+                        .Select(x => (x.AutomationId, x.Text, x.IsEnabled))),
+                "Diagnostic mode changed the visible review/receipt summary or ordinary controls.");
+            RequireCompactCareerDetails(diagnostic, detailsId, primaryId, exactIdentity);
+        }
+        finally { NativeTheme.TechnicalDetailsEnabled = prior; }
     }
 
     private static void RequireCompactCareerDetails(ContentPage page, string detailsId, string primaryId, string exactIdentity)
@@ -892,15 +940,45 @@ internal static partial class AfterRunAuthorityHarness
         Require(CharacterCareerSkillGroupAdvanceServiceIntegrity.TryComputeBindingDigest(
             groups.WorkspaceId, groups.ContentRevision, closeCombat, out string binding),
             "UI group quote did not bind to the exact atomic Core transaction.");
+        var groupExpenseId = Guid.NewGuid();
+        var groupExpenseDate = new DateTime(2026, 10, 14, 12, 3, 0);
+        // The confirmation control requires a durable, owner-matched review.
+        // Discard only this test review before exercising the direct Core command.
+        var groupPage = new Sr5CareerSkillGroupWizardPage(c, groups);
+        var groupAuthority = CareerPageField<Sr5CareerSkillGroupCoordinator>(groupPage, "_authority");
+        var groupStore = CareerPageField<Sr5CareerSkillGroupCheckpointStore>(groupPage, "_store");
+        var groupCheckpointAuthority = CareerPageField<ISr5CareerSkillGroupCheckpointAuthority>(groupPage, "_checkpointAuthority");
+        Require(Sr5CareerSkillGroupDraft.TryCreate(groups, closeCombat, groupCheckpointAuthority.CurrentOwnerId,
+            groupExpenseId, groupExpenseDate, out var groupDraft, out var groupBlocker), groupBlocker);
+        Require(groupStore.TryCreate(Sr5CareerSkillGroupCheckpoint.FromDraft(groupDraft),
+            out var groupReview, out var createFailure), createFailure);
+        try
+        {
+            RequireCareerDetailsModes(() => new Sr5CareerSkillGroupReviewPage(c, groupDraft, groupReview,
+                    groupAuthority, groupStore, groupCheckpointAuthority),
+                "sr5-career-skill-group-review-details", "sr5-career-skill-group-apply",
+                groupDraft.Plan.TransactionId.ToString("D"), "Close Combat", "1 → 2", "10 → 0", "10");
+        }
+        finally
+        {
+            Require(groupStore.TryDeleteReviewed(Sr5CareerSkillGroupCheckpointCas.From(groupReview),
+                out var discardFailure), discardFailure);
+        }
         var command = new CharacterCareerSkillGroupAdvanceCommand(
             CharacterCareerSkillGroupAdvanceServiceSchemas.CommandV1, groups.WorkspaceId,
             groups.ContentRevision, closeCombat.Identity, closeCombat.LogicalRevision,
-            closeCombat.SourceRevision, closeCombat.RuleDigest, binding, Guid.NewGuid(),
-            new DateTime(2026, 10, 14, 12, 3, 0), true);
+            closeCombat.SourceRevision, closeCombat.RuleDigest, binding, groupExpenseId,
+            groupExpenseDate, true);
         var result = await c.AdvanceCareerSkillGroupAsync(command);
         Require(result?.Outcome == CharacterCareerSkillGroupAdvanceServiceOutcome.Applied,
             "Actual atomic skill-group handler did not apply the reviewed UI quote: "
                 + result?.Outcome + " " + string.Join(",", result?.Blockers ?? []));
+        var groupReceipt = Sr5CareerSkillGroupCheckpoint.FromDraft(groupDraft, Sr5CareerCheckpointPhase.Applied)
+            with { Receipt = result!.Receipt };
+        RequireCareerDetailsModes(() => new Sr5CareerSkillGroupReceiptPage(c, result!.Receipt!, groupReceipt,
+                groupAuthority, groupStore, groupCheckpointAuthority),
+            "sr5-career-skill-group-receipt-details", "sr5-career-skill-group-receipt-acknowledge",
+            groupDraft.Plan.TransactionId.ToString("D"), "Close Combat", "1 → 2", "10 → 0", "-10");
         var saved = store.Get(runtime.Id).Value!;
         var savedXml = XElement.Parse(saved.Document.Content);
         Require(saved.ContentRevision == 5 && saved.SavedRevision == 5

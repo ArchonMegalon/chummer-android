@@ -67,6 +67,15 @@ internal static partial class AfterRunAuthorityHarness
         Require(f.Store.TryRead(out var saved, out _) && saved.Phase == Sr5CareerCheckpointPhase.Applied
             && saved.MatchesActionDraft(f.Draft) && f.Presenter.Dispatches == 0 && f.Presenter.Lookups == 2,
             "Recovery replayed advancement, changed its identity or acknowledged its receipt automatically.");
+        string resolvedJournal = f.Journal.Payload;
+        var receipt = f.SavedEditor.RecoverableReceipts.Single();
+        Require(receipt.TransactionId == f.Draft.Plan.ExpenseId, "Recovery displayed a different transaction.");
+        RequireCareerDetailsModes(() => new Sr5CareerKnowledgeSkillReceiptPage(f.Coordinator,
+                receipt, saved, f.Store, f.Authority),
+            "sr5-career-knowledge-skill-receipt-details", "sr5-career-knowledge-skill-receipt-acknowledge",
+            receipt.TransactionId.ToString("D"));
+        Require(f.Journal.Payload == resolvedJournal && f.Presenter.Dispatches == 0 && f.Presenter.Lookups == 2,
+            "Receipt disclosure changed the saved action or replayed recovery.");
         if (phase == Sr5CareerCheckpointPhase.Applied)
             Require(f.Journal.Payload == journal, "Read-only receipt lookup rewrote an Applied journal.");
     }
@@ -163,6 +172,12 @@ internal static partial class AfterRunAuthorityHarness
             await f.CallAsync("ResumeReviewAsync");
             Require(f.Navigation.NavigationStack.Last() is Sr5CareerKnowledgeSkillReviewPage && f.Journal.Payload == journal,
                 "Resume replaced the original review or failed to navigate.");
+            RequireCareerDetailsModes(() => new Sr5CareerKnowledgeSkillReviewPage(f.Coordinator,
+                    f.Draft, f.Checkpoint, new(f.Presenter, f.Authority), f.Store, f.Authority),
+                "sr5-career-knowledge-skill-review-details", "sr5-career-knowledge-skill-apply",
+                f.Draft.Plan.ExpenseId.ToString("D"));
+            Require(f.Journal.Payload == journal && f.Presenter.Dispatches == 0,
+                "Review disclosure changed the saved action or dispatched advancement.");
             f.Navigation.Stack.RemoveAt(f.Navigation.Stack.Count - 1);
             var window = new Window(f.Page);
             // Attaching the window installs its own navigation proxy.
@@ -403,6 +418,7 @@ internal static partial class AfterRunAuthorityHarness
         public readonly KnowledgeRecoveryPresenter Presenter;
         public Sr5CareerKnowledgeSkillWizardPage Page { get; private set; } = null!;
         public ResultCheckNavigation Navigation { get; private set; } = null!;
+        public RunnerSessionCoordinator Coordinator => _host.Coordinator;
         public string CharacterState => JsonSerializer.Serialize(_host.State);
         public Button Resolve => Element<Button>("resolve-outcome");
 
