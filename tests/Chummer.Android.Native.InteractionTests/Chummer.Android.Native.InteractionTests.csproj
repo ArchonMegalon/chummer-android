@@ -9,6 +9,7 @@
   <ItemGroup>
     <Compile Include="CollectionToggleLabelRuntimeTests.cs" />
     <Compile Include="SpiritFetteredSaveFeedbackRuntimeTests.cs" />
+    <Compile Include="CareerDurableSaveFeedbackTests.cs" />
     <Compile Include="CareerSpiritFetteringRuntimeTests.cs" />
     <Compile Include="CareerFreeSpriteConversionRuntimeTests.cs" />
     <Compile Include="ModularMountReviewRuntimeTests.cs" />

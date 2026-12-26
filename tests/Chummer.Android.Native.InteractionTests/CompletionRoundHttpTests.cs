@@ -1,4 +1,5 @@
 using System.Net;
+using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -30,6 +31,8 @@ internal static partial class AfterRunAuthorityHarness
         await CompletionErrorEnvelopesAsync();
         await CompletionInvalidErrorEnvelopesAsync();
         await CompletionUnavailableStatusFallbackAsync();
+        await CompletionForegroundObservationAsync();
+        await CompletionForegroundCancellationAsync();
         await CompletionErrorRecoveryAsync();
         await CompletionOwnerAdmissionAsync();
         await CompletionSigningRaceAsync();
@@ -688,6 +691,151 @@ internal static partial class AfterRunAuthorityHarness
             && fixture.Owner.Capture() == owner && fixture.Account.Snapshot.IsLinked,
             "Unavailable status fallback must make exactly the two original status reads without replay.");
         Console.WriteLine("PASS original status 404 fallback to valid 503: rejected, reconciliation required, no response or replay");
+    }
+
+    private static HttpResponseMessage RunningCompletionReply(CompletionRoundRequest original)
+    {
+        string path = CompletionOperationPath(original);
+        var operation = new CompletionHostedOperation(CompletionHostedIdentity.OperationId(original)!,
+            original.OpenId, "running", path, 202, null, null);
+        var reply = CompletionRaw(JsonSerializer.Serialize(operation, RoundTestJson), HttpStatusCode.Accepted);
+        reply.Headers.Location = new Uri(path, UriKind.Relative);
+        reply.Headers.RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(TimeSpan.FromSeconds(50));
+        return reply;
+    }
+
+    private static HttpResponseMessage ThrottledCompletionReply()
+    {
+        var reply = new HttpResponseMessage(HttpStatusCode.TooManyRequests);
+        reply.Headers.RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(TimeSpan.FromSeconds(50));
+        return reply;
+    }
+
+    private static void SetCompletionObservationClock(ContinuationAccountFixture fixture, TimeProvider clock)
+        => typeof(AndroidAccountLinkService).GetField("_completionPollingTimeProvider",
+            BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(fixture.Account, clock);
+
+    private static async Task CompletionForegroundObservationAsync()
+    {
+        foreach (bool running in new[] { true, false })
+        {
+            using var fixture = new ContinuationAccountFixture();
+            await fixture.LinkAsync("subject", "round-foreground-observation");
+            var owner = fixture.Owner.Capture();
+            var original = CompletionAttempt(CompletionOpen(fixture));
+            var status = original with { Open = null, Round = null, ExpectedVersion = null, Quality = null };
+            var clock = new CompletionObservationClock();
+            SetCompletionObservationClock(fixture, clock);
+            var paths = new List<string>();
+            fixture.CompletionResponse = (path, body) =>
+            {
+                paths.Add(path);
+                bool dispatch = running && paths.Count == 1;
+                Require(paths.Count <= 3 && path == (dispatch ? RoundRoute + "/round" : CompletionOperationPath(original))
+                    && JsonNode.DeepEquals(body, JsonSerializer.SerializeToNode(dispatch ? original : status, RoundTestJson)),
+                    "Foreground observation replayed a command, canceled it, changed identity or exceeded its read bound.");
+                return running ? RunningCompletionReply(original) : ThrottledCompletionReply();
+            };
+
+            var expired = await (running ? fixture.Account.RunCompletionRoundAsync(owner, original, true)
+                : fixture.Account.ReadCompletionRoundStatusAsync(owner, original)).WaitAsync(TimeSpan.FromSeconds(5));
+            Require(expired.Outcome == (running ? AndroidCompletionRoundOutcome.Uncertain : AndroidCompletionRoundOutcome.Unavailable)
+                && expired.Error == AndroidCompletionRoundError.None && expired.RequiresStatusReconciliation
+                && expired.Response is null && fixture.CompletionRequests == 3
+                && fixture.Owner.Capture() == owner && fixture.Account.Snapshot.IsLinked,
+                "Observation expiry fabricated a response, cancellation or settlement, or lost original recovery custody.");
+            Require(clock.Delays.SequenceEqual(new[] { TimeSpan.FromSeconds(50), TimeSpan.FromSeconds(50), TimeSpan.FromSeconds(20) })
+                && clock.GetElapsedTime(0) == TimeSpan.FromMinutes(2),
+                "Foreground polling exceeded two minutes or retried before the server's Retry-After.");
+
+            fixture.CompletionResponse = (path, body) =>
+            {
+                paths.Add(path);
+                Require(path == CompletionOperationPath(original)
+                    && JsonNode.DeepEquals(body, JsonSerializer.SerializeToNode(status, RoundTestJson)),
+                    "Later recovery replaced the retained identity or dispatched another command.");
+                return CompletedOperationReply(original, CompletionObservation(original, 3, 2));
+            };
+            var recovered = await fixture.Account.ReadCompletionRoundStatusAsync(owner, original).WaitAsync(TimeSpan.FromSeconds(5));
+            Require(recovered.Outcome == AndroidCompletionRoundOutcome.Response && !recovered.RequiresStatusReconciliation
+                && recovered.Response is { Version: 3, NextRound: 2, CancellationRequested: false }
+                && fixture.CompletionRequests == 4 && paths.Count(path => path == RoundRoute + "/round") == (running ? 1 : 0)
+                && clock.Delays.Count == 3 && fixture.Owner.Capture() == owner,
+                "An expired observer prevented later authenticated original recovery or silently replayed work.");
+        }
+        Console.WriteLine("PASS running/throttled original observation expires into recovery; later original status succeeds without replay");
+    }
+
+    private static async Task CompletionForegroundCancellationAsync()
+    {
+        foreach (bool running in new[] { true, false })
+        {
+            using var fixture = new ContinuationAccountFixture();
+            using var cancellation = new CancellationTokenSource();
+            await fixture.LinkAsync("subject", "round-foreground-cancellation");
+            var owner = fixture.Owner.Capture();
+            var original = CompletionAttempt(CompletionOpen(fixture));
+            var status = original with { Open = null, Round = null, ExpectedVersion = null, Quality = null };
+            var clock = new CompletionObservationClock { OnDelay = cancellation.Cancel };
+            SetCompletionObservationClock(fixture, clock);
+            fixture.CompletionResponse = (path, body) =>
+            {
+                Require(fixture.CompletionRequests == 1
+                    && path == (running ? RoundRoute + "/round" : CompletionOperationPath(original))
+                    && JsonNode.DeepEquals(body, JsonSerializer.SerializeToNode(running ? original : status, RoundTestJson)),
+                    "Page cancellation replayed work or sent a remote cancel.");
+                return running ? RunningCompletionReply(original) : ThrottledCompletionReply();
+            };
+            var canceled = await (running ? fixture.Account.RunCompletionRoundAsync(owner, original, true, cancellation.Token)
+                : fixture.Account.ReadCompletionRoundStatusAsync(owner, original, cancellation.Token)).WaitAsync(TimeSpan.FromSeconds(5));
+            Require(canceled.Outcome == AndroidCompletionRoundOutcome.Canceled && canceled.RequiresStatusReconciliation
+                && canceled.Response is null && fixture.CompletionRequests == 1 && clock.Delays.Count == 1,
+                "App cancellation during observation became expiry or remote settlement.");
+
+            clock.OnDelay = null;
+            fixture.CompletionResponse = (path, body) =>
+            {
+                Require(path == RoundRoute + "/cancel"
+                    && JsonNode.DeepEquals(body, JsonSerializer.SerializeToNode(status, RoundTestJson)),
+                    "Explicit cancellation lost the original command binding.");
+                // Expiry only ends polling; it never replaces an in-flight cancel's authenticated response.
+                clock.Advance(TimeSpan.FromMinutes(3));
+                return CompletionReply(CompletionObservation(original, 4, 2) with
+                { State = "canceled", CancellationRequested = true, CanDispatch = false });
+            };
+            var remote = await fixture.Account.CancelCompletionRoundAsync(owner, original).WaitAsync(TimeSpan.FromSeconds(5));
+            Require(remote.Outcome == AndroidCompletionRoundOutcome.Response && !remote.RequiresStatusReconciliation
+                && remote.Response is { CancellationRequested: true, CanDispatch: false }
+                && fixture.CompletionRequests == 2 && clock.Delays.Count == 1 && fixture.Owner.Capture() == owner,
+                "The foreground observation window changed explicit remote cancellation.");
+        }
+    }
+
+    // Complete delay timers inline while advancing monotonic time, without wall-clock polling.
+    private sealed class CompletionObservationClock : TimeProvider
+    {
+        private long _ticks;
+        internal readonly List<TimeSpan> Delays = [];
+        internal Action? OnDelay;
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+        public override long GetTimestamp() => Volatile.Read(ref _ticks);
+        internal void Advance(TimeSpan duration) => Interlocked.Add(ref _ticks, duration.Ticks);
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            Require(dueTime > TimeSpan.Zero && period == Timeout.InfiniteTimeSpan && Delays.Count < 3,
+                "Foreground observation created an unexpected or unbounded timer.");
+            Delays.Add(dueTime);
+            Advance(dueTime);
+            OnDelay?.Invoke();
+            callback(state);
+            return new CompletedTimer();
+        }
+        private sealed class CompletedTimer : ITimer
+        {
+            public bool Change(TimeSpan dueTime, TimeSpan period) => throw new NotSupportedException();
+            public void Dispose() { }
+            public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        }
     }
 
     private static async Task CompletionErrorRecoveryAsync()

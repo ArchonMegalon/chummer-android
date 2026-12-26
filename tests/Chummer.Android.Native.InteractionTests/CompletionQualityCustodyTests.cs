@@ -166,12 +166,13 @@ internal static partial class AfterRunAuthorityHarness
     private static void QualityCustodyCapacityPreservesRecovery8534()
         => WithRoundJournal((path, journal) =>
         {
-            // Bounded journal metadata, not an authenticated/provider fixture.
+            // Include the Apply reservation in the 64 KiB budget. A small
+            // status observation must still fit when the large command does not.
             for (int i = 0; i < 7; i++)
             {
                 var original = RoundCustody();
                 var open = original.Original with { Open = original.Original.Open! with
-                    { Intent = original.Original.Open.Intent with { Concept = new string('x', 6000) } } };
+                    { Intent = original.Original.Open.Intent with { Concept = new string('x', 4800) } } };
                 original = original with { Original = open, LastCommand = open };
                 RoundAssert(journal.BeginRound(original), "SETUP padded history failed.");
                 var paid = RoundDispatch(journal, original);

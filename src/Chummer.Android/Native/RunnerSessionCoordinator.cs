@@ -403,6 +403,8 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
     private const string AccountRecoveryPendingNotice = "Account recovery is still finishing.";
     private string? _notice;
     private NativeDurableSaveNotice? _durableSaveNotice;
+    private long _careerNonstructuralSaveOperation;
+    private sealed record CareerNonstructuralSaveAttempt(CharacterOverviewState Original, long Selection, long Operation);
     private string _persistedCharacterSettingsCatalogJson = string.Empty;
     private IReadOnlyList<AndroidOnlineCharacter> _onlineCharacters = [];
     private IReadOnlyList<AndroidLinkedGroup> _groups = [];
@@ -5463,22 +5465,107 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
-        if (State.WorkspaceId != request.WorkspaceId
-            || State.ContentRevision != request.ExpectedContentRevision)
+        CharacterOverviewState original = State;
+        if (original.WorkspaceId != request.WorkspaceId
+            || original.ContentRevision != request.ExpectedContentRevision)
         {
             throw new InvalidOperationException(
                 "This runner changed while manual Nuyen was open. Reopen it before saving.");
         }
 
-        CharacterOverviewState original = State;
+        CareerNonstructuralSaveAttempt attempt = BeginCareerNonstructuralSave(original);
         await _presenter.ApplyCareerManualNuyenEditAsync(request, cancellationToken);
-        if (State.Error is null)
+        bool persisted = await SaveExactCareerNonstructuralSuccessorAsync(attempt, cancellationToken);
+        if (persisted)
         {
-            await _presenter.SaveAsync(cancellationToken);
+            await PublishCareerNonstructuralSaveAsync(attempt, "Manual Nuyen saved.");
+            return;
         }
-        _notice = State.Error is null ? "Manual Nuyen saved." : null;
-        await RefreshShellAfterCareerNonstructuralSaveAsync(original, cancellationToken);
+        // Without exact durable proof, refresh/cancellation failures retain their
+        // ordinary error semantics. They must not be reported as a saved edit.
+        await RefreshShellAfterCareerNonstructuralSaveAsync(attempt.Original, cancellationToken);
         NotifyChanged();
+    }
+
+    private CareerNonstructuralSaveAttempt BeginCareerNonstructuralSave(CharacterOverviewState original)
+    {
+        if (!IsNativeMutationObservationCurrent(original, original.ContentRevision))
+            throw new InvalidOperationException("The account or runner changed. Reopen it before saving.");
+        var attempt = new CareerNonstructuralSaveAttempt(original,
+            Interlocked.Read(ref _afterRunRewardSelectionGeneration),
+            Interlocked.Increment(ref _careerNonstructuralSaveOperation));
+        _notice = null;
+        return attempt;
+    }
+
+    private bool IsCareerNonstructuralSuccessorCurrent(CareerNonstructuralSaveAttempt attempt)
+        => Interlocked.Read(ref _careerNonstructuralSaveOperation) == attempt.Operation
+           && Interlocked.Read(ref _afterRunRewardSelectionGeneration) == attempt.Selection
+           && attempt.Original.ContentRevision is > 0 and < long.MaxValue
+           && IsNativeMutationObservationCurrent(attempt.Original, attempt.Original.ContentRevision + 1);
+
+    private async Task<bool> SaveExactCareerNonstructuralSuccessorAsync(
+        CareerNonstructuralSaveAttempt attempt, CancellationToken cancellationToken)
+    {
+        if (!IsCareerNonstructuralSuccessorCurrent(attempt)) return false;
+        CharacterOverviewState original = attempt.Original;
+        long revision = original.ContentRevision + 1;
+        // Typed Career mutations already checkpoint their exact successor. A
+        // redundant Save could reconcile/replay work after that durable commit.
+        if (!State.IsDirty) return State.SavedRevision == revision;
+
+        if (original.DisplayOwnerContext is { IsValid: true } owner
+            && original.WorkspaceId is { } workspaceId
+            && _presenter is IOwnerBoundWorkspacePersistencePresenter persistence)
+        {
+            CommandResult<WorkspaceSaveReceipt> saved = await persistence.SaveAsync(
+                owner, workspaceId, revision, cancellationToken);
+            // This receipt remains proof even if its display has since retired.
+            return saved.Success && saved.Outcome == WorkspaceOperationOutcome.Success
+                && saved.Value is { } receipt && receipt.Id == workspaceId
+                && receipt.ContentRevision == revision && receipt.SavedRevision == revision;
+        }
+        if (original.DisplayOwnerContext is not null)
+            throw new InvalidOperationException(
+                "The edit committed, but original-account Save is unavailable. Reload to review it.");
+
+        // Preserve the ownerless legacy presenter contract, with exact state
+        // verification after Save. No exception here is a refresh-only failure.
+        await _presenter.SaveAsync(cancellationToken);
+        return IsCareerNonstructuralSuccessorCurrent(attempt)
+            && !State.IsDirty && State.SavedRevision == revision;
+    }
+
+    private async Task PublishCareerNonstructuralSaveAsync(
+        CareerNonstructuralSaveAttempt attempt, string notice)
+    {
+        // Only callers holding exact durable proof enter this observation path.
+        // Departure/cancellation cannot turn its outcome into permission to retry.
+        try
+        {
+            if (!IsCareerNonstructuralSuccessorCurrent(attempt)) return;
+            long feedbackContext = Volatile.Read(ref _saveFeedbackContextGeneration);
+            using var postCommitBudget = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            try
+            {
+                await RefreshShellAfterCareerNonstructuralSaveAsync(attempt.Original, postCommitBudget.Token);
+            }
+            catch (Exception error) when (error is not OutOfMemoryException)
+            {
+                // Shell observation failed after persistence. Keep the receipt.
+            }
+            if (!IsCareerNonstructuralSuccessorCurrent(attempt)
+                || Volatile.Read(ref _saveFeedbackContextGeneration) != feedbackContext
+                || State.IsDirty || State.SavedRevision != attempt.Original.ContentRevision + 1
+                || _notice is not null) return;
+            ShowDurableSaveFeedback(new(attempt.Original.WorkspaceId!.Value, State.SavedRevision)
+                { OriginalOwner = attempt.Original.DisplayOwnerContext }, notice);
+            NotifySaveFeedbackProgress();
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            // Lost display observations/subscribers cannot undo a verified save.
+        }
     }
 
     public Task<CareerCreateExpenseEditorState?> PrepareCareerCreateExpenseEditAsync(
@@ -6290,8 +6377,9 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
-        if (State.WorkspaceId != request.WorkspaceId
-            || State.ContentRevision != request.ExpectedContentRevision)
+        CharacterOverviewState original = State;
+        if (original.WorkspaceId != request.WorkspaceId
+            || original.ContentRevision != request.ExpectedContentRevision)
         {
             throw new InvalidOperationException(
                 "This runner changed while attribute advancement was open. Reopen it before saving.");
@@ -6328,7 +6416,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
                 "Core rejected the attribute identity, legality, Karma budget, confirmation, expense, or reviewed revisions before mutation.");
         }
 
-        CharacterOverviewState original = State;
+        CareerNonstructuralSaveAttempt attempt = BeginCareerNonstructuralSave(original);
         CharacterCareerAttributeAdvanceReceipt? preparedReceipt =
             await _presenter.ApplyCareerAttributeAdvanceAsync(request, cancellationToken)
                 .ConfigureAwait(false);
@@ -6344,37 +6432,29 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
                 out CharacterCareerAttributeAdvanceReceipt expectedReceipt)
             && preparedReceipt == expectedReceipt;
         bool exactMutationApplied = exactReceipt
-            && State.Error is null
-            && State.WorkspaceId == request.WorkspaceId
-            && request.ExpectedContentRevision < long.MaxValue
-            && State.ContentRevision == request.ExpectedContentRevision + 1
+            && IsCareerNonstructuralSuccessorCurrent(attempt)
             && (State.IsDirty || State.SavedRevision == State.ContentRevision);
-        long appliedContentRevision = exactMutationApplied ? State.ContentRevision : 0;
-        if (exactMutationApplied && State.IsDirty)
-        {
-            await _presenter.SaveAsync(cancellationToken).ConfigureAwait(false);
-        }
-
         bool durableState = exactMutationApplied
-            && State.Error is null
-            && State.WorkspaceId == request.WorkspaceId
-            && State.ContentRevision == appliedContentRevision
-            && State.SavedRevision == appliedContentRevision
-            && !State.IsDirty;
-        NativeWorkspaceAuthoritySnapshot? authority = durableState
+            && await SaveExactCareerNonstructuralSuccessorAsync(attempt, cancellationToken).ConfigureAwait(false);
+        NativeWorkspaceAuthoritySnapshot? authority = durableState && IsCareerNonstructuralSuccessorCurrent(attempt)
             ? await TryRefreshWorkspaceAuthorityAsync(
                 expectedWorkspaceId: request.WorkspaceId,
                 expectedPayloadSha256: null,
-                cancellationToken).ConfigureAwait(false)
+                cancellationToken, expectedOwner: attempt.Original.DisplayOwnerContext).ConfigureAwait(false)
             : null;
         bool persisted = durableState
             && (!AndroidE2EAuthority.Enabled
                 || authority is not null && authority.Matches(State));
-        _notice = persisted
-            ? "Attribute advanced and exact Karma expense receipt saved."
-            : null;
-        await RefreshShellAfterCareerNonstructuralSaveAsync(original, cancellationToken).ConfigureAwait(false);
-        NotifyChanged();
+        if (persisted)
+        {
+            await PublishCareerNonstructuralSaveAsync(attempt,
+                "Attribute advanced and exact Karma expense receipt saved.").ConfigureAwait(false);
+        }
+        else
+        {
+            await RefreshShellAfterCareerNonstructuralSaveAsync(attempt.Original, cancellationToken).ConfigureAwait(false);
+            NotifyChanged();
+        }
         return persisted;
     }
 

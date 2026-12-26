@@ -12,27 +12,19 @@ document intents, Android Print Framework jobs, and Google Play update flows.
 
 ## Workflow
 
-- **Home** opens local files, starts a runner, resumes recent runners, and opens
-  linked online runners.
-- **Build** starts with the loaded runner and a short native list of build areas.
-  Each area opens a focused action page, then drills into small value groups.
-  The searchable, grouped action catalog still contains every desktop command.
-- **Play** is a native table view for the loaded runner and selected group, with
-  dice, condition tracking, and session notes.
-- **Campaign** is a native group view. A GM can create or edit a group, inspect
-  its roster, copy or share a browser-safe invite link, and manage Chronicle
-  Studio drafts and approvals without leaving the app.
-- **More** contains account linking, import/save/export/print, all actions, app
-  version, Google Play updates, and a focused Account & privacy page.
+On a phone, [MainShell](src/Chummer.Android/MainShell.cs) provides four destinations.
 
-Complex desktop workflows stay complete without becoming walls of text. Build
-uses Android-style list/detail navigation instead of horizontal web-like tabs;
-the command catalog first shows groups and only expands the chosen group. A
-command opens its shared workflow as a native modal. Choice and radio-style
-fields render as Android pickers; booleans use switches; long text uses editors.
-The same coordinator and page-level contracts compile against plain `net10.0`,
-which keeps the navigation/state layer reusable for a later iPhone shell while
-letting each platform keep its own visual conventions.
+- **Runners** opens the roster. Start a runner, open a local file or resume a
+  saved runner here.
+- **Runner** shows the selected character. Available creation, Career and
+  play actions depend on that runner and its current state.
+- **Stories** opens the selected runner's retained Origin material when it is
+  available. Opening the reader does not request another story.
+- **More** includes account linking, privacy controls and app information.
+
+The tablet layout has separate **Home**, **Build**, **Play**, **Campaign**
+and **More** destinations. The phone and tablet share a coordinator. The
+desktop client remains the place for comprehensive editing and amend authoring.
 
 ## Account linking
 
@@ -43,8 +35,8 @@ secure storage. It validates the grant on launch, refreshes it near expiry, and
 supports server-side revocation from **Unlink this device**. Account linking is
 optional and never moves or uploads local runner files by itself.
 
-After linking, **Home** can load the account's online runners directly into the
-native Build and Play pages. **Campaign** uses the same grant to list groups and
+After linking, **Runners** (**Home** on tablets) can load the account's online
+runners. Group features use the same grant to list groups and
 perform GM-authorized group mutations. Raw access tokens stay in Android secure
 storage, responses are `no-store`, and the group API does not return member user
 IDs. Invite links remain ordinary `https://chummer.run/groups/join/...` URLs so
@@ -66,8 +58,8 @@ and keeps source, upload, generation, outline, publication, and external-sharing
 approvals separate. Consent, spoiler review, redaction review, and source rights
 are independent checks. A machine-readable operator handoff carries only the
 source digest, approvals, and exact credit ceiling; source text and runner names
-remain outside it. The app never spends provider credits, uploads source
-material, publishes, or sends anything on a button's behalf.
+remain outside it. Creating the Chronicle handoff does not spend provider credits, upload
+source material or publish the book.
 
 Desktop window operations become document/task tabs. Desktop file dialogs use
 Android's document picker. Printing uses Android Print Framework. Play-installed

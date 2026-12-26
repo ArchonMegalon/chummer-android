@@ -126,6 +126,8 @@ internal static partial class AfterRunAuthorityHarness
     internal static Task RunRiggerPreferencesAsync(string contentRoot)
     {
         CheckSuggestionSession();
+        AssertTransitionToLocalReview(
+            new CompletionReadProgress(new CompletionRoundProgress(CompletionRoundPhase.Waiting, 0, 0)), 1);
         var needs = new CharacterCreationVehicleRequirements(CharacterCreationMobilityRequirement.OwnedTransport,
             CharacterCreationDroneRequirement.OwnedDrone, 3, 1, true);
         var vehicle = Guid.NewGuid();
@@ -429,6 +431,24 @@ internal static partial class AfterRunAuthorityHarness
                         && !MinimalVisible(page).Any(row => row.AutomationId == "creation-completion-read-busy")
                         && !coordinator.TryGetPendingCreationCompletion(out _, out _, out _),
                         "One settings read and one cancelled consent must leave no request or pending operation.");
+                    var restored = Field<Button>("continue");
+                    Require(!ReferenceEquals(accept, restored) && restored.IsEnabled
+                        && Field<Picker>("transport").SelectedIndex == 1 && Field<Picker>("drones").SelectedIndex == 1
+                        && Field<Entry>("seats").Text == "3" && Field<Entry>("pilot").Text == "1"
+                        && Field<Switch>("purchases").IsToggled,
+                        "Declining Send must restore the editable Rigger preferences on this runner only.");
+                    ((IButtonController)accept).SendClicked();
+                    Require(fixture.StarterAiPreferenceReads == reads + 1, "A detached review started a settings check.");
+                    Field<Entry>("seats").Text = "4";
+                    await ClickHostedAsync(restored);
+                    Require(fixture.StarterAiPreferenceReads == reads + 2 && alerts.Titles.Count == 2
+                        && alerts.Messages.Last().Contains("Minimum seats: 4", StringComparison.Ordinal)
+                        && peer.OpenCalls == 0 && peer.RoundCalls == 0,
+                        "An edited form must request new consent without reusing the declined request.");
+                    await ClickHostedAsync(Field<Button>("cancel"));
+                    Require(!MinimalVisible(page).Any(row => row.AutomationId == prefix + "continue")
+                        && CompletionPageControl<Button>(page, "creation-completion-ai-request").IsEnabled,
+                        "Explicit Cancel must drop the form and return to manual choices.");
                     Console.WriteLine("PASS Rigger 3 seats, Pilot 1, purchases allowed, consent declined without dispatch.");
                     return;
                 }
@@ -1427,6 +1447,10 @@ internal static partial class AfterRunAuthorityHarness
                             .Single(control => control.AutomationId == "creation-completion-stage-count");
                         var checkingBar = checkingProgress.Children.OfType<ProgressBar>()
                             .Single(control => control.AutomationId == "creation-completion-stage-progress");
+                        Require(CompletionPageControl<Button>(fresh, "creation-completion-stop-waiting").IsEnabled
+                            && !MinimalVisible(fresh).Any(control => control.AutomationId is "creation-completion-cancel"
+                                or "creation-completion-ai-cancel"),
+                            "A pending status read must offer local exit without discarding or canceling the original.");
                         Require(checkingSpinner.IsRunning
                             && checkingStatus.Text == CreationCompletionPage.Copy("Ai.CheckingOriginal",
                                 "Checking the original request and reviewing its suggestions. This may take a while…"),

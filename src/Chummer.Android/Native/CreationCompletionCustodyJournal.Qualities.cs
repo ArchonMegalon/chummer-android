@@ -46,10 +46,11 @@ public sealed partial class CreationCompletionCustodyJournal
                     OperationIds = [.. state.OperationIds, captured.Quality.OperationId]
                 } };
                 ValidateRound(next);
+                rows = rows.ToArray();
                 rows[index] = next;
                 // An ordinary full journal is a refusal, not corruption. Preserve
                 // existing pending decisions and keep read-only recovery available.
-                if (SerializeEnvelope(envelope.Rows, rows).Length > MaximumBytes) return false;
+                if (!FitsRoundUpdate(envelope, rows)) return false;
                 WriteLocked(envelope.Rows, rows);
                 updated = next;
                 return true;
@@ -118,8 +119,9 @@ public sealed partial class CreationCompletionCustodyJournal
                 }
                 var next = current with { Quality = nextState };
                 ValidateRound(next);
+                rows = rows.ToArray();
                 rows[index] = next;
-                if (SerializeEnvelope(envelope.Rows, rows).Length > MaximumBytes) return false;
+                if (!FitsRoundUpdate(envelope, rows)) return false;
                 WriteLocked(envelope.Rows, rows);
                 updated = next;
                 return true;

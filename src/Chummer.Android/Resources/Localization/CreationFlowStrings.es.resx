@@ -2477,6 +2477,7 @@
   <data name="Completion.Equipment.Transport" xml:space="preserve"><value>Elige los requisitos de transporte y drones. También puedes optar por no comprar nada.</value></data>
   <data name="Completion.Equipment.Purchase" xml:space="preserve"><value>Elige una oferta de vehículos o drones para revisarla. Aún no se compra nada.</value></data>
   <data name="Completion.Ai.ReviewingChoices" xml:space="preserve"><value>Comprobando tus elecciones con las reglas…</value></data>
+  <data name="Completion.Ai.StopWaiting" xml:space="preserve"><value>Dejar de esperar y volver a Creación</value></data>
   <data name="Completion.Ai.CheckingOriginal" xml:space="preserve"><value>Se está comprobando la solicitud original y revisando sus sugerencias. Esto puede tardar un poco…</value></data>
   <data name="Completion.Ai.LocalHistoryUnavailable" xml:space="preserve"><value>El historial local de finalización no está disponible. Prueba a reiniciar la aplicación una vez. Si el problema continúa, vuelve a la creación manual. Conserva los datos de la aplicación y no envíes otra solicitud.</value></data>
   <data name="Completion.Ai.StorageUnavailable" xml:space="preserve"><value>El almacenamiento para recuperar solicitudes de IA no está disponible. Conserva los datos de la aplicación y vuelve a abrirla antes de reintentar.</value></data>

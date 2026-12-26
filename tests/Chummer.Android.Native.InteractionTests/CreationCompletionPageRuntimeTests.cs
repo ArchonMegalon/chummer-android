@@ -2664,6 +2664,17 @@ internal static partial class AfterRunAuthorityHarness
         finally { resources.ReleaseAllResources(); }
     }
 
+    private static void AssertTransitionToLocalReview(CompletionReadProgress progress, long sequence)
+    {
+        progress.BeginProposalReview();
+        Require(progress.Deterministic?.Stage == CompletionAnalysisStage.PreparingReview && progress.Fraction == 0
+            && progress.TryReport(new CompletionAnalysisProgress(CompletionAnalysisStage.StartingCash, 1, 2))
+            && !progress.TryReport(new CompletionRoundProgress(CompletionRoundPhase.Waiting, 3, sequence++))
+            && progress.RoundProgress is null && progress.Fraction == 0.5
+            && progress.Deterministic?.Stage == CompletionAnalysisStage.StartingCash,
+            "The local review must replace hosted progress and reject late transport callbacks.");
+    }
+
     private static void AssertCompletionRoundProjection(IReadOnlyDictionary<string, string> roundCopy)
     {
         var progress = new CompletionReadProgress(new CompletionRoundProgress(CompletionRoundPhase.Waiting, 0, 0));
@@ -2704,6 +2715,7 @@ internal static partial class AfterRunAuthorityHarness
             Require(progress.TryReport(new CompletionRoundProgress(phase, 3, sequence++))
                 && !progress.IsAnalyzing && progress.Fraction is null && progress.CountText == count,
                 "Waiting or reconciling was counted as analyzed work.");
+        AssertTransitionToLocalReview(progress, sequence);
         foreach (var phase in Enum.GetValues<CompletionRoundPhase>())
         {
             string localized = roundCopy[phase.ToString()];

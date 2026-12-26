@@ -345,6 +345,11 @@ internal static class Program
             await AfterRunAuthorityHarness.RunCareerOwnerUnavailableAsync(args[1]);
             return;
         }
+        if (args.Length == 1 && args[0] == "--career-durable-save-feedback")
+        {
+            await CareerDurableSaveFeedbackTests.RunAsync();
+            return;
+        }
         if (args.Length == 2 && args[0] == "--implant-recovery-content-root")
         {
             await AfterRunAuthorityHarness.RunImplantRecoveryAsync(args[1]);
