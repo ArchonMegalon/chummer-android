@@ -2143,6 +2143,9 @@ Source: {4}</value>
   <data name="The original action was not applied." xml:space="preserve">
     <value>The original action was not applied.</value>
   </data>
+  <data name="The original reservation result could not be confirmed." xml:space="preserve">
+    <value>The original reservation result could not be confirmed.</value>
+  </data>
   <data name="The original reservation remains retained. Check its result." xml:space="preserve">
     <value>The original reservation remains retained. Check its result.</value>
   </data>

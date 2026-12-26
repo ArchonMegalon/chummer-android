@@ -1915,6 +1915,9 @@ Fuente: {4}</value>
   <data name="The original action was not applied." xml:space="preserve">
     <value>La acción original no se aplicó.</value>
   </data>
+  <data name="The original reservation result could not be confirmed." xml:space="preserve">
+    <value>No se pudo confirmar el resultado de la reserva original.</value>
+  </data>
   <data name="The original reservation remains retained. Check its result." xml:space="preserve">
     <value>Se conserva la reserva original. Comprueba su resultado.</value>
   </data>

@@ -15,7 +15,11 @@ internal sealed record NativeRecoveryReview(NativeRecoveryScreen Screen, Sr5Reco
 internal sealed record NativeConditionTransferReview(NativeRecoveryScreen Screen, SessionConditionTransferReview Review);
 internal sealed record NativeConditionTransferResolution(CareerSocialEntry Entry, bool Pending);
 internal sealed record NativeRecoveryResolution(CareerSocialEntry Entry, Sr5RecoveryResult Result, bool Pending,
-    NativeRecoveryScreen? PreparedScreen = null, NativeRecoveryPlanFailure? PlanFailure = null);
+    NativeRecoveryScreen? PreparedScreen = null, NativeRecoveryPlanFailure? PlanFailure = null)
+{
+    // Display feedback only; this cannot establish success or absence.
+    internal bool OriginalResultUnavailable { get; init; }
+}
 internal enum NativeRecoveryPlanFailure { Unavailable, Stale, ReadFailed, Interrupted }
 internal enum NativeRecoveryStage { CheckingOriginalResult, RefreshingRunner }
 
@@ -304,6 +308,7 @@ public sealed partial class RunnerSessionCoordinator
         if (!current() || !IsNaturalRecoveryEntryCurrent(entry) || token.IsCancellationRequested)
             return new(entry, new(Sr5RecoveryOutcome.Unknown), true);
         SessionNaturalRecoveryReceipt? acknowledged = null;
+        bool interrupted = false;
         try
         {
             await Task.Run(() =>
@@ -327,8 +332,11 @@ public sealed partial class RunnerSessionCoordinator
                         () => _naturalRecovery!.Execute(entry.Owner.Owner, command, token));
             });
         }
-        catch (Exception ex) when (ex is not OutOfMemoryException) { }
-        return await ResolveNaturalRecoveryAsync(entry, pending, current, token, stageChanged, readbackAccepted, acknowledged);
+        catch (Exception ex) when (ex is not OutOfMemoryException) { interrupted = true; }
+        var resolution = await ResolveNaturalRecoveryAsync(entry, pending, current, token, stageChanged, readbackAccepted, acknowledged);
+        return interrupted && resolution.Pending && pending.SessionReview is not null
+            && command.Request.Action == Sr5RecoveryAction.Reserve
+            ? resolution with { OriginalResultUnavailable = true } : resolution;
     }, token);
 
     internal Task<NativeRecoveryResolution?> RecoverNaturalRecoveryAsync(NativeRecoveryScreen screen,
@@ -587,7 +595,11 @@ public sealed partial class RunnerSessionCoordinator
                 || !IsNaturalRecoveryEntryCurrent(fresh)) return unknown;
             return new(fresh, result, false, prepared, failure);
         }
-        catch (Exception ex) when (ex is not OutOfMemoryException) { return unknown; }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            return unknown with { OriginalResultUnavailable = pending.SessionReview is not null
+                && pending.Command.Request.Action == Sr5RecoveryAction.Reserve };
+        }
     }
     internal bool IsNaturalRecoverySelectionCurrent(CareerSocialEntry entry) => RecoveryIdentityCurrent(entry);
 
