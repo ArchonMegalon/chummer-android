@@ -95,7 +95,7 @@ public sealed partial class CreationCompletionPage
     }
 
     private bool VehiclePreferenceCurrent(VehiclePreferenceReview review)
-        => !_busy && !_applyStarted && !_aiRunning && !_aiRecovering && !_aiRecoveryAvailable
+        => !_busy && !_applyStarted && Suggestions.Pending is null && !Suggestions.Recovering && !Suggestions.HasOriginal
            && Navigation.ModalStack.Count == 0
            && CurrentInput(review.Appearance, review.Version)
            && ReferenceEquals(_display, review.Display) && ReferenceEquals(_inputs, review.Inputs)

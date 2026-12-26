@@ -39,11 +39,11 @@ public sealed partial class CreationCompletionPage
     // Keep its custody and confirmed choices; offer the existing manual return path.
     private bool HasInvalidConfirmedQualityResponse()
     {
-        if (_busy || _aiRunning || _aiRecovering || _proposal is not null
+        if (_busy || Suggestions.Pending is not null || Suggestions.Recovering || _proposal is not null
             || !_blockers.Contains("completion.ooda.response-invalid", StringComparer.Ordinal))
             return false;
         var snapshot = Coordinator.CreationCompletionQualitySnapshot();
-        return snapshot is null ? _confirmedQualityRecoveryAvailable
+        return snapshot is null ? Suggestions.Observed?.ConfirmedQuality == true
             : !snapshot.PendingCommand && snapshot.Status.State == "confirmed";
     }
 
@@ -80,7 +80,7 @@ public sealed partial class CreationCompletionPage
         var snapshot = Coordinator.CreationCompletionQualitySnapshot();
         if (snapshot is null)
         {
-            if (!_confirmedQualityRecoveryAvailable) return false;
+            if (Suggestions.Observed?.ConfirmedQuality != true) return false;
             _body.Add(NativeTheme.Title(Copy("Quality.Title", "Review qualities"), 22));
             RenderConfirmedQualityRecovery(appearance, render);
             return true;

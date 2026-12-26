@@ -19,20 +19,26 @@ class FinalizationOwnerNavigationSourceContractTests(unittest.TestCase):
         for guard in ("!IsCurrentPage(appearance)", "render != _render", "_leaving || _discarding",
                       "_applyStarted && !afterRejection", "!Coordinator.CanReturnFromCreationCompletion(original)"):
             self.assertIn(guard, cancel[:dispatch])
-        refusal = cancel[dispatch:].split("if (!Current()) return;", 1)[0]
-        self.assertIn("if (!await Coordinator.DiscardCreationCompletionExplicitAsync", cancel)
-        self.assertIn('Copy("Ai.DiscardFailed"', refusal)
-        self.assertIn("return;", refusal)
-        self.assertNotIn("Navigation.", refusal)
         current = cancel.split("bool Current() =>", 1)[1].split(";", 1)[0]
-        for guard in ("IsCurrentPage(appearance)", "render == _render", "!_applyStarted"):
+        for guard in ("IsCurrentPage(appearance)", "render == _render", "!_applyStarted",
+                      "AiRecoveryScopeCurrent(original, appearance)", "Coordinator.CanReturnFromCreationCompletion(original)"):
             self.assertIn(guard, current)
-        custody = cancel.index("await Coordinator.HasCreationCompletionAiCustodyAsync(ReadToken)")
-        self.assertIn("if (!Current()) return;", cancel[dispatch:custody])
-        self.assertIn("if (!Current()) return;", cancel[custody:navigation])
-        assignment = cancel.index("_aiRecoveryAvailable = recoveryAvailable;")
-        self.assertLess(custody, assignment)
-        self.assertIn("if (!Current()) return;", cancel[custody:assignment])
+        custody = "await RefreshAiRecoveryAsync(original, appearance, ReadToken);"
+        before = cancel.index(custody)
+        after = cancel.index(custody, dispatch)
+        self.assertLess(before, dispatch)
+        self.assertIn("if (!Current() || !AiRecoveryCurrent()) return;", cancel[before:dispatch])
+        self.assertIn("bool discarded = await Coordinator.DiscardCreationCompletionExplicitAsync", cancel)
+        self.assertIn("if (!Current()) return;", cancel[dispatch:after])
+        refusal = cancel.index("if (!discarded)", after)
+        self.assertIn("if (!Current() || !AiRecoveryCurrent()) return;", cancel[after:refusal])
+        failure = cancel[refusal:].split("}", 1)[0]
+        for guard in ("_proposalNeedingStatus = proposal;", "discardFailed = true;", "return;"):
+            self.assertIn(guard, failure)
+        self.assertNotIn("Navigation.", failure)
+        notice = cancel.index('Copy("Ai.DiscardFailed"', refusal)
+        self.assertIn("if (discardFailed && AiRecoveryCurrent())", cancel[refusal:notice])
+        self.assertLess(notice, navigation)
         self.assertIn("catch (OperationCanceledException) { return; }", cancel)
         self.assertLess(cancel.index("_inputVersion++;"), navigation)
         self.assertIn("return _applyStarted || _leaving || base.OnBackButtonPressed();", source)
@@ -103,7 +109,7 @@ class FinalizationOwnerNavigationSourceContractTests(unittest.TestCase):
         self.assertLess(handler.index("!Current(appearance, render)"), handler.index("select(choices["))
         self.assertIn("InvalidateProposal();", handler)
         invalidation = source.split("private void InvalidateProposal()", 1)[1].split("private async Task BuildAiAsync()", 1)[0]
-        for retired in ("_inputVersion++;", "_proposal = null;", "_review = null;", '_roll = string.Empty;'):
+        for retired in ("_inputVersion++;", "_proposal = _proposalNeedingStatus = null;", "_review = null;", '_roll = string.Empty;'):
             self.assertIn(retired, invalidation)
         self.assertNotIn("_preferredTradition =", invalidation)
         self.assertNotIn("_preferredStream =", invalidation)
@@ -233,7 +239,7 @@ class FinalizationOwnerNavigationSourceContractTests(unittest.TestCase):
         self.assertIn("await RequestSuggestionsAsync();", ai)
         build = source.split("private async Task RequestSuggestionsAsync(", 1)[1].split("private void RenderProposal()", 1)[0]
         invocation = build.index("await Coordinator.LoadCreationCompletionStartingCashAsync(proposal, readToken)")
-        token = build.index("CancellationToken readToken = aiReads.Token;")
+        token = build.index("CancellationToken readToken = send.Token;")
         self.assertLess(build.index("await ConfirmHostedRequestAsync("), build.index("if (intent is null || !CanStartHostedRequest()) return;"))
         self.assertLess(build.index("if (intent is null || !CanStartHostedRequest()) return;"), token)
         self.assertLess(account.index("await preference.ReadAsync()"), account.index("RefreshSuggestedLanguage(inputs);"))
@@ -243,12 +249,16 @@ class FinalizationOwnerNavigationSourceContractTests(unittest.TestCase):
         self.assertIn("CanRetainLanguage(previousDisplay, display, languageInputs, inputs.SnapshotDigest)", source)
         self.assertIn("selected.Any(row => row.IsNativeLanguage)", source)
         self.assertIn("Current() && preference.IsCurrent && Bound()", account)
-        linked = build.index("var aiReads = CancellationTokenSource.CreateLinkedTokenSource(ReadToken);")
-        self.assertLess(linked, build.index("_aiReads = aiReads;"))
-        self.assertLess(build.index("_aiReads = aiReads;"), token)
+        linked = build.index("var send = Suggestions.StartSend(ReadToken);")
+        self.assertLess(build.index("if (intent is null || !CanStartHostedRequest()) return;"), linked)
+        self.assertIn("if (send is null) return;", build[linked:token])
+        session = (NATIVE / "CompletionSuggestionSession.cs").read_text(encoding="utf-8")
+        self.assertIn("CancellationTokenSource.CreateLinkedTokenSource(pageToken)", session)
+        self.assertIn("if (!CanSend || pageToken.IsCancellationRequested) return null;", session)
+        self.assertIn("return Pending = new Send(pageToken);", session)
         self.assertLess(token, build.index("var result = await Coordinator.BuildCreationCompletionAiProposalAsync("))
         self.assertLess(token, invocation)
-        self.assertIn("WorkerPageCurrent, analysis.ReportRound, readToken, attempt)", build)
+        self.assertIn("WorkerPageCurrent, analysis.ReportRound, readToken, send.Attempt)", build)
         self.assertNotIn("BuildCreationCompletionProposalAsync", source)
         normalized = " ".join(build.split())
         self.assertIn("bool WorkerPageCurrent() => !readToken.IsCancellationRequested && Interlocked.Read(ref _inputVersion) == version && Coordinator.SaveFeedbackContext.Selection == selection;", normalized)

@@ -705,7 +705,7 @@ internal static partial class AfterRunAuthorityHarness
                     && ReferenceEquals(section.Navigation.NavigationStack.Last(), page)
                     && page.Navigation.NavigationStack.SequenceEqual(section.Navigation.NavigationStack),
                     "Recovered Quality draft requires the actual completion page at the top of the Shell stack.");
-                Require(Field<bool>("_aiRecoveryChecked")
+                Require(page.Suggestions.Observed is not null
                     && Field<CharacterCreationCompletionReviewInputs?>("_inputs") is null
                     && page.LoadObservations.Count == 0
                     && Field<CompletionAssistantProposal?>("_proposal") is null
@@ -749,7 +749,7 @@ internal static partial class AfterRunAuthorityHarness
                     service.BeforeCampaignDraftReview = null;
                     assignedProposal = Field<CompletionAssistantProposal?>("_proposal");
                     adoptedInputs = Field<CharacterCreationCompletionReviewInputs?>("_inputs");
-                    Require(++hydrations == 1 && Field<bool>("_aiRecovering")
+                    Require(++hydrations == 1 && page.Suggestions.Recovering
                         && assignedProposal is not null && adoptedInputs is not null
                         && runtime.Coordinator.IsCreationCompletionProposalCurrent(assignedProposal)
                         && runtime.Coordinator.IsCreationCompletionInputsCurrent(adoptedInputs)
@@ -854,8 +854,8 @@ internal static partial class AfterRunAuthorityHarness
                         current_page = ReferenceEquals(Shell.Current?.CurrentPage, page),
                         navigation_top_page = ReferenceEquals(page.Navigation.NavigationStack.LastOrDefault(), page),
                         navigation_completed = Field<TaskCompletionSource<bool>?>("_appearanceNavigation")?.Task.IsCompleted == true,
-                        custody_checked = Field<bool>("_aiRecoveryChecked"),
-                        custody_available = Field<bool>("_aiRecoveryAvailable"),
+                        custody_checked = page.Suggestions.Observed is not null,
+                        custody_available = page.Suggestions.HasOriginal,
                         inputs_present = Field<CharacterCreationCompletionReviewInputs?>("_inputs") is not null,
                         load_observations = page.LoadObservations.Count,
                         load_stage = load?.Stage switch
@@ -966,8 +966,8 @@ internal static partial class AfterRunAuthorityHarness
                         "Cold Quality recovery requires matching page and Shell navigation stacks.");
                 }
                 RequireActualTopPage();
-                Require(Field<bool>("_aiRecoveryChecked"), "Cold retained Quality did not check recovery custody.");
-                Require(Field<bool>("_aiRecoveryAvailable"), "Cold retained Quality did not expose retained recovery custody.");
+                Require(page.Suggestions.Observed is not null, "Cold retained Quality did not check recovery custody.");
+                Require(page.Suggestions.HasOriginal, "Cold retained Quality did not expose retained recovery custody.");
                 Require(runtime.Coordinator.CreationCompletionQualitySnapshot() is null,
                     "Cold retained Quality restored a live Quality snapshot before explicit recovery.");
                 Require(Field<CharacterCreationCompletionReviewInputs?>("_inputs") is null,
@@ -1065,8 +1065,8 @@ internal static partial class AfterRunAuthorityHarness
                 Require(!CurrentInput(), "Stale Confirm regained page input authority.");
                 Require(ReferenceEquals(inputs, Field<CharacterCreationCompletionReviewInputs?>("_inputs")),
                     "Stale Confirm replaced the original page inputs.");
-                Require(Field<bool>("_aiRecoveryChecked"), "Stale Confirm lost the recovery custody check.");
-                Require(Field<bool>("_aiRecoveryAvailable"), "Stale Confirm lost original-request recovery availability.");
+                Require(page.Suggestions.Observed is not null, "Stale Confirm lost the recovery custody check.");
+                Require(page.Suggestions.HasOriginal, "Stale Confirm lost original-request recovery availability.");
                 Require(fixture.CompletionRequests == calls, "Stale Confirm sent a completion request.");
                 Require(fixture.ContinuationRequests == continuations, "Stale Confirm read the continuation roster.");
                 Require(peer.QualityReads == reads, "Stale Confirm read the Quality quote.");

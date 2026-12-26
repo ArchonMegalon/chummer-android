@@ -151,10 +151,12 @@ internal static partial class AfterRunAuthorityHarness
                 AssertMessages([.. missingResultCodes, "completion-ui-request-preparation-failed"],
                     culture.ResultUnavailable, culture.PreparationFailed);
 
-                // An old availability flag without a current custody observation cannot confirm a retained original.
+                // A retained original observed on an old appearance is not current custody.
                 var unconfirmedRecovery = new CreationCompletionPage(coordinator);
-                typeof(CreationCompletionPage).GetField("_aiRecoveryAvailable", BindingFlags.Instance | BindingFlags.NonPublic)!
-                    .SetValue(unconfirmedRecovery, true);
+                var session = unconfirmedRecovery.Suggestions;
+                Require(session.Publish(session.BeginRead(), new(coordinator.State, -1,
+                    RunnerSessionCoordinator.CompletionAiCustodyState.Retained, false)) && session.HasOriginal,
+                    "Setup needs a real stale observation.");
                 AssertPageMessages(unconfirmedRecovery, missingResultCodes, culture.ResultUnavailable);
                 AssertPageMessages(unconfirmedRecovery, ["completion-ui-request-preparation-failed"], culture.PreparationFailed);
 
@@ -1916,7 +1918,7 @@ internal static partial class AfterRunAuthorityHarness
                         "stage=initial-refresh-return; actual top page did not retain the retired owner for AddCancel Return");
                     var returnNavigation = root.Navigation.NavigationStack.ToArray();
                     var returnFiles = ReadReturnFiles();
-                    long recoveryReads = PageField<long>("_aiRecoveryReadVersion");
+                    long recoveryReads = page.Suggestions.ReadVersion;
                     var staleReturn = CompletionPageControl<Button>(page, "creation-completion-return");
                     Require(staleReturn.IsEnabled
                         && staleReturn.Text == CreationCompletionPage.Copy("Quality.ReturnToCreation", "Return to manual Creation"),
@@ -1960,15 +1962,15 @@ internal static partial class AfterRunAuthorityHarness
                                 currentFiles.TryGetValue(pair.Key, out var bytes) && bytes.SequenceEqual(pair.Value)),
                             "stage=initial-refresh-return; Return changed workspace or private custody files");
                         Require(service.DraftReviewCalls == 0 && service.DraftApplyCalls == 0
-                            && reader.Calls == originalReads && PageField<long>("_aiRecoveryReadVersion") == recoveryReads
+                            && reader.Calls == originalReads && page.Suggestions.ReadVersion == recoveryReads
                             && ReferenceEquals(PageField<CharacterOverviewState?>("_display"), original)
                             && !coordinator.CanReturnFromCreationCompletion(original)
                             && PageField<CharacterCreationCompletionReviewInputs?>("_inputs") is null
                             && PageField<CompletionAssistantProposal?>("_proposal") is null
                             && PageField<CharacterCreationCompletionDraftReview?>("_draftReview") is null
-                            && PageField<object?>("_aiAttempt") is null && page.PreviewObservations.Count == 0
+                            && page.Suggestions.Pending?.Attempt is null && page.PreviewObservations.Count == 0
                             && !PageField<bool>("_discarding") && !PageField<bool>("_applyStarted")
-                            && !PageField<bool>("_aiRunning") && !PageField<bool>("_confirming")
+                            && page.Suggestions.Pending is null && !PageField<bool>("_confirming")
                             && !MinimalVisible(page).Any(control => control.AutomationId is "creation-completion-cancel"
                                 or "creation-completion-ai-request" or "creation-completion-preview" or "creation-completion-archetype")
                             && owners.ActiveLeases == 0 && alerts.Titles.Count == 0,

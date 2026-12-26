@@ -9,15 +9,15 @@ public sealed partial class CreationCompletionPage
     private const string HostedRequestResultUnavailable = "completion-ui-request-result-unavailable";
 
     private bool AiRoundCapacityReached()
-        => AiRecoveryCurrent() && !_aiRecoveryAvailable
-           && (_aiCustodyState == RunnerSessionCoordinator.CompletionAiCustodyState.Capacity
+        => AiRecoveryCurrent() && !Suggestions.HasOriginal
+           && (Suggestions.Observed?.State == RunnerSessionCoordinator.CompletionAiCustodyState.Capacity
                || _blockers.Contains(RunnerSessionCoordinator.CompletionRoundCapacity, StringComparer.Ordinal));
 
     private static string AiRoundCapacityText => Copy("Ai.RoundCapacity",
         "AI request history on this device is full. A new request cannot be sent. Return to creation and continue editing manually. Keep your app data; reopening this page does not free space.");
 
     private string HostedRequestFailureText()
-        => AiRecoveryCurrent() && _aiRecoveryAvailable
+        => AiRecoveryCurrent() && Suggestions.HasOriginal
             ? Copy("Ai.RecoveryRequired", "The original AI request needs checking. Use Check original AI request or Stop AI; reopening this page will not repeat it.")
             : Copy("Ai.RequestResultUnavailable", "The app could not finish loading the result of this request. Return to creation and continue editing manually. Keep your app data and do not send another request while its outcome is unknown.");
 
@@ -31,11 +31,11 @@ public sealed partial class CreationCompletionPage
            && Coordinator.IsCreationFinalizationDisplayCurrent(_display) && InputsCurrent();
 
     private bool CanStartHostedRequest()
-        => !_busy && !_confirming && !_applyStarted && !_leaving && !_aiRunning && !_aiRecovering
+        => !_busy && !_confirming && !_applyStarted && !_leaving && Suggestions.CanSend
            && !HasUnresolvedHostedResult(_blockers)
            && !AiRoundCapacityReached()
            && !_preparationDeferredForRecovery
-           && AiRecoveryCurrent() && !_aiRecoveryAvailable && _proposal is null && Navigation.ModalStack.Count == 0
+           && AiRecoveryCurrent() && _proposal is null && Navigation.ModalStack.Count == 0
            && CurrentInput(CaptureAppearanceGeneration(), _inputVersion) && HostedRequestContextCurrent();
 
     private async Task<CompletionAssistantIntent?> ConfirmHostedRequestAsync(CharacterCreationCompletionReviewInputs inputs,
@@ -52,7 +52,7 @@ public sealed partial class CreationCompletionPage
         bool Current() => CurrentInput(appearance, version) && HostedRequestContextCurrent()
             && !HasUnresolvedHostedResult(_blockers)
             && !AiRoundCapacityReached()
-            && AiRecoveryCurrent() && !_aiRecoveryAvailable
+            && AiRecoveryCurrent() && Suggestions.CanSend
             && ReferenceEquals(_inputs, inputs)
             && Navigation.NavigationStack.SequenceEqual(stack) && Navigation.ModalStack.Count == 0;
         if (!Current()) return null;

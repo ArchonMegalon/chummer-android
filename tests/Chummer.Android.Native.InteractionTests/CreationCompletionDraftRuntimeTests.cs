@@ -78,8 +78,54 @@ internal static partial class AfterRunAuthorityHarness
         => RunCreationCompletionHostedDraftSelectionAsync(contentRoot, deselectOptionalQuality: false,
             checkColdPageRestart: true, checkColdPageUnavailable: true, checkColdPageOwnerChange: true);
 
+    private static void CheckSuggestionSession()
+    {
+        var session = new CompletionSuggestionSession();
+        var display = CharacterOverviewState.Empty;
+        var empty = new CompletionSuggestionSession.Observation(display, 1,
+            RunnerSessionCoordinator.CompletionAiCustodyState.Empty, false);
+        var original = new CompletionSuggestionSession.Observation(display, 1,
+            RunnerSessionCoordinator.CompletionAiCustodyState.Retained, true);
+        using var lifetime = new CancellationTokenSource();
+        var late = session.BeginRead();
+        Require(session.StartSend(lifetime.Token) is null && session.Publish(session.BeginRead(), original)
+            && !session.Publish(late, empty) && session.HasOriginal && !session.CanSend,
+            "An old empty read must never authorize a Send over a newer retained request.");
+        foreach (var state in new[] { RunnerSessionCoordinator.CompletionAiCustodyState.Unavailable,
+                     RunnerSessionCoordinator.CompletionAiCustodyState.Capacity })
+        {
+            Require(session.Publish(session.BeginRead(), new(display, 1, state, true))
+                && !session.CanSend && !session.HasOriginal && session.Observed?.ConfirmedQuality == false,
+                "Unreadable or full request history cannot authorize Send or imply an original.");
+        }
+
+        Require(session.Publish(session.BeginRead(), empty), "Setup needs empty custody.");
+        var send = session.StartSend(lifetime.Token) ?? throw new InvalidOperationException("Send did not start.");
+        Require(session.StartSend(lifetime.Token) is null && session.StartRecovery() && !session.StartRecovery(),
+            "Duplicate gestures must not start a second Send or Stop.");
+        send.Cancel();
+        Require(send.Token.IsCancellationRequested && ReferenceEquals(send, session.Pending),
+            "Stop must retain its exact canceled Send while the original is being checked.");
+        var stop = session.BeginRead();
+        session.EndSend(send);
+        Require(session.Publish(stop, empty) && session.StartSend(lifetime.Token) is null,
+            "Send cleanup cannot enable another request during Stop.");
+        session.EndRecovery();
+        var next = session.StartSend(lifetime.Token) ?? throw new InvalidOperationException("New Send did not start.");
+        lifetime.Cancel();
+        Require(next.Token.IsCancellationRequested && !ReferenceEquals(next.Attempt, send.Attempt),
+            "A new gesture needs its own attempt linked to the current page.");
+        session.EndSend(next);
+        var retired = session.BeginRead();
+        session.ForgetObservation();
+        Require(!session.Publish(retired, empty) && !session.CanSend,
+            "A late read from a retired page cannot reopen Send.");
+        Console.WriteLine("PASS Starter suggestions session isolation.");
+    }
+
     internal static Task RunRiggerPreferencesAsync(string contentRoot)
     {
+        CheckSuggestionSession();
         var needs = new CharacterCreationVehicleRequirements(CharacterCreationMobilityRequirement.OwnedTransport,
             CharacterCreationDroneRequirement.OwnedDrone, 3, 1, true);
         var vehicle = Guid.NewGuid();
@@ -1302,7 +1348,7 @@ internal static partial class AfterRunAuthorityHarness
                     var statusHeld = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                     var releaseStatus = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                     var statusResponse = fixture.CompletionResponse!;
-                    var recoveryDisplay = DraftPageField<CharacterOverviewState>(fresh, "_aiRecoveryDisplay");
+                    var recoveryDisplay = fresh.Suggestions.Observed!.Display;
                     var recoveryMessages = freshAlerts.Messages.ToArray();
                     long appearance = IssuedPageField<long>(fresh, "_appearanceGeneration");
                     int qualityReads = peer.QualityReads, preferenceReads = fixture.StarterAiPreferenceReads;
@@ -1370,7 +1416,7 @@ internal static partial class AfterRunAuthorityHarness
                         }
                         Require(statusHeld.Task.IsCompletedSuccessfully,
                             "SETUP: original-status response was not held.");
-                        Require(!pendingStatus.IsCompleted && DraftPageField<object>(fresh, "_aiRecovering") is true
+                        Require(!pendingStatus.IsCompleted && fresh.Suggestions.Recovering
                             && commands.Count == 7 && fixture.CompletionRequests == 7 && peer.QualityReads == qualityReads + 1
                             && coldOwners.Capture() == coldOwner && lateResponse is not null,
                             "SETUP: the original status request must already be in flight before changing accounts.");
@@ -1513,8 +1559,8 @@ internal static partial class AfterRunAuthorityHarness
                             && !cold.Coordinator.TryGetPendingCreationCompletion(out _, out _, out _)
                             && !cold.Coordinator.HasColdCompletionCustody()
                             && DraftPageField<object>(fresh, "_busy") is false
-                            && DraftPageField<object>(fresh, "_aiRunning") is false
-                            && DraftPageField<object>(fresh, "_aiRecovering") is false
+                            && fresh.Suggestions.Pending is null
+                            && !fresh.Suggestions.Recovering
                             && DraftPageFieldOrNull<CompletionQualityChoiceDraft>(fresh, "_qualityDraft") is null
                             && DraftPageFieldOrNull<CompletionAssistantProposal>(fresh, "_proposal") is null
                             && DraftPageFieldOrNull<CharacterCreationCompletionDraftReview>(fresh, "_draftReview") is null
@@ -1674,7 +1720,7 @@ internal static partial class AfterRunAuthorityHarness
                             or "creation-completion-review-selected" or "creation-completion-review-draft"
                             or "creation-completion-apply-draft" or "creation-completion-draft-apply"
                             or "completion-quality-continue" or "creation-completion-cold-open" or "creation-completion-apply")
-                        && DraftPageField<object>(fresh, "_busy") is false && DraftPageField<object>(fresh, "_aiRunning") is false
+                        && DraftPageField<object>(fresh, "_busy") is false && fresh.Suggestions.Pending is null
                         && DraftPageFieldOrNull<CompletionAssistantProposal>(fresh, "_proposal") is null
                         && DraftPageFieldOrNull<CharacterCreationCompletionDraftReview>(fresh, "_draftReview") is null
                         && DraftPageFieldOrNull<CharacterCreationCompletionApplyReview>(fresh, "_review") is null
@@ -1718,7 +1764,7 @@ internal static partial class AfterRunAuthorityHarness
                         or "completion-quality-continue" or "creation-completion-cold-open"
                         or "creation-completion-apply" or "completion-quality-confirm")
                     && DraftPageField<object>(currentPage, "_busy") is false
-                    && DraftPageField<object>(currentPage, "_aiRunning") is false
+                    && currentPage.Suggestions.Pending is null
                     && DraftPageFieldOrNull<CompletionAssistantProposal>(currentPage, "_proposal") is null
                     && DraftPageFieldOrNull<CompletionQualityChoiceDraft>(currentPage, "_qualityDraft") is null
                     && DraftPageFieldOrNull<CharacterCreationCompletionDraftReview>(currentPage, "_draftReview") is null
@@ -1895,7 +1941,7 @@ internal static partial class AfterRunAuthorityHarness
             Check(coordinator.State.ContentRevision == saved.ContentRevision, "The content revision changed.");
             Check(coordinator.State.SavedRevision == saved.SavedRevision, "The saved revision changed.");
             Check(DraftPageField<object>(page, "_busy") is false, "The page is still busy.");
-            Check(DraftPageField<object>(page, "_aiRunning") is false, "The AI request is still running.");
+            Check(page.Suggestions.Pending is null, "The AI request is still running.");
             Check(DraftPageFieldOrNull<CharacterCreationCompletionDraftReview>(page, "_draftReview") is null,
                 "A draft review remains available.");
             Check(DraftPageFieldOrNull<CharacterCreationCompletionApplyReview>(page, "_review") is null,
@@ -2066,7 +2112,7 @@ internal static partial class AfterRunAuthorityHarness
             var awaitContext = new HostedPreviewAwaitContext(ui);
             var custodyReadGate = typeof(CreationCompletionCustodyJournal)
                 .GetField("Gate", BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)!;
-            long recoveryRead = (long)DraftPageField<object>(page, "_aiRecoveryReadVersion");
+            long recoveryRead = page.Suggestions.ReadVersion;
             try
             {
                 lock (custodyReadGate)
@@ -2079,8 +2125,8 @@ internal static partial class AfterRunAuthorityHarness
                         finally { SynchronizationContext.SetSynchronizationContext(previous); }
                     });
                     Require(!pending.IsCompleted && !awaitContext.Posted.IsCompleted
-                        && (long)DraftPageField<object>(page, "_aiRecoveryReadVersion") == recoveryRead + 1
-                        && DraftPageField<object>(page, "_aiRecoveryChecked") is false
+                        && page.Suggestions.ReadVersion == recoveryRead + 1
+                        && page.Suggestions.Observed is null
                         && page.LoadObservations.Count == 0
                         && ReferenceEquals(DraftPageField<CharacterOverviewState>(page, "_display"), reopening)
                         && DraftPageFieldOrNull<CharacterCreationCompletionReviewInputs>(page, "_inputs") is null,
@@ -2167,7 +2213,8 @@ internal static partial class AfterRunAuthorityHarness
             var statusResponse = fixture.CompletionResponse!;
             var statusDisplay = DraftPageField<CharacterOverviewState>(page, "_display");
             var statusBlockers = DraftPageField<IReadOnlyList<string>>(page, "_blockers");
-            var recoveryDisplay = DraftPageField<CharacterOverviewState>(page, "_aiRecoveryDisplay");
+            Require(page.Suggestions.Observed is { } beforeSwitch && ReferenceEquals(beforeSwitch.Display, statusDisplay)
+                && page.Suggestions.HasOriginal, "Setup requires the original on this exact display.");
             long statusAppearance = IssuedPageField<long>(page, "_appearanceGeneration");
             long statusRecoveryRead;
             int beforeAbaRead = commands.Count;
@@ -2200,10 +2247,10 @@ internal static partial class AfterRunAuthorityHarness
                     finally { SynchronizationContext.SetSynchronizationContext(previous); }
                 });
                 await statusHeld.Task.WaitAsync(timeout);
-                statusRecoveryRead = (long)DraftPageField<object>(page, "_aiRecoveryReadVersion");
+                statusRecoveryRead = page.Suggestions.ReadVersion;
                 long statusInputVersion = (long)DraftPageField<object>(page, "_inputVersion");
                 Require(!pending.IsCompleted && !statusContext.Posted.IsCompleted
-                    && DraftPageField<object>(page, "_aiRecovering") is true
+                    && page.Suggestions.Recovering
                     && commands.Count == beforeAbaRead + 2,
                     "SETUP: the real original-operation/status read must suspend before its page continuation.");
                 switchAway = coordinator.SwitchWorkspaceAsync(coordinator.State.OpenWorkspaces.Single(row => row.Id == other.Id));
@@ -2252,10 +2299,10 @@ internal static partial class AfterRunAuthorityHarness
             }
             await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(timeout);
             Require(ReferenceEquals(DraftPageField<object>(page, "_blockers"), statusBlockers)
-                && ReferenceEquals(DraftPageField<CharacterOverviewState>(page, "_aiRecoveryDisplay"), recoveryDisplay)
-                && (long)DraftPageField<object>(page, "_aiRecoveryReadVersion") == statusRecoveryRead
+                && page.Suggestions.Observed is null && !page.Suggestions.CanSend
+                && page.Suggestions.ReadVersion == statusRecoveryRead
                 && DraftPageField<object>(page, "_busy") is false
-                && DraftPageField<object>(page, "_aiRecovering") is false
+                && !page.Suggestions.Recovering
                 && DraftPageFieldOrNull<CompletionAssistantProposal>(page, "_proposal") is null
                 && DraftPageFieldOrNull<CompletionQualityChoiceDraft>(page, "_qualityDraft") is null
                 && DraftPageFieldOrNull<CharacterCreationCompletionDraftReview>(page, "_draftReview") is null
@@ -2338,8 +2385,9 @@ internal static partial class AfterRunAuthorityHarness
                 long queuedInputVersion = (long)DraftPageField<object>(page, "_inputVersion");
                 var readToken = DraftPageField<CancellationTokenSource>(page, "_reads").Token;
                 var blockers = DraftPageField<IReadOnlyList<string>>(page, "_blockers");
-                var recoveryDisplay = DraftPageField<CharacterOverviewState>(page, "_aiRecoveryDisplay");
-                long recoveryRead = (long)DraftPageField<object>(page, "_aiRecoveryReadVersion");
+                Require(page.Suggestions.Observed is { } beforeDeparture && ReferenceEquals(beforeDeparture.Display, DraftPageField<CharacterOverviewState>(page, "_display"))
+                    && page.Suggestions.HasOriginal, "Setup requires the original on this exact display.");
+                long recoveryRead = page.Suggestions.ReadVersion;
                 int beforeRead = commands.Count;
                 int preferenceReads = fixture.StarterAiPreferenceReads;
                 int guardChecks = 0;
@@ -2416,8 +2464,8 @@ internal static partial class AfterRunAuthorityHarness
 
                 void RequireUnadopted() => Require(
                     ReferenceEquals(DraftPageField<IReadOnlyList<string>>(page, "_blockers"), blockers)
-                    && ReferenceEquals(DraftPageField<CharacterOverviewState>(page, "_aiRecoveryDisplay"), recoveryDisplay)
-                    && (long)DraftPageField<object>(page, "_aiRecoveryReadVersion") == recoveryRead
+                    && page.Suggestions.Observed is null && !page.Suggestions.CanSend
+                    && page.Suggestions.ReadVersion == recoveryRead
                     && DraftPageFieldOrNull<CompletionAssistantProposal>(page, "_proposal") is null
                     && DraftPageFieldOrNull<CompletionQualityChoiceDraft>(page, "_qualityDraft") is null
                     && DraftPageFieldOrNull<CharacterCreationCompletionDraftReview>(page, "_draftReview") is null
@@ -2661,10 +2709,10 @@ internal static partial class AfterRunAuthorityHarness
             {
                 var stop = CompletionPageControl<Button>(page, "creation-completion-ai-cancel");
                 var stopContext = new HostedPreviewAwaitContext(ui);
-                var sendToken = DraftPageField<CancellationTokenSource>(page, "_aiReads").Token;
+                var sendToken = page.Suggestions.Pending!.Token;
                 var stopCustodyReadGate = typeof(CreationCompletionCustodyJournal)
                     .GetField("Gate", BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)!;
-                long stopRecoveryRead = (long)DraftPageField<object>(page, "_aiRecoveryReadVersion");
+                long stopRecoveryRead = page.Suggestions.ReadVersion;
                 long stopInputVersion = (long)DraftPageField<object>(page, "_inputVersion");
                 int beforeStop = commands.Count;
                 int stopPreferenceReads = fixture.StarterAiPreferenceReads;
@@ -2682,9 +2730,9 @@ internal static partial class AfterRunAuthorityHarness
                         try { ((IButtonController)stop).SendClicked(); }
                         finally { SynchronizationContext.SetSynchronizationContext(previous); }
                         Require(pending is { IsCompleted: false } && !stopContext.Posted.IsCompleted
-                            && sendToken.IsCancellationRequested && DraftPageField<object>(page, "_aiRecovering") is true
-                            && (long)DraftPageField<object>(page, "_aiRecoveryReadVersion") == stopRecoveryRead + 1
-                            && DraftPageField<object>(page, "_aiRecoveryChecked") is false,
+                            && sendToken.IsCancellationRequested && page.Suggestions.Recovering
+                            && page.Suggestions.ReadVersion == stopRecoveryRead + 1
+                            && page.Suggestions.Observed is null,
                             "SETUP: explicit Stop must cancel Send and suspend at its own custody read.");
                     }
                     await stopContext.Posted.WaitAsync(timeout);
@@ -2702,7 +2750,7 @@ internal static partial class AfterRunAuthorityHarness
                         // Resume the page's held Send result on the UI thread. If
                         // cleanup starts a competing read, its await must suspend here.
                         sendContext.ResumeAndHoldNext();
-                        cleanupReadStarted = (long)DraftPageField<object>(page, "_aiRecoveryReadVersion") != stopRecoveryRead + 1;
+                        cleanupReadStarted = page.Suggestions.ReadVersion != stopRecoveryRead + 1;
                     }
                     if (cleanupReadStarted)
                         await sendContext.Posted.WaitAsync(timeout);
@@ -2711,11 +2759,11 @@ internal static partial class AfterRunAuthorityHarness
                         sendContext.Release();
                         await sendContext.Completed.WaitAsync(timeout);
                     }
-                    cleanupRecoveryRead = (long)DraftPageField<object>(page, "_aiRecoveryReadVersion");
-                    cleanupChecked = (bool)DraftPageField<object>(page, "_aiRecoveryChecked");
+                    cleanupRecoveryRead = page.Suggestions.ReadVersion;
+                    cleanupChecked = page.Suggestions.Observed is not null;
                     sendCompletedBeforeStop = sendContext.Completed.IsCompleted;
                     Require(pending is { IsCompleted: false } && !stopContext.Completed.IsCompleted
-                        && DraftPageField<object>(page, "_aiRecovering") is true
+                        && page.Suggestions.Recovering
                         && DraftPageField<object>(page, "_busy") is true
                         && (long)DraftPageField<object>(page, "_inputVersion") == stopInputVersion + 1
                         && IssuedPageField<long>(page, "_appearanceGeneration") == appearance
@@ -2748,10 +2796,9 @@ internal static partial class AfterRunAuthorityHarness
                     && cancellation.All(command => command.Path == RoundRoute + "/cancel"
                         && JsonSerializer.Serialize(command.Command, RoundTestJson) == expectedCancel)
                     && sendCompletedBeforeStop && !cleanupChecked && cleanupRecoveryRead == stopRecoveryRead + 1
-                    && (long)DraftPageField<object>(page, "_aiRecoveryReadVersion") == stopRecoveryRead + (current ? 2 : 1)
-                    && DraftPageField<object>(page, "_aiRecovering") is false
-                    && DraftPageField<object>(page, "_aiRunning") is false
-                    && DraftPageFieldOrNull<CancellationTokenSource>(page, "_aiReads") is null
+                    && page.Suggestions.ReadVersion == stopRecoveryRead + (current ? 2 : 1)
+                    && !page.Suggestions.Recovering
+                    && page.Suggestions.Pending is null
                     && DraftPageFieldOrNull<CompletionAssistantProposal>(page, "_proposal") is null
                     && DraftPageFieldOrNull<CompletionQualityChoiceDraft>(page, "_qualityDraft") is null
                     && DraftPageFieldOrNull<CharacterCreationCompletionDraftReview>(page, "_draftReview") is null
@@ -3034,14 +3081,14 @@ internal static partial class AfterRunAuthorityHarness
                 });
                 await rosterHeld.Task.WaitAsync(timeout);
                 earlyRequestInputs = DraftPageField<CharacterCreationCompletionReviewInputs>(page, "_inputs");
-                stoppedAttempt = DraftPageField<RunnerSessionCoordinator.CompletionAiAttempt>(page, "_aiAttempt");
+                stoppedAttempt = page.Suggestions.Pending!.Attempt;
                 stop = CompletionPageControl<Button>(page, "creation-completion-ai-cancel");
-                var sendToken = DraftPageField<CancellationTokenSource>(page, "_aiReads").Token;
-                long recoveryRead = (long)DraftPageField<object>(page, "_aiRecoveryReadVersion");
+                var sendToken = page.Suggestions.Pending!.Token;
+                long recoveryRead = page.Suggestions.ReadVersion;
                 preferenceReadsAtStop = fixture.StarterAiPreferenceReads;
                 Require(!pending.IsCompleted && stop.IsEnabled && !sendToken.IsCancellationRequested
                     && stoppedAttempt is not null
-                    && DraftPageField<object>(page, "_aiRunning") is true
+                    && page.Suggestions.Pending is not null
                     && coordinator.IsCreationCompletionInputsCurrent(earlyRequestInputs)
                     && earlyRequestInputs.SnapshotDigest == expectedRequestInputsDigest
                     && runtime.CompletionCustody.ReadActiveRounds().Length == 0 && commands.Count == 0
@@ -3055,15 +3102,15 @@ internal static partial class AfterRunAuthorityHarness
                     try { ((IButtonController)stop).SendClicked(); }
                     finally { SynchronizationContext.SetSynchronizationContext(previous); }
                     Require(sendToken.IsCancellationRequested && !stopContext.Posted.IsCompleted
-                        && DraftPageField<object>(page, "_aiRecovering") is true
-                        && (long)DraftPageField<object>(page, "_aiRecoveryReadVersion") == recoveryRead + 1,
+                        && page.Suggestions.Recovering
+                        && page.Suggestions.ReadVersion == recoveryRead + 1,
                         "SETUP: early Stop must cancel Send and suspend its own real custody read.");
                 }
                 await stopContext.Posted.WaitAsync(timeout);
                 releaseRoster.TrySetResult();
                 await sendContext.Posted.WaitAsync(timeout);
                 Require(!stopContext.Completed.IsCompleted && !sendContext.Completed.IsCompleted
-                    && DraftPageField<object>(page, "_aiRunning") is true
+                    && page.Suggestions.Pending is not null
                     && runtime.CompletionCustody.ReadActiveRounds().Length == 0 && commands.Count == 0
                     && !MinimalVisible(page).Any(element => element.AutomationId is "creation-completion-ai-request"
                         or "creation-completion-ai-resume" or "creation-completion-draft-apply" or "creation-completion-apply"),
@@ -3073,9 +3120,9 @@ internal static partial class AfterRunAuthorityHarness
                 // Finish canceled Send first, preserving Stop's pending Empty read.
                 sendContext.Release();
                 await sendContext.Completed.WaitAsync(timeout);
-                Require(!stopContext.Completed.IsCompleted && DraftPageField<object>(page, "_aiRecovering") is true
-                    && DraftPageField<object>(page, "_aiRecoveryChecked") is false
-                    && (long)DraftPageField<object>(page, "_aiRecoveryReadVersion") == recoveryRead + 1,
+                Require(!stopContext.Completed.IsCompleted && page.Suggestions.Recovering
+                    && page.Suggestions.Observed is null
+                    && page.Suggestions.ReadVersion == recoveryRead + 1,
                     "Canceled Send cleanup superseded Stop's pending Empty observation.");
                 stopContext.Release();
                 await stopContext.Completed.WaitAsync(timeout);
@@ -3092,11 +3139,11 @@ internal static partial class AfterRunAuthorityHarness
             Require(commands.Count == 0 && peer.OpenCalls == 0 && peer.RoundCalls == 0
                 && peer.Reviews == 0 && peer.QualityConfirmCalls == 0
                 && runtime.CompletionCustody.ReadActiveRounds().Length == 0
-                && (RunnerSessionCoordinator.CompletionAiCustodyState)DraftPageField<object>(page, "_aiCustodyState")
+                && page.Suggestions.Observed?.State
                     == RunnerSessionCoordinator.CompletionAiCustodyState.Empty
-                && DraftPageField<object>(page, "_aiRecoveryChecked") is true
-                && DraftPageField<object>(page, "_aiRecovering") is false && DraftPageField<object>(page, "_aiRunning") is false
-                && DraftPageField<object>(page, "_busy") is false && DraftPageFieldOrNull<CancellationTokenSource>(page, "_aiReads") is null
+                && page.Suggestions.Observed is not null
+                && !page.Suggestions.Recovering && page.Suggestions.Pending is null
+                && DraftPageField<object>(page, "_busy") is false
                 && DraftPageFieldOrNull<CompletionAssistantProposal>(page, "_proposal") is null
                 && DraftPageFieldOrNull<CompletionQualityChoiceDraft>(page, "_qualityDraft") is null
                 && DraftPageFieldOrNull<CharacterCreationCompletionDraftReview>(page, "_draftReview") is null
@@ -3127,7 +3174,7 @@ internal static partial class AfterRunAuthorityHarness
         {
             var nextRequest = CompletionPageControl<Button>(page, "creation-completion-ai-request");
             Require(nextRequest.IsEnabled && !ReferenceEquals(nextRequest, request)
-                && DraftPageFieldOrNull<RunnerSessionCoordinator.CompletionAiAttempt>(page, "_aiAttempt") is null
+                && page.Suggestions.Pending is null
                 && runtime.CompletionCustody.ReadActiveRounds().Length == 0 && commands.Count == 0,
                 "SETUP: only an explicit fresh Send may follow the fully joined pre-admission Stop.");
             Task<CharacterCreationFoundationResult<CompletionAssistantProposal>>? delayedStop = null;
@@ -3135,7 +3182,7 @@ internal static partial class AfterRunAuthorityHarness
             try
             {
                 await replyHeld.Task.WaitAsync(timeout);
-                var nextAttempt = DraftPageField<RunnerSessionCoordinator.CompletionAiAttempt>(page, "_aiAttempt");
+                var nextAttempt = page.Suggestions.Pending!.Attempt;
                 var nextInputs = DraftPageField<CharacterCreationCompletionReviewInputs>(page, "_inputs");
                 var newer = runtime.CompletionCustody.ReadActiveRounds().Single();
                 string newerIdentity = JsonSerializer.Serialize(newer, RoundTestJson);
@@ -3258,7 +3305,7 @@ internal static partial class AfterRunAuthorityHarness
             var status = visible.OfType<Button>().SingleOrDefault(button => button.AutomationId == "creation-completion-ai-status");
             Require(status is { IsEnabled: true }
                 && status.Text == CreationCompletionPage.Copy("Ai.Status", "Check original AI request")
-                && DraftPageField<object>(page, "_busy") is false && DraftPageField<object>(page, "_aiRunning") is false
+                && DraftPageField<object>(page, "_busy") is false && page.Suggestions.Pending is null
                 && DraftPageFieldOrNull<CompletionAssistantProposal>(page, "_proposal") is null
                 && DraftPageFieldOrNull<CharacterCreationCompletionDraftReview>(page, "_draftReview") is null
                 && DraftPageFieldOrNull<CharacterCreationCompletionApplyReview>(page, "_review") is null
