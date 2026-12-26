@@ -1325,9 +1325,14 @@ internal static partial class AfterRunAuthorityHarness
                 await runtime.Coordinator.SyncSavedRunnerAsync();
                 Require(await Task.Run(() => sync.ReadPendingSync(owner, id)) == false,
                     "The retained click must first be issued for a conflict with verified absent custody.");
-                await WithHomeAsync(async home =>
+                await WithHomeAsync(async (home, window) =>
                 {
                     var section = await home.RenderSyncSectionAsync();
+                    // A late custody refusal uses the ordinary one-button MAUI alert.
+                    // Observe it through this window and leave confirm dialogs unanswered.
+                    using var alerts = new IssuedPageAlerts(home, window);
+                    await alerts.PreflightAsync();
+                    int priorMessages = alerts.Messages.Count;
                     var retained = IssuedElements(home).OfType<Button>().Single(button => button.AutomationId == selector);
                     Require(section.IsVisible && retained.IsVisible && retained.IsEnabled,
                         "The pending-click regression needs a real eligible conflict button.");
@@ -1341,6 +1346,10 @@ internal static partial class AfterRunAuthorityHarness
                     Require(!retained.IsEnabled, "The retained callback skipped the production review action.");
                     await home.SavedRunnerOnlineReviewNavigation.WaitAsync(TimeSpan.FromSeconds(10));
                     await ui.DrainDispatchedAsyncVoidAsync();
+                    Require(alerts.Titles.SequenceEqual(new[] { "Chummer" })
+                        && alerts.Messages.Count == priorMessages + 1
+                        && alerts.Messages[^1] == RunnerSessionCoordinator.SavedRunnerOnlineReviewUnavailable,
+                        "The retained click must explain why the online review is unavailable.");
                     Require(account.ContinuationRequests == requests && home.Navigation.ModalStack.Count == 0
                         && CurrentSelection() == selection,
                         "A retained conflict click requested a fresh roster or changed runners after pending custody appeared.");
@@ -1351,7 +1360,7 @@ internal static partial class AfterRunAuthorityHarness
 
             async Task RequireNoReviewAsync(string reason)
             {
-                await WithHomeAsync(async home =>
+                await WithHomeAsync(async (home, _) =>
                 {
                     var selection = CurrentSelection();
                     int requests = account.ContinuationRequests;
@@ -1362,7 +1371,7 @@ internal static partial class AfterRunAuthorityHarness
                 });
             }
 
-            async Task WithHomeAsync(Func<SavedRunnerSyncHomePage, Task> check)
+            async Task WithHomeAsync(Func<SavedRunnerSyncHomePage, Window, Task> check)
             {
                 var previousApp = Application.Current;
                 var app = new ReviewRouteApplication();
@@ -1379,7 +1388,7 @@ internal static partial class AfterRunAuthorityHarness
                     IssuedPageLifecycle(home, "OnDisappearing");
                     await ui.BeginAsyncVoid(() => IssuedPageLifecycle(home, "OnAppearing"));
                     await ui.DrainDispatchedAsyncVoidAsync();
-                    await check(home);
+                    await check(home, window);
                 }
                 finally
                 {
