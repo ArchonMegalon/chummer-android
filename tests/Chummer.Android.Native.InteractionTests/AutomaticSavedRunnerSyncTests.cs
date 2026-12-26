@@ -600,7 +600,11 @@ internal static partial class AfterRunAuthorityHarness
     private sealed class SavedRunnerSyncHomePage(RunnerSessionCoordinator coordinator) : HomePage(coordinator)
     {
         protected override Task InitializeForAppearanceAsync(CancellationToken cancellationToken) => Task.CompletedTask;
-        protected override void Refresh() { }
+        internal bool RenderAfterAction { get; set; }
+        protected override void Refresh()
+        {
+            if (RenderAfterAction) base.Refresh();
+        }
 
         internal Button RenderSavedRunnerRow(OpenWorkspaceState workspace)
         {
@@ -664,7 +668,7 @@ internal static partial class AfterRunAuthorityHarness
     private static async Task RunSavedRunnerReopenProcessesAsync(string contentRoot)
     {
         bool baseline = Environment.GetEnvironmentVariable("CHUMMER_SAVED_REOPEN_BASELINE") == "1";
-        foreach (string scenario in baseline ? new[] { "offline" } : new[] { "offline", "offline-open", "retained-offline-open", "retained-offline-purchase", "received-retained-offline-purchase", "received-retained-offline-lifestyle", "received-retained-offline-skill-group", "retained-lost-response-newer", "clean", "imported", "owner", "unknown", "unknown-offline", "unknown-newer", "unknown-newer-offline", "coalesced", "remote-conflict", "cancel-open", "switch-inspection", "switch-open", "edit-open", "save-open", "owner-open", "owner-aba-open" })
+        foreach (string scenario in baseline ? new[] { "offline" } : new[] { "offline", "offline-open", "retained-offline-open", "retained-offline-purchase", "received-retained-offline-purchase", "received-retained-offline-lifestyle", "received-retained-offline-skill-group", "retained-lost-response-newer", "clean", "imported", "owner", "unknown", "unknown-offline", "unknown-newer", "unknown-newer-offline", "coalesced", "remote-conflict", "remote-conflict-review", "remote-conflict-review-custody", "cancel-open", "switch-inspection", "switch-open", "edit-open", "save-open", "owner-open", "owner-aba-open" })
         {
             if (Environment.GetEnvironmentVariable("CHUMMER_SAVED_REOPEN_CASE") is { } only && !only.Split(',').Contains(scenario)) continue;
             var directory = Directory.CreateTempSubdirectory("saved-runner-cold-");
@@ -740,6 +744,8 @@ internal static partial class AfterRunAuthorityHarness
         // Use the ordinary runtime and installed base files on reopen. Only
         // the first process has the amendment, before a genuine Core capture.
         string importXml = ContactsCreationXml;
+        if (scenario is "remote-conflict-review" or "remote-conflict-review-custody")
+            importXml = importXml.Replace("<created>False</created>", "<created>True</created>", StringComparison.Ordinal);
         if (retained && phase == "save")
         {
             string finalized = await CreateRunContactImportAsync(contentRoot,
@@ -931,6 +937,12 @@ internal static partial class AfterRunAuthorityHarness
                 File.WriteAllBytes(Path.Combine(packet, "retained-record.json"), File.ReadAllBytes(RetainedSavedRunnerPath(statePath, id)));
             }
             File.WriteAllText(Path.Combine(packet, "local.json"), JsonSerializer.Serialize(ReadLocal()));
+            if (scenario == "remote-conflict-review")
+            {
+                await CheckSavedRunnerRemoteConflictHomeAsync(runtime, account, owner, id, sync, statePath, offerReview: false);
+                Require(publishAttempts == 0 && publishes == 0 && recoveries == 0,
+                    "Rendering the offline Career runner dispatched an online mutation or original lookup.");
+            }
             Console.WriteLine($"OBSERVATION save process {Environment.ProcessId}: {scenario}, publications={publishes}, pending={sync.ReadPendingSync(owner, id)}");
             return;
         }
@@ -950,7 +962,7 @@ internal static partial class AfterRunAuthorityHarness
                 amendedUpload.Confirmed = new RetainedSyncConfirmedTransport(account, amendedUpload, statePath,
                     (await account.Transport.ListContinuationsAsync(owner)).Single());
         }
-        if (scenario == "remote-conflict") remote!["serverToken"] = new string('f', 64);
+        if (scenario is "remote-conflict" or "remote-conflict-review" or "remote-conflict-review-custody") remote!["serverToken"] = new string('f', 64);
         offline = phase != "confirm" && (retained || scenario is "offline-open" or "unknown-newer-offline");
         loseResponse = scenario is "unknown-offline" or "unknown-newer-offline";
         await runtime.Coordinator.InitializeAsync();
@@ -1162,14 +1174,439 @@ internal static partial class AfterRunAuthorityHarness
             "Reopen did not reconcile the upload quietly and exactly once.");
         if (scenario == "unknown-offline") Require(recoveries > 0 && publishes == 0 && sync.ReadPendingSync(owner, id) == true,
             "An unresolved original was forgotten or replayed after restart.");
-        if (scenario == "remote-conflict") Require(runtime.Coordinator.ToolbarSaveMessage?.Contains("conflicts", StringComparison.OrdinalIgnoreCase) == true,
-            "Remote conflict was not explained to the user.");
+        if (scenario is "remote-conflict" or "remote-conflict-review" or "remote-conflict-review-custody")
+        {
+            Require(runtime.Coordinator.ToolbarSaveMessage?.Contains("conflicts", StringComparison.OrdinalIgnoreCase) == true,
+                "Remote conflict was not explained to the user.");
+        }
         Console.WriteLine($"OBSERVATION reopen process {Environment.ProcessId}: {scenario}/{phase}, publications={publishes}, recoveries={recoveries}, local bytes unchanged");
+        if (scenario == "remote-conflict-review-custody")
+        {
+            Require(publishAttempts == 0 && publishes == 0 && recoveries == 0,
+                "Cold conflict preparation dispatched an original write or lookup.");
+            await CheckSavedRunnerRemoteConflictCustodyHomeAsync(runtime, account, owner, id, sync, statePath);
+            return;
+        }
+        if (scenario is "remote-conflict" or "remote-conflict-review")
+        {
+            await CheckSavedRunnerRemoteConflictHomeAsync(runtime, account, owner, id, sync, statePath,
+                offerReview: scenario == "remote-conflict-review");
+            Require(publishAttempts == 0 && publishes == 0 && recoveries == 0,
+                "The Home conflict review action published, replayed or recovered an original write.");
+        }
         if (amendedUpload is not null)
         {
             File.WriteAllText(Path.Combine(packet, "interrupted-upload.json"),
                 JsonSerializer.Serialize(new { amendedUpload.Operation, amendedUpload.Environment }));
         }
+    }
+
+    private static async Task CheckSavedRunnerRemoteConflictCustodyHomeAsync(NativeRewardRuntime runtime,
+        ContinuationAccountFixture account, OwnerContextStamp owner, CharacterWorkspaceId id,
+        AndroidWorkspaceContinuationRoamingSync sync, string statePath)
+    {
+        const string selector = "home-sync-review-online";
+        string savedPath = RetainedSavedRunnerPath(statePath, id);
+        string journalPath = Path.Combine(statePath, "rule-environment-transfers-v1");
+        var journal = new AndroidRuleEnvironmentTransferJournal(statePath);
+        byte[] expectedSaved = File.ReadAllBytes(savedPath);
+        string expectedCheckpoint = JsonSerializer.Serialize(new FileWorkspaceStore(statePath).Get(owner.Owner, id).Value);
+        var baseline = ReadJournal();
+        var list = account.ListResponse!;
+        var upsert = account.UpsertResponse;
+        Guid dispatchedOperation = Guid.Empty;
+        string? dispatchedOriginal = null;
+        int dispatched = 0;
+        try
+        {
+            // Retain a real original request through the signed production
+            // transport. Only this fixture setup sees the unchanged common base;
+            // all review attempts below see the conflicting online token again.
+            var known = await Task.Run(() => journal.ReadRoamingBase(owner, id))
+                ?? throw new InvalidDataException("Custody setup requires the actual common base.");
+            Require(await Task.Run(() => sync.ReadPendingSync(owner, id)) == false,
+                "Custody setup requires the actual common base and a verified empty upload journal.");
+            account.ListResponse = () =>
+            {
+                using var response = list();
+                var body = JsonNode.Parse(response.Content!.ReadAsStringAsync().GetAwaiter().GetResult())!.AsObject();
+                var row = body["snapshots"]!.AsArray().Single()!.AsObject();
+                row["remoteRevision"] = known.Revision;
+                row["serverToken"] = known.Token;
+                return ContinuationJsonResponse(body);
+            };
+            account.UpsertResponse = request =>
+            {
+                Require(request.RequestUri!.AbsolutePath.EndsWith("/publish", StringComparison.Ordinal) && ++dispatched == 1,
+                    "Custody setup replayed or recovered an original request.");
+                using var wire = JsonDocument.Parse(request.Content!.ReadAsStringAsync().GetAwaiter().GetResult());
+                dispatchedOperation = wire.RootElement.GetProperty("operationId").GetGuid();
+                dispatchedOriginal = wire.RootElement.GetProperty("original").GetRawText();
+                throw new HttpRequestException("Synthetic lost original response for conflict custody regression");
+            };
+            await Task.Run(() => sync.SynchronizeOutboundAsync(owner, id, default));
+            account.ListResponse = list;
+            account.UpsertResponse = upsert;
+            var pending = await Task.Run(() => journal.ReadRoamingWrite(owner, id))
+                ?? throw new InvalidDataException("Custody setup did not retain a pending upload.");
+            var original = await Task.Run(() => journal.ReadOriginalPublication(owner, id, dispatchedOperation))
+                ?? throw new InvalidDataException("Custody setup did not retain its original request.");
+            Require(dispatched == 1 && dispatchedOperation != Guid.Empty && pending.OperationId == dispatchedOperation
+                && original.OperationId == dispatchedOperation && dispatchedOriginal is not null
+                && JsonNode.DeepEquals(JsonNode.Parse(original.Json), JsonNode.Parse(dispatchedOriginal))
+                && await Task.Run(() => journal.OriginalWasDispatched(owner, dispatchedOperation)
+                    && journal.ReadOriginalOutcome(owner, original) is null && sync.ReadPendingSync(owner, id) == true),
+                "Custody regression must retain the real dispatched original, without an invented outcome.");
+            string writePath = Directory.EnumerateFiles(journalPath, "*.write.json").Single();
+            byte[] validPending = File.ReadAllBytes(writePath);
+            Require(!string.IsNullOrEmpty(pending.LocalSlotGeneration), "The real pending upload must carry its local slot.");
+
+            using var ui = new IssuedPageUiContext();
+            await ui.RunAsync(async () =>
+            {
+                // This is the P2 path: the genuine retained original belongs to
+                // a slot that cannot be verified against today's local runner.
+                await Task.Run(() => File.WriteAllBytes(writePath, JsonSerializer.SerializeToUtf8Bytes(
+                    pending with { LocalSlotGeneration = pending.LocalSlotGeneration + "-previous" })));
+                var expected = await Task.Run(ReadJournal);
+                int requests = account.ContinuationRequests;
+                var conflict = await Task.Run(() => sync.SynchronizeOutboundAsync(owner, id, default));
+                Require(conflict.Outcome == DesktopWorkspaceRoamingOutcome.Conflict && conflict.SourceRecoveryMessage is null
+                    && await Task.Run(() => sync.ReadPendingSync(owner, id)) == true,
+                    "The original-slot regression did not reach the unresolved Conflict outcome.");
+                await runtime.Coordinator.SyncSavedRunnerAsync();
+                Require(runtime.Coordinator.CanSyncSavedRunner && runtime.Coordinator.CurrentSavedRunnerSyncConflict is null,
+                    "An unresolved original-slot Conflict admitted typed review evidence.");
+                await RequireNoReviewAsync("an unresolved original slot");
+                Require(account.ContinuationRequests == requests, "Pending custody requested a roster or original lookup.");
+                await AssertPreservedAsync(expected);
+
+                foreach (bool unreadable in new[] { false, true })
+                {
+                    await Task.Run(() => File.Delete(writePath));
+                    FileStream? blockedRead = null;
+                    Dictionary<string, byte[]>? injectedJournal = null;
+                    int injections = 0;
+                    account.ListResponse = () =>
+                    {
+                        var response = list();
+                        // The sync has already checked an empty journal. Change
+                        // custody before its remote-conflict result is observed.
+                        File.WriteAllBytes(writePath, unreadable ? validPending : Encoding.UTF8.GetBytes("{"));
+                        injectedJournal = ReadJournal();
+                        if (unreadable) blockedRead = new FileStream(writePath, FileMode.Open, FileAccess.Read, FileShare.None);
+                        injections++;
+                        return response;
+                    };
+                    try
+                    {
+                        requests = account.ContinuationRequests;
+                        await runtime.Coordinator.SyncSavedRunnerAsync();
+                        Require(injections == 1 && account.ContinuationRequests == requests + 1
+                            && runtime.Coordinator.ToolbarSaveMessage?.Contains("conflicts", StringComparison.OrdinalIgnoreCase) == true
+                            && await Task.Run(() => sync.ReadPendingSync(owner, id)) is null,
+                            "The conflict regression did not encounter uncertain journal custody after its one preflight list.");
+                        Require(runtime.Coordinator.CanSyncSavedRunner && runtime.Coordinator.CurrentSavedRunnerSyncConflict is null,
+                            "Uncertain journal custody admitted typed conflict review evidence.");
+                        requests = account.ContinuationRequests;
+                        await RequireNoReviewAsync(unreadable ? "an unreadable upload journal" : "a malformed upload journal");
+                        Require(account.ContinuationRequests == requests, "Uncertain custody requested another roster.");
+                    }
+                    finally
+                    {
+                        blockedRead?.Dispose();
+                        account.ListResponse = list;
+                    }
+                    Require(injectedJournal is not null, "The uncertain journal case skipped its injection.");
+                    await AssertPreservedAsync(injectedJournal!);
+                }
+
+                await Task.Run(() => File.Delete(writePath));
+                await runtime.Coordinator.SyncSavedRunnerAsync();
+                Require(await Task.Run(() => sync.ReadPendingSync(owner, id)) == false,
+                    "The retained click must first be issued for a conflict with verified absent custody.");
+                await WithHomeAsync(async home =>
+                {
+                    var section = await home.RenderSyncSectionAsync();
+                    var retained = IssuedElements(home).OfType<Button>().Single(button => button.AutomationId == selector);
+                    Require(section.IsVisible && retained.IsVisible && retained.IsEnabled,
+                        "The pending-click regression needs a real eligible conflict button.");
+                    await Task.Run(() => File.WriteAllBytes(writePath, validPending));
+                    Require(await Task.Run(() => sync.ReadPendingSync(owner, id)) == true,
+                        "The pending-click regression did not restore the genuine original upload.");
+                    expected = await Task.Run(ReadJournal);
+                    requests = account.ContinuationRequests;
+                    var selection = CurrentSelection();
+                    ((IButtonController)retained).SendClicked();
+                    Require(!retained.IsEnabled, "The retained callback skipped the production review action.");
+                    await home.SavedRunnerOnlineReviewNavigation.WaitAsync(TimeSpan.FromSeconds(10));
+                    await ui.DrainDispatchedAsyncVoidAsync();
+                    Require(account.ContinuationRequests == requests && home.Navigation.ModalStack.Count == 0
+                        && CurrentSelection() == selection,
+                        "A retained conflict click requested a fresh roster or changed runners after pending custody appeared.");
+                    await AssertPreservedAsync(expected);
+                });
+            });
+            Console.WriteLine("PASS Home conflict custody: unresolved original, malformed/unreadable journal and retained pending click");
+
+            async Task RequireNoReviewAsync(string reason)
+            {
+                await WithHomeAsync(async home =>
+                {
+                    var selection = CurrentSelection();
+                    int requests = account.ContinuationRequests;
+                    await home.RenderSyncSectionAsync();
+                    Require(!IssuedElements(home).OfType<Button>().Any(button => button.AutomationId == selector)
+                        && account.ContinuationRequests == requests && CurrentSelection() == selection,
+                        "Home admitted conflict review, contacted the server or changed runners with " + reason + ".");
+                });
+            }
+
+            async Task WithHomeAsync(Func<SavedRunnerSyncHomePage, Task> check)
+            {
+                var previousApp = Application.Current;
+                var app = new ReviewRouteApplication();
+                Application.Current = app;
+                var window = (Window)((Microsoft.Maui.IApplication)app).CreateWindow(null!);
+                var home = new SavedRunnerSyncHomePage(runtime.Coordinator);
+                var shell = new Shell();
+                shell.Items.Add(new ShellContent { Route = "saved-sync-home", Content = home });
+                shell.Items.Add(new ShellContent { Route = "tablet-build", Content = new ContentPage() });
+                window.Page = shell;
+                try
+                {
+                    await ui.DrainDispatchedAsyncVoidAsync();
+                    IssuedPageLifecycle(home, "OnDisappearing");
+                    await ui.BeginAsyncVoid(() => IssuedPageLifecycle(home, "OnAppearing"));
+                    await ui.DrainDispatchedAsyncVoidAsync();
+                    await check(home);
+                }
+                finally
+                {
+                    try
+                    {
+                        IssuedPageLifecycle(home, "OnDisappearing");
+                        app.CloseWindow(window);
+                        await ui.DrainDispatchedAsyncVoidAsync();
+                    }
+                    finally { Application.Current = previousApp; }
+                }
+            }
+        }
+        finally
+        {
+            account.ListResponse = list;
+            account.UpsertResponse = upsert;
+            // Restore only this synthetic upload's setup after all byte checks.
+            foreach (string path in JournalFiles())
+                if (!baseline.ContainsKey(Path.GetFileName(path))) File.Delete(path);
+            foreach (var file in baseline) File.WriteAllBytes(Path.Combine(journalPath, file.Key), file.Value);
+        }
+
+        // Coordination locks are held during the injected HTTP response. All
+        // custody data, including the original body and sent marker, is compared.
+        IEnumerable<string> JournalFiles() => Directory.EnumerateFiles(journalPath)
+            .Where(path => !path.EndsWith(".lock", StringComparison.Ordinal));
+
+        Dictionary<string, byte[]> ReadJournal() => JournalFiles()
+            .ToDictionary(path => Path.GetFileName(path)!, File.ReadAllBytes, StringComparer.Ordinal);
+
+        (CharacterWorkspaceId? Workspace, long Content, long Saved) CurrentSelection()
+            => (runtime.Coordinator.State.WorkspaceId, runtime.Coordinator.State.ContentRevision, runtime.Coordinator.State.SavedRevision);
+
+        async Task AssertPreservedAsync(Dictionary<string, byte[]> expected)
+        {
+            await Task.Run(() =>
+            {
+                var actual = ReadJournal();
+                Require(actual.Count == expected.Count && expected.All(file => actual.TryGetValue(file.Key, out var bytes)
+                        && bytes.AsSpan().SequenceEqual(file.Value))
+                    && File.ReadAllBytes(savedPath).AsSpan().SequenceEqual(expectedSaved)
+                    && JsonSerializer.Serialize(new FileWorkspaceStore(statePath).Get(owner.Owner, id).Value) == expectedCheckpoint,
+                    "Conflict review changed the retained original, custody journal or durable local checkpoint.");
+            });
+        }
+    }
+
+    private static async Task CheckSavedRunnerRemoteConflictHomeAsync(NativeRewardRuntime runtime,
+        ContinuationAccountFixture account, OwnerContextStamp owner, CharacterWorkspaceId id,
+        AndroidWorkspaceContinuationRoamingSync sync, string statePath, bool offerReview)
+    {
+        const string selector = "home-sync-review-online";
+        string savedPath = RetainedSavedRunnerPath(statePath, id);
+        byte[] expectedSaved = File.ReadAllBytes(savedPath);
+        using var ui = new IssuedPageUiContext();
+        await ui.RunAsync(async () =>
+        {
+            await WithHomeAsync(async home =>
+            {
+                var selection = CurrentSelection();
+                int requests = account.ContinuationRequests;
+                var section = await home.RenderSyncSectionAsync();
+                Button? action = IssuedElements(home).OfType<Button>().SingleOrDefault(button => button.AutomationId == selector);
+                Require(account.ContinuationRequests == requests, "Rendering the conflict action entered the network path.");
+                AssertSavedUnchanged();
+                if (!offerReview)
+                {
+                    Require(action is null, "Offline uncertainty or an incomplete creation exposed online conflict review.");
+                    Require(CurrentSelection() == selection, "Rendering conflict availability changed the active runner.");
+                    return;
+                }
+                Require(runtime.Coordinator.State.Profile?.Created == true
+                    && string.Equals(runtime.Coordinator.State.Rules?.GameEdition, "SR5", StringComparison.OrdinalIgnoreCase)
+                    && section.IsVisible && action is { IsVisible: true, IsEnabled: true }
+                    && !string.IsNullOrWhiteSpace(action.Text),
+                    "A current linked SR5 Career conflict must expose the visible, labeled Home review action.");
+
+                // Allow the real post-action render for the admitted online row.
+                // Other cases retain the issued section to test its binding guards.
+                home.RenderAfterAction = true;
+                var previous = home.SavedRunnerOnlineReviewNavigation;
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                ((IButtonController)action!).SendClicked();
+                var navigation = home.SavedRunnerOnlineReviewNavigation;
+                Require(!ReferenceEquals(previous, navigation), "The Home review shortcut did not start.");
+                await navigation.WaitAsync(timeout.Token);
+                await ui.DrainDispatchedAsyncVoidAsync();
+                await runtime.Coordinator.AutomaticSavedRunnerSync.WaitAsync(timeout.Token);
+                Require(account.ContinuationRequests == requests + 1,
+                    "The shortcut must read the online list once, without resending the saved runner.");
+                Require(IssuedElements(home).OfType<Button>().Count(button =>
+                        button.AutomationId == "home-online-rule-review-" + id.Value && button.IsVisible && button.IsEnabled) == 1
+                    && runtime.Coordinator.OnlineCharacters.Count(character => character.WorkspaceId == id.Value
+                        && runtime.Coordinator.HasCompleteOnlineContinuation(character)) == 1,
+                    "The shortcut did not reach the matching admitted online row.");
+                Require(home.Navigation.ModalStack.Count == 0 && CurrentSelection() == selection,
+                    "Finding the online row started a review or changed the active runner without the user's decision.");
+                AssertSavedUnchanged();
+            });
+            if (!offerReview) return;
+
+            await RejectRetainedAsync("canceled page", home =>
+            {
+                IssuedPageLifecycle(home, "OnDisappearing");
+                return Task.CompletedTask;
+            });
+            await RejectRetainedAsync("superseded workspace", async _ =>
+            {
+                CharacterWorkspaceId other;
+                using (sync.ObserveSave(owner, id, 1, () => false))
+                    other = (await runtime.Client.ImportAsync(new WorkspaceImportDocument(
+                        ContactsCreationXml.Replace("<created>False</created>", "<created>True</created>", StringComparison.Ordinal), "sr5"), default)).Id;
+                Require(other != id && new FileWorkspaceStore(statePath).SaveCheckpoint(owner.Owner, other, 1).Success,
+                    "The stale conflict callback needs another saved Career runner.");
+                await runtime.Presenter.LoadAsync(other, default);
+                Require(runtime.Coordinator.State.WorkspaceId == other, "The conflict test did not leave the original runner.");
+            });
+            await runtime.Presenter.LoadAsync(id, default);
+            await runtime.Coordinator.SyncSavedRunnerAsync();
+            await RejectRetainedAsync("superseded revision", async _ =>
+            {
+                var store = new FileWorkspaceStore(statePath);
+                var saved = store.Get(owner.Owner, id).Value!;
+                var edited = saved.Document with { State = saved.Document.State with
+                    { Payload = saved.Document.Content.Replace("Offline original modification", "Newer conflict review revision", StringComparison.Ordinal) } };
+                Require(edited.Content != saved.Document.Content
+                    && store.ReplaceWorkspaceDocument(owner.Owner, id, saved.ContentRevision, edited).Success
+                    && store.SaveCheckpoint(owner.Owner, id, saved.ContentRevision + 1).Success,
+                    "The stale conflict callback needs a genuine newer saved revision.");
+                await runtime.Presenter.LoadAsync(id, default);
+                Require(runtime.Coordinator.State.ContentRevision == saved.ContentRevision + 1
+                    && runtime.Coordinator.State.SavedRevision == saved.ContentRevision + 1,
+                    "The newer saved conflict revision was not selected.");
+                expectedSaved = File.ReadAllBytes(savedPath); // Only this explicit setup edit may change the checkpoint.
+            });
+            await runtime.Coordinator.SyncSavedRunnerAsync();
+            await WithHomeAsync(async home =>
+            {
+                Button retained = await ReviewActionAsync(home);
+                await account.LinkAsync("conflict-review-owner-B", "conflict-review-grant-B");
+                await ui.DrainDispatchedAsyncVoidAsync();
+                Require(!new FileWorkspaceStore(statePath).Get(account.Owner.Capture().Owner, id).Success,
+                    "The changed account inherited the original private runner.");
+                await RejectCallbackAsync(home, retained, "changed account");
+                await account.LinkAsync("subject", "conflict-review-grant-A2");
+                await ui.DrainDispatchedAsyncVoidAsync();
+                await RejectCallbackAsync(home, retained, "account A-B-A");
+                await home.RenderSyncSectionAsync();
+                Require(!IssuedElements(home).OfType<Button>().Any(button => button.AutomationId == selector),
+                    "Returning to the account revived the old conflict action.");
+            });
+            Console.WriteLine("PASS Home remote-conflict review, cancel and workspace/revision/account callback retirement");
+
+            async Task RejectRetainedAsync(string reason, Func<SavedRunnerSyncHomePage, Task> invalidate)
+            {
+                await WithHomeAsync(async home =>
+                {
+                    Button retained = await ReviewActionAsync(home);
+                    await invalidate(home);
+                    await ui.DrainDispatchedAsyncVoidAsync();
+                    await RejectCallbackAsync(home, retained, reason);
+                    await home.RenderSyncSectionAsync();
+                    Require(!IssuedElements(home).OfType<Button>().Any(button => button.AutomationId == selector),
+                        "A " + reason + " still offered the original conflict review.");
+                });
+            }
+
+            async Task<Button> ReviewActionAsync(SavedRunnerSyncHomePage home)
+            {
+                var section = await home.RenderSyncSectionAsync();
+                var button = IssuedElements(home).OfType<Button>().Single(button => button.AutomationId == selector);
+                Require(section.IsVisible && button.IsVisible && button.IsEnabled, "The retained callback must come from a visible conflict action.");
+                return button;
+            }
+
+            async Task RejectCallbackAsync(SavedRunnerSyncHomePage home, Button retained, string reason)
+            {
+                var selection = CurrentSelection();
+                int requests = account.ContinuationRequests;
+                var previous = home.SavedRunnerOnlineReviewNavigation;
+                ((IButtonController)retained).SendClicked();
+                await ui.DrainDispatchedAsyncVoidAsync();
+                Require(ReferenceEquals(previous, home.SavedRunnerOnlineReviewNavigation)
+                    && account.ContinuationRequests == requests && home.Navigation.ModalStack.Count == 0
+                    && CurrentSelection() == selection, "A retained " + reason + " callback opened review, contacted the server or changed the active runner.");
+                AssertSavedUnchanged();
+            }
+
+            async Task WithHomeAsync(Func<SavedRunnerSyncHomePage, Task> check)
+            {
+                var previousApp = Application.Current;
+                var app = new ReviewRouteApplication();
+                Application.Current = app;
+                var window = (Window)((Microsoft.Maui.IApplication)app).CreateWindow(null!);
+                var home = new SavedRunnerSyncHomePage(runtime.Coordinator);
+                var shell = new Shell();
+                shell.Items.Add(new ShellContent { Route = "saved-sync-home", Content = home });
+                shell.Items.Add(new ShellContent { Route = "tablet-build", Content = new ContentPage() });
+                window.Page = shell;
+                try
+                {
+                    // Shell attachment can already dispatch real appearance/scroll
+                    // callbacks. Join those before tracking a fresh appearance.
+                    await ui.DrainDispatchedAsyncVoidAsync();
+                    IssuedPageLifecycle(home, "OnDisappearing");
+                    await ui.BeginAsyncVoid(() => IssuedPageLifecycle(home, "OnAppearing"));
+                    await ui.DrainDispatchedAsyncVoidAsync();
+                    await check(home);
+                }
+                finally
+                {
+                    try
+                    {
+                        IssuedPageLifecycle(home, "OnDisappearing");
+                        app.CloseWindow(window);
+                        await ui.DrainDispatchedAsyncVoidAsync();
+                    }
+                    finally { Application.Current = previousApp; }
+                }
+            }
+        });
+
+        (CharacterWorkspaceId? Workspace, long Content, long Saved) CurrentSelection()
+            => (runtime.Coordinator.State.WorkspaceId, runtime.Coordinator.State.ContentRevision, runtime.Coordinator.State.SavedRevision);
+        void AssertSavedUnchanged() => Require(File.ReadAllBytes(savedPath).AsSpan().SequenceEqual(expectedSaved),
+            "Review, cancellation or a retained conflict callback changed the original saved runner bytes.");
     }
 
     // This is deliberately a LOCAL capture successor, not an external amended

@@ -1357,6 +1357,21 @@ Dies kann eine Weile dauern. Importiere die Datei nicht erneut.</value></data>
   <data name="CreationAutosaveOpenRunnerList" xml:space="preserve"><value>Runnerliste öffnen</value></data>
   <data name="CreationAutosaveOpeningRunnerList" xml:space="preserve"><value>Runnerliste wird geöffnet…</value></data>
   <data name="CreationAutosaveRunnerListFailed" xml:space="preserve"><value>Die Runnerliste konnte nicht geöffnet werden. Tippe erneut auf „Runnerliste öffnen“.</value></data>
+  <data name="SyncReviewOnline" xml:space="preserve">
+    <value>Online-Aktualisierung prüfen</value>
+  </data>
+  <data name="SyncReviewOnlineLoading" xml:space="preserve">
+    <value>Online-Aktualisierung wird geprüft…</value>
+  </data>
+  <data name="SyncReviewOnlineUnavailable" xml:space="preserve">
+    <value>Eine neue Online-Runnerliste konnte nicht verifiziert werden. Behalte diese gespeicherte Kopie und versuche es erneut.</value>
+  </data>
+  <data name="SyncReviewOnlineMissing" xml:space="preserve">
+    <value>Die neue Online-Liste enthält nicht genau einen passenden Runner. Behalte diese gespeicherte Kopie und prüfe die Online-Runner.</value>
+  </data>
+  <data name="SyncReviewOnlineIneligible" xml:space="preserve">
+    <value>Für den passenden Online-Runner sind kein vollständiger Arbeitsbereich und keine vollständigen Regeln zur Prüfung verfügbar. Behalte diese gespeicherte Kopie und prüfe den Upload auf dem Quellgerät.</value>
+  </data>
   <data name="SyncSavedRunner" xml:space="preserve">
     <value>Gespeicherten Runner synchronisieren</value>
   </data>

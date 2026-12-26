@@ -1,7 +1,9 @@
 using Chummer.Application.Owners;
 using Chummer.Application.Workspaces;
+using Chummer.Android.Platform;
 using Chummer.Contracts.Workspaces;
 using Chummer.Desktop.Runtime;
+using Chummer.Presentation;
 using Chummer.Presentation.Overview;
 
 namespace Chummer.Android.Native;
@@ -37,18 +39,130 @@ public sealed partial class RunnerSessionCoordinator
     private sealed record SavedRunnerSyncConfirmation(CharacterOverviewState Original, long Activation);
     private SavedRunnerSyncConfirmation? _savedRunnerSyncConfirmation;
 
+    // Typed, transient evidence only. A notice string or a cached roster cannot
+    // create this action, and returning to an old selection cannot revive it.
+    internal sealed record SavedRunnerSyncConflict(CharacterOverviewState Original, long Activation);
+    private SavedRunnerSyncConflict? _savedRunnerSyncConflict;
+
+    internal SavedRunnerSyncConflict? CurrentSavedRunnerSyncConflict
+        => CanSyncSavedRunner && Volatile.Read(ref _savedRunnerSyncConflict) is { } conflict
+            && IsSavedRunnerSyncConflictCurrent(conflict) ? conflict : null;
+
+    internal bool IsSavedRunnerSyncConflictCurrent(SavedRunnerSyncConflict conflict)
+    {
+        bool current = ReferenceEquals(Volatile.Read(ref _savedRunnerSyncConflict), conflict)
+            && IsSavedRunnerSyncSelectionCurrent(conflict.Original, conflict.Activation)
+            && conflict.Original.Profile?.Created == true && State.Profile?.Created == true
+            && string.Equals(conflict.Original.Rules?.GameEdition, "SR5", StringComparison.OrdinalIgnoreCase)
+            && string.Equals(State.Rules?.GameEdition, "SR5", StringComparison.OrdinalIgnoreCase)
+            && conflict.Original.DisplayOwnerContext is { IsValid: true } owner
+            && !owner.Owner.IsLocalSingleUser && LinkedRosterOwner == owner;
+        if (!current) Interlocked.CompareExchange(ref _savedRunnerSyncConflict, null, conflict);
+        return current;
+    }
+
     private bool IsSavedRunnerSyncConfirmationCurrent(SavedRunnerSyncConfirmation confirmation)
+        => IsSavedRunnerSyncSelectionCurrent(confirmation.Original, confirmation.Activation);
+
+    private bool IsSavedRunnerSyncSelectionCurrent(CharacterOverviewState original, long activation)
     {
         var current = State;
-        var original = confirmation.Original;
         return !_lifetime.IsCancellationRequested && !_disposed && !current.IsDirty && current.Error is null
             && !original.IsDirty && original.Error is null && original.ContentRevision == original.SavedRevision
             && original.SavedRevision > 0 && current.ContentRevision == original.SavedRevision
             && current.SavedRevision == original.SavedRevision && current.WorkspaceId == original.WorkspaceId
             && current.DisplayOwnerContext == original.DisplayOwnerContext
             && ReferenceEquals(current.Session, original.Session)
-            && CaptureAfterRunRewardBinding(Guid.Empty).ActivationGeneration == confirmation.Activation
+            && CaptureAfterRunRewardBinding(Guid.Empty).ActivationGeneration == activation
             && IsNativePersistenceOwnerCurrent(original.DisplayOwnerContext);
+    }
+
+    private async Task ObserveSavedRunnerSyncOutcomeAsync(SavedRunnerSyncConfirmation selection,
+        DesktopWorkspaceRoamingResult result, Func<bool> current)
+    {
+        if (!current() || !IsSavedRunnerSyncConfirmationCurrent(selection)) return;
+        if (result.Outcome is DesktopWorkspaceRoamingOutcome.Applied or DesktopWorkspaceRoamingOutcome.AlreadyCurrent)
+        {
+            if (Interlocked.Exchange(ref _savedRunnerSyncConflict, null) is not null) NotifyChanged();
+        }
+        else if (result.Outcome == DesktopWorkspaceRoamingOutcome.Conflict && result.SourceRecoveryMessage is null)
+        {
+            if (selection.Original.DisplayOwnerContext is not { } owner
+                || selection.Original.WorkspaceId is not { } id) return;
+            // Conflict can retain an unmatched original upload. Only verified
+            // absence of this runner's custody permits the review shortcut.
+            bool? pending = await Task.Run(() => _continuationRoaming?.ReadPendingSync(owner, id)).ConfigureAwait(false);
+            if (pending != false || !current() || !IsSavedRunnerSyncConfirmationCurrent(selection)) return;
+            var conflict = new SavedRunnerSyncConflict(selection.Original, selection.Activation);
+            Volatile.Write(ref _savedRunnerSyncConflict, conflict);
+            if (IsSavedRunnerSyncConflictCurrent(conflict)) NotifyChanged();
+        }
+    }
+
+    internal sealed record SavedRunnerOnlineReviewTarget(AndroidOnlineCharacter Character,
+        IReadOnlyList<AndroidOnlineCharacter> Roster, Func<bool> IsCurrent);
+
+    internal static string SavedRunnerOnlineReviewUnavailable => PhoneStrings.Get("SyncReviewOnlineUnavailable",
+        "A fresh online runner list could not be verified. Keep this saved copy and try again.");
+
+    internal async Task<(SavedRunnerOnlineReviewTarget? Target, string? Failure)> LoadSavedRunnerOnlineReviewAsync(
+        SavedRunnerSyncConflict conflict, Func<bool> currentPage, CancellationToken ct)
+    {
+        using var read = CancellationTokenSource.CreateLinkedTokenSource(ct, _lifetime.Token);
+        read.CancelAfter(TimeSpan.FromSeconds(30));
+        bool Current() => !read.IsCancellationRequested && currentPage() && IsSavedRunnerSyncConflictCurrent(conflict);
+        bool admitted = false;
+        try
+        {
+            if (!Current()) return (null, null);
+            admitted = await _linkedDataRefreshGate.WaitAsync(0, read.Token);
+            if (!admitted) return (null, SavedRunnerOnlineReviewUnavailable);
+            if (!Current() || conflict.Original.DisplayOwnerContext is not { } owner
+                || conflict.Original.WorkspaceId is not { } id) return (null, null);
+            var previous = Volatile.Read(ref _continuationCatalog);
+            long generation = unchecked(Volatile.Read(ref _continuationCatalogGeneration) + 1);
+            // Reuse signed roster admission, but deliberately bypass the recent-list
+            // shortcut. A failed, superseded or unadmitted read has no fallback.
+            await Task.Run(async () =>
+            {
+                // Recheck custody under roster admission, off the UI thread.
+                // A missing service or unreadable journal also forbids dispatch.
+                if (!Current() || _continuationRoaming?.ReadPendingSync(owner, id) != false || !Current()) return;
+                await RefreshContinuationCatalogAsync(read.Token, includeCampaigns: false, automaticOwner: owner);
+            }, read.Token);
+            if (!Current()) return (null, null);
+            var catalog = Volatile.Read(ref _continuationCatalog);
+            if (catalog is null || ReferenceEquals(catalog, previous) || catalog.Owner != owner || !OnlineRunnersLoaded
+                || Volatile.Read(ref _continuationCatalogGeneration) != generation)
+                return (null, SavedRunnerOnlineReviewUnavailable);
+            var matches = catalog.Items.Where(item => string.Equals(item.Character.WorkspaceId,
+                conflict.Original.WorkspaceId!.Value.Value, StringComparison.Ordinal)).Take(2).ToArray();
+            if (matches.Length != 1)
+                return (null, PhoneStrings.Get("SyncReviewOnlineMissing",
+                    "The fresh online list does not contain exactly one matching runner. Keep this saved copy and check Online runners."));
+            var item = matches[0];
+            if (!HasCompleteOnlineContinuation(item.Character)
+                || item.RuleEnvironment is not null && (_ruleEnvironments is null || _ruleEnvironmentJournal is null
+                    || _presenter is not IOwnerBoundWorkspaceRuleEnvironmentPresenter)
+                || _client is not IOwnerBoundWorkspaceContinuationClient
+                || _presenter is not IOwnerBoundWorkspaceContinuationPresenter)
+                return (null, PhoneStrings.Get("SyncReviewOnlineIneligible",
+                    "The matching online runner has no complete workspace and rules available for review. Keep this saved copy and check the upload on the source device."));
+            var roster = OnlineCharacters;
+            bool TargetCurrent() => IsSavedRunnerSyncConflictCurrent(conflict)
+                && ReferenceEquals(Volatile.Read(ref _continuationCatalog), catalog)
+                && Volatile.Read(ref _continuationCatalogGeneration) == generation
+                && ReferenceEquals(OnlineCharacters, roster) && HasCompleteOnlineContinuation(item.Character);
+            return TargetCurrent() ? (new SavedRunnerOnlineReviewTarget(item.Character, roster, TargetCurrent), null) : (null, null);
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            return (null, SavedRunnerOnlineReviewUnavailable);
+        }
+        finally
+        {
+            if (admitted) _linkedDataRefreshGate.Release();
+        }
     }
 
     internal bool ShouldOfferSavedRunnerSync => CanSyncSavedRunner
@@ -58,6 +172,7 @@ public sealed partial class RunnerSessionCoordinator
     private async Task ConfirmSavedRunnerSyncAsync(SavedRunnerSyncConfirmation confirmation,
         DesktopWorkspaceRoamingResult result, Func<bool> current)
     {
+        await ObserveSavedRunnerSyncOutcomeAsync(confirmation, result, current);
         if (result.Outcome is not (DesktopWorkspaceRoamingOutcome.Applied or DesktopWorkspaceRoamingOutcome.AlreadyCurrent)
             || result.SourceRecoveryMessage is not null || !current()
             || !IsSavedRunnerSyncConfirmationCurrent(confirmation)
@@ -175,6 +290,7 @@ public sealed partial class RunnerSessionCoordinator
 
     private NativeSyncDisplay BeginSyncDisplay(CharacterOverviewState original, string text, bool recovery = false)
     {
+        Interlocked.Exchange(ref _savedRunnerSyncConflict, null);
         _syncDisplay?.Retire();
         string owned = new(text.AsSpan());
         var display = new NativeSyncDisplay(original, owned, recovery);
@@ -191,6 +307,7 @@ public sealed partial class RunnerSessionCoordinator
 
     private void ObserveSyncDisplay()
     {
+        if (Volatile.Read(ref _savedRunnerSyncConflict) is { } conflict) IsSavedRunnerSyncConflictCurrent(conflict);
         if (_syncDisplay is { } display && !IsSyncDisplayCurrent(display)) display.Retire();
         if (Volatile.Read(ref _savedRunnerSyncConfirmation) is { } confirmed
             && !IsSavedRunnerSyncConfirmationCurrent(confirmed))

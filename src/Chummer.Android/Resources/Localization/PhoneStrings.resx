@@ -1357,6 +1357,21 @@ This may take a while. Do not import the file again.</value></data>
   <data name="CreationAutosaveOpenRunnerList" xml:space="preserve"><value>Open runner list</value></data>
   <data name="CreationAutosaveOpeningRunnerList" xml:space="preserve"><value>Opening runner list…</value></data>
   <data name="CreationAutosaveRunnerListFailed" xml:space="preserve"><value>The runner list could not be opened. Try Open runner list again.</value></data>
+  <data name="SyncReviewOnline" xml:space="preserve">
+    <value>Review online update</value>
+  </data>
+  <data name="SyncReviewOnlineLoading" xml:space="preserve">
+    <value>Checking the online update…</value>
+  </data>
+  <data name="SyncReviewOnlineUnavailable" xml:space="preserve">
+    <value>A fresh online runner list could not be verified. Keep this saved copy and try again.</value>
+  </data>
+  <data name="SyncReviewOnlineMissing" xml:space="preserve">
+    <value>The fresh online list does not contain exactly one matching runner. Keep this saved copy and check Online runners.</value>
+  </data>
+  <data name="SyncReviewOnlineIneligible" xml:space="preserve">
+    <value>The matching online runner has no complete workspace and rules available for review. Keep this saved copy and check the upload on the source device.</value>
+  </data>
   <data name="SyncSavedRunner" xml:space="preserve">
     <value>Sync saved runner</value>
   </data>

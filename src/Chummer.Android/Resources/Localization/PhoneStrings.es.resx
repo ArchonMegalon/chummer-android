@@ -1357,6 +1357,21 @@ Esto puede tardar un poco. No vuelvas a importar el archivo.</value></data>
   <data name="CreationAutosaveOpenRunnerList" xml:space="preserve"><value>Abrir lista de runners</value></data>
   <data name="CreationAutosaveOpeningRunnerList" xml:space="preserve"><value>Abriendo lista de runners…</value></data>
   <data name="CreationAutosaveRunnerListFailed" xml:space="preserve"><value>No se pudo abrir la lista de runners. Pulsa de nuevo «Abrir lista de runners».</value></data>
+  <data name="SyncReviewOnline" xml:space="preserve">
+    <value>Revisar actualización en línea</value>
+  </data>
+  <data name="SyncReviewOnlineLoading" xml:space="preserve">
+    <value>Comprobando la actualización en línea…</value>
+  </data>
+  <data name="SyncReviewOnlineUnavailable" xml:space="preserve">
+    <value>No se pudo verificar una lista nueva de runners en línea. Conserva esta copia guardada e inténtalo de nuevo.</value>
+  </data>
+  <data name="SyncReviewOnlineMissing" xml:space="preserve">
+    <value>La nueva lista en línea no contiene exactamente un runner coincidente. Conserva esta copia guardada y comprueba los runners en línea.</value>
+  </data>
+  <data name="SyncReviewOnlineIneligible" xml:space="preserve">
+    <value>El runner en línea coincidente no dispone de un espacio de trabajo y unas reglas completos para revisar. Conserva esta copia guardada y comprueba la subida en el dispositivo de origen.</value>
+  </data>
   <data name="SyncSavedRunner" xml:space="preserve">
     <value>Sincronizar runner guardado</value>
   </data>

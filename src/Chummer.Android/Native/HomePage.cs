@@ -17,6 +17,8 @@ public class HomePage : NativePageBase, IPlayReviewSafeSurface
     private int _onlineRunnerPage;
     private WeakReference<IReadOnlyList<AndroidOnlineCharacter>>? _onlineRoster;
     private VerticalStackLayout? _onlineRunnerRows;
+    private Action<int>? _showOnlineRunnerPage;
+    internal Task SavedRunnerOnlineReviewNavigation { get; private set; } = Task.CompletedTask;
     private CancellationTokenSource? _portableReadCancellation;
     private object? _portableImportOperation;
     private NativePortableRunnerReview? _portableConfirmationReview;
@@ -60,6 +62,7 @@ public class HomePage : NativePageBase, IPlayReviewSafeSurface
         AutomationId = "home-loading-video", InputTransparent = true, IsVisible = false
     };
     private Grid _contentLayout = null!;
+    private readonly ScrollView _homeScroll = new();
     private readonly ActivityIndicator _startupProgress = NativeTheme.WithColors(new ActivityIndicator()
     {
         AutomationId = "home-startup-progress",
@@ -104,7 +107,8 @@ public class HomePage : NativePageBase, IPlayReviewSafeSurface
             RowDefinitions = { new RowDefinition(GridLength.Auto), new RowDefinition(GridLength.Star) }
         };
         layout.Add(_feedback);
-        layout.Add(new ScrollView { Content = _body }, 0, 1);
+        _homeScroll.Content = _body;
+        layout.Add(_homeScroll, 0, 1);
         _contentLayout = layout;
         NativeTheme.BindColor(layout, VisualElement.BackgroundColorProperty, NativeTheme.Paper);
         var screen = new Grid();
@@ -1337,6 +1341,77 @@ public class HomePage : NativePageBase, IPlayReviewSafeSurface
             });
         };
         section.Add(sync);
+
+        if (Coordinator.CurrentSavedRunnerSyncConflict is not { } conflict) return;
+        var review = NativeTheme.SecondaryButton(PhoneStrings.Get("SyncReviewOnline", "Review online update"));
+        review.AutomationId = "home-sync-review-online";
+        long appearance = CaptureAppearanceGeneration();
+        bool CurrentConflict() => current() && !ct.IsCancellationRequested && section.Contains(review)
+            && IsCurrentAppearanceGeneration(appearance) && Coordinator.IsSavedRestoreAvailabilityCurrent(availability)
+            && Coordinator.IsSavedRunnerSyncConflictCurrent(conflict);
+        review.Clicked += (_, _) =>
+        {
+            if (CurrentConflict() && review.IsEnabled && !IsPageActionRunning)
+                SavedRunnerOnlineReviewNavigation = NavigateAsync();
+        };
+        section.Add(review);
+
+        async Task NavigateAsync()
+        {
+            RunnerSessionCoordinator.SavedRunnerOnlineReviewTarget? target = null;
+            await RunAsync(async () =>
+            {
+                if (!CurrentConflict() || !review.IsEnabled) return;
+                review.IsEnabled = false;
+                review.Text = PhoneStrings.Get("SyncReviewOnlineLoading", "Checking the online update…");
+                var result = await Coordinator.LoadSavedRunnerOnlineReviewAsync(conflict, CurrentConflict, ct);
+                if (!CurrentConflict()) return;
+                target = result.Target;
+                if (target is null)
+                    await DisplayAlertAsync("Chummer", result.Failure ?? RunnerSessionCoordinator.SavedRunnerOnlineReviewUnavailable, "OK");
+            });
+            // RunAsync has rendered the newly admitted ordinary roster. Only
+            // locate its existing row; the user must start and confirm its review.
+            if (target is not null) await FocusSavedRunnerOnlineReviewAsync(target, appearance);
+        }
+    }
+
+    private async Task FocusSavedRunnerOnlineReviewAsync(
+        RunnerSessionCoordinator.SavedRunnerOnlineReviewTarget target, long appearance)
+    {
+        bool Current() => IsCurrentAppearanceGeneration(appearance) && !IsPageActionRunning && target.IsCurrent();
+        if (!Current()) return;
+        int index = -1;
+        for (int candidate = 0; candidate < target.Roster.Count; candidate++)
+            if (ReferenceEquals(target.Roster[candidate], target.Character)) { index = candidate; break; }
+        if (index >= 0) _showOnlineRunnerPage?.Invoke(index / OnlineRunnersPerPage);
+        var rows = _onlineRunnerRows;
+        var render = _onlineRunnerRender;
+        var matches = rows?.Children.OfType<Button>().Where(candidate =>
+            candidate.AutomationId == "home-online-rule-review-" + target.Character.WorkspaceId).Take(2).ToArray();
+        var button = matches is { Length: 1 } ? matches[0] : null;
+        if (!Current()) return;
+        if (index < 0 || button is not { IsEnabled: true })
+        {
+            await DisplayAlertAsync("Chummer", RunnerSessionCoordinator.SavedRunnerOnlineReviewUnavailable, "OK");
+            return;
+        }
+        bool CurrentRow() => Current() && ReferenceEquals(_onlineRunnerRows, rows)
+            && ReferenceEquals(_onlineRunnerRender, render) && IsCurrentRosterButton(button) && button.IsEnabled;
+        await Task.Yield();
+        if (!CurrentRow()) return;
+        try
+        {
+            if (_homeScroll.Handler is not null)
+                await _homeScroll.ScrollToAsync(button, ScrollToPosition.Center, animated: false);
+            if (!CurrentRow()) return;
+            button.Focus();
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            if (CurrentRow())
+                await DisplayAlertAsync("Chummer", RunnerSessionCoordinator.SavedRunnerOnlineReviewUnavailable, "OK");
+        }
     }
 
 
@@ -1829,6 +1904,7 @@ public class HomePage : NativePageBase, IPlayReviewSafeSurface
 
     private void RetireOnlineReview()
     {
+        _showOnlineRunnerPage = null;
         _onlineRunnerRender = null;
         _onlineReviewProgress?.Dispose();
         _onlineReviewProgress = null;
@@ -2094,6 +2170,7 @@ public class HomePage : NativePageBase, IPlayReviewSafeSurface
                 || !Coordinator.Account.IsLinked || !Coordinator.OnlineRunnersLoaded || page < 0 || page > lastPage) return;
 
             RetireOnlineReview();
+            _showOnlineRunnerPage = ShowPage;
             object render = new();
             _onlineRunnerRender = render;
             _onlineRunnerPage = page;
