@@ -82,6 +82,8 @@
     <Compile Include="NativeCampaignObservationHttpTests.cs" />
     <Compile Include="NativeCampaignPrecommitTests.cs" />
     <Compile Include="CompletionRoundRetirementTests.cs" />
+    <Compile Include="CompletionDraftCustodyTests.cs" />
+    <Compile Include="CompletionTerminalRecoveryColdTests.cs" />
     <Compile Include="CompletionQualityCustodyTests.cs" />
     <Compile Include="CompletionQualityFinalReviewTests.cs" />
     <Compile Include="CompletionQualityChoiceDraftTests.cs" />

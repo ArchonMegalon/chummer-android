@@ -2,6 +2,7 @@ using Android.App;
 using Android.Content;
 using Android.Database;
 using Android.Provider;
+using Chummer.Android.Native;
 using Microsoft.Maui.ApplicationModel;
 using System.Buffers;
 using System.Security.Cryptography;
@@ -13,8 +14,6 @@ namespace Chummer.Android.Platform;
 
 public sealed class AndroidDocumentService : IAndroidDocumentService
 {
-    private const int MaxDocumentBytes = 8 * 1024 * 1024;
-
     public Task<AndroidDocument?> OpenAsync(CancellationToken cancellationToken)
         => OpenCoreAsync(false, cancellationToken);
 
@@ -65,6 +64,11 @@ public sealed class AndroidDocumentService : IAndroidDocumentService
             Api36ProofStatePublisher.TryRecordDocumentImportFailure(proofOperation,
                 error is OperationCanceledException ? "document-open-canceled" : "document-open-failed");
 #endif
+            // Android providers can throw Java exceptions rather than their
+            // .NET equivalents. Normalize only normal character-picker read
+            // failures so the coordinator can give its allowlisted recovery.
+            if (!portable && (error is Java.IO.IOException or Java.Lang.SecurityException))
+                throw new IOException("Android could not read the selected character file.", error);
             throw;
         }
     }
@@ -136,7 +140,9 @@ public sealed class AndroidDocumentService : IAndroidDocumentService
         TryPersistDocumentGrant(resolver, uri, ActivityFlags.GrantReadUriPermission);
         await using Stream source = resolver.OpenInputStream(uri)
             ?? throw new IOException("Android did not provide a readable document stream.");
-        byte[] content = await ReadBoundedAsync(source, portable ? Chummer.Presentation.WorkspacePortableRunnerFile.MaximumFileBytes : MaxDocumentBytes, cancellationToken).ConfigureAwait(false);
+        byte[] content = portable
+            ? await ReadBoundedAsync(source, Chummer.Presentation.WorkspacePortableRunnerFile.MaximumFileBytes, cancellationToken).ConfigureAwait(false)
+            : await AndroidCharacterDocumentReader.ReadAsync(source, cancellationToken).ConfigureAwait(false);
         return new AndroidDocument(
             ResolveDisplayName(resolver, uri) ?? "Chummer document",
             uri.ToString() ?? string.Empty,

@@ -12,6 +12,37 @@ public abstract class NativePageBase : ContentPage
     private CancellationTokenSource? _appearanceLifetime;
     private CancellationTokenSource? _linkedDataRefresh;
     private readonly NativeRefreshCoalescer _coordinatorRefresh = new();
+    // Both admission and departure happen on the dispatcher. Cancellation can
+    // leave an earlier appearance's continuation queued until the next turn.
+    private Task _pageWork = Task.CompletedTask;
+    protected void TrackPageWork(Task work)
+    {
+        if (work.IsCompletedSuccessfully) return;
+        _pageWork = _pageWork.IsCompletedSuccessfully ? work : Task.WhenAll(_pageWork, work);
+    }
+
+    internal async Task JoinPageWorkAsync()
+    {
+        while (!_pageWork.IsCompletedSuccessfully)
+        {
+            Task snapshot = _pageWork;
+            try
+            {
+                await snapshot;
+            }
+            catch when (!ReferenceEquals(snapshot, _pageWork))
+            {
+                // The new aggregate retains the failed task as well. Observe
+                // its result only after joining the later dispatcher work.
+                continue;
+            }
+            finally
+            {
+                if (ReferenceEquals(snapshot, _pageWork))
+                    _pageWork = Task.CompletedTask;
+            }
+        }
+    }
     private readonly NativePageActionGate _actionGate = new();
     private readonly NativeProblemLog? _diagnostics;
     private NativeProblemArea DiagnosticArea => NativeProblemLog.AreaFor(GetType());
@@ -644,7 +675,7 @@ public abstract class NativePageBase : ContentPage
         try
         {
             if (!TryDispatchCoordinatorRefresh(
-                    () => _ = DrainCoordinatorRefreshAsync(appearanceGeneration)))
+                    () => TrackPageWork(DrainCoordinatorRefreshAsync(appearanceGeneration))))
             {
                 // The page may have left its dispatcher between the Changed event and this
                 // post. Release scheduling ownership so a later appearance cannot inherit a

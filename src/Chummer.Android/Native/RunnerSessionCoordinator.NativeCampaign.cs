@@ -13,6 +13,14 @@ namespace Chummer.Android.Native;
 public sealed partial class RunnerSessionCoordinator
 {
     private readonly WorkspaceContinuationCompletionReader? _nativeCompletionReader;
+    // Quote expiry is wall-clock authority, separate from a campaign operation's
+    // monotonic lifetime. The interaction harness can advance it without sleeps.
+    internal TimeProvider NativeCompletionQualityClock { get; set; } = TimeProvider.System;
+
+    private bool NativeCompletionQualityCurrent(CompletionRoundCustody custody)
+        => custody.Original.Open?.QualityReviewSchema is null
+            || custody.Quality is { } quality && quality.ExpiresUtc > NativeCompletionQualityClock.GetUtcNow();
+
     // Test seam for authored/transported intent equality and tamper rejection.
     // Installed only by the interaction harness and cleared in finally.
     internal Action<CompletionAssistantIntent, CompletionAssistantIntent,
@@ -401,7 +409,11 @@ public sealed partial class RunnerSessionCoordinator
             || settled.Custody.RequestSemantics != execution.RequestSemantics
             || !TrySelectNativeCompletionExecution(settled.Custody.RequestSemantics,
                 out var executionSchema, out var sourcebooks, out var nativeResultSchema)) return default;
-        bool Current() => execution.Current() && phaseCurrent?.Invoke() != false;
+        // Settlement can authenticate an expired confirmation for read-only
+        // recovery. Every live phase must still enforce its quote deadline,
+        // including the predicate retained by the admitted operation.
+        bool Current() => execution.Current() && phaseCurrent?.Invoke() != false
+            && NativeCompletionQualityCurrent(settled.Custody);
         if (!Current() || await ReadNativePendingCompletionAsync(owner, ct).ConfigureAwait(false)) return default;
         // This is status only, never Open/Run. Existing local Apply commands take
         // their receipt-only recovery branch before reaching this method.

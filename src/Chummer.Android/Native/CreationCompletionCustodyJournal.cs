@@ -16,14 +16,23 @@ internal sealed record CompletionCustody(
     bool Draft, string Key, string CommandDigest, string ReviewDigest, string PlanDigest,
     string ExpectedReceiptDigest)
 {
-    // Comparison-only witness for new paid Career saves. Omission preserves all
-    // historical Apply bytes and digests, including drafts and manual saves.
+    // Comparison-only witness for new paid Career saves. Omission preserves
+    // historical Apply bytes and digests.
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public CompletionCareerRoundLink? CareerRound { get; init; }
+
+    // Omitted for historical/manual drafts. This is settlement comparison data,
+    // never a recovered proposal or permission to replay Apply.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public CompletionDraftRoundLink? DraftRound { get; init; }
 
     internal CompletionCustody WithCareerRound(CompletionRoundSettlement? settled)
         => settled is null ? this
             : this with { CareerRound = CreationCompletionCustodyJournal.CaptureCareerRoundLink(this, settled) };
+
+    internal CompletionCustody WithDraftRound(CompletionRoundSettlement? settled)
+        => settled is null ? this
+            : this with { DraftRound = CreationCompletionCustodyJournal.CaptureDraftRoundLink(this, settled) };
 
     internal bool SameOwner(OwnerContextStamp owner) => owner.IsValid
         && Owner == owner.Owner.Value && LocalOwner == owner.Owner.IsLocalSingleUser;
@@ -191,6 +200,7 @@ public sealed partial class CreationCompletionCustodyJournal
                 var rows = envelope.Rows;
                 Validate(row);
                 _ = RequireCareerRoundIndex(envelope, row, requireActive: true);
+                _ = RequireDraftRoundIndex(envelope, row, requireActive: true);
                 var next = rows.Append(row).ToArray();
                 if (otherUnresolved < 0
                     || (long)ActiveAdmissionSlots(next, envelope.Rounds) + otherUnresolved > RunnerSessionCoordinator.PendingCreationCompletionCapacity
@@ -205,7 +215,7 @@ public sealed partial class CreationCompletionCustodyJournal
     }
 
     // Also used for known failures/cancel-safe navigation. Never release an active
-    // paid fence here; cold confirmed Career navigation uses its atomic path.
+    // paid fence here; cold confirmed navigation uses its linked atomic path.
     internal void Retire(CompletionCustody row)
     {
         lock (Gate)
@@ -216,6 +226,7 @@ public sealed partial class CreationCompletionCustodyJournal
                 var rows = envelope.Rows;
                 if (!rows.Contains(row)) throw new IOException("Completion custody differs.");
                 _ = RequireCareerRoundIndex(envelope, row, requireActive: false);
+                _ = RequireDraftRoundIndex(envelope, row, requireActive: false);
                 WriteLocked(rows.Where(x => x != row).ToArray(), envelope.Rounds);
             }
             catch { _faulted = true; throw; }
@@ -360,6 +371,7 @@ public sealed partial class CreationCompletionCustodyJournal
             || row.OwnerStampDigest != CharacterCreationFinalizationDigest.Compute(new OwnerContextStamp(owner, row.Authority, row.Transition)))
             throw new IOException("Invalid original completion owner binding.");
         ValidateCareerRoundLink(row);
+        ValidateDraftRoundLink(row);
     }
     private static bool Text(string? value) => !string.IsNullOrWhiteSpace(value) && value.Length <= 256
         && value.Trim() == value && !value.Any(char.IsControl);

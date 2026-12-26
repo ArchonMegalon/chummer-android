@@ -316,9 +316,15 @@ public sealed partial class RunnerSessionCoordinator
                     : new(prepared.Outcome, null, prepared.Blockers);
             calculation = ready;
         }
-        var retained = await Task.Run(() => (
-            Digest: CharacterCreationCompletionDraftRules.CommandDigest(command),
-            Custody: CaptureCompletionCustody(owner, command)), cancellationToken);
+        (string Digest, CompletionCustody Custody) retained;
+        try
+        {
+            retained = await Task.Run(() => (
+                CharacterCreationCompletionDraftRules.CommandDigest(command),
+                CaptureCompletionCustody(owner, command).WithDraftRound(issued.Proposal.Settlement)), cancellationToken);
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        { return CompletionUnavailable<CharacterCreationCompletionDraftReceipt>(); }
         cancellationToken.ThrowIfCancellationRequested();
         using var campaignOperation = issued.Proposal.NativeExecution is null ? null
             : await AdmitNativeProposalPhaseAsync(issued.Proposal, CharacterCreationCampaignPhase.Apply, cancellationToken, isCurrentPage)
@@ -351,6 +357,9 @@ public sealed partial class RunnerSessionCoordinator
                     campaignOperation, CharacterCreationCampaignPhase.Apply, cancellationToken);
                 if (campaignOperation is not null && live?.Binding != command.Review.Review.Request.CampaignAuthority)
                     return CompletionUnavailable<CharacterCreationCompletionDraftReceipt>();
+                try { _completionCustody!.ValidateDraftDispatch(retained.Custody); }
+                catch (Exception error) when (error is not OutOfMemoryException)
+                { return CompletionUnavailable<CharacterCreationCompletionDraftReceipt>(); }
                 issued.Proposal.Session?.Invalidate();
                 Interlocked.Exchange(ref entered, 1);
                 // The retained command/mode already consumes this proposal. Its live

@@ -824,6 +824,13 @@ public class HomePage : NativePageBase, IPlayReviewSafeSurface
             TrackRunnerAction(projection);
             projection.Clicked += async (_, _) => await RunAsync(() => Coordinator.ExportAsync());
             _runnerTools.Add(projection);
+            var original = NativeTheme.SecondaryButton(PhoneStrings.Get("DownloadOriginalCharacter", "Download original file"));
+            original.AutomationId = "home-download-original-character";
+            TrackRunnerAction(original);
+            original.Clicked += async (_, _) => await RunAsync(() => Coordinator.DownloadOriginalCharacterAsync());
+            _runnerTools.Add(original);
+            _runnerTools.Add(NativeTheme.Body(PhoneStrings.Get("CharacterJsonPhoneRoundTripHelp",
+                RunnerSessionCoordinator.CharacterJsonPhoneRoundTripGuidance), NativeTheme.Muted));
         }
 
         Button applicationSettings = NativeTheme.SecondaryButton(

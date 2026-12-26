@@ -449,6 +449,15 @@ if (args.Length == 3 && args[0] == "--before-run-contacts-cloned-local")
             AfterRunAuthorityHarness.RunIdentityPreservation8546();
             return;
         }
+        if (args is ["--completion-quality-native-content-root", var qualityRoot, var qualityCase] &&
+            qualityCase is AfterRunAuthorityHarness.CompletionQualityEquippedSaveFlag
+                or AfterRunAuthorityHarness.CompletionQualityApplyExpiryFlag
+                or AfterRunAuthorityHarness.CompletionQualityPreparationExpiryFlag)
+        {
+            await AfterRunAuthorityHarness.RunCompletionQualityNative8539Async(qualityRoot, verifyDiagnostics: false,
+                singleEquippedCase: qualityCase);
+            return;
+        }
         if ((args.Length == 2 || args.Length == 3 && args[2] is "--reuse-diagnostic-proof" or "--profile-source-accounting" or AfterRunAuthorityHarness.CompletionQualityEquippedOnlyFlag)
             && args[0] == "--completion-quality-native-content-root")
         {
@@ -496,6 +505,19 @@ if (args.Length == 3 && args[0] == "--before-run-contacts-cloned-local")
         if (args.Length == 1 && args[0] == "--completion-round-retirement")
         {
             AfterRunAuthorityHarness.RunCompletionRoundRetirementCases();
+            AfterRunAuthorityHarness.RunCompletionDraftCustodyCases();
+            await AfterRunAuthorityHarness.RunIssuedPageUiTimerCasesAsync();
+            return;
+        }
+        if (args is ["--completion-custody-cold-content-root", var coldRoot, "terminal"])
+        {
+            await AfterRunAuthorityHarness.RunCompletionTerminalRecoveryColdAsync(coldRoot);
+            return;
+        }
+        if (args is ["--completion-custody-cold-content-root", var custodyRoot])
+        {
+            await AfterRunAuthorityHarness.RunCreationCompletionPaidDraftColdAsync(custodyRoot);
+            await AfterRunAuthorityHarness.RunCompletionTerminalRecoveryColdAsync(custodyRoot);
             return;
         }
         if (args.Length == 1 && args[0] == "--native-completion-lifetime")
@@ -759,6 +781,11 @@ if (args.Length == 3 && args[0] == "--before-run-contacts-cloned-local")
         if (args.Length == 2 && args[0] == "--local-runner-adoption-content-root")
         {
             await AfterRunAuthorityHarness.RunLocalRunnerAdoptionAsync(args[1]);
+            return;
+        }
+        if (args is ["--after-run-page-cases"])
+        {
+            await AfterRunAuthorityHarness.RunNativePageCasesAsync();
             return;
         }
         if (args.Length == 1 && args[0] == "--settlement-apply-feedback")

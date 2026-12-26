@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Security.Cryptography;
 using System.Text;
 using System.Xml;
@@ -10,11 +11,48 @@ internal static class AndroidCharacterDocumentReader
     // Match AndroidDocumentService's normal document limit, including non-picker callers.
     internal const int MaxDocumentBytes = 8 * 1024 * 1024;
 
+    // The normal Android picker and non-platform tests share this outer-file
+    // boundary. Do not decode here: JSON and XML still need distinct routing.
+    internal static async Task<byte[]> ReadAsync(Stream source, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        cancellationToken.ThrowIfCancellationRequested();
+        using MemoryStream destination = new();
+        byte[] buffer = ArrayPool<byte>.Shared.Rent(32 * 1024);
+        try
+        {
+            while (true)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                // At the limit, probe exactly one more byte for EOF. Never
+                // consume a whole extra provider chunk to discover oversize.
+                int count = destination.Length == MaxDocumentBytes ? 1
+                    : (int)Math.Min(buffer.Length, MaxDocumentBytes - destination.Length);
+                int read = await source.ReadAsync(buffer.AsMemory(0, count), cancellationToken).ConfigureAwait(false);
+                // Some document streams ignore their cancellation argument.
+                cancellationToken.ThrowIfCancellationRequested();
+                if (read == 0) return destination.ToArray();
+                if (destination.Length + read > MaxDocumentBytes)
+                    throw new AndroidCharacterDocumentTooLargeException();
+                destination.Write(buffer, 0, read);
+            }
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(buffer);
+            ArrayPool<byte>.Shared.Return(buffer, clearArray: false);
+            if (destination.TryGetBuffer(out ArraySegment<byte> importedBytes))
+                CryptographicOperations.ZeroMemory(importedBytes.AsSpan());
+        }
+    }
+
     internal static string Decode(byte[] bytes)
     {
         ArgumentNullException.ThrowIfNull(bytes);
-        if (bytes.Length == 0 || bytes.Length > MaxDocumentBytes)
-            throw new InvalidDataException("The character document is empty or exceeds the import limit.");
+        if (bytes.Length > MaxDocumentBytes)
+            throw new AndroidCharacterDocumentTooLargeException();
+        if (bytes.Length == 0)
+            throw new InvalidDataException("The character document is empty.");
 
         ReadOnlySpan<byte> body = bytes;
         Encoding encoding = new UTF8Encoding(false, true);
@@ -91,4 +129,10 @@ internal static class AndroidCharacterDocumentReader
             || declaration.Equals("utf-16", StringComparison.OrdinalIgnoreCase)
             || declaration.Equals("utf-16LE", StringComparison.OrdinalIgnoreCase)
             || declaration.Equals("utf-16BE", StringComparison.OrdinalIgnoreCase);
+}
+
+internal sealed class AndroidCharacterDocumentTooLargeException : IOException
+{
+    internal AndroidCharacterDocumentTooLargeException()
+        : base("The character file exceeds the 8 MiB phone import limit.") { }
 }

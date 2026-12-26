@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Reflection;
 using System.Text.Json;
 using Chummer.Android.Native;
@@ -21,6 +22,33 @@ internal static partial class AfterRunAuthorityHarness
         using var ui = new IssuedPageUiContext();
         await ui.RunAsync(async () =>
         {
+            foreach (bool cancel in new[] { false, true })
+            {
+                using var fixture = new PageFixture();
+                var page = new ActionDeparturePage(fixture.Coordinator);
+                var early = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                var late = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                var expected = new InvalidOperationException("Earlier appearance failed");
+                page.Track(early.Task);
+                Task drain = page.JoinPageWorkAsync();
+                page.Track(late.Task);
+                if (cancel) early.SetCanceled();
+                else early.SetException(expected);
+                await Task.Yield();
+                bool waitedForBoth = !drain.IsCompleted;
+                late.SetResult();
+                try
+                {
+                    await drain.WaitAsync(TimeSpan.FromSeconds(10));
+                    throw new InvalidOperationException("Page drain discarded its first failure.");
+                }
+                catch (Exception error) when (cancel ? error is OperationCanceledException : ReferenceEquals(error, expected))
+                {
+                    Require(waitedForBoth, "A failed page callback skipped a later queued callback.");
+                }
+                await page.JoinPageWorkAsync();
+                Console.WriteLine($"PASS page work drain after {(cancel ? "cancellation" : "failure")}");
+            }
             foreach (string entry in new[] { "normal", "conditional-true", "conditional-false" })
             foreach (string lifecycle in new[] { "current", "departed", "returned" })
             foreach (bool fails in new[] { false, true })
@@ -72,6 +100,7 @@ internal static partial class AfterRunAuthorityHarness
     private sealed class ActionDeparturePage(RunnerSessionCoordinator coordinator) : NativePageBase(coordinator)
     {
         public int Renders;
+        public void Track(Task work) => TrackPageWork(work);
         protected override void Refresh() => Renders++;
         public void AdmitTestAppearance()
         {
@@ -737,6 +766,45 @@ internal static partial class AfterRunAuthorityHarness
                     setPreferences.Invoke(null, [new RuntimePreferences()]);
                     await NativeSettlementEntryCaseAsync(ui, route, "catalog", change);
                 }
+                foreach (string route in new[] { "build", "table", "career", "governed" })
+                foreach (bool lateFault in new[] { false, true })
+                {
+                    setPreferences.Invoke(null, [new RuntimePreferences()]);
+                    await NativeSettlementEntryReentersWhileOldCatalogBlockedAsync(ui, route, lateFault);
+                }
+                foreach (string route in new[] { "build", "table", "career", "governed" })
+                {
+                    foreach (string phase in new[] { "catalog", "recovery" })
+                    {
+                        foreach (string change in new[] { "lifetime-canceled", "refreshed", "revision" })
+                        {
+                            setPreferences.Invoke(null, [new RuntimePreferences()]);
+                            await NativeSettlementEntryCaseAsync(ui, route, phase, change);
+                        }
+                        foreach (string change in new[] { "departed", "returned", "covered", "modal", "owner", "runner", "revision", "refreshed" })
+                        {
+                            setPreferences.Invoke(null, [new RuntimePreferences()]);
+                            await NativeSettlementEntryCaseAsync(ui, route, phase, change, lateFault: true);
+                        }
+                    }
+                    foreach (string change in new[] { "cancel-before-read", "depart-before-read" })
+                    {
+                        setPreferences.Invoke(null, [new RuntimePreferences()]);
+                        await NativeSettlementEntryCaseAsync(ui, route, "catalog", change);
+                    }
+                }
+                CultureInfo priorCulture = CultureInfo.CurrentUICulture;
+                try
+                {
+                    foreach (string language in new[] { "en", "de" })
+                    foreach (string route in new[] { "build", "table", "career", "governed" })
+                    {
+                        CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(language);
+                        setPreferences.Invoke(null, [new RuntimePreferences()]);
+                        await NativeSettlementEntryCaseAsync(ui, route, "recovery", "current");
+                    }
+                }
+                finally { CultureInfo.CurrentUICulture = priorCulture; }
             }
             finally { setPreferences.Invoke(null, [priorPreferences]); }
         });
@@ -746,19 +814,20 @@ internal static partial class AfterRunAuthorityHarness
     // dependencies. Appearance admission avoids unrelated startup services;
     // departure uses the actual page lifecycle. This is managed MAUI evidence.
     private static async Task NativeSettlementEntryCaseAsync(
-        IssuedPageUiContext ui, string route, string phase, string change)
+        IssuedPageUiContext ui, string route, string phase, string change, bool lateFault = false)
     {
         var owners = new ControlledLinkedOwner();
         using var fixture = new PageFixture(receiptOwner: owners);
         using var release = new ManualResetEventSlim();
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         int serviceCalls = 0;
+        bool failRead = change == "fault" || lateFault;
         void PauseRead()
         {
             entered.TrySetResult();
             if (!release.Wait(TimeSpan.FromSeconds(10)))
                 throw new TimeoutException("Settlement entry test did not release its read.");
-            if (change == "fault") throw new IOException("Controlled settlement catalog failure.");
+            if (failRead) throw new IOException("Controlled settlement read failure.");
             if (change == "canceled") throw new OperationCanceledException();
         }
         var catalog = new SettlementEntryCatalog(phase == "catalog" ? PauseRead : () => { });
@@ -789,18 +858,7 @@ internal static partial class AfterRunAuthorityHarness
         var navigation = new SettlementEntryNavigation(page) { FailPush = change == "push-fault" };
         ((NavigationProxy)page.Navigation).Inner = navigation;
         AdmitSettlementEntryAppearance(page);
-        if (page is Sr5CareerWizardPage)
-        {
-            // Match the appearance lifetime used to schedule a refreshed Career selection.
-            typeof(Sr5CareerWizardPage).GetField("_loadLifetime", BindingFlags.Instance | BindingFlags.NonPublic)!
-                .SetValue(page, new CancellationTokenSource());
-            var entry = coordinator.CaptureSr5CareerWizardNavigation();
-            Require(entry is not null, "SETUP: Career entry has no original selection.");
-            typeof(Sr5CareerWizardPage).GetField("_navigation", BindingFlags.Instance | BindingFlags.NonPublic)!
-                .SetValue(page, entry);
-        }
-        page.GetType().GetMethod(route == "build" ? "AddDossier" : "Refresh",
-            BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(page, null);
+        await PrepareSettlementEntryAppearanceAsync(page);
         string id = route switch
         {
             "build" => "build-career-after-run-settlement",
@@ -810,32 +868,85 @@ internal static partial class AfterRunAuthorityHarness
         };
         var button = IssuedElements(page).OfType<Button>().Single(item => item.AutomationId == id);
         Require(button.IsEnabled, "SETUP: settlement entry is disabled.");
+        string lifetimeField = page switch
+        {
+            BuildPage => "_creationDashboardRouteReadyLifetime",
+            PhoneTablePage => "_reloadLifetime",
+            _ => "_loadLifetime"
+        };
+        var lifetime = (CancellationTokenSource)page.GetType().GetField(lifetimeField,
+            BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page)!;
+        CancellationToken originalToken = lifetime.Token;
+        Button[] unrelatedRows = IssuedElements(page).OfType<Button>().Where(item => !IsSettlementEntryRow(item)).ToArray();
+        string originalSettlement = fixture.Backend.Payload;
+        string originalOwner = fixture.OwnerBackend.Payload;
+        Button? replacementRow = null;
         if (change == "stale-row")
         {
             DepartSettlementEntry(page);
             AdmitSettlementEntryAppearance(page);
+            await PrepareSettlementEntryAppearanceAsync(page);
         }
         Task click = ui.BeginAsyncVoid(() => ((IButtonController)button).SendClicked());
         try
         {
             if (change != "stale-row")
             {
+                Require(!click.IsCompleted && catalog.Reads == 0 && fixture.RewardBackend.Reads == 0,
+                    "Settlement preparation started reading before yielding its pending feedback.");
+                AssertSettlementEntryPending(page);
+                if (page is not Sr5CareerWizardPage)
+                    Require(unrelatedRows.SequenceEqual(IssuedElements(page).OfType<Button>().Where(item => !IsSettlementEntryRow(item))),
+                        "Pending feedback refreshed unrelated Build/Table rows.");
+            }
+            if (change == "cancel-before-read") lifetime.Cancel();
+            if (change == "depart-before-read") DepartSettlementEntry(page);
+            if (change is not ("stale-row" or "cancel-before-read" or "depart-before-read"))
+            {
                 await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
                 Require(!click.IsCompleted, "Settlement entry did not await the controlled read.");
+                if (page is Sr5CareerWizardPage)
+                {
+                    // Pending feedback must survive replacement controls in either read phase.
+                    page.GetType().GetMethod("Refresh", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(page, null);
+                }
+                AssertSettlementEntryPending(page);
+                foreach (var row in IssuedElements(page).OfType<Button>().Where(IsSettlementEntryRow))
+                    ((IButtonController)row).SendClicked();
                 // A second real tap must neither repeat catalog loading nor push.
                 ((IButtonController)button).SendClicked();
                 if (change is "departed" or "returned") DepartSettlementEntry(page);
-                if (change == "returned") AdmitSettlementEntryAppearance(page);
+                if (change == "returned")
+                {
+                    AdmitSettlementEntryAppearance(page);
+                    await PrepareSettlementEntryAppearanceAsync(page);
+                }
+                if (change == "lifetime-canceled") lifetime.Cancel();
+                if (change == "refreshed") await PrepareSettlementEntryAppearanceAsync(page);
+                if (change is "returned" or "refreshed")
+                {
+                    Require(originalToken.IsCancellationRequested,
+                        "The original preparation lifetime survived departure or replacement.");
+                    Require(!IssuedElements(page).OfType<ActivityIndicator>().Any(item => item.AutomationId == SettlementEntryProgressId(page) + "-loading"),
+                        "A new appearance retained the old pending feedback.");
+                    replacementRow = IssuedElements(page).OfType<Button>().Single(item => item.AutomationId == id);
+                    // The previous callback still owns the gate; this tap must not queue a replay.
+                    ((IButtonController)replacementRow).SendClicked();
+                }
                 if (change == "covered") navigation.Stack.Add(new ContentPage());
                 if (change == "modal") navigation.Modals.Add(new ContentPage());
                 if (change == "owner") fixture.State = fixture.State with { DisplayOwnerContext = null };
-                if (change == "dirty")
+                if (change is "dirty" or "revision")
                 {
                     var current = fixture.State;
                     var changed = current.Session.OpenWorkspaces.Select(item =>
-                        item == current.ActiveWorkspace ? item with { ContentRevision = item.SavedRevision + 1 } : item).ToArray();
+                        item == current.ActiveWorkspace ? item with
+                        {
+                            ContentRevision = item.SavedRevision + 1,
+                            SavedRevision = change == "revision" ? item.SavedRevision + 1 : item.SavedRevision
+                        } : item).ToArray();
                     fixture.State = current with { OpenWorkspaces = changed, Session = current.Session with { OpenWorkspaces = changed } };
-                    Require(fixture.State.IsDirty, "The entry fixture must have an unsaved change.");
+                    Require(fixture.State.IsDirty == (change == "dirty"), "The entry fixture has the wrong saved-revision state.");
                 }
                 if (change is "runner" or "selection-returned")
                 {
@@ -852,13 +963,16 @@ internal static partial class AfterRunAuthorityHarness
             await click.WaitAsync(TimeSpan.FromSeconds(10));
         }
         await ui.DrainDispatchedAsyncVoidAsync();
-        Require(catalog.Reads == (change == "stale-row" ? 0 : 1), "Entry replayed or admitted a stale catalog read.");
+        Require(catalog.Reads == (change is "stale-row" or "cancel-before-read" or "depart-before-read" ? 0 : 1),
+            "Entry replayed or admitted a stale catalog read.");
+        if (phase == "catalog" && (change is not ("current" or "push-fault")))
+            Require(fixture.RewardBackend.Reads == 0,
+                "A canceled, failed or stale catalog preparation continued into reward recovery.");
         Require(navigation.Pushes == (change is "current" or "push-fault" ? 1 : 0),
             $"{route}/{phase}/{change}: settlement navigation escaped its original page or selection.");
-        // Existing authority refusals still report through RunAsync. Career
-        // retains its inline clean-saved-runner blocker during catalog loading.
-        bool reportsFailure = change is "fault" or "push-fault"
-            || phase == "catalog" && (route is "build" or "table") && (change is "runner" or "dirty");
+        // Current failures still report through RunAsync; obsolete selections
+        // cannot show late alerts. Career retains its inline saved-runner blocker.
+        bool reportsFailure = change is "fault" or "push-fault";
         Require(alerts.Messages.Count == (reportsFailure ? 1 : 0),
             $"{route}/{phase}/{change}: entry failure escaped RunAsync or showed an unexpected alert.");
         if (change == "dirty" && page is Sr5CareerWizardPage)
@@ -866,15 +980,251 @@ internal static partial class AfterRunAuthorityHarness
                 == Sr5AfterRunSettlementEntryGuard.CleanSavedRunnerRequired,
                 "Career entry lost its clean-saved-runner status.");
         if (change == "current")
+        {
             Require(route == "governed" ? navigation.Stack.Last() is Sr5AfterRunManualProposalPage
                 : navigation.Stack.Last() is Sr5AfterRunRewardWizardPage,
                 "Entry changed the intended reward-first or explicit governed destination.");
-        Require(serviceCalls == 0 && fixture.RewardBackend.Writes == 0,
-            "Settlement entry invoked a mutation or rewrote the reward journal.");
+            Require(fixture.RewardBackend.Reads > 0,
+                "A successful entry skipped the existing reward recovery observation.");
+        }
+        if (replacementRow is not null)
+            Require(ReferenceEquals(replacementRow, IssuedElements(page).OfType<Button>().Single(item => item.AutomationId == id)),
+                "A late preparation rerendered or clobbered the replacement appearance.");
+        if (change is "fault" or "canceled" or "push-fault" or "lifetime-canceled" or "cancel-before-read")
+        {
+            Require(!IssuedElements(page).OfType<ActivityIndicator>().Any(item => item.AutomationId == SettlementEntryProgressId(page) + "-loading")
+                && !IssuedElements(page).OfType<Label>().Any(item => item.AutomationId == SettlementEntryProgressId(page) + "-progress"),
+                "Completed or canceled preparation left pending feedback on the current hub.");
+            Require(IssuedElements(page).OfType<Button>().Where(IsSettlementEntryRow).All(item => item.IsEnabled),
+                "A failed preparation stranded the current hub's After Run rows.");
+            if (page is not Sr5CareerWizardPage)
+                Require(unrelatedRows.SequenceEqual(IssuedElements(page).OfType<Button>().Where(item => !IsSettlementEntryRow(item))),
+                    "Completing preparation refreshed unrelated Build/Table rows.");
+        }
         Require(!IssuedPageField<NativePageActionGate>(page, "_actionGate").IsClaimed,
             "Settlement entry retained the page action gate.");
+        if (replacementRow is not null)
+        {
+            // The returned appearance must admit its own fresh read after the
+            // old callback releases the gate, including after a late failure.
+            failRead = false;
+            Task reopen = ui.BeginAsyncVoid(() => ((IButtonController)replacementRow).SendClicked());
+            AssertSettlementEntryPending(page);
+            await reopen.WaitAsync(TimeSpan.FromSeconds(10));
+            await ui.DrainDispatchedAsyncVoidAsync();
+            Require(catalog.Reads == 2 && navigation.Pushes == 1 && alerts.Messages.Count == 0
+                && (route == "governed" ? navigation.Stack.Last() is Sr5AfterRunManualProposalPage
+                    : navigation.Stack.Last() is Sr5AfterRunRewardWizardPage)
+                && !IssuedPageField<NativePageActionGate>(page, "_actionGate").IsClaimed,
+                "A late preparation stranded or replayed the returned hub's fresh After Run entry.");
+        }
+        Require(serviceCalls == 0 && fixture.ServiceCalls == 0 && fixture.RewardBackend.Writes == 0
+            && fixture.Backend.Payload == originalSettlement && fixture.OwnerBackend.Payload == originalOwner,
+            "Settlement entry invoked a mutation or changed a settlement, owner or reward journal.");
         DepartSettlementEntry(page);
-        Console.WriteLine($"PASS settlement entry {route}/{phase}/{change}");
+        Console.WriteLine($"PASS settlement entry {route}/{phase}/{change}{(lateFault ? "/late-fault" : string.Empty)}");
+    }
+
+    private static async Task NativeSettlementEntryReentersWhileOldCatalogBlockedAsync(
+        IssuedPageUiContext ui, string route, bool lateFault)
+    {
+        var owners = new ControlledLinkedOwner();
+        using var fixture = new PageFixture(receiptOwner: owners);
+        CharacterOverviewState runnerA = fixture.State;
+        var runnerB = new CharacterWorkspaceId(Guid.NewGuid().ToString("N"));
+        using var releaseOld = new ManualResetEventSlim();
+        using var releaseNew = new ManualResetEventSlim();
+        var oldEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var oldExited = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var newEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int oldReads = 0, newReads = 0, serviceCalls = 0;
+        var catalog = new SettlementEntryCatalog(workspaceId =>
+        {
+            if (workspaceId == runnerA.WorkspaceId)
+            {
+                Interlocked.Increment(ref oldReads);
+                oldEntered.TrySetResult();
+                try
+                {
+                    if (!releaseOld.Wait(TimeSpan.FromSeconds(30)))
+                        throw new TimeoutException("Old catalog read was not released.");
+                    if (lateFault) throw new IOException("Abandoned runner A catalog failure.");
+                }
+                finally { oldExited.TrySetResult(); }
+            }
+            else
+            {
+                Require(workspaceId == runnerB, "A catalog read used the wrong runner.");
+                if (Interlocked.Increment(ref newReads) == 2)
+                {
+                    newEntered.TrySetResult();
+                    if (!releaseNew.Wait(TimeSpan.FromSeconds(30)))
+                        throw new TimeoutException("New catalog read was not released.");
+                }
+            }
+        });
+        using var coordinator = new RunnerSessionCoordinator(
+            StrictPageProxy.Create<ICharacterOverviewPresenter>(() => fixture.State),
+            ResourcesDisclosureDependencyProxy.Create<IResourcesDisclosureClient>((method, _) => method == "CaptureOwnerContext"
+                ? owners.Capture() : throw new InvalidOperationException("Unexpected entry client call: " + method)),
+            null!, null!, null!, null!, null!,
+            StrictPageProxy.Create<IShellPresenter>(() => ShellState.Empty with
+                { OwnerContext = fixture.State.DisplayOwnerContext, ActiveWorkspaceId = fixture.State.WorkspaceId }),
+            null!, null!, null!, null!, null!, StrictPageProxy.Create<IAndroidAccountLinkService>(), null!, null!,
+            afterRunSettlementService: StrictPageProxy.Create<ICharacterAfterRunSettlementService>(unexpected: () => serviceCalls++),
+            afterRunProposalCatalog: catalog,
+            afterRunRewardService: StrictPageProxy.Create<ICharacterAfterRunRewardService>(unexpected: () => serviceCalls++),
+            afterRunRewardCheckpoints: fixture.RewardStore,
+            damageJournalOwnerAccessor: owners);
+        NativePageBase page = route switch
+        {
+            "build" => new BuildPage(coordinator),
+            "table" => new PhoneTablePage(coordinator),
+            _ => new Sr5CareerWizardPage(coordinator)
+        };
+        var window = new Window(new NavigationPage(page));
+        using var alerts = new IssuedPageAlerts(page, window);
+        var navigation = new SettlementEntryNavigation(page);
+        ((NavigationProxy)page.Navigation).Inner = navigation;
+        AdmitSettlementEntryAppearance(page);
+        await PrepareSettlementEntryAppearanceAsync(page);
+        string id = route switch
+        {
+            "build" => "build-career-after-run-settlement",
+            "table" => "phone-table-after-run",
+            "career" => "sr5-career-action-after-run",
+            _ => "sr5-career-action-after-run-governed"
+        };
+        Button Entry() => IssuedElements(page).OfType<Button>().Single(item => item.AutomationId == id);
+        var gate = IssuedPageField<NativePageActionGate>(page, "_actionGate");
+        string originalSettlement = fixture.Backend.Payload;
+        string originalOwner = fixture.OwnerBackend.Payload;
+        Task oldClick = ui.BeginAsyncVoid(() => ((IButtonController)Entry()).SendClicked());
+        Task? pendingNew = null;
+        try
+        {
+            await oldEntered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            AssertSettlementEntryPending(page);
+            DepartSettlementEntry(page);
+            navigation.Stack.Add(new ContentPage());
+            var next = Program.NewCreationOverview(runnerB, runnerA.ContentRevision, runnerA.SavedRevision);
+            fixture.State = next with
+            {
+                Profile = runnerA.Profile,
+                Rules = runnerA.Rules,
+                DisplayOwnerContext = runnerA.DisplayOwnerContext,
+                Session = next.Session with { OwnerContext = runnerA.Session.OwnerContext }
+            };
+            coordinator.CaptureAfterRunRewardBinding(Guid.Empty);
+            navigation.Stack.RemoveAt(navigation.Stack.Count - 1);
+            AdmitSettlementEntryAppearance(page);
+            await PrepareSettlementEntryAppearanceAsync(page);
+            Button replacement = Entry();
+
+            // This must finish while A is still inside catalog.Load, not after
+            // a timeout, fault or release of that noncancellable synchronous read.
+            await oldClick.WaitAsync(TimeSpan.FromSeconds(10));
+            await ui.DrainDispatchedAsyncVoidAsync();
+            Require(!releaseOld.IsSet && !oldExited.Task.IsCompleted && !gate.IsClaimed
+                && ReferenceEquals(replacement, Entry()) && replacement.IsEnabled,
+                "The departed catalog wait retained the gate or changed the replacement hub.");
+            Task reopen = ui.BeginAsyncVoid(() => ((IButtonController)replacement).SendClicked());
+            AssertSettlementEntryPending(page);
+            await reopen.WaitAsync(TimeSpan.FromSeconds(10));
+            await ui.DrainDispatchedAsyncVoidAsync();
+            Require(!releaseOld.IsSet && !oldExited.Task.IsCompleted && oldReads == 1 && newReads == 1
+                && navigation.Pushes == 1 && alerts.Messages.Count == 0 && !gate.IsClaimed
+                && (route == "governed" ? navigation.Stack.Last() is Sr5AfterRunManualProposalPage
+                    : navigation.Stack.Last() is Sr5AfterRunRewardWizardPage),
+                "Runner B could not navigate through the same hub while runner A's read stayed blocked.");
+
+            // Return once more with B. A's late success/fault must not clear B's
+            // new pending controls or release the action gate owned by B.
+            navigation.Stack.RemoveAt(navigation.Stack.Count - 1);
+            AdmitSettlementEntryAppearance(page);
+            await PrepareSettlementEntryAppearanceAsync(page);
+            pendingNew = ui.BeginAsyncVoid(() => ((IButtonController)Entry()).SendClicked());
+            await newEntered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            AssertSettlementEntryPending(page);
+            Button[] pendingRows = IssuedElements(page).OfType<Button>().Where(IsSettlementEntryRow).ToArray();
+            releaseOld.Set();
+            await oldExited.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            await Task.Yield();
+            AssertSettlementEntryPending(page);
+            Require(pendingRows.SequenceEqual(IssuedElements(page).OfType<Button>().Where(IsSettlementEntryRow))
+                && !pendingNew.IsCompleted && navigation.Pushes == 1 && alerts.Messages.Count == 0,
+                "An abandoned catalog completion changed the new appearance or its in-flight action.");
+            foreach (Button row in pendingRows) ((IButtonController)row).SendClicked();
+            Require(newReads == 2, "An old completion released B's gate and admitted an overlapping read.");
+            releaseNew.Set();
+            await pendingNew.WaitAsync(TimeSpan.FromSeconds(10));
+            await ui.DrainDispatchedAsyncVoidAsync();
+            Require(oldReads == 1 && newReads == 2 && navigation.Pushes == 2
+                && alerts.Messages.Count == 0 && !gate.IsClaimed,
+                "Late catalog completion stranded, replayed or reported an error on B's entry.");
+            Require(serviceCalls == 0 && fixture.ServiceCalls == 0 && fixture.RewardBackend.Writes == 0
+                && fixture.Backend.Payload == originalSettlement && fixture.OwnerBackend.Payload == originalOwner,
+                "Hub re-entry mutated a runner or a retained settlement, reward or owner journal.");
+        }
+        finally
+        {
+            releaseOld.Set();
+            releaseNew.Set();
+            await oldClick.WaitAsync(TimeSpan.FromSeconds(10));
+            if (oldEntered.Task.IsCompleted) await oldExited.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            if (pendingNew is not null) await pendingNew.WaitAsync(TimeSpan.FromSeconds(10));
+            DepartSettlementEntry(page);
+        }
+        Console.WriteLine($"PASS {route} re-entry for runner B before releasing runner A catalog/{(lateFault ? "fault" : "success")}");
+    }
+
+    private static async Task PrepareSettlementEntryAppearanceAsync(NativePageBase page)
+    {
+        const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+        if (page is BuildPage)
+        {
+            // Admit the production Build lifetime without its unrelated startup reads.
+            page.GetType().GetMethod("BeginRunnerLoad", flags)!.Invoke(page, null);
+            page.GetType().GetMethod("AddDossier", flags)!.Invoke(page, null);
+        }
+        else
+        {
+            await (Task)page.GetType().GetMethod("PrepareForAppearanceRefreshAsync", flags)!
+                .Invoke(page, [CancellationToken.None])!;
+            page.GetType().GetMethod("Refresh", flags)!.Invoke(page, null);
+        }
+    }
+
+    private static bool IsSettlementEntryRow(Button row) => row.AutomationId is
+        "build-career-after-run-settlement" or "phone-table-after-run"
+        or "sr5-career-action-after-run" or "sr5-career-action-after-run-governed";
+
+    private static string SettlementEntryProgressId(NativePageBase page) => page switch
+    {
+        BuildPage => "build-career-after-run-settlement",
+        PhoneTablePage => "phone-table-after-run",
+        _ => "sr5-career-after-run"
+    };
+
+    private static void AssertSettlementEntryPending(NativePageBase page)
+    {
+        var indicator = IssuedElements(page).OfType<ActivityIndicator>()
+            .Single(item => item.AutomationId == SettlementEntryProgressId(page) + "-loading");
+        var progress = IssuedElements(page).OfType<Label>()
+            .Single(item => item.AutomationId == SettlementEntryProgressId(page) + "-progress");
+        string expectedProgress = WizardStrings.Get("Career.PreparingAction", "MISSING");
+        Require(indicator.IsRunning && indicator.IsVisible && progress.IsVisible
+            && progress.Text == expectedProgress && expectedProgress != "MISSING",
+            "Settlement preparation must show a running indicator and localized pending text.");
+        foreach (Element element in new Element[] { indicator, progress })
+        for (Element? ancestor = element.Parent; ancestor is not null; ancestor = ancestor.Parent)
+            Require(ancestor is not VisualElement visual || visual.IsVisible,
+                "Settlement pending feedback has a hidden parent.");
+        var rows = IssuedElements(page).OfType<Button>().Where(IsSettlementEntryRow).ToArray();
+        Require(rows.Length == (page is Sr5CareerWizardPage ? 2 : 1) && rows.All(item => !item.IsEnabled
+                && SemanticProperties.GetDescription(item)?.Contains(expectedProgress, StringComparison.Ordinal) == true)
+            && IssuedPageField<NativePageActionGate>(page, "_actionGate").IsClaimed,
+            "After Run routes must stay disabled under the existing gate during preparation.");
     }
 
     private static void AdmitSettlementEntryAppearance(NativePageBase page)
@@ -888,13 +1238,14 @@ internal static partial class AfterRunAuthorityHarness
     private static void DepartSettlementEntry(NativePageBase page)
         => page.GetType().GetMethod("OnDisappearing", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(page, null);
 
-    private sealed class SettlementEntryCatalog(Action beforeRead) : IManualEntryCatalog
+    private sealed class SettlementEntryCatalog(Action<CharacterWorkspaceId> beforeRead) : IManualEntryCatalog
     {
+        public SettlementEntryCatalog(Action beforeRead) : this(_ => beforeRead()) { }
         public int Reads;
         public Sr5AfterRunProposalCatalogResult Load(CharacterWorkspaceId workspaceId)
         {
             Interlocked.Increment(ref Reads);
-            beforeRead();
+            beforeRead(workspaceId);
             return new(Sr5AfterRunCatalogStatus.Missing, [], 0, ["No recorded run proposal."]);
         }
         public Sr5AfterRunManualProposalPublishResult Publish(Sr5AfterRunManualProposalSubmission submission)

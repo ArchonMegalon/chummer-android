@@ -64,12 +64,19 @@ public class MorePage : NativePageBase, IPlayReviewSafeSurface
         Button export = NativeTheme.SecondaryButton(PhoneStrings.Get("Export", "Export"));
         export.IsEnabled = Coordinator.State.Profile is not null;
         export.Clicked += async (_, _) => await RunAsync(() => Coordinator.ExportAsync());
+        Button original = NativeTheme.SecondaryButton(PhoneStrings.Get("DownloadOriginalCharacter", "Download original file"));
+        original.AutomationId = "more-download-original-character";
+        original.IsEnabled = Coordinator.State.Profile is not null;
+        original.Clicked += async (_, _) => await RunAsync(() => Coordinator.DownloadOriginalCharacterAsync());
         Button print = NativeTheme.SecondaryButton(PhoneStrings.Get("Print", "Print"));
         print.IsEnabled = Coordinator.State.Profile is not null;
         print.Clicked += async (_, _) => await RunAsync(() => Coordinator.PrintAsync());
         files.Add(open);
         files.Add(save);
         files.Add(export);
+        files.Add(original);
+        files.Add(NativeTheme.Body(PhoneStrings.Get("CharacterJsonPhoneRoundTripHelp",
+            RunnerSessionCoordinator.CharacterJsonPhoneRoundTripGuidance), NativeTheme.Muted));
         files.Add(print);
         // Local linked-file history is not account recovery or another online
         // runner loader. Keep diagnostics available without a selected runner,

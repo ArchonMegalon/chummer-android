@@ -1081,13 +1081,7 @@ public sealed class BuildPage : NativePageBase
                 CancelCreationRetry();
                 CancelCreationProjectionQueues();
                 _creationProjection = null;
-                await Task.WhenAll(
-                    _creationPrerequisiteQueue.CancelAndWaitAsync(token),
-                    _creationAttributesQueue.CancelAndWaitAsync(token),
-                    _creationSkillsQueue.CancelAndWaitAsync(token),
-                    _creationContactsQueue.CancelAndWaitAsync(token),
-                    _creationResourcesQueue.CancelAndWaitAsync(token),
-                    _creationFinalizationQueue.CancelAndWaitAsync(token));
+                await JoinCreationProjectionQueuesAsync(token);
                 // Child pages can still own a scheduled synchronous read after
                 // departure. Join that shared read lane and hold new readers
                 // until this one Save returns; Core owner admission is unchanged.
@@ -1523,9 +1517,12 @@ public sealed class BuildPage : NativePageBase
             return;
 
         _resetScrollOnNextRefresh = false;
+        long appearance = CaptureAppearanceGeneration();
         Dispatcher.Dispatch(async () =>
         {
             await Task.Yield();
+            if (!IsCurrentAppearanceGeneration(appearance))
+                return;
             await _bodyScroll.ScrollToAsync(0, 0, animated: false);
         });
     }
@@ -2045,11 +2042,11 @@ public sealed class BuildPage : NativePageBase
         if (lifetime is null)
             return;
 
-        _ = EmitCreationDashboardRouteReadyAsync(
+        TrackPageWork(EmitCreationDashboardRouteReadyAsync(
             header,
             capturedSnapshot,
             appearanceGeneration,
-            lifetime.Token);
+            lifetime.Token));
     }
 
     private async Task EmitCreationDashboardRouteReadyAsync(
@@ -3022,6 +3019,14 @@ public sealed class BuildPage : NativePageBase
                 : "creation-resources-authority-load-failed"
         };
     }
+
+    internal Task JoinCreationProjectionQueuesAsync(CancellationToken token) => Task.WhenAll(
+        _creationPrerequisiteQueue.CancelAndWaitAsync(token),
+        _creationAttributesQueue.CancelAndWaitAsync(token),
+        _creationSkillsQueue.CancelAndWaitAsync(token),
+        _creationContactsQueue.CancelAndWaitAsync(token),
+        _creationResourcesQueue.CancelAndWaitAsync(token),
+        _creationFinalizationQueue.CancelAndWaitAsync(token));
 
     private void CancelCreationProjectionQueues()
     {
@@ -4739,49 +4744,69 @@ public sealed class BuildPage : NativePageBase
                 automationId: "build-career-specialization-editor"));
             // Navigation selection only; checkpoint ownership is read inside RunAsync.
             var afterRunRunner = Coordinator.CaptureAfterRunRewardBinding(Guid.Empty);
-            bool AfterRunEntryCurrent() => render == _dossierRenderGeneration
+            CancellationToken afterRunCancellation = _creationDashboardRouteReadyLifetime?.Token
+                ?? new CancellationToken(canceled: true);
+            bool AfterRunEntryCurrent() => !afterRunCancellation.IsCancellationRequested
+                && render == _dossierRenderGeneration
                 && IsCurrentAppearanceGeneration(appearance)
                 && Coordinator.IsCreationFinalizationDisplayCurrent(original)
                 && Coordinator.CaptureAfterRunRewardBinding(Guid.Empty).SameSelection(afterRunRunner)
                 && Navigation.ModalStack.Count == 0
                 && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this);
-            _body.Add(NativeTheme.NavigationRow(
+            Sr5AfterRunEntryFeedback afterRun = null!;
+            afterRun = new Sr5AfterRunEntryFeedback(
                 "Settle completed run",
                 PhoneStrings.Get("AfterRunEntryDetail", "Record rewards or settle the run. Resolve any pending changes first."),
                 () => RunWithConditionalRefreshAsync(async () =>
                 {
-                    if (!AfterRunEntryCurrent()) return false;
+                    if (!AfterRunEntryCurrent()) throw new OperationCanceledException(afterRunCancellation);
                     Sr5AfterRunSettlementCoordinator authority = new(
                         new RunnerSessionSr5AfterRunSettlementPresenter(Coordinator),
                         new PreferencesSr5CareerCheckpointOwnerAuthority());
-                    Sr5AfterRunSettlementEditorState editor;
+                    afterRun.SetPreparing(true);
                     try
                     {
-                        editor = await authority.PrepareAsync();
-                    }
-                    catch (InvalidOperationException) when (
-                        Coordinator.State.DisplayOwnerContext != original.DisplayOwnerContext
-                        || Coordinator.State.Session.OwnerContext != original.Session.OwnerContext)
-                    {
-                        // An owner switch invalidates the old projection during the catalog read.
+                        await Task.Yield(); // Paint feedback before catalog and recovery reads.
+                        if (!AfterRunEntryCurrent()) throw new OperationCanceledException(afterRunCancellation);
+                        Sr5AfterRunSettlementEditorState editor;
+                        try
+                        {
+                            editor = await authority.PrepareAsync(afterRunCancellation);
+                        }
+                        catch (InvalidOperationException) when (
+                            Coordinator.State.DisplayOwnerContext != original.DisplayOwnerContext
+                            || Coordinator.State.Session.OwnerContext != original.Session.OwnerContext)
+                        {
+                            // An owner switch invalidates the old projection during the catalog read.
+                            throw new OperationCanceledException(afterRunCancellation);
+                        }
+                        if (!AfterRunEntryCurrent()) throw new OperationCanceledException(afterRunCancellation);
+                        Page destination;
+                        try
+                        {
+                            destination = await Sr5AfterRunSettlementWizardPage
+                                .CreateEntryDestinationAsync(Coordinator, editor, afterRunCancellation);
+                        }
+                        catch (InvalidOperationException) when (!AfterRunEntryCurrent())
+                        {
+                            throw new OperationCanceledException(afterRunCancellation);
+                        }
+                        if (!AfterRunEntryCurrent()) throw new OperationCanceledException(afterRunCancellation);
+                        await Navigation.PushAsync(destination);
                         return false;
                     }
-                    if (!AfterRunEntryCurrent()) return false;
-                    Page destination;
-                    try
+                    catch (Exception) when (!AfterRunEntryCurrent())
                     {
-                        destination = await Sr5AfterRunSettlementWizardPage
-                            .CreateEntryDestinationAsync(Coordinator, editor);
+                        throw new OperationCanceledException(afterRunCancellation);
                     }
-                    catch (InvalidOperationException) when (!AfterRunEntryCurrent())
+                    finally
                     {
-                        return false;
+                        // This feedback belongs only to this row, including after replacement.
+                        afterRun.SetPreparing(false);
                     }
-                    if (!AfterRunEntryCurrent()) return false;
-                    await Navigation.PushAsync(destination);
-                    return AfterRunEntryCurrent();
                 }),
-                automationId: "build-career-after-run-settlement"));
+                automationId: "build-career-after-run-settlement");
+            _body.Add(afterRun);
             _body.Add(NativeTheme.NavigationRow(
                 "Calendar",
                 "Add the next ISO week, edit its notes and color, or delete it by stable identity",

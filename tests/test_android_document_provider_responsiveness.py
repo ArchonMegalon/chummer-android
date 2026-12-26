@@ -17,10 +17,10 @@ class AndroidDocumentProviderResponsivenessTests(unittest.TestCase):
 
     def test_picker_launch_stays_before_background_provider_work(self) -> None:
         document_open = self.document_source.split(
-            "public async Task<bool> SaveAsAsync", maxsplit=1
+            "private async Task<bool> SaveCoreAsync", maxsplit=1
         )[0]
         document_save = self.document_source.split(
-            "public async Task<bool> SaveAsAsync", maxsplit=1
+            "private async Task<bool> SaveCoreAsync", maxsplit=1
         )[1].split("private static async Task<AndroidDocument>", maxsplit=1)[0]
         image_open = self.image_source.split(
             "private static async Task<AndroidImageDocumentCandidate>", maxsplit=1
@@ -77,13 +77,15 @@ class AndroidDocumentProviderResponsivenessTests(unittest.TestCase):
             self.assertIn(operation, combined_workers)
 
     def test_saf_grants_limits_cancellation_and_cleanup_remain_explicit(self) -> None:
-        self.assertIn("private const int MaxDocumentBytes = 8 * 1024 * 1024;", self.document_source)
+        reader = (ROOT / "src/Chummer.Android/Native/AndroidCharacterDocumentReader.cs").read_text(encoding="utf-8")
+        self.assertIn("internal const int MaxDocumentBytes = 8 * 1024 * 1024;", reader)
         self.assertIn("ActivityFlags.GrantPersistableUriPermission", self.document_source)
         self.assertIn("ActivityFlags.GrantReadUriPermission", self.document_source)
         self.assertIn("ActivityFlags.GrantWriteUriPermission", self.document_source)
         self.assertIn("ActivityFlags.GrantPersistableUriPermission", self.image_source)
         self.assertIn("ActivityFlags.GrantReadUriPermission", self.image_source)
-        self.assertIn("ReadBoundedAsync(source, cancellationToken)", self.document_source)
+        self.assertIn("AndroidCharacterDocumentReader.ReadAsync(source, cancellationToken)", self.document_source)
+        self.assertIn("ReadBoundedAsync(source, Chummer.Presentation.WorkspacePortableRunnerFile.MaximumFileBytes, cancellationToken)", self.document_source)
         self.assertIn("content.ReadAsync(buffer, cancellationToken)", self.document_source)
         self.assertIn("destination.WriteAsync(buffer.AsMemory(0, read), cancellationToken)", self.document_source)
         self.assertIn("FlushAsync(cancellationToken)", self.document_source)
@@ -94,7 +96,7 @@ class AndroidDocumentProviderResponsivenessTests(unittest.TestCase):
         self.assertIn("CryptographicOperations.ZeroMemory", self.image_source)
 
     def test_bound_save_rechecks_after_picker_before_scheduling_provider_io(self) -> None:
-        save = self.document_source.split("public async Task<bool> SaveAsAsync", 1)[1].split(
+        save = self.document_source.split("private async Task<bool> SaveCoreAsync", 1)[1].split(
             "private static async Task<AndroidDocument>", 1
         )[0]
         guard = "EnsureOutputCurrent(isOriginalContextCurrent, cancellationToken);"

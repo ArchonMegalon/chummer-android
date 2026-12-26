@@ -78,6 +78,12 @@ public sealed partial class CreationCompletionCustodyJournal
                     || result.Response is not { } response || !ValidQualityResponse(rows[index], response)) return false;
                 var current = rows[index];
                 var status = response.QualityBundle!;
+                // Expiry removes quote authority, not an exact acknowledgement.
+                // Only a locally retained confirmation may settle after expiry;
+                // neither a fresh quote nor an unconfirmed decision is adopted.
+                if (status.ExpiresUtc <= DateTimeOffset.UtcNow
+                    && (status.State != "confirmed" || current.Quality is not { Confirmed: true, PendingCommand: null }
+                        and not { PendingCommand.Quality.ExplicitlyConfirmed: true })) return false;
                 var quote = status.Quote!;
                 var selection = CopyQualitySelection(status.Selection!);
                 if (CharacterCreationFinalizationDigest.Compute(selection) != quote.SelectionDigest) return false;
@@ -132,6 +138,7 @@ public sealed partial class CreationCompletionCustodyJournal
 
     internal static bool ConfirmedQualityMatches(CompletionRoundCustody row, CompletionRoundResponse response)
         => row.Quality is { Confirmed: true, PendingCommand: null } state
+            && ConfirmedQualityCommand(row) is not null
             && ValidQualityResponse(row, response) && state.DeadlineUtc == response.DeadlineUtc
             && QualityProjectionMatches(state, response.QualityBundle!);
 
@@ -156,7 +163,6 @@ public sealed partial class CreationCompletionCustodyJournal
             && response.Limits == row.Original.Open.Limits
             && response.PaidStatus is null or "Completed"
             && response.QualityBundle is { Selection: { } selection, Quote: { } } status
-            && status.ExpiresUtc > DateTimeOffset.UtcNow
             && selection.InputsSnapshotDigest == row.InputsDigest
             && AndroidAccountLinkService.ValidCompletionQualityObservation(response,
                 row.Quality?.PendingCommand ?? row.Original);

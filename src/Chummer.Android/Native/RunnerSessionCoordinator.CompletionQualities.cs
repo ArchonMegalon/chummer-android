@@ -96,6 +96,20 @@ public sealed partial class RunnerSessionCoordinator
         CompletionRoundResponse Response, RemoteCompletionAdvice Lifetime);
     private NativeCompletionQualityReview? _completionQualityReview;
     internal const string QualityReviewRequired = "completion.quality-bundle.review-required";
+    internal const string QualityReviewExpired = "completion.quality-bundle.expired";
+
+    // Read-only settlement survives quote expiry and local revision changes.
+    // Reconcile the authenticated original decision under the current owner
+    // lease; this path never reconstructs a plan or admits a campaign operation.
+    private CompletionRoundCustody? ObserveRecoveredCompletionQuality(CompletionRoundCustody row,
+        OwnerContextStamp owner, AndroidCompletionRoundResult result, Func<bool> current)
+    {
+        if (_completionCustody is null || State.WorkspaceId is not { } workspace || !current()
+            || !TryAcquireDamageJournalOwner(owner, workspace, out var lease)) return null;
+        using (lease)
+            return current() && _completionCustody.ObserveQualityRound(row, owner, result, out var observed)
+                && current() ? observed : null;
+    }
 
     // Display a retained acceptance after process restart without reconstructing a
     // plan or spending a campaign admission merely to offer read-only recovery.
@@ -217,6 +231,8 @@ public sealed partial class RunnerSessionCoordinator
     private async Task<CharacterCreationFoundationResult<CompletionAssistantProposal>> FinishNativeQualityAsync(
         AndroidAccountLinkService account, NativeCompletionQualityReview state, Func<bool> current, CancellationToken ct)
     {
+        if (!NativeCompletionQualityCurrent(state.Custody))
+            return AiBlocked(QualityReviewExpired);
         var prepared = state.Prepared;
         if (state.Display.DisplayOwnerContext is not { } owner
             || prepared.AuthorizedBaseline.CampaignAuthority is not { } binding
@@ -231,6 +247,12 @@ public sealed partial class RunnerSessionCoordinator
         if (!current() || !ObserveNativeQuality(state, status, out var observed) || observed is null
             || CompletionRoundSettlement.Observe(observed.Custody, owner, status) is not { } settled)
             return AiBlocked("completion.android.original-recovery-required");
+        if (!NativeCompletionQualityCurrent(settled.Custody))
+            return AiBlocked(QualityReviewExpired);
+        // Keep expiry live throughout preparation and in every predicate kept
+        // by the session, displayed proposal and later Review/Apply admissions.
+        var callerCurrent = current;
+        current = () => callerCurrent() && NativeCompletionQualityCurrent(settled.Custody);
         // Match normal preparation: finish source/history reconstruction before
         // admitting the short-lived campaign operation. This is comparison data,
         // not a retained campaign capability or permission to renew an admission.
@@ -304,6 +326,8 @@ public sealed partial class RunnerSessionCoordinator
             }
             return current() ? result : Unavailable();
         }, ct).ConfigureAwait(false);
+        if (!NativeCompletionQualityCurrent(settled.Custody))
+            return AiBlocked(QualityReviewExpired);
         if (!current()) return AiBlocked("completion.ooda.stale");
         if (evaluationFailure is not null) return AiBlocked(evaluationFailure);
         if (reviewed.Outcome != CompletionOodaOutcome.ReadyForReview
@@ -312,13 +336,16 @@ public sealed partial class RunnerSessionCoordinator
             return new(CharacterCreationFoundationOutcomes.Blocked, null,
                 reviewed.Blockers.Count > 0 ? reviewed.Blockers : ["completion.ooda.stale"]);
         var originalGroups = StarterBaseline.Capture(prepared.Inputs);
-        _completionProposals.Add(proposal, new(state.Display, proposal.ProposalDigest, session)
+        var issued = new CompletionProposalDisplay(state.Display, proposal.ProposalDigest, session)
         {
             Baseline = originalGroups, ChangedGroups = originalGroups.Changes(proposal.Evaluation.Value!.Review.Request),
             RemoteCurrent = current, RetireRemote = state.Lifetime.Retire, Settlement = settled,
             NativeExecution = new(selection, binding, CharacterCreationFinalizationDigest.Compute(observed.Response.CandidateAdvice),
                 current, semantics)
-        });
+        };
+        if (!NativeCompletionQualityCurrent(settled.Custody)) return AiBlocked(QualityReviewExpired);
+        if (!current()) return AiBlocked("completion.ooda.stale");
+        _completionProposals.Add(proposal, issued);
         Interlocked.CompareExchange(ref _completionQualityReview, null, observed);
         return new(CharacterCreationFoundationOutcomes.Success, proposal, reviewed.Blockers);
 

@@ -160,10 +160,11 @@ internal sealed class CreationCompletionRecoveryPage : ContentPage
                 if (!_visible || appearance != _appearance || !_coordinator.CanDisplayColdCompletion(observed!)) return;
                 bool opened = await _coordinator.NavigateColdCompletionAsync(observed!, async () =>
                 {
-                    if (!_visible || appearance != _appearance || lifetime.IsCancellationRequested)
+                    if (!_visible || appearance != _appearance || lifetime.IsCancellationRequested
+                        || !_coordinator.CanDisplayColdCompletion(observed!))
                         throw new OperationCanceledException();
                     await Navigation.PopToRootAsync();
-                }); // Navigation may retire this page before original custody acknowledgement.
+                }, pageLifetime: lifetime.Token); // Navigation may retire this page before original custody acknowledgement.
                 // Do not cancel that acknowledgement with the page's loading lifetime.
                 if (_visible && appearance == _appearance) _navigationFailed = !opened;
             }

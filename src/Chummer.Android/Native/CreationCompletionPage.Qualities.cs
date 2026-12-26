@@ -49,6 +49,15 @@ public sealed partial class CreationCompletionPage
 
     private void RenderConfirmedQualityRecovery(long appearance, long render)
     {
+        if (_blockers.Contains(RunnerSessionCoordinator.QualityReviewExpired, StringComparer.Ordinal))
+        {
+            _body.Add(NativeTheme.Body(ConfirmedQualityExpiredText(), NativeTheme.Muted));
+            AddAction(_footer, Copy("Ai.Status", "Check original AI request"), "creation-completion-ai-status",
+                () => RecoverAiAsync(cancel: false), appearance, render, !_busy);
+            AddBlockers(_blockers.Where(x => x != RunnerSessionCoordinator.QualityReviewRequired
+                && x != RunnerSessionCoordinator.QualityReviewExpired));
+            return;
+        }
         if (HasInvalidConfirmedQualityResponse())
         {
             _body.Add(NativeTheme.Body(Copy("Quality.InvalidResponse", "Your quality bundle confirmation is kept. The full character proposal could not be verified and was not applied. Continue editing this runner manually in Creation."), NativeTheme.Danger));
@@ -74,6 +83,9 @@ public sealed partial class CreationCompletionPage
             () => RecoverAiAsync(false), appearance, render, !_busy);
         AddBlockers(_blockers.Where(x => x != RunnerSessionCoordinator.QualityReviewRequired));
     }
+
+    private static string ConfirmedQualityExpiredText() => Copy("Quality.ConfirmedExpired",
+        "This quality review has expired and cannot be applied. Your confirmed choices remain recorded.");
 
     private bool RenderQualityChoices(long appearance, long render)
     {

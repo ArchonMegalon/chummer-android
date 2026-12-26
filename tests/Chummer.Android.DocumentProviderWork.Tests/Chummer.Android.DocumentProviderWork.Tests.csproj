@@ -11,6 +11,8 @@
     <ProjectReference Include="$(ChummerPresentationRoot)/Chummer.Presentation/Chummer.Presentation.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="../../src/Chummer.Android/Native/AndroidCharacterDocumentReader.cs"
+             Link="Native/AndroidCharacterDocumentReader.cs" />
     <Compile Include="../../src/Chummer.Android/Platform/IAndroidDocumentService.cs"
              Link="Platform/IAndroidDocumentService.cs" />
     <Compile Include="../../src/Chummer.Android/Platform/IAndroidImageDocumentService.cs"

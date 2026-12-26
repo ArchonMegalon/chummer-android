@@ -61,7 +61,9 @@ namespace Android.Content
 
     public class ContentResolver
     {
-        public Stream? OpenInputStream(Android.Net.Uri uri) => null;
+        public Func<Android.Net.Uri, Stream?>? OpenInputStreamHandler { get; init; }
+
+        public Stream? OpenInputStream(Android.Net.Uri uri) => OpenInputStreamHandler?.Invoke(uri);
 
         public Stream? OpenOutputStream(Android.Net.Uri uri, string mode) => null;
 
@@ -152,6 +154,14 @@ namespace Android.Provider
     {
         public const string DisplayName = "_display_name";
         public const string Size = "_size";
+    }
+}
+
+namespace Java.IO
+{
+    // Android's Java exception is distinct from System.IO.IOException.
+    public class IOException : Exception
+    {
     }
 }
 

@@ -8,7 +8,7 @@ NATIVE = ROOT / "src" / "Chummer.Android" / "Native"
 
 
 class NativeThemeSourceContractTests(unittest.TestCase):
-    def test_modal_wizard_navigation_has_explicit_light_surface_and_dark_text(self) -> None:
+    def test_modal_wizard_navigation_pairs_surface_and_ink_in_both_themes(self) -> None:
         app = ET.parse(ROOT / "src/Chummer.Android/App.xaml").getroot()
         ns = {"m": "http://schemas.microsoft.com/dotnet/2021/maui"}
         key = "{http://schemas.microsoft.com/winfx/2009/xaml}Key"
@@ -16,8 +16,14 @@ class NativeThemeSourceContractTests(unittest.TestCase):
         styles = app.findall(".//m:Style[@TargetType='NavigationPage']", ns)
         self.assertEqual(1, len(styles))
         setters = {node.get("Property"): node.get("Value") for node in styles[0]}
-        self.assertEqual("{StaticResource ChummerSurface}", setters["BarBackgroundColor"])
-        self.assertEqual("{StaticResource ChummerInk}", setters["BarTextColor"])
+        self.assertEqual(
+            "{AppThemeBinding Light={StaticResource ChummerSurface}, Dark=#142B2D}",
+            setters["BarBackgroundColor"],
+        )
+        self.assertEqual(
+            "{AppThemeBinding Light={StaticResource ChummerInk}, Dark=#E7F1ED}",
+            setters["BarTextColor"],
+        )
         self.assertEqual("#FFFFFF", colours["ChummerSurface"])
         self.assertEqual("#102426", colours["ChummerInk"])
 
@@ -55,16 +61,27 @@ class NativeThemeSourceContractTests(unittest.TestCase):
         downtime = (NATIVE / "Sr5DowntimeCalendarWizardPage.cs").read_text(
             encoding="utf-8"
         )
-        stubs = (
-            ROOT
-            / "tests"
-            / "Chummer.Android.Sr5DowntimeCalendar.NativeCompile.Tests"
-            / "NativeCompileStubs.cs"
-        ).read_text(encoding="utf-8")
         self.assertIn("public static readonly Color Success", theme)
         self.assertIn("TextColor = Success", theme)
         self.assertIn("NativeTheme.Success", downtime)
-        self.assertIn("Color Success", stubs)
+        calendar = ROOT / "tests" / "Chummer.Android.Sr5DowntimeCalendar.NativeCompile.Tests"
+        project = ET.parse(calendar / (calendar.name + ".csproj"))
+        references = [
+            (calendar / ref.attrib["Include"]).resolve()
+            for ref in project.findall(".//ProjectReference")
+        ]
+        shared = ROOT / "tests" / "Chummer.Android.Native.CompileCheck"
+        self.assertIn(shared / (shared.name + ".csproj"), references)
+        inputs = ET.parse(shared / "NativeCompileInputs.props")
+        compiled = {
+            source.resolve()
+            for item in inputs.findall(".//Compile")
+            if item.get("Include", "").startswith("../../src/Chummer.Android/Native/")
+            for source in shared.glob(item.attrib["Include"])
+        }
+        for name in ("NativeTheme.cs", "PhoneShellPages.cs", "Sr5DowntimeCalendarWizardPage.cs"):
+            self.assertIn(NATIVE / name, compiled)
+        self.assertFalse((calendar / "NativeCompileStubs.cs").exists())
 
 
 if __name__ == "__main__":

@@ -2568,6 +2568,7 @@ public sealed partial class CreationCompletionPage : NativePageBase
             HostedRequestPreparationFailed => Copy("Ai.RequestPreparationFailed", "The app could not finish preparing this request. Return to creation and review your choices manually. No suggestion request was sent."),
             HostedRequestResultUnavailable or "completion-ui-load-failed" => HostedRequestFailureText(),
             RunnerSessionCoordinator.QualityReviewRequired => Copy("Quality.ReviewUnavailable", "The original request is waiting for quality review. The quality choices and costs could not be displayed here."),
+            RunnerSessionCoordinator.QualityReviewExpired => ConfirmedQualityExpiredText(),
             "physical-initiative-source-unavailable" => Copy("Ai.PhysicalInitiativeUnavailable", "The app could not verify this metatype’s physical initiative for suggestions. You can continue editing manually."),
             "creation-complete-fixed-authority-unavailable" => Copy("Ai.CreationAuthorityUnavailable", "The app could not verify the character creation rules needed for suggestions. You can continue editing manually."),
             "creation-complete-assessment-invalid" => Copy("Ai.AssessmentUnavailable", "The app could not verify the assessment needed for suggestions. You can continue editing manually."),
