@@ -34,6 +34,7 @@ internal static partial class AfterRunAuthorityHarness
                     foreach (bool busy in new[] { false, true })
                         await AttributePrivatePageAsync(ui, edge, receipt, busy);
                 }
+                await AttributeSeparateMagicChoicesAsync();
                 await AttributeDiscardGuardsAsync();
                 await AttributeDiscardConfirmationAsync();
                 await AttributeLateLookupAsync();
@@ -48,6 +49,36 @@ internal static partial class AfterRunAuthorityHarness
             });
         }
         finally { NativeTheme.TechnicalDetailsEnabled = technical; }
+    }
+
+    private static async Task AttributeSeparateMagicChoicesAsync()
+    {
+        foreach (var (mystic, split, karma) in new[]
+        {
+            (false, false, 50), (false, true, 50), (true, false, 50),
+            (true, true, 50), (true, true, 0)
+        })
+        {
+            using var f = new AttributeRecoveryFixture();
+            var second = AttributeRecoveryQuote(false, karma: karma, magic: (mystic, split));
+            bool active = mystic && split;
+            Require(second.EffectiveValue == 2 && second.CanAdvance == (active && karma > 0),
+                "Separate magic quote does not match the saved profile.");
+            // The dormant row precedes the target of an existing review in the saved catalog.
+            string original = f.Journal.Payload;
+            f.PrependChoice(second);
+            await f.LoadAsync();
+            var picker = f.Element<Picker>("picker");
+            Require(picker.ItemsSource.Count == (active ? 2 : 1)
+                && picker.ItemsSource.Cast<string>().Any(label => label.Contains("MAGAdept", StringComparison.Ordinal)) == active,
+                "The attribute chooser must show a second Magic rating only for a split Mystic Adept.");
+            Require(picker.SelectedIndex == (active ? 1 : 0)
+                && ((string)picker.SelectedItem).Contains(f.Draft.Quote.DisplayName, StringComparison.Ordinal)
+                && f.Element<Button>("resume").IsEnabled && f.Journal.Payload == original,
+                "Filtering a dormant rating must preserve the reviewed target and its checkpoint.");
+            Require(f.Presenter.Dispatches == 0 && f.Presenter.Lookups == 0 && f.Editor.Attributes.Count == 2,
+                "Displaying attributes must leave the saved character and catalog intact.");
+        }
     }
 
     private static async Task AttributeSupersededReviewAsync(IssuedPageUiContext ui, bool edge, bool empty)
@@ -525,6 +556,11 @@ internal static partial class AfterRunAuthorityHarness
             Accounts.Set(account);
             Reopen();
         }
+        public void PrependChoice(CharacterCareerAttributeAdvanceQuote quote)
+        {
+            Editor = Editor with { Attributes = [quote, .. Editor.Attributes] };
+            Reopen();
+        }
         public void LaterSave(bool empty = false, bool saved = false)
         {
             Depart(Page);
@@ -605,7 +641,7 @@ internal static partial class AfterRunAuthorityHarness
     }
 
     private static CharacterCareerAttributeAdvanceQuote AttributeRecoveryQuote(bool edge, Sr5CareerAttributeDraft? saved = null,
-        int karma = 50)
+        int karma = 50, (bool Mystic, bool Split)? magic = null)
     {
         CharacterCareerAttributeAdvanceInput input = new(
             new CharacterCareerAttributeIdentity(edge ? "EDG" : "BOD",
@@ -618,6 +654,14 @@ internal static partial class AfterRunAuthorityHarness
             Settings: new CharacterCareerAttributeAdvanceSettings(5, AlternateMetatypeAttributeKarma: false), Modifiers: [],
             RawSourceState: saved is null ? "attribute-before" : "attribute-after", RawRuleState: "sr5-attribute-settings")
         { BurnedEdgeRepairValue = edge && saved is null ? 3 : null };
+        if (magic is { } talent)
+            input = input with
+            {
+                Identity = new("MAGAdept", CharacterCareerAttributeKind.Magic),
+                DisplayName = "MAGAdept",
+                MysticAdept = talent.Mystic,
+                MysticAdeptSecondMagicAttributeEnabled = talent.Split
+            };
         Require(CharacterCareerAttributeAdvanceRules.TryCreateQuote(input, out var quote), "Attribute quote fixture rejected.");
         return quote;
     }
