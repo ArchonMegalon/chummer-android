@@ -5,6 +5,9 @@
   <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
   <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
   <data name="GearAvailableNuyen" xml:space="preserve"><value>Nuyen disponibles</value></data>
+  <data name="Sr5RecoveryCompletionCheckUnconfirmed" xml:space="preserve"><value>Comprobación finalizada. La finalización de la recuperación original sigue sin confirmarse.</value></data>
+  <data name="Sr5RecoveryBackToPlay" xml:space="preserve"><value>Volver a la partida</value></data>
+  <data name="Sr5RecoveryPlayReturnHint" xml:space="preserve"><value>La partida volverá a cargar el estado guardado cuando regreses.</value></data>
   <data name="ShellRunners" xml:space="preserve"><value>Runners</value></data>
   <data name="RunnerNoticeRestoredOne" xml:space="preserve"><value>Se ha restaurado 1 expediente de runner.</value></data>
   <data name="RunnerNoticeRestoredMany" xml:space="preserve"><value>Se han restaurado {0} expedientes de runner.</value></data>

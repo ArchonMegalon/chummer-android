@@ -35,21 +35,32 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
     private long? _elapsedSeconds;
     private Sr5NaturalRecoveryPending? _checkedReservation;
     private bool _reservationResultUnavailable;
+    private sealed record CompletionCheck(CareerSocialEntry Entry, Sr5NaturalRecoveryPending Pending, long Generation);
+    private CompletionCheck? _completionCheck;
+    private readonly bool _openedFromPlay;
     private readonly Sr5NaturalRecoveryCampaignTime _campaignTime = new();
     private readonly Sr5CareerMutationOwnerStore _mutations = Sr5CareerMutationOwnerStore.CreateDefault();
     public Sr5NaturalRecoveryPage(RunnerSessionCoordinator coordinator)
         : this(coordinator, TimeProvider.System, null) { }
 
+    internal Sr5NaturalRecoveryPage(RunnerSessionCoordinator coordinator, bool openedFromPlay)
+        : this(coordinator, TimeProvider.System, null, openedFromPlay) { }
+
     internal Sr5NaturalRecoveryPage(RunnerSessionCoordinator coordinator, TimeProvider clock,
-        Func<IDispatcherTimer>? timerFactory) : base(coordinator)
+        Func<IDispatcherTimer>? timerFactory) : this(coordinator, clock, timerFactory, false) { }
+
+    private Sr5NaturalRecoveryPage(RunnerSessionCoordinator coordinator, TimeProvider clock,
+        Func<IDispatcherTimer>? timerFactory, bool openedFromPlay) : base(coordinator)
     {
         _clock = clock;
         _timerFactory = timerFactory;
+        _openedFromPlay = openedFromPlay;
         Title = Text("Play changes and recovery"); AutomationId = Route; Content = new ScrollView { Content = _body };
     }
     protected override async Task PrepareForAppearanceRefreshAsync(CancellationToken cancellationToken)
     {
         _transferAttempt = null;
+        _completionCheck = null;
         StopRecoveryProgress();
         _lifetime?.Cancel(); _lifetime?.Dispose();
         _lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -96,6 +107,7 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
         _review = null; _transferReview = null; _screen = null; _savedOutcome = null; _context = null; _notice = null; _busy = false; base.OnDisappearing();
         _recoveryStatus = null; _recoveryStatusLabel = null;
         _checkedReservation = null;
+        _completionCheck = null;
         _recoveryAttempt = null;
     }
     private bool Current(long generation) => generation == _generation && _lifetime is { IsCancellationRequested: false }
@@ -146,6 +158,7 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
         CareerSocialEntry? openingEntry = null)
     {
         _checkedReservation = null;
+        _completionCheck = null;
         if (_recoveryAttempt is { Resolution: { PlanFailure: not null } previous } attempt)
             _recoveryAttempt = attempt with { Resolution = previous with { PlanFailure = null } };
         if (_review is not null) Coordinator.DiscardNaturalRecoveryReview(_review);
@@ -243,10 +256,15 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
             ++_generation; _busy = false;
             _recoveryStatus = null;
             _checkedReservation = null;
+            _completionCheck = null;
             _recoveryAttempt = null;
             _transferAttempt = null;
             _notice = Text("The selected runner or account changed. Reopen recovery for the current runner.");
         }
+        if (_completionCheck is { } check && (!Current(check.Generation)
+            || _screen is not { TransferPending: null } currentScreen || currentScreen.Entry != check.Entry
+            || !check.Pending.SameOriginal(currentScreen.Pending)))
+            _completionCheck = null;
         long render = ++_render;
         _recoveryStatusLabel = null;
         _body.Clear();
@@ -483,7 +501,15 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
 
     private void AddBack(long render)
     {
-        var back = new Button { Text = Text("Back"), AutomationId = "sr5-healing-back" };
+        if (_openedFromPlay)
+        {
+            var hint = NativeTheme.Body(PhoneStrings.Get("Sr5RecoveryPlayReturnHint",
+                "Play will reload the saved condition when you return."));
+            hint.AutomationId = "sr5-healing-play-return-hint";
+            _body.Add(hint);
+        }
+        var back = new Button { Text = _openedFromPlay
+            ? PhoneStrings.Get("Sr5RecoveryBackToPlay", "Back to Play") : Text("Back"), AutomationId = "sr5-healing-back" };
         back.Clicked += async (_, _) => { if (render == _render && _lifetime is not null) await Navigation.PopAsync(); }; _body.Add(back);
     }
     private void AddCompletedRest(Sr5RecoveryActivity completed)
@@ -516,6 +542,9 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
         _body.Add(NativeTheme.Body(checkedReservation
             ? (_reservationResultUnavailable ? UnavailableReservationNotice()
                 : Text("Reservation checked. The result is still unconfirmed."))
+            : _completionCheck is not null
+                ? PhoneStrings.Get("Sr5RecoveryCompletionCheckUnconfirmed",
+                    "Check finished. The original recovery completion is still unconfirmed.")
             : PendingRecoveryNotice(pending.Command.Request.Action)));
         if (canDismiss)
             _body.Add(NativeTheme.Body(Text("Chummer will dismiss this request only if it can confirm that no time was reserved.")));
@@ -809,6 +838,7 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
         if (_busy || _screen is null || _lifetime is null || !recover && _review is null) return;
         var pending = _screen.Pending;
         _checkedReservation = null;
+        _completionCheck = null;
         var action = recover ? _screen.Pending?.Command.Request.Action : _review?.Review.Command.Request.Action;
         Sr5RecoveryCommand? attemptedCommand = null;
         if (action is Sr5RecoveryAction.Reserve or Sr5RecoveryAction.Roll)
@@ -861,6 +891,14 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
             // reconciled. Keep progress and the verified receipt visible until then.
             await ReloadAsync(generation, token, refreshWhenComplete: false, preparedScreen: result?.PreparedScreen,
                 attemptedCommand: result is { Pending: false } ? null : attemptedCommand);
+            // Feedback only: keep the original completion gate and bind this finished
+            // lookup to its exact retained command, owner and page appearance.
+            if (recover && pending is { IsValid: true, Command.Request.Action: Sr5RecoveryAction.Complete }
+                && Current(generation) && result is { Pending: true }
+                && _screen is { TransferPending: null } currentScreen
+                && currentScreen.Entry.Owner == attempt.Entry.Owner && currentScreen.Entry.Owner == result.Entry.Owner
+                && pending.SameOriginal(currentScreen.Pending))
+                _completionCheck = new(currentScreen.Entry, pending, generation);
             // A completed or interrupted lookup is feedback, never proof of absence.
             // Bind it only to the same retained request on the current, reloaded screen.
             var checkedPending = recover ? pending

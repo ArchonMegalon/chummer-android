@@ -2161,8 +2161,21 @@ internal static partial class AfterRunAuthorityHarness
         }
         void RequireNoResubmit(Sr5NaturalRecoveryPage page, bool pending = true) => Check(!Buttons(page).Any(button => button.AutomationId is
             "sr5-healing-start" or "sr5-healing-roll" or "sr5-healing-complete" or "sr5-healing-confirm" or "sr5-healing-cancel"
+            or "sr5-healing-dismiss-reservation"
             || pending && button.AutomationId?.StartsWith("sr5-healing-plan-", StringComparison.Ordinal) == true),
             "A pending or completed result offered another recovery action.");
+        const string completionChecked = "Check finished. The original recovery completion is still unconfirmed.";
+        void CheckCompletionFeedback(Sr5NaturalRecoveryPage page, bool expected)
+        {
+            string copy = string.Join("\n", IssuedElements(page).OfType<Label>().Select(label => label.Text));
+            Check(copy.Contains(completionChecked, StringComparison.Ordinal) == expected,
+                "Finished-check feedback must describe only this page's explicit, still-unconfirmed completion lookup.");
+            if (expected)
+                Check(!IssuedElements(page).OfType<ActivityIndicator>().Any(indicator => indicator.IsRunning)
+                    && Buttons(page).Any(button => button.AutomationId == "sr5-healing-recover"
+                        && button.Text == "Check recovery completion"),
+                    "A finished lookup must stop its progress indicator and keep the original-result check available.");
+        }
         try
         {
             CharacterWorkspaceId id;
@@ -2403,6 +2416,22 @@ internal static partial class AfterRunAuthorityHarness
                         && probe.Submits == 1 && pending.SameOriginal(journal.Read(account.Owner.Capture(), id))
                         && await SnapshotAsync(first) == committedSave,
                         "A lost response allowed a consumed confirmation or new Complete review to submit again.");
+                    CheckCompletionFeedback(page, expected: false);
+                    await TapAsync(page, "sr5-healing-recover");
+                    CheckCompletionFeedback(page, expected: true);
+                    IssuedPageLifecycle(page, "Refresh");
+                    CheckCompletionFeedback(page, expected: true);
+                    Check(probe.Submits == 1 && probe.Recoveries == 2 && diceDraws == 7
+                        && pending.SameOriginal(journal.Read(originalOwner, id)) && await SnapshotAsync(first) == committedSave,
+                        "Checking on the original screen must retain Complete and all saved state without replay or new dice.");
+                    probe.OriginalUnavailable = false;
+                    probe.OriginalOverride = earlierRoll;
+                    await TapAsync(page, "sr5-healing-recover");
+                    CheckCompletionFeedback(page, expected: true);
+                    Check(probe.Submits == 1 && probe.Recoveries == 3 && diceDraws == 7
+                        && pending.SameOriginal(journal.Read(originalOwner, id)) && await SnapshotAsync(first) == committedSave,
+                        "A wrong receipt on the original screen must remain unconfirmed without changing the saved result.");
+                    RequireNoResubmit(page);
                 }
                 finally
                 {
@@ -2446,20 +2475,25 @@ internal static partial class AfterRunAuthorityHarness
                             "A pending completion must offer its exact check before reading optional projections or claiming success.");
                     }
                     CheckOriginalOnly();
+                    CheckCompletionFeedback(page, expected: false);
                     Check(probe.Recoveries == 0, "Opening a pending completion must wait for the user to request a lookup.");
                     await TapAsync(page, "sr5-healing-recover"); // Original lookup is still temporarily unavailable.
-                    Check(pending.SameOriginal(journal.Read(account.Owner.Capture(), id)) && probe.Submits == 0
+                    Check(pending.SameOriginal(journal.Read(account.Owner.Capture(), id)) && probe.Submits == 0 && probe.Recoveries == 1
                         && await SnapshotAsync(reopened) == committedSave, "An unavailable Original lookup cleared or rewrote Complete.");
                     RequireNoResubmit(page);
+                    CheckCompletionFeedback(page, expected: true);
+                    IssuedPageLifecycle(page, "Refresh");
+                    CheckCompletionFeedback(page, expected: true);
 
                     CheckOriginalOnly();
                     // Use an actual earlier receipt as the mismatch control; never synthesize success evidence.
                     probe.OriginalUnavailable = false;
                     probe.OriginalOverride = earlierRoll;
                     await TapAsync(page, "sr5-healing-recover");
-                    Check(pending.SameOriginal(journal.Read(account.Owner.Capture(), id)) && probe.Submits == 0
+                    Check(pending.SameOriginal(journal.Read(account.Owner.Capture(), id)) && probe.Submits == 0 && probe.Recoveries == 2
                         && await SnapshotAsync(reopened) == committedSave, "An earlier Roll receipt incorrectly acknowledged Complete.");
                     RequireNoResubmit(page);
+                    CheckCompletionFeedback(page, expected: true);
 
                     CheckOriginalOnly();
                     probe.OriginalOverride = null;
@@ -2482,6 +2516,7 @@ internal static partial class AfterRunAuthorityHarness
                         await planningEntered.Task.WaitAsync(TimeSpan.FromSeconds(30));
                         void CheckCompletedWhilePlanning()
                         {
+                            CheckCompletionFeedback(page, expected: false);
                             var saved = IssuedElements(page).OfType<Label>().Single(label => label.AutomationId == "sr5-healing-saved-outcome");
                             var copy = string.Join("\n", IssuedElements(page).OfType<Label>().Select(label => label.Text));
                             Check(!recovering.IsCompleted && reader.Reads == 1 && journal.Read(account.Owner.Capture(), id) is null
@@ -2530,6 +2565,12 @@ internal static partial class AfterRunAuthorityHarness
                             .Text?.Contains("Recovery saved: 2 → 1 damage.", StringComparison.Ordinal) == true,
                         "Reload must display the original completed outcome without another lookup, submit or write.");
                     RequireNoResubmit(page, pending: false);
+                    CheckCompletionFeedback(page, expected: false);
+                    IssuedPageLifecycle(page, "OnDisappearing");
+                    await CheckRecoveryPlayReturnAsync(reopened, ui);
+                    Check(await SnapshotAsync(reopened) == committedSave && probe.Submits == 0 && probe.Recoveries == 3
+                        && diceDraws == 7 && journal.Read(account.Owner.Capture(), id) is null,
+                        "Returning to Play must only reload; it must not repeat recovery or record damage.");
                 }
                 finally
                 {
@@ -2546,6 +2587,76 @@ internal static partial class AfterRunAuthorityHarness
         {
             CultureInfo.CurrentUICulture = culture;
             Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    private static async Task CheckRecoveryPlayReturnAsync(NativeRewardRuntime runtime, IssuedPageUiContext ui)
+    {
+        var culture = CultureInfo.CurrentUICulture;
+        var play = new Sr5TableWizardPage(runtime.Coordinator, Sr5TableWizardLane.Playtime);
+        var navigation = new NavigationPage(play);
+        var panel = (Sr5LocalPlayPanel)typeof(Sr5TableWizardPage)
+            .GetField("_durablePlay", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(play)!;
+        Sr5NaturalRecoveryPage? recovery = null;
+        async Task Appear(NativePageBase page)
+        {
+            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+            await ui.DrainDispatchedAsyncVoidAsync();
+        }
+        async Task Tap(Page page, string id)
+        {
+            var button = IssuedElements(page).OfType<Button>().Single(button => button.AutomationId == id && button.IsEnabled);
+            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)button).SendClicked()));
+            await ui.DrainDispatchedAsyncVoidAsync();
+        }
+        async Task ExpandPlay()
+        {
+            if (IssuedElements(play).OfType<Button>().Any(button => button.AutomationId == "sr5-local-play-open-all-actions"
+                && button.IsEnabled && button.IsVisible))
+                await Tap(play, "sr5-local-play-open-all-actions");
+        }
+        try
+        {
+            await Appear(play);
+            await ExpandPlay();
+            await Tap(play, "sr5-local-play-save-condition");
+            recovery = navigation.CurrentPage as Sr5NaturalRecoveryPage
+                ?? throw new Exception("Play's existing recovery action did not push the recovery page.");
+            IssuedPageLifecycle(play, "OnDisappearing");
+            await Appear(recovery);
+            foreach (var (language, back, hint) in new[]
+            {
+                ("en-US", "Back to Play", "Play will reload the saved condition when you return."),
+                ("de", "Zurück zum Spiel", "Das Spiel lädt den gespeicherten Zustand neu, wenn du zurückkehrst."),
+                ("es", "Volver a la partida", "La partida volverá a cargar el estado guardado cuando regreses.")
+            })
+            {
+                CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(language);
+                IssuedPageLifecycle(recovery, "Refresh");
+                Require(IssuedElements(recovery).OfType<Button>().Single(button => button.AutomationId == "sr5-healing-back").Text == back
+                    && IssuedElements(recovery).OfType<Label>().Single(label => label.AutomationId == "sr5-healing-play-return-hint").Text == hint,
+                    "Play's recovery route must name its existing Back action and explain the return reload in every phone language.");
+            }
+            CultureInfo.CurrentUICulture = culture;
+            long admission = panel.AdmissionGeneration;
+            await Tap(recovery, "sr5-healing-back");
+            Require(ReferenceEquals(navigation.CurrentPage, play) && navigation.Navigation.NavigationStack.Count == 1,
+                "Back to Play must pop to the existing Play page without opening a damage-entry route.");
+            IssuedPageLifecycle(recovery, "OnDisappearing");
+            await Appear(play);
+            await ExpandPlay();
+            var presenter = (Sr5LocalPlayPresenter)typeof(Sr5LocalPlayPanel)
+                .GetField("_presenter", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(panel)!;
+            Require(panel.AdmissionGeneration > admission && presenter.Screen.Frame is { } frame && presenter.IsCurrent(frame)
+                && presenter.Screen.LoadFailure is null,
+                "The existing Play appearance path must reload a current frame after reconciliation and return.");
+        }
+        finally
+        {
+            if (recovery is not null) IssuedPageLifecycle(recovery, "OnDisappearing");
+            IssuedPageLifecycle(play, "OnDisappearing");
+            CultureInfo.CurrentUICulture = culture;
+            GC.KeepAlive(navigation);
         }
     }
 
@@ -4031,6 +4142,7 @@ internal static partial class AfterRunAuthorityHarness
             foreach (var action in new[] { Sr5RecoveryAction.Start, Sr5RecoveryAction.Roll, Sr5RecoveryAction.Complete, Sr5RecoveryAction.Cancel })
             {
                 var other = Pending(action);
+                const string completionChecked = "Check finished. The original recovery completion is still unconfirmed.";
                 int priorPlans = reader.Reads, priorSessions = probe.SessionReads;
                 if (action == Sr5RecoveryAction.Roll)
                     reader.Screen = reader.Screen! with { Activities = [CompletedRestForDisplay(activity, 2)] };
@@ -4060,13 +4172,67 @@ internal static partial class AfterRunAuthorityHarness
                         "An interrupted Start must offer only its original-result check.");
                     RequireRetained(other);
                 }
+                Require(!Copy().Contains(completionChecked, StringComparison.Ordinal),
+                    "A new pending action must not inherit a previous completion check.");
+                var writesBeforeCheck = (probe.Submits, probe.AbsenceChecks, probe.ReservationResolutions, reader.Recoveries);
+                int lookupsBeforeCheck = probe.Recoveries;
+                string pendingBytes = File.ReadAllText(journalPath);
                 await Tap("sr5-healing-recover");
+                Require(writesBeforeCheck == (probe.Submits, probe.AbsenceChecks, probe.ReservationResolutions, reader.Recoveries)
+                    && probe.Recoveries == lookupsBeforeCheck + 1 && File.ReadAllText(journalPath) == pendingBytes,
+                    "An original-result check must leave the pending bytes and every write/dismiss/fallback counter unchanged.");
                 if (action == Sr5RecoveryAction.Start)
                     Require(reader.Reads == priorPlans, "An unresolved Start reload must stay read-only.");
                 Require(!Copy().Contains(checkedCopy, StringComparison.Ordinal) && !Copy().Contains(proofCopy, StringComparison.Ordinal)
                     && !Buttons().Any(x => x.AutomationId == "sr5-healing-dismiss-reservation"),
                     "Other pending actions must retain their own guidance without suggesting reservation dismissal.");
                 RequireRetained(other);
+                if (action == Sr5RecoveryAction.Complete)
+                {
+                    Require(Copy().Contains(completionChecked, StringComparison.Ordinal),
+                        "An unresolved completion lookup needs explicit finished feedback on the same screen.");
+                    foreach (var (language, expected) in new[]
+                    {
+                        ("en-US", completionChecked),
+                        ("de", "Prüfung abgeschlossen. Der ursprüngliche Genesungsabschluss ist weiterhin unbestätigt."),
+                        ("es", "Comprobación finalizada. La finalización de la recuperación original sigue sin confirmarse.")
+                    })
+                    {
+                        CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(language);
+                        IssuedPageLifecycle(page, "Refresh");
+                        Require(Copy().Contains(expected, StringComparison.Ordinal)
+                            && Buttons().Single(button => button.AutomationId == "sr5-healing-back").Text == Sr5CareerFlowStrings.Text("Back")
+                            && !IssuedElements(page).Any(element => element.AutomationId == "sr5-healing-play-return-hint")
+                            && probe.Recoveries == lookupsBeforeCheck + 1 && File.ReadAllText(journalPath) == pendingBytes,
+                            "Rendering must preserve localized check feedback without another lookup; non-Play entries must keep ordinary Back.");
+                    }
+                    CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo("en-US");
+                    await Tap("sr5-healing-reload");
+                    Require(!Copy().Contains(completionChecked, StringComparison.Ordinal),
+                        "A new reload must clear the previous explicit-check status.");
+                    await Tap("sr5-healing-recover");
+                    Require(Copy().Contains(completionChecked, StringComparison.Ordinal), "The same original may be checked again explicitly.");
+                    await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+                    Require(!Copy().Contains(completionChecked, StringComparison.Ordinal),
+                        "A new appearance must clear finished feedback even without a preceding disappearance callback.");
+                    await Tap("sr5-healing-recover");
+                    await Open(other);
+                    Require(!Copy().Contains(completionChecked, StringComparison.Ordinal),
+                        "Leaving and reopening Recovery must not inherit a completed check.");
+                    var completionReplacement = Pending(Sr5RecoveryAction.Complete);
+                    probe.DuringRecover = () =>
+                    {
+                        journal.ClearResolved(other);
+                        journal.Create(completionReplacement);
+                        probe.Pending = completionReplacement;
+                    };
+                    try { await Tap("sr5-healing-recover"); }
+                    finally { probe.DuringRecover = null; }
+                    Require(!Copy().Contains(completionChecked, StringComparison.Ordinal),
+                        "A late lookup must not label a replacement completion request as checked.");
+                    RequireRetained(completionReplacement);
+                    await Open(other);
+                }
                 var screen = (NativeRecoveryScreen)typeof(Sr5NaturalRecoveryPage)
                     .GetField("_screen", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page)!;
                 int checks = probe.AbsenceChecks, resolutions = probe.ReservationResolutions;
