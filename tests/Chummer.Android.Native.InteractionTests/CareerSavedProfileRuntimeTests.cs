@@ -848,19 +848,8 @@ internal static partial class AfterRunAuthorityHarness
             Require(next.Text == "Continue", "Receipt still asks the player to acknowledge technical evidence.");
             // Continue checks for a linked Downtime plan before clearing the receipt.
             // Use the real store under this test runner's private directory.
-            var prior = FileSystem.Current;
-            var setCurrent = typeof(FileSystem).GetMethod("SetCurrent",
-                BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)
-                ?? throw new InvalidOperationException("MAUI file system adapter unavailable.");
-            try
-            {
-                setCurrent.Invoke(null, [new SkillTestFileSystem(runtime.StateDirectory)]);
-                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)next).SendClicked()));
-            }
-            finally
-            {
-                setCurrent.Invoke(null, [prior]);
-            }
+            await WithCareerAppDataAsync(runtime.StateDirectory,
+                () => JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)next).SendClicked())));
             Require(alerts.Titles.Count == 0 && ReferenceEquals(recovery.CurrentPage, recoveryRoot),
                 "Continue failed to finish the saved advancement. " + string.Join(" / ", alerts.Messages));
         }
@@ -868,6 +857,23 @@ internal static partial class AfterRunAuthorityHarness
         foreach (var page in new NativePageBase[] { choose, reviewPage, receiptPage })
             IssuedPageLifecycle(page, "OnDisappearing");
         Console.WriteLine("PASS compact Career skill: real choose/review/save/Continue, visible rating/cost/balance, IDs collapsed, exact expandable details, no write on disclosure/acknowledgement.");
+    }
+
+    private static async Task WithCareerAppDataAsync(string directory, Func<Task> acknowledge)
+    {
+        var prior = FileSystem.Current;
+        var setCurrent = typeof(FileSystem).GetMethod("SetCurrent",
+            BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)
+            ?? throw new InvalidOperationException("MAUI file system adapter unavailable.");
+        try
+        {
+            setCurrent.Invoke(null, [new SkillTestFileSystem(directory)]);
+            await acknowledge();
+        }
+        finally
+        {
+            setCurrent.Invoke(null, [prior]);
+        }
     }
 
     private sealed class SkillTestFileSystem(string directory) : IFileSystem

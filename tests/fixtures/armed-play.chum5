@@ -1,0 +1,141 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Synthetic SR5 Career input for LocalArmedPlayRuntimeTests.cs.
+  Uses the existing Before Run settings and Play weapon/clip import format.
+  Case 1: the equipped pistol is loaded with 11 rounds; Core supplies its label.
+  Case 2: the stowed pistol is also loaded (7 rounds), so filtering must use
+  equipment state rather than treating an empty weapon as the negative case.
+  Case 3: opening and cancelling the equipped pistol's real ammunition review
+  must retain both loads, the ledger and the exact saved workspace bytes.
+  Initial local Play requires explicit saved physical and stun damage counters;
+  a missing counter is not an authoritative zero. Clips contain only id/count.
+  Use fresh private runtime/preferences state and local Core content.
+-->
+<character>
+  <created>True</created>
+  <settings>223a11ff-80e0-428b-89a9-6ef1c243b8b6</settings>
+  <customdatadirectorynames />
+  <name>Synthetic SR5 Armed Play</name>
+  <alias>SyntheticArmedPlay</alias>
+  <metatype>Human</metatype>
+  <buildmethod>Priority</buildmethod>
+  <createdversion>5.225.0</createdversion>
+  <appversion>5.225.0</appversion>
+  <gameedition>SR5</gameedition>
+  <karma>0</karma>
+  <nuyen>0</nuyen>
+  <edgeused>0</edgeused>
+  <physicalcmfilled>0</physicalcmfilled>
+  <stuncmfilled>0</stuncmfilled>
+  <attributes>
+    <attribute><name>BOD</name><base>3</base><karma>0</karma><totalvalue>3</totalvalue></attribute>
+    <attribute><name>AGI</name><base>3</base><karma>0</karma><totalvalue>3</totalvalue></attribute>
+    <attribute><name>REA</name><base>3</base><karma>0</karma><totalvalue>3</totalvalue></attribute>
+    <attribute><name>STR</name><base>3</base><karma>0</karma><totalvalue>3</totalvalue></attribute>
+    <attribute><name>CHA</name><base>3</base><karma>0</karma><totalvalue>3</totalvalue></attribute>
+    <attribute><name>INT</name><base>3</base><karma>0</karma><totalvalue>3</totalvalue></attribute>
+    <attribute><name>LOG</name><base>3</base><karma>0</karma><totalvalue>3</totalvalue></attribute>
+    <attribute><name>WIL</name><base>3</base><karma>0</karma><totalvalue>3</totalvalue></attribute>
+    <attribute><name>EDG</name><base>4</base><karma>0</karma><totalvalue>4</totalvalue></attribute>
+  </attributes>
+  <weapons>
+    <weapon>
+      <guid>6a20a001-9b26-4d27-8a20-000000000001</guid>
+      <sourceid>6366691e-c1e0-4d5e-b7a6-1c0371708714</sourceid>
+      <name>Colt Government 2066</name>
+      <customname>Synthetic equipped pistol</customname>
+      <category>Heavy Pistols</category>
+      <weapontype>gun</weapontype>
+      <damage>7P</damage>
+      <type>Ranged</type>
+      <equipped>True</equipped>
+      <ammo>14(c)</ammo>
+      <mode>SA</mode>
+      <allowsingleshot>True</allowsingleshot>
+      <allowshortburst>False</allowshortburst>
+      <allowlongburst>False</allowlongburst>
+      <allowfullburst>False</allowfullburst>
+      <allowsuppressive>False</allowsuppressive>
+      <singleshot>1</singleshot>
+      <shortburst>3</shortburst>
+      <longburst>6</longburst>
+      <fullburst>10</fullburst>
+      <suppressive>20</suppressive>
+      <wirelesson>False</wirelesson>
+      <activeammoslot>1</activeammoslot>
+      <ammoslots>1</ammoslots>
+      <cost>425</cost>
+      <notes>synthetic-equipped-weapon-exact-sentinel</notes>
+      <clips>
+        <clip>
+          <count>11</count>
+          <id>6a20a002-9b26-4d27-8a20-000000000002</id>
+        </clip>
+      </clips>
+    </weapon>
+    <weapon>
+      <guid>6a20a003-9b26-4d27-8a20-000000000003</guid>
+      <sourceid>6366691e-c1e0-4d5e-b7a6-1c0371708714</sourceid>
+      <name>Colt Government 2066</name>
+      <customname>Synthetic stowed pistol</customname>
+      <category>Heavy Pistols</category>
+      <weapontype>gun</weapontype>
+      <damage>7P</damage>
+      <type>Ranged</type>
+      <equipped>False</equipped>
+      <ammo>14(c)</ammo>
+      <mode>SA</mode>
+      <allowsingleshot>True</allowsingleshot>
+      <allowshortburst>False</allowshortburst>
+      <allowlongburst>False</allowlongburst>
+      <allowfullburst>False</allowfullburst>
+      <allowsuppressive>False</allowsuppressive>
+      <singleshot>1</singleshot>
+      <shortburst>3</shortburst>
+      <longburst>6</longburst>
+      <fullburst>10</fullburst>
+      <suppressive>20</suppressive>
+      <wirelesson>False</wirelesson>
+      <activeammoslot>1</activeammoslot>
+      <ammoslots>1</ammoslots>
+      <cost>425</cost>
+      <notes>synthetic-stowed-weapon-exact-sentinel</notes>
+      <clips>
+        <clip>
+          <count>7</count>
+          <id>6a20a004-9b26-4d27-8a20-000000000004</id>
+        </clip>
+      </clips>
+    </weapon>
+  </weapons>
+  <gears>
+    <gear>
+      <guid>6a20a002-9b26-4d27-8a20-000000000002</guid>
+      <sourceid>b2a0b340-c793-4322-8422-8b03d18a6fae</sourceid>
+      <name>Ammo: Regular Ammo</name>
+      <category>Ammunition</category>
+      <qty>11</qty>
+      <cost>20</cost>
+      <costfor>10</costfor>
+      <equipped>True</equipped>
+      <ammoforweapontype>gun</ammoforweapontype>
+      <weaponid>00000000-0000-0000-0000-000000000000</weaponid>
+      <notes>synthetic-equipped-ammo-exact-sentinel</notes>
+    </gear>
+    <gear>
+      <guid>6a20a004-9b26-4d27-8a20-000000000004</guid>
+      <sourceid>b2a0b340-c793-4322-8422-8b03d18a6fae</sourceid>
+      <name>Ammo: Regular Ammo</name>
+      <category>Ammunition</category>
+      <qty>7</qty>
+      <cost>20</cost>
+      <costfor>10</costfor>
+      <equipped>True</equipped>
+      <ammoforweapontype>gun</ammoforweapontype>
+      <weaponid>00000000-0000-0000-0000-000000000000</weaponid>
+      <notes>synthetic-stowed-ammo-exact-sentinel</notes>
+    </gear>
+  </gears>
+  <improvements />
+  <customstate proof="synthetic-armed-play">unrelated-root-exact-sentinel</customstate>
+</character>

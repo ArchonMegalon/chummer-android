@@ -179,6 +179,16 @@ public sealed class Sr5CareerWizardPage : NativePageBase
             Sr5CareerFlowStrings.Text("View past attribute training purchases without changing your runner."),
             () => Current() ? Navigation.PushAsync(new Sr5TrainingPurchasesPage(Coordinator)) : Task.CompletedTask,
             automationId: "sr5-career-training-purchases"));
+        _body.Add(NativeTheme.NavigationRow(
+            Sr5CareerFlowStrings.Text("Recent runner changes"),
+            Sr5CareerFlowStrings.Text(entry.Runner.CanReloadSavedSr5()
+                ? "Read recorded changes from this device's saved runner."
+                : "Save this SR5 runner to view recorded changes."),
+            () => Current()
+                ? Navigation.PushAsync(new Sr5RunnerHistoryPage(Coordinator, entry))
+                : Task.CompletedTask,
+            enabled: entry.Runner.CanReloadSavedSr5(),
+            automationId: "sr5-career-runner-history"));
 
         // Magic's own page reads pending recovery before its source catalog. Do
         // not load a complete magic catalog just to decide whether to show a row.

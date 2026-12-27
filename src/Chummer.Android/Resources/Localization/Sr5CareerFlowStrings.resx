@@ -5796,4 +5796,59 @@ Cost {3} Karma · Expected balance {4} Karma</value></data>
   <data name="You can go back and reopen Qualities to check the saved result. Checking does not apply the change again." xml:space="preserve"><value>You can go back and reopen Qualities to check the saved result. Checking does not apply the change again.</value></data>
   <data name="Back to Qualities" xml:space="preserve"><value>Back to Qualities</value></data>
   <data name="Check the original calendar save" xml:space="preserve"><value>Check the original calendar save</value></data>
+  <data name="Your Play save is unconfirmed. Check the original result. Do not save these changes again." xml:space="preserve"><value>Your Play save is unconfirmed. Check the original result. Do not save these changes again.</value></data>
+  <data name="Play condition saved. Review natural recovery below." xml:space="preserve"><value>Play condition saved. Review natural recovery below.</value></data>
+  <data name="Core and Home damage saved. Recovery is unavailable for this runner." xml:space="preserve"><value>Core and Home damage saved. Recovery is unavailable for this runner.</value></data>
+  <data name="Recent runner changes" xml:space="preserve"><value>Recent runner changes</value></data>
+  <data name="Read recorded changes from this device's saved runner." xml:space="preserve"><value>Read recorded changes from this device's saved runner.</value></data>
+  <data name="Loading saved changes…" xml:space="preserve"><value>Loading saved changes…</value></data>
+  <data name="Runner, account or saved revision changed. Reopen Recent runner changes from Career with a saved SR5 runner." xml:space="preserve"><value>Runner, account or saved revision changed. Reopen Recent runner changes from Career with a saved SR5 runner.</value></data>
+  <data name="No supported entries were found in this saved runner. Other changes may be missing." xml:space="preserve"><value>No supported entries were found in this saved runner. Other changes may be missing.</value></data>
+  <data name="Saved changes are unavailable. Reload this view or reopen the saved runner." xml:space="preserve"><value>Saved changes are unavailable. Reload this view or reopen the saved runner.</value></data>
+  <data name="Reload saved changes" xml:space="preserve"><value>Reload saved changes</value></data>
+  <data name="Run settlement" xml:space="preserve"><value>Run settlement</value></data>
+  <data name="Reputation change" xml:space="preserve"><value>Reputation change</value></data>
+  <data name="Quality change" xml:space="preserve"><value>Quality change</value></data>
+  <data name="Initiation or submersion" xml:space="preserve"><value>Initiation or submersion</value></data>
+  <data name="Power change" xml:space="preserve"><value>Power change</value></data>
+  <data name="Gear purchase" xml:space="preserve"><value>Gear purchase</value></data>
+  <data name="Spell learning" xml:space="preserve"><value>Spell learning</value></data>
+  <data name="Complex form learning" xml:space="preserve"><value>Complex form learning</value></data>
+  <data name="Lifestyle payment" xml:space="preserve"><value>Lifestyle payment</value></data>
+  <data name="Lifestyle change" xml:space="preserve"><value>Lifestyle change</value></data>
+  <data name="Contact change" xml:space="preserve"><value>Contact change</value></data>
+  <data name="Saved condition transfer" xml:space="preserve"><value>Saved condition transfer</value></data>
+  <data name="Natural recovery entry" xml:space="preserve"><value>Natural recovery entry</value></data>
+  <data name="Play entry" xml:space="preserve"><value>Play entry</value></data>
+  <data name="Recorded change" xml:space="preserve"><value>Recorded change</value></data>
+  <data name="Committed entry" xml:space="preserve"><value>Committed entry</value></data>
+  <data name="Recorded entry" xml:space="preserve"><value>Recorded entry</value></data>
+  <data name="Pending entry; not a confirmed change" xml:space="preserve"><value>Pending entry; not a confirmed change</value></data>
+  <data name="Failed entry; not a confirmed change" xml:space="preserve"><value>Failed entry; not a confirmed change</value></data>
+  <data name="Entry status unknown" xml:space="preserve"><value>Entry status unknown</value></data>
+  <data name="Recorded revision {0}" xml:space="preserve"><value>Recorded revision {0}</value></data>
+  <data name="Revision not recorded" xml:space="preserve"><value>Revision not recorded</value></data>
+  <data name="No recorded numeric values." xml:space="preserve"><value>No recorded numeric values.</value></data>
+  <data name="{0}: {1} → {2}; change {3}" xml:space="preserve"><value>{0}: {1} → {2}; change {3}</value></data>
+  <data name="Catalog source · {0}: {1}" xml:space="preserve"><value>Catalog source · {0}: {1}</value></data>
+  <data name="Incomplete history. Older, imported, external and unsupported changes may be missing; their number is unknown." xml:space="preserve"><value>Incomplete history. Older, imported, external and unsupported changes may be missing; their number is unknown.</value></data>
+  <data name="Event times are not recorded in this view. Revision order does not establish timing or causality." xml:space="preserve"><value>Event times are not recorded in this view. Revision order does not establish timing or causality.</value></data>
+  <data name="Values are historical observations, not current balances. Catalog references do not include source names or book pages." xml:space="preserve"><value>Values are historical observations, not current balances. Catalog references do not include source names or book pages.</value></data>
+  <data name="Showing {0} of {1} retained supported entries; {2} omitted by the display limit." xml:space="preserve"><value>Showing {0} of {1} retained supported entries; {2} omitted by the display limit.</value></data>
+  <data name="{0} additional saved data groups are not shown." xml:space="preserve"><value>{0} additional saved data groups are not shown.</value></data>
+  <data name="Initiation / submersion grade" xml:space="preserve"><value>Initiation / submersion grade</value></data>
+  <data name="Power rating" xml:space="preserve"><value>Power rating</value></data>
+  <data name="Remaining power points" xml:space="preserve"><value>Remaining power points</value></data>
+  <data name="Lifestyle cost per interval" xml:space="preserve"><value>Lifestyle cost per interval</value></data>
+  <data name="Physical monitor damage" xml:space="preserve"><value>Physical monitor damage</value></data>
+  <data name="Overflow damage" xml:space="preserve"><value>Overflow damage</value></data>
+  <data name="Cumulative physical damage" xml:space="preserve"><value>Cumulative physical damage</value></data>
+  <data name="Recorded value" xml:space="preserve"><value>Recorded value</value></data>
+  <data name="Power" xml:space="preserve"><value>Power</value></data>
+  <data name="Gear" xml:space="preserve"><value>Gear</value></data>
+  <data name="Spell" xml:space="preserve"><value>Spell</value></data>
+  <data name="Complex form" xml:space="preserve"><value>Complex form</value></data>
+  <data name="Lifestyle" xml:space="preserve"><value>Lifestyle</value></data>
+  <data name="Source" xml:space="preserve"><value>Source</value></data>
+  <data name="Save this SR5 runner to view recorded changes." xml:space="preserve"><value>Save this SR5 runner to view recorded changes.</value></data>
 </root>

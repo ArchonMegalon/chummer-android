@@ -86,19 +86,30 @@ internal static partial class AfterRunAuthorityHarness
 
     internal static async Task RunCompletionAmmunition8547Async(string contentRoot, bool verifyCareer = false, bool verifyApply = false)
     {
-        VerifyArchiveCancellation8567();
-        Console.WriteLine("START actual Complete Core ammunition preview; synthetic campaign, no provider or mutation");
-        VerifyAmmunitionDiagnosticClassification8549();
         var owners = new ControlledLinkedOwner();
         await using var runtime = new NativeRewardRuntime(contentRoot, linkedOwners: owners,
             creationCompletion: true, creationFinalization: true, productionCreationOverview: true, retainedRuleSources: verifyApply);
+        await RunCompletionAmmunition8547Async(contentRoot, runtime, owners, verifyCareer, verifyApply);
+    }
+
+    // The armed Play entry supplies its actual Android account/runtime and observes
+    // this same committed stock transaction. It neither imports the result nor
+    // repeats finalization or the separate-process reopen regression.
+    private static async Task RunCompletionAmmunition8547Async(string contentRoot, NativeRewardRuntime runtime,
+        IOwnerContextLeaseAccessor owners, bool verifyCareer, bool verifyApply,
+        Func<CharacterWeaponFireState, Task>? verifyPlay = null)
+    {
+        Require(verifyPlay is null || verifyApply, "Armed Play requires an actual saved completion transaction.");
+        VerifyArchiveCancellation8567();
+        Console.WriteLine("START actual Complete Core ammunition preview; synthetic campaign, no provider or mutation");
+        VerifyAmmunitionDiagnosticClassification8549();
         var before = PrepareActualFinalizationReadyContext(runtime, stopBeforeGear: true);
-        if (verifyApply)
+        if (verifyApply && owners is ControlledLinkedOwner controlled)
         {
             CloneFinalizationRecordFixture(runtime, ContactsOwnerA, before);
-            owners.Set(ContactsOwnerA);
+            controlled.Set(ContactsOwnerA);
         }
-        await HydrateFinalizationOwnerAsync(runtime, owners, before);
+        await HydrateEquipmentCompletion8552Async(runtime, owners, before);
         var owner = owners.Capture();
         var files = CompletionFiles(runtime);
         var exporter = new WorkspaceContinuationExportService(new FileWorkspaceStore(runtime.StateDirectory), owners);
@@ -165,7 +176,7 @@ internal static partial class AfterRunAuthorityHarness
                     profileLoadoutProbe8572.Verify(inputs.Loadout.Authority, sourceContext!);
                     profileLoadoutProbe8572.VerifySourceScope8575(sources!);
                     var evaluated = plan.Review.Ammunition;
-                    if (evaluated is not { IsReady: true } || plan.Blockers.Count != 0)
+                    if (verifyPlay is null && (evaluated is not { IsReady: true } || plan.Blockers.Count != 0))
                         Console.WriteLine("DIAG ammunition8547 " + System.Text.Json.JsonSerializer.Serialize(new
                         {
                             purchases = plan.Purchases?.Targets.Select(row => new { row.TargetIndex, row.Outcome, row.Blockers }),
@@ -189,7 +200,7 @@ internal static partial class AfterRunAuthorityHarness
                         "Actual evaluated ammunition failed coverage projection.");
                     Require(plan.Review.Loadout?.Lines.Any(line => line.Kind == CharacterCreationLoadoutKinds.Armor
                         && line.SourceId == armor.SourceId) == true, "Selected armor was omitted from the actual Core preview.");
-                    VerifyCompiledLoadoutClosure8550(plan.Review.Loadout!.Lines);
+                    VerifyCompiledLoadoutClosure8550(inputs, plan.Review, sources!, timeout.Token);
                     Require(plan.Blockers.Count == 0, "Actual weapon/armor/ammunition plan remains blocked: "
                         + string.Join(",", plan.Blockers));
                     foreach (var other in new CharacterCreationAmmunitionEvaluation?[] { null,
@@ -256,11 +267,13 @@ internal static partial class AfterRunAuthorityHarness
                 }, timeout.Token, sourcebookSelection: true);
         }
         finally { System.Security.Cryptography.CryptographicOperations.ZeroMemory(bytes); }
+        if (verifyPlay is not null) Console.WriteLine("INFO armed-play stage=observation-returned");
         AssertCompletionFilesUnchanged(runtime, files);
         if (verifyApply)
         {
-            Require(accepted is not null && owners.ActiveLeases == 0, "Planning observation or owner lease escaped its callback.");
-            await ApplyEquipmentCareer8552Async(contentRoot, runtime, owners, owner, before, accepted!);
+            Require(accepted is not null && (owners is not ControlledLinkedOwner controlledOwner || controlledOwner.ActiveLeases == 0),
+                "Planning observation or owner lease escaped its callback.");
+            await ApplyEquipmentCareer8552Async(contentRoot, runtime, owners, owner, before, accepted!, verifyPlay);
             return;
         }
         Console.WriteLine("PASS Core ammunition preview does not mutate the character or perform a provider request; full native Apply remains untested");
@@ -414,8 +427,25 @@ internal static partial class AfterRunAuthorityHarness
         Console.WriteLine("PASS exact private reputation review matches real full evaluation; nested edits, foreign request/capture/campaign, live denial, callback mutation, cross-thread access and cancellation refused; returned rows detached");
     }
 
+    private static async Task HydrateEquipmentCompletion8552Async(NativeRewardRuntime runtime,
+        IOwnerContextLeaseAccessor owners, WorkspaceStoredDocument expected, bool expectedCreated = false)
+    {
+        await runtime.Shell.InitializeAsync(default);
+        await runtime.Presenter.InitializeAsync(default);
+        await runtime.Presenter.LoadAsync(expected.Id, default);
+        var state = runtime.Coordinator.State;
+        var owner = owners.Capture();
+        Require(state.WorkspaceId == expected.Id && state.Session.ActiveWorkspaceId == expected.Id
+            && state.Profile?.Created == expectedCreated && state.Error is null && !state.IsBusy
+            && state.DisplayOwnerContext == owner && state.Session.OwnerContext == owner
+            && runtime.Shell.State.OwnerContext == owner
+            && state.ContentRevision == expected.ContentRevision && state.SavedRevision == expected.SavedRevision,
+            "stage=equipment-reopen; code=owner-session-revisions-or-profile-not-current");
+    }
+
     private static async Task ApplyEquipmentCareer8552Async(string contentRoot, NativeRewardRuntime runtime,
-        ControlledLinkedOwner owners, OwnerContextStamp owner, WorkspaceStoredDocument original, EquipmentCareerApply8552 accepted)
+        IOwnerContextLeaseAccessor owners, OwnerContextStamp owner, WorkspaceStoredDocument original, EquipmentCareerApply8552 accepted,
+        Func<CharacterWeaponFireState, Task>? verifyPlay = null)
     {
         // The prior callback has ended. These services must independently acquire
         // their own fresh owner/source admission, not borrow the planner's lease.
@@ -435,7 +465,14 @@ internal static partial class AfterRunAuthorityHarness
         using var inputs8576 = new ProfileInputReadCounter8576();
         var queries = runtime.Services.GetRequiredService<ICharacterFileQueries>();
         var store = FileWorkspaceStore.CreateWithRetainedRuleSources(runtime.StateDirectory, queries);
-        var current = store.Get(owner.Owner, runtime.Id);
+        // A guest is an explicit local workspace. The account-scoped overload
+        // rejects that sentinel. Never fall back to local after a scoped failure.
+        WorkspaceStoreReadResult ReadOriginalOwner()
+        {
+            Require(owners.Capture() == owner, "SETUP equipment owner changed before the file read.");
+            return owner.Owner.IsLocalSingleUser ? store.Get(runtime.Id) : store.Get(owner.Owner, runtime.Id);
+        }
+        var current = ReadOriginalOwner();
         Require(current.Success && current.Value is not null
             && FinalizationDocumentDigest(current.Value) == FinalizationDocumentDigest(original),
             "Fresh live original read outside planning failed: " + current.Outcome);
@@ -449,6 +486,9 @@ internal static partial class AfterRunAuthorityHarness
         long reviewStarted = transactionClock.ElapsedMilliseconds;
         var review = service.ReviewWithCampaign(owner, runtime.Id, accepted.Proposal, accepted.Cash,
             Campaign(CharacterCreationCampaignPhase.Review), timeout.Token);
+        if (verifyPlay is not null)
+            Console.WriteLine("INFO armed-play stage=stock-review; codes=["
+                + string.Join(",", review.Blockers.Select(ArmedPlayDiagnosticCode).Distinct().Order().Take(12)) + "]");
         Console.WriteLine("INFO equipment Review elapsed_ms=" + transactionClock.ElapsedMilliseconds
             + " review_only_ms=" + (transactionClock.ElapsedMilliseconds - reviewStarted)
             + " canceled=" + timeout.IsCancellationRequested + " outcome=" + review.Outcome);
@@ -485,6 +525,9 @@ internal static partial class AfterRunAuthorityHarness
         Console.WriteLine("START actual owner-bound equipment Career Apply");
         var applied = ObserveEquipmentApply8577(() => service.ApplyWithCampaign(owner, command,
             Campaign(CharacterCreationCampaignPhase.Apply), timeout.Token));
+        if (verifyPlay is not null)
+            Console.WriteLine("INFO armed-play stage=stock-apply; codes=["
+                + string.Join(",", applied.Blockers.Select(ArmedPlayDiagnosticCode).Distinct().Order().Take(12)) + "]");
         Console.WriteLine("INFO equipment Apply returned elapsed_ms=" + transactionClock.ElapsedMilliseconds
             + " canceled=" + timeout.IsCancellationRequested + " outcome=" + applied.Outcome
             + " archive_reputation_reuse=" + reputationReads.ArchiveHits8568);
@@ -503,9 +546,9 @@ internal static partial class AfterRunAuthorityHarness
             && receipt.ContentRevision == original.ContentRevision + 1 && receipt.SavedRevision == receipt.ContentRevision
             && receipt.RawCharacterXmlDigest == projected.ExpectedResultRawCharacterXmlDigest,
             "Completion was not one exact atomic saved revision.");
-        var saved = store.Get(owner.Owner, runtime.Id);
+        var saved = ReadOriginalOwner();
         Require(saved.Success && saved.Value is not null, "Applied equipment character could not be read back: " + saved.Outcome);
-        VerifySavedEquipment8552(saved.Value!, runtime.Services.GetRequiredService<ICharacterSourceDataResolver>(), receipt.RawCharacterXmlDigest);
+        var savedWeapon = VerifySavedEquipment8552(saved.Value!, runtime.Services.GetRequiredService<ICharacterSourceDataResolver>(), receipt.RawCharacterXmlDigest);
         var savedFiles = CompletionFiles(runtime);
         var finalization = runtime.Services.GetRequiredService<IOwnerBoundCharacterCreationFinalizationService>();
         var recovered = finalization.LookupReceipt(owner, new(runtime.Id, EquipmentCareerKey8552));
@@ -513,15 +556,21 @@ internal static partial class AfterRunAuthorityHarness
         Require(reputationReads.ArchiveHits8568 == archiveReuseAtCommit8568,
             "Ordinary saved read/receipt recovery borrowed a live candidate archive review.");
         AssertCompletionFilesUnchanged(runtime, savedFiles);
-        await HydrateFinalizationOwnerAsync(runtime, owners, saved.Value!, expectedCreated: true);
+        await HydrateEquipmentCompletion8552Async(runtime, owners, saved.Value!, expectedCreated: true);
         Console.WriteLine("PASS atomic equipment Apply, exact saved stock/rounds, read-only receipt recovery and native coordinator reopen");
+        if (verifyPlay is not null)
+        {
+            AssertCompletionFilesUnchanged(runtime, savedFiles);
+            await verifyPlay(savedWeapon);
+            return;
+        }
         await RunEquipmentReopenProcess8552Async(contentRoot, runtime.StateDirectory, runtime.Id.Value,
             owner.Owner.Value, receipt.RawCharacterXmlDigest, receipt.ReceiptDigest, owner.AuthorityInstanceId);
         AssertCompletionFilesUnchanged(runtime, savedFiles);
         Console.WriteLine("PASS separate-process equipment Career reopen preserves the exact saved character and receipt without mutation; synthetic campaign, no provider or physical-device claim");
     }
 
-    private static void VerifySavedEquipment8552(WorkspaceStoredDocument stored, ICharacterSourceDataResolver resolver, string expectedRaw)
+    private static CharacterWeaponFireState VerifySavedEquipment8552(WorkspaceStoredDocument stored, ICharacterSourceDataResolver resolver, string expectedRaw)
     {
         string xml = stored.Document.Content;
         var root = XElement.Parse(xml);
@@ -542,6 +591,9 @@ internal static partial class AfterRunAuthorityHarness
             && custody.Inventory[0].TotalRounds == 30 && custody.Inventory[0].AvailableRounds == 29
             && diagnostics.All(row => row.Code == "ammunition-local-custody" && row.Capability == "ammo-reload" && !row.AuthorizesMutation),
             "Saved Career stock failed actual physical-sheet/round custody: " + string.Join(",", diagnostics.Select(row => row.Code)));
+        Require(weapons[0].AmmoRemaining == custody!.Weapons[0].LoadedRounds && weapons[0].AmmoRemaining > 0,
+            "Saved Core weapon total must match its positive authoritative load.");
+        return weapons[0];
     }
 
     private static async Task RunEquipmentReopenProcess8552Async(string contentRoot, string directory, string workspace,
@@ -674,30 +726,56 @@ internal static partial class AfterRunAuthorityHarness
         Console.WriteLine("PASS exact cold/warm catalog validation; nested mutation, advertised-digest reuse, unavailable source and drift recovery refused");
     }
 
-    private static void VerifyCompiledLoadoutClosure8550(IReadOnlyList<CharacterCreationLoadoutLine> lines)
+    private static void VerifyCompiledLoadoutClosure8550(CharacterCreationCompletionReviewInputs inputs,
+        CharacterCreationCompletionReview review, CharacterCreationRuleSourceExecutionContext sources,
+        CancellationToken token)
     {
         string seed = CharacterCreationFinalizationDigest.Compute("loadout-closure-boundary-test");
-        Require(CharacterCreationLoadoutSourceProjector.TryBuildGraph(lines, seed, out var weapons, out var armor),
+        var assembly = typeof(CharacterCreationCompletionPlanner).Assembly;
+        var executionType = assembly.GetType("Chummer.Application.Characters.CharacterCreationCompleteRuleSourceExecution", true)!;
+        var effectsType = assembly.GetType("Chummer.Application.Characters.CharacterCreationSelectedEffectsConsumer", true)!;
+        var execution = typeof(CharacterCreationRuleSourceExecutionContext)
+            .GetMethod("Resolve", BindingFlags.Instance | BindingFlags.NonPublic, null,
+                [typeof(CharacterCreationCompletionReviewInputs), typeof(CharacterCreationCompletionReviewRequest),
+                    typeof(CancellationToken)], null)!
+            .Invoke(sources, [inputs, review.Request, token]);
+        Require(execution is not null, "SETUP exact retained loadout source execution unavailable.");
+        var authority = (CharacterCreationCompleteAssessment)typeof(CharacterCreationCompleteAssessmentService)
+            .GetMethod("FromFullAuthority", BindingFlags.Static | BindingFlags.NonPublic, null,
+                [typeof(CharacterCreationCompletionReviewInputs), typeof(CharacterCreationCompletionReviewRequest), executionType], null)!
+            .Invoke(null, [inputs, review.Request, execution])!;
+        // Loaded stock requires the actual selected compiler's transfer proof,
+        // assessment and whole graph. An isolated purchase trace cannot supply it.
+        var consumer = effectsType.GetMethod("FromFull", BindingFlags.Static | BindingFlags.NonPublic, null,
+                [typeof(CharacterCreationCompletionReviewInputs), typeof(CharacterCreationCompletionReview),
+                    typeof(CharacterCreationCompleteAssessment), typeof(CancellationToken), executionType], null)!
+            .Invoke(null, [inputs, review, authority, token, execution]);
+        Require(consumer is not null,
             "Actual selected equipment could not be replayed by the canonical compiler.");
-        var traceType = typeof(CharacterCreationCompletionPlanner).Assembly.GetType(
-            "Chummer.Application.Characters.CharacterCreationCompiledSourceTrace", true)!;
-        using var trace = (IDisposable)traceType.GetMethod("Begin", BindingFlags.Static | BindingFlags.NonPublic)!.Invoke(null, null)!;
-        traceType.GetMethod("ObserveLoadout", BindingFlags.Static | BindingFlags.NonPublic)!
-            .Invoke(null, [lines.Reverse().ToArray(), weapons, armor, seed]);
-        var observed = (IReadOnlyList<CharacterCreationCompiledSourceEffect>)traceType
-            .GetMethod("Finish", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(trace, null)!;
-        var method = typeof(CharacterCreationCompletionPlanner).Assembly.GetType(
-            "Chummer.Application.Characters.CharacterCreationCompleteRuleSourceExecution", true)!
-            .GetMethod("TryCompiledLoadoutConsumer", BindingFlags.Static | BindingFlags.NonPublic)!;
-        var graph = new XElement("character", new XElement("weapons", weapons), new XElement("armors", armor));
+        var observed = ((IReadOnlyList<CharacterCreationCompiledSourceEffect>)effectsType
+            .GetMethod("CopySourceConsumptions", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(consumer, null)!).Reverse().ToArray();
+        var graph = (XElement)effectsType.GetMethod("CopyCompiledGraph", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(consumer, null)!;
+        var method = executionType.GetMethod("TryCompiledLoadoutConsumer", BindingFlags.Static | BindingFlags.NonPublic,
+            null, [typeof(string), typeof(XElement), typeof(IReadOnlyList<CharacterCreationCompiledSourceEffect>),
+                typeof(string), typeof(CharacterCreationCompleteAssessment), effectsType, typeof(string).MakeByRefType()], null)!;
         bool Accept(string scope, XElement candidate, IReadOnlyList<CharacterCreationCompiledSourceEffect>? effects = null,
-            string? funding = null) => (bool)method.Invoke(null, [scope, candidate, effects ?? observed, funding ?? seed, null])!;
+            string? funding = null, CharacterCreationCompleteAssessment? assessment = null)
+            => (bool)method.Invoke(null, [scope, candidate, effects ?? observed, funding ?? seed,
+                assessment ?? authority, consumer, null])!;
         Require(Accept("weapons", graph) && Accept("armor", graph),
             "Actual weapon/armor compilation did not prove the complete emitted owner set.");
         Require(typeof(CharacterCreationCompiledSourceEffect).GetConstructors().Length == 0,
             "Copied source/effect values became publicly constructible compilation evidence.");
         Require(!Accept("weapons", graph, []) && !Accept("weapons", graph, funding: "") && !Accept("unknown", graph),
             "Missing compiler/funding evidence or an unknown source scope passed coverage.");
+        var foreignAuthority = authority with { RequestDigest = CharacterCreationFinalizationDigest.Compute("foreign-loadout-request8550") };
+        var foreignGraph = new XElement(graph);
+        foreignGraph.SetElementValue("alias", "foreign-loadout-root8550");
+        Require(!Accept("weapons", graph, assessment: foreignAuthority) && !Accept("armor", graph, assessment: foreignAuthority)
+            && !Accept("weapons", foreignGraph) && !Accept("armor", foreignGraph),
+            "A foreign assessment or whole graph borrowed the selected compiler's loadout proof.");
         foreach (var scope in new[] { "weapons", "armor" })
         {
             string container = scope == "weapons" ? "weapons" : "armors";

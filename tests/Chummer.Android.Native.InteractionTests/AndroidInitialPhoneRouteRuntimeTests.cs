@@ -14,6 +14,7 @@ using Chummer.Contracts.Workspaces;
 using Chummer.Infrastructure.Workspaces;
 using Chummer.Presentation.Overview;
 using Microsoft.Maui.Controls;
+using Microsoft.Maui.Controls.Internals;
 
 internal static partial class AfterRunAuthorityHarness
 {
@@ -374,6 +375,8 @@ internal static partial class AfterRunAuthorityHarness
         await RunStartupOwnerRecoveryAsync(contentRoot);
         await RunUnknownRecoveringInitialPhoneRouteCaseAsync(contentRoot);
         await RunEmptyAndUnknownInitialPhoneRouteCasesAsync(contentRoot);
+        await RunEmptyRunnerCreateGuardsAsync(contentRoot);
+        await RunEmptyLocalFirstSaveOfflineReopenAsync(contentRoot);
     }
 
     public static async Task RunStartupOwnerRecoveryAsync(string contentRoot)
@@ -2554,6 +2557,229 @@ internal static partial class AfterRunAuthorityHarness
                     "Known empty owner did not settle exactly once on Home.");
             Console.WriteLine("PASS actual initial route " + (corrupt ? "corrupt owner stays usable Home" : "known empty owner settles on Home"));
         }
+    }
+
+    private static void AttachEmptyRunnerScroll(BuildPage page)
+    {
+        // A managed Window has no platform handler to complete the Runner
+        // tab's scroll reset. Acknowledge only that presentation request.
+        foreach (var scroll in IssuedElements(page).OfType<ScrollView>())
+            scroll.ScrollToRequested += (_, _) => scroll.SendScrollFinished();
+    }
+
+    private static async Task ClickRetiredCreateAsync(IssuedPageUiContext ui, Button button)
+    {
+        // MAUI may suppress the event entirely after retirement disables the
+        // button. Drain any real callback without requiring a disabled tap to run.
+        ((IButtonController)button).SendClicked();
+        await JoinIssuedPageAsync(ui.DrainDispatchedAsyncVoidAsync());
+    }
+
+    public static async Task RunEmptyRunnerCreateGuardsAsync(string contentRoot)
+    {
+        using var ui = new IssuedPageUiContext();
+        await ui.RunAsync(async () =>
+        {
+            var owners = new ControlledLinkedOwner();
+            owners.Set(OwnerScope.LocalSingleUser);
+            await using var runtime = new NativeRewardRuntime(contentRoot, linkedOwners: owners,
+                localRosterMetadata: true);
+            var page = new BuildPage(runtime.Coordinator);
+            AttachEmptyRunnerScroll(page);
+            var window = new Window(page);
+            using var alerts = new IssuedPageAlerts(page, window);
+            await alerts.PreflightAsync();
+            void Render() => typeof(BuildPage).GetMethod("Refresh", BindingFlags.NonPublic | BindingFlags.Instance)!
+                .Invoke(page, null);
+            void AssertNoCreate(string reason)
+            {
+                Render();
+                Require(!IssuedElements(page).OfType<Button>().Any(button => button.AutomationId == "build-new-runner")
+                    && IssuedElements(page).OfType<Button>().Any(button => button.Text == PhoneStrings.Get("OpenFile", "Open file")),
+                    reason);
+            }
+            Require(runtime.Coordinator.CaptureInitialPhoneRouteReadiness().Kind == PhoneInitialRouteReadinessKind.Pending,
+                "Uninitialized empty-roster fixture was already confirmed.");
+            AssertNoCreate("Pending ownership was treated as an empty roster, or lost Open file.");
+            await runtime.Coordinator.InitializeAsync().WaitAsync(TimeSpan.FromSeconds(20));
+            await AccountStartupTask(runtime.Coordinator).WaitAsync(TimeSpan.FromSeconds(10));
+            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+            try
+            {
+                var owner = owners.Capture();
+                var retained = IssuedElements(page).OfType<Button>()
+                    .Single(button => button.AutomationId == "build-new-runner");
+                Require(retained.IsVisible && retained.IsEnabled,
+                    "Confirmed empty owner lost its create action.");
+
+                // Change only the test authority. Keep the old control and old
+                // presenter session to exercise the click's own owner check.
+                owners.Set(new OwnerScope("empty-runner-other-owner"));
+                await ClickRetiredCreateAsync(ui, retained);
+                Require(runtime.Coordinator.State.ActiveDialog is null,
+                    "A retained empty-roster action created under another account.");
+                AssertNoCreate("A different-account roster was presented as confirmed empty.");
+                owners.Set(owner.Owner);
+                Require(owners.Capture() != owner, "Empty-roster owner ABA did not advance authority.");
+                await ClickRetiredCreateAsync(ui, retained);
+                AssertNoCreate("Returning to the same account revived an unconfirmed empty roster.");
+
+                owners.Set(default);
+                Require(runtime.Coordinator.CaptureInitialPhoneRouteReadiness().Kind == PhoneInitialRouteReadinessKind.Unavailable,
+                    "Invalid owner fixture did not become unavailable.");
+                AssertNoCreate("Unavailable ownership was treated as empty, or lost Open file.");
+                Require(runtime.Coordinator.State.ActiveDialog is null && alerts.Titles.Count == 0
+                    && runtime.Coordinator.State.Profile is null && runtime.Coordinator.State.OpenWorkspaces.Count == 0,
+                    "Rejected empty-roster actions opened a dialog or invented a runner.");
+            }
+            finally { IssuedPageLifecycle(page, "OnDisappearing"); }
+            Console.WriteLine("PASS empty Runner action rejects pending, unavailable, different-account and owner-ABA rosters");
+        });
+    }
+
+    public static async Task RunEmptyLocalFirstSaveOfflineReopenAsync(string contentRoot)
+    {
+        using var ui = new IssuedPageUiContext();
+        await ui.RunAsync(async () =>
+        {
+            string directory = Directory.CreateTempSubdirectory("chummer-empty-first-save-").FullName;
+            using var seed = new ActualAccountFixture();
+            CharacterWorkspaceId id;
+            try
+            {
+                await using (var saved = new NativeRewardRuntime(contentRoot, linkedOwners: seed.Owner,
+                    accountService: seed.Account, retainedStateDirectory: directory, retainedRuleSources: true,
+                    localRosterMetadata: true, creationBootstrap: true, productionCreationOverview: true))
+                {
+                    await saved.Coordinator.InitializeAsync().WaitAsync(TimeSpan.FromSeconds(20));
+                    await AccountStartupTask(saved.Coordinator).WaitAsync(TimeSpan.FromSeconds(10));
+                    await AwaitNativeAccountOwnerInitializationAsync(saved, seed, seed.Owner.Capture());
+                    var empty = saved.Coordinator.CaptureInitialPhoneRouteReadiness();
+                    var policy = new PhoneInitialRoutePolicy();
+                    Require(empty.Kind == PhoneInitialRouteReadinessKind.Ready && empty.WorkspaceId is null
+                        && !empty.HasProfile && policy.TryResolve(empty) && !policy.TryResolve(empty)
+                        && seed.Owner.Capture().Owner == OwnerScope.LocalSingleUser
+                        && saved.Coordinator.State.OpenWorkspaces.Count == 0 && seed.Requests == 0,
+                        "Empty local startup did not settle without an account or runner.");
+
+                    var runners = new RunnersPage(saved.Coordinator);
+                    typeof(HomePage).GetMethod("Refresh", BindingFlags.NonPublic | BindingFlags.Instance)!
+                        .Invoke(runners, null);
+                    Require(IssuedElements(runners).OfType<Button>()
+                        .Single(button => button.AutomationId == "home-new-runner").IsEnabled,
+                        "The empty Runners destination lost its fresh-create entrypoint.");
+
+                    // Visit the empty Runner tab as well as the default Runners
+                    // destination and exercise its real create click.
+                    var page = new BuildPage(saved.Coordinator);
+                    AttachEmptyRunnerScroll(page);
+                    var window = new Window(page);
+                    using var alerts = new IssuedPageAlerts(page, window);
+                    await alerts.PreflightAsync();
+                    // The same managed MAUI modal host used by Home's test;
+                    // no Android handler or installed-device result is implied.
+                    var navigation = new NavigationPage(new ContentPage()).Navigation;
+                    ((NavigationProxy)page.Navigation).Inner = navigation;
+                    await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+                    var cultureBefore = CultureInfo.CurrentUICulture;
+                    try
+                    {
+                        Button? retired = null;
+                        foreach (var (culture, createText, openText) in new[]
+                        {
+                            ("en", "New runner", "Open file"),
+                            ("de-AT", "Neuer Runner", "Datei öffnen"),
+                            ("es-MX", "Nuevo runner", "Abrir archivo")
+                        })
+                        {
+                            CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(culture);
+                            typeof(BuildPage).GetMethod("Refresh", BindingFlags.NonPublic | BindingFlags.Instance)!
+                                .Invoke(page, null);
+                            var actions = IssuedElements(page).OfType<Button>().ToArray();
+                            var create = actions.Single(button => button.AutomationId == "build-new-runner");
+                            Require(actions.Length == 2 && create.IsVisible && create.IsEnabled && create.Text == createText
+                                && actions.Any(button => button.IsVisible && button.IsEnabled && button.Text == openText),
+                                "The empty Runner tab needs localized create and file actions.");
+                            retired ??= create;
+                        }
+                        Require(!retired!.IsEnabled, "Replaced empty-roster action remained enabled.");
+                        await ClickRetiredCreateAsync(ui, retired);
+                        Require(saved.Coordinator.State.ActiveDialog is null,
+                            "Replaced empty-roster action opened creation.");
+                        var departed = IssuedElements(page).OfType<Button>()
+                            .Single(button => button.AutomationId == "build-new-runner");
+                        IssuedPageLifecycle(page, "OnDisappearing");
+                        await ClickRetiredCreateAsync(ui, departed);
+                        Require(!departed.IsEnabled && saved.Coordinator.State.ActiveDialog is null,
+                            "Departed empty-roster action opened creation.");
+                        CultureInfo.CurrentUICulture = cultureBefore;
+                        await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+                        var current = IssuedElements(page).OfType<Button>()
+                            .Single(button => button.AutomationId == "build-new-runner");
+                        await JoinIssuedPageAsync(ui.BeginAsyncVoid(current.SendClicked).WaitAsync(TimeSpan.FromSeconds(20)));
+                        Require(alerts.Titles.Count == 0
+                            && navigation.ModalStack.Single() is NavigationPage { CurrentPage: NativeDialogPage },
+                            "Empty Runner creation did not open exactly one canonical dialog.");
+                        await navigation.PopModalAsync();
+                    }
+                    finally
+                    {
+                        CultureInfo.CurrentUICulture = cultureBefore;
+                        IssuedPageLifecycle(page, "OnDisappearing");
+                    }
+                    Require(saved.Coordinator.State.ActiveDialog?.Id == "dialog.new_character",
+                        "The empty local guest could not open canonical creation.");
+                    await saved.Coordinator.UpdateDialogFieldAsync("newCharacterName", "First local runner");
+                    await saved.Coordinator.UpdateDialogFieldAsync("newCharacterBuildMethod", "Priority");
+                    await saved.Coordinator.ExecuteDialogActionAsync("create_character");
+                    var created = saved.Coordinator.State;
+                    id = created.WorkspaceId ?? throw new InvalidOperationException("Fresh creation returned no runner.");
+                    Require(created.ActiveDialog is null && created.Profile?.Created == false
+                        && created.Rules?.GameEdition == "SR5" && created.Error is null
+                        && saved.Coordinator.CanSaveToolbarRunner,
+                        "Fresh SR5 creation did not reach a savable local draft.");
+                    await saved.Coordinator.SaveAsync();
+                    var row = new FileWorkspaceStore(directory).Get(id).Value;
+                    Require(saved.Coordinator.HasDurableSaveNotice && row is not null
+                        && row.SavedRevision > 0 && row.SavedRevision == row.ContentRevision
+                        && seed.Requests == 0 && !seed.Account.Snapshot.IsLinked,
+                        "First local Save did not durably save the fresh SR5 runner without an account.");
+                }
+
+                string path = Directory.EnumerateFiles(directory, id.Value + ".json", SearchOption.AllDirectories).Single();
+                byte[] before = File.ReadAllBytes(path);
+                using var restarted = seed.Restart();
+                await using var reopened = new NativeRewardRuntime(contentRoot, linkedOwners: restarted.Owner,
+                    accountService: restarted.Account, retainedStateDirectory: directory, retainedRuleSources: true,
+                    localRosterMetadata: true, creationBootstrap: true, productionCreationOverview: true);
+                await reopened.Coordinator.InitializeAsync().WaitAsync(TimeSpan.FromSeconds(20));
+                await AccountStartupTask(reopened.Coordinator).WaitAsync(TimeSpan.FromSeconds(10));
+                await AwaitNativeAccountOwnerInitializationAsync(reopened, restarted, restarted.Owner.Capture());
+                var roster = reopened.Coordinator.State;
+                Require(roster.Profile is null && roster.OpenWorkspaces.Single().Id == id
+                    && reopened.Coordinator.CaptureInitialPhoneRouteReadiness() is
+                        { Kind: PhoneInitialRouteReadinessKind.Ready, WorkspaceId: null, HasProfile: false },
+                    "Offline restart did not expose the first saved runner on the metadata-only roster.");
+                var rosterPage = new BuildPage(reopened.Coordinator);
+                typeof(BuildPage).GetMethod("Refresh", BindingFlags.NonPublic | BindingFlags.Instance)!
+                    .Invoke(rosterPage, null);
+                Require(!IssuedElements(rosterPage).OfType<Button>().Any(button => button.AutomationId == "build-new-runner")
+                    && IssuedElements(rosterPage).OfType<Button>().Any(button => button.Text == PhoneStrings.Get("OpenFile", "Open file")),
+                    "A saved, unselected runner was mistaken for an empty roster, or lost Open file.");
+                var activation = await reopened.Coordinator.SwitchWorkspaceAsync(roster.OpenWorkspaces.Single());
+                Require(activation?.Matches(reopened.Coordinator.State, NativeWorkspaceActivationKind.WorkspaceSwitch) == true
+                    && reopened.Coordinator.State.WorkspaceId == id && reopened.Coordinator.State.Profile?.Created == false
+                    && reopened.Coordinator.State.Rules?.GameEdition == "SR5"
+                    && reopened.Coordinator.State.OpenWorkspaces.Single().Id == id
+                    && restarted.Owner.Capture().Owner == OwnerScope.LocalSingleUser
+                    && !restarted.Account.Snapshot.IsLinked && restarted.Requests == 0,
+                    "Offline guest could not reopen the same saved SR5 draft without another creation or account.");
+                Require(File.ReadAllBytes(path).SequenceEqual(before),
+                    "Offline startup or reopen changed the first saved runner bytes.");
+                Console.WriteLine("PASS empty local roster creates SR5, saves once and reopens the same unchanged draft offline");
+            }
+            finally { Directory.Delete(directory, true); }
+        });
     }
 
     // Denial-only fault injection models a contended non-reentrant lease. It

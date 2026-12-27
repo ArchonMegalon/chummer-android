@@ -41,6 +41,7 @@ internal sealed partial class Sr5LocalPlayPanel(RunnerSessionCoordinator coordin
     private CharacterInitiativeMode? _initiativeMode;
     private string? _ammoChoiceId;
     private string _ammoQuantity = "1";
+    private bool _showAllPlayActions;
     private Sr5LocalPlayFrame? _threadingFrame;
     private Sr5ComplexFormThreadingInput _threadingInput = new();
 
@@ -83,6 +84,7 @@ internal sealed partial class Sr5LocalPlayPanel(RunnerSessionCoordinator coordin
     public async Task<bool> AppearAsync(CancellationToken ct, Action<Sr5LocalPlayLoadStage>? stageChanged = null, bool openAllActions = false, bool reviewInitialEdge = false, bool offerEarlyEdgeReview = true)
     {
         CancelNextActionsRead();
+        _showAllPlayActions = openAllActions;
         _acceptedAction = null; _acceptedActionContext = null;
         CancelAppearance();
         _openingSavedDamageContext = null;
@@ -436,8 +438,22 @@ internal sealed partial class Sr5LocalPlayPanel(RunnerSessionCoordinator coordin
         }
         if (_notice is not null && _noticeAppearance == _appearance)
             body.Add(NativeTheme.Body(Text(_notice), NativeTheme.Muted));
-        RenderQuickActions(presenter);
         var screen = presenter.Screen;
+        IReadOnlyList<Sr5LocalPlayAction> workingActions = [];
+        // A retained acknowledgement is a receipt, never the source of the next
+        // controls. The fresh frame restores compact Play after a write or recovery.
+        bool currentOverview = false;
+        if (_recoveryBlock is null && screen.Pending is null
+            && screen.CommittedActionSnapshot is null
+            && screen.AmmunitionUpgradeReview11209 is null && screen.AmmunitionReview5706 is null
+            && screen.Frame is { } overview && presenter.IsCurrent(overview) && Capture() == overview.Context)
+        {
+            currentOverview = true;
+            RenderPlayOverview(presenter, overview);
+            workingActions = WorkingPlayActions(overview);
+            foreach (var action in workingActions) RenderLocalPlayAction(presenter, overview, action);
+        }
+        RenderQuickActions(presenter);
         if (_recoveryBlock is { } recoveryBlock)
         {
             var label = NativeTheme.Body(Text(recoveryBlock), NativeTheme.Muted);
@@ -448,8 +464,13 @@ internal sealed partial class Sr5LocalPlayPanel(RunnerSessionCoordinator coordin
             Sr5LocalPlayRecoveryText.ForMessage(screen.Message) ?? Text(screen.Message), NativeTheme.Muted);
         if (screen.ProjectionFailure is { } failure) message.AutomationId = failure.AutomationId;
         body.Add(NativeTheme.Card(message));
-        if ((screen.CommittedActionSnapshot ?? accepted) is { } committed)
-            RenderAcceptedAction(committed);
+        if (screen.Pending is null && (screen.CommittedActionSnapshot ?? accepted) is { } committed)
+        {
+            // Once Core returns the new counters, only label the receipt. Stale
+            // values alongside the current counters would give two answers.
+            if (currentOverview) body.Add(NativeTheme.Eyebrow(Text("Table action saved")));
+            else RenderAcceptedAction(committed);
+        }
         if (screen.HistoricalCastingResult is { } originalCast)
         {
             body.Add(NativeTheme.Eyebrow(Text("Verified original cast and drain · historical result")));
@@ -507,6 +528,22 @@ internal sealed partial class Sr5LocalPlayPanel(RunnerSessionCoordinator coordin
             RenderAmmunitionReview5706(presenter, frame, ammunitionReview);
             return;
         }
+        if (currentOverview)
+        {
+            var allActions = QuickButton(PlayText(_showAllPlayActions ? "Show compact Play" : "Show all Play actions"),
+                "sr5-local-play-all-actions");
+            long actionGeneration = _renderGeneration;
+            allActions.Clicked += (_, _) =>
+            {
+                if (!_visible || _working || presenter.IsBusy || _quickRoll.IsBusy || _quickExplanationBusy
+                    || actionGeneration != _renderGeneration || !ReferenceEquals(_presenter, presenter)
+                    || !presenter.IsCurrent(frame) || Capture() != frame.Context) return;
+                _showAllPlayActions = !_showAllPlayActions;
+                Render();
+            };
+            body.Add(allActions);
+            if (!_showAllPlayActions) return;
+        }
         body.Add(NativeTheme.Eyebrow(Text("Current run overlay")));
         foreach (var tracker in frame.Snapshot.Trackers)
             body.Add(NativeTheme.Body(TrackerText(tracker, frame.Snapshot.Play?.Condition5412?.Current)));
@@ -557,23 +594,10 @@ internal sealed partial class Sr5LocalPlayPanel(RunnerSessionCoordinator coordin
                     body.Add(NativeTheme.Body($"{weapon.DisplayName} · {AmmunitionConfigurationText(weapon)} · "
                         + string.Join(" / ", weapon.Feeds.Select(feed => Sr5LocalPlayDisplayText.Feed(feed.Id, feed.Capacity))), NativeTheme.Muted));
             foreach (var action in frame.Actions.Where(a => a.EventType != SessionPlayEventTypes.InitiativeRoll
+                && !workingActions.Any(shown => shown.Id == a.Id)
                 && (canAct5412 || a.EventType is SessionEventTypes.ResourceSpend or SessionEventTypes.ResourceRestore or SessionPlayEventTypes.InitiativeEnd
                     || (canEditDamage5412 && a.EventType is SessionEventTypes.TrackerIncrement or SessionEventTypes.TrackerDecrement))))
-            {
-                var retained = action;
-                var actionLabel = LocalActionText(action, frame);
-                ButtonAction(action.EventType == SessionPlayEventTypes.WeaponFire ? Format("Review {0}", actionLabel) : actionLabel,
-                    "sr5-local-play-" + action.Id, async () =>
-                {
-                    if (!presenter.IsCurrent(frame)) return;
-                    if (retained.EventType == SessionPlayEventTypes.WeaponFire)
-                    {
-                        await presenter.PreviewAmmunitionFire5706Async(frame, retained, CancellationToken.None);
-                        return;
-                    }
-                    await ConfirmLocalActionAsync(presenter, frame, retained);
-                });
-            }
+                RenderLocalPlayAction(presenter, frame, action);
             if (canAct5412)
             {
                 RenderMelee(presenter, frame);
@@ -630,6 +654,22 @@ internal sealed partial class Sr5LocalPlayPanel(RunnerSessionCoordinator coordin
             if (play.Diagnostics.Count > 0) body.Add(NativeTheme.Body(Text("Some capabilities lack source authority and are unavailable for this runner."), NativeTheme.Muted));
         }
     }
+    private void RenderLocalPlayAction(Sr5LocalPlayPresenter presenter, Sr5LocalPlayFrame frame, Sr5LocalPlayAction action)
+    {
+        var actionLabel = LocalActionText(action, frame);
+        ButtonAction(action.EventType == SessionPlayEventTypes.WeaponFire ? Format("Review {0}", actionLabel) : actionLabel,
+            "sr5-local-play-" + action.Id, async () =>
+        {
+            if (!presenter.IsCurrent(frame)) return;
+            if (action.EventType == SessionPlayEventTypes.WeaponFire)
+            {
+                await presenter.PreviewAmmunitionFire5706Async(frame, action, CancellationToken.None);
+                return;
+            }
+            await ConfirmLocalActionAsync(presenter, frame, action);
+        });
+    }
+
     private void RenderInitiative(Sr5LocalPlayPresenter presenter, Sr5LocalPlayFrame frame)
     {
         if (frame.InitiativeUpgrade is { } offer)
@@ -846,22 +886,21 @@ internal sealed partial class Sr5LocalPlayPanel(RunnerSessionCoordinator coordin
         {
             _noticeAppearance = appearance;
             _notice = null;
+            // Invalidating the view does not release an in-flight injury read's
+            // credential lease. Drain it before creating an intent, including
+            // the first write after recovery. Never retry a dispatched request.
+            var token = _appearanceLifetime?.Token ?? CancellationToken.None;
+            if (waitForSavedDamageRead is not null)
+                await waitForSavedDamageRead(token);
+            bool Current() => !token.IsCancellationRequested && _visible && _appearance == appearance
+                && _admission == owner && ReferenceEquals(_presenter, presenter)
+                && contextBefore is not null && Capture() == contextBefore;
+            if (contextBefore is null || !Current()) return;
             if (readOnly)
-            {
-                // A saved-injury refresh may still hold the owner's credential
-                // lease. Wait for it before the single recovery or reload read.
-                var token = _appearanceLifetime?.Token ?? CancellationToken.None;
-                if (waitForSavedDamageRead is not null)
-                    await waitForSavedDamageRead(token);
-                if (token.IsCancellationRequested || !_visible || _appearance != appearance
-                    || _admission != owner || !ReferenceEquals(_presenter, presenter)
-                    || contextBefore is null || Capture() != contextBefore) return;
                 await action();
-            }
-            else if (Capture() is { } context)
+            else
             {
-                var blocker = await coordinator.RunLocalPlayMutationAsync(context,
-                    () => _visible && _appearance == appearance && _admission == owner && Capture() == context,
+                var blocker = await coordinator.RunLocalPlayMutationAsync(contextBefore, Current,
                     action, CancellationToken.None);
                 if (blocker is not null) _notice = blocker;
             }

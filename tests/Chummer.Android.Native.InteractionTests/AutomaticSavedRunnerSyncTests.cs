@@ -31,7 +31,8 @@ internal static partial class AfterRunAuthorityHarness
                 Environment.GetEnvironmentVariable("CHUMMER_SAVED_REOPEN_PHASE")!);
             return;
         }
-        string[] scenarios = ["complete", "two-ordinary-saves", "new-edit", "new-save", "workspace", "owner", "owner-aba",
+        string[] scenarios = ["complete", "two-ordinary-saves", "new-edit", "new-save", "new-edit-transfer", "new-save-transfer", "workspace", "owner", "owner-aba",
+            "repeat-save-transfer", "workspace-transfer", "owner-aba-transfer",
             "cancel", "cancel-transfer", "offline", "unknown", "recovered", "recovered-newer", "recovered-home-return",
             "receipt-refused-notice", "receipt-success-notice", "receipt-refused-workspace", "receipt-refused-revision",
             "receipt-refused-cancel"];
@@ -60,6 +61,7 @@ internal static partial class AfterRunAuthorityHarness
         int publicationAttempts = 0;
         string? publishedOperation = null;
         string? publishedOriginal = null;
+        string? newerLocalContent = null;
         bool receiptFeedback = scenario.StartsWith("receipt-", StringComparison.Ordinal);
         bool refused = receiptFeedback && scenario != "receipt-success-notice";
         bool interrupted = receiptFeedback || scenario is "unknown" or "recovered" or "recovered-newer" or "recovered-home-return";
@@ -205,28 +207,94 @@ internal static partial class AfterRunAuthorityHarness
             if (scenario == "cancel") cancellation.Cancel();
             if (scenario == "offline") fixture.Account.ListResponse = () => throw new HttpRequestException("Synthetic offline");
             prepare.Release.TrySetResult();
-            if (interrupted || scenario is "complete" or "cancel-transfer")
+            if (interrupted || scenario is "complete" or "cancel-transfer" or "new-edit-transfer" or "new-save-transfer"
+                or "repeat-save-transfer" or "workspace-transfer" or "owner-aba-transfer")
             {
                 await transferEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
                 Require(fixture.Upserts == 0 && !runtime.Coordinator.CanSyncSavedRunner,
                     "The paused original transfer was already accepted or admitted an overlapping UI action.");
                 await runtime.Coordinator.SyncSavedRunnerAsync();
                 Require(fixture.Upserts == 0, "The explicit recovery action overlapped the automatic transfer.");
+                if (scenario == "repeat-save-transfer")
+                {
+                    string? localMessage = runtime.Coordinator.ToolbarSaveMessage;
+                    Require(!runtime.Coordinator.CanSaveToolbarRunner && runtime.Coordinator.HasDurableSaveNotice
+                        && runtime.Coordinator.ToolbarSaveText == PhoneStrings.Get("ToolbarSavedLocally", "Saved locally")
+                        && localMessage?.Contains("Online save confirmed", StringComparison.Ordinal) != true,
+                        "The unchanged durable revision admitted a repeated Save or claimed online confirmation while pending.");
+                    await runtime.Coordinator.SaveAsync(default);
+                    Require(prepare.Calls == 1 && fixture.Upserts == 0
+                        && runtime.Coordinator.ToolbarSaveMessage == localMessage
+                        && !runtime.Coordinator.AutomaticSavedRunnerSync.IsCompleted,
+                        "A repeated tap restarted Save, replaced its local feedback or settled the pending original.");
+                }
+                if (scenario == "workspace-transfer")
+                {
+                    var other = new CharacterWorkspaceId("automatic-other-runner");
+                    Require(fixture.Store.CreateWorkspaceDocument(fixture.Stamp.Owner, other, initial.Document).Success
+                        && fixture.Store.SaveCheckpoint(fixture.Stamp.Owner, other, 1).Success, "Other runner setup failed.");
+                    await runtime.Presenter.LoadAsync(other, default);
+                    Require(runtime.Coordinator.CanSaveToolbarRunner && runtime.Coordinator.ToolbarSaveMessage is null,
+                        "The pending original Save disabled or supplied feedback to another runner.");
+                }
+                if (scenario == "owner-aba-transfer")
+                {
+                    await fixture.Account.LinkAsync("automatic-owner-B", "automatic-grant-B");
+                    await fixture.Account.LinkAsync("subject", "automatic-grant-A2");
+                    await runtime.Presenter.LoadAsync(fixture.Id, default);
+                    Require(!runtime.Coordinator.CanSaveToolbarRunner && runtime.Coordinator.ToolbarSaveMessage is null,
+                        "Returning to the account inherited old feedback or admitted the same pending original Save.");
+                    await runtime.Coordinator.SaveAsync(default);
+                    Require(prepare.Calls == 1 && fixture.Upserts == 0,
+                        "An owner transition restarted the unchanged original while its publication was pending.");
+                }
+                if (scenario is "new-edit-transfer" or "new-save-transfer")
+                {
+                    fixture.ChangeLocal("Newer local edits while the original upload is waiting");
+                    if (scenario == "new-save-transfer") Require(fixture.Store.SaveCheckpoint(fixture.Stamp.Owner, fixture.Id, 3).Success,
+                        "Could not save the newer revision while the original upload was waiting.");
+                    newerLocalContent = fixture.Store.Get(fixture.Stamp.Owner, fixture.Id).Value!.Document.Content;
+                    // The view deliberately still shows revision 2: the service
+                    // must check Core storage, not rely on a presenter reload.
+                    Require(runtime.Coordinator.State.ContentRevision == 2 && runtime.Coordinator.State.SavedRevision == 2,
+                        "The delayed publication regression needs an unchanged displayed revision.");
+                }
                 if (scenario == "cancel-transfer") cancellation.Cancel();
             }
         }
         finally { prepare.Release.TrySetResult(); transferRelease.TrySetResult(); }
         await runtime.Coordinator.AutomaticSavedRunnerSync.WaitAsync(TimeSpan.FromSeconds(10));
-        int expectedPublications = interrupted || scenario is "complete" or "two-ordinary-saves" or "cancel-transfer" ? 1 : 0;
+        int expectedPublications = interrupted || scenario is "complete" or "two-ordinary-saves" or "cancel-transfer" or "new-edit-transfer" or "new-save-transfer"
+            or "repeat-save-transfer" or "workspace-transfer" or "owner-aba-transfer" ? 1 : 0;
         Require(fixture.Upserts == expectedPublications && publicationAttempts == expectedPublications && prepare.Calls == (scenario == "two-ordinary-saves" ? 2 : 1),
             "Automatic Save dispatched the wrong revision, owner, canceled operation or duplicate commit: " + scenario);
-        if (scenario is "complete" or "two-ordinary-saves")
+        if (scenario is "complete" or "two-ordinary-saves" or "repeat-save-transfer")
         {
             fixture.AssertRemoteEqualsActualExport();
             Require(runtime.Coordinator.ToolbarSaveMessage?.Contains("Online save confirmed", StringComparison.Ordinal) == true
                 && fixture.Sync.ReadPendingSync(fixture.Stamp, fixture.Id) == false
                 && runtime.Coordinator.CanSyncSavedRunner && !runtime.Coordinator.ShouldOfferSavedRunnerSync,
                 "The actual successful automatic outcome was not displayed.");
+        }
+        if (scenario is "repeat-save-transfer" or "workspace-transfer" or "owner-aba-transfer")
+            Require(runtime.Coordinator.CanSaveToolbarRunner,
+                "A completed original publication left the toolbar Save action disabled.");
+        if (scenario is "workspace-transfer" or "owner-aba-transfer")
+            Require(runtime.Coordinator.ToolbarSaveMessage is null && !runtime.Coordinator.HasDurableSaveNotice
+                && runtime.Coordinator.Notice?.Contains("Online save confirmed", StringComparison.Ordinal) != true,
+                "A late original publication supplied stale local or online feedback to the replacement view.");
+        if (scenario is "new-edit-transfer" or "new-save-transfer")
+        {
+            var journal = new AndroidRuleEnvironmentTransferJournal(fixture.Directory);
+            var pending = journal.ReadRoamingWrite(fixture.Stamp, fixture.Id);
+            Require(pending is not null && pending.OperationId.ToString() == publishedOperation
+                && journal.ReadConfirmedRoamingPublication(fixture.Stamp, fixture.Id, pending) is not null
+                && fixture.Sync.ReadPendingSync(fixture.Stamp, fixture.Id) == true,
+                "A late success lost the original operation or its confirmed receipt after local edits.");
+            Require(runtime.Coordinator.ShouldOfferSavedRunnerSync
+                && runtime.Coordinator.ToolbarSaveMessage == PhoneStrings.SavedRunnerOnlineUnconfirmed(true)
+                && runtime.Coordinator.Notice?.Contains("Online save confirmed", StringComparison.Ordinal) != true,
+                "A late success described a divergent newer local runner as synced.");
         }
         if (scenario is "offline" or "unknown" or "cancel-transfer")
         {
@@ -275,9 +343,11 @@ internal static partial class AfterRunAuthorityHarness
                 "A delayed receipt result replayed the original publication.");
         }
         var cold = new FileWorkspaceStore(fixture.Directory).Get(fixture.Stamp.Owner, fixture.Id).Value!;
-        Require(cold.ContentRevision == (scenario is "new-edit" or "new-save" or "two-ordinary-saves" or "recovered" or "recovered-newer" or "receipt-refused-revision" ? 3 : 2)
-            && cold.SavedRevision == (scenario is "new-save" or "two-ordinary-saves" or "recovered" or "recovered-newer" or "receipt-refused-revision" ? 3 : 2),
+        Require(cold.ContentRevision == (scenario is "new-edit" or "new-save" or "new-edit-transfer" or "new-save-transfer" or "two-ordinary-saves" or "recovered" or "recovered-newer" or "receipt-refused-revision" ? 3 : 2)
+            && cold.SavedRevision == (scenario is "new-save" or "new-save-transfer" or "two-ordinary-saves" or "recovered" or "recovered-newer" or "receipt-refused-revision" ? 3 : 2),
             "Background continuation wrote another local revision or checkpoint.");
+        if (newerLocalContent is not null) Require(cold.Document.Content == newerLocalContent,
+            "The late upload response overwrote the newer local runner bytes.");
         Console.WriteLine("PASS production toolbar automatic saved-runner sync: " + scenario);
     }
 

@@ -9,6 +9,7 @@ internal static partial class AfterRunAuthorityHarness
 {
     public static async Task RunPdfRunnerRetryAsync(string contentRoot)
     {
+        RunPdfHandoffCleanupCases();
         using var ui = new IssuedPageUiContext();
         await ui.RunAsync(async () =>
         {
@@ -92,6 +93,66 @@ internal static partial class AfterRunAuthorityHarness
             IssuedPageLifecycle(page, "OnDisappearing");
         });
         Console.WriteLine("PASS PDF cancellation, typed chooser refusal without resend, retained runner, retry and subsequent workspace selection.");
+    }
+
+    private static void RunPdfHandoffCleanupCases()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "chummer-pdf-handoff-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            // Opaque test bytes exercise publication lifetime, not PDF rendering.
+            byte[] bytes = [0, 1, 2, 128, 254, 255];
+            string retained = Path.Combine(root, "previous.pdf");
+            File.WriteAllBytes(retained, bytes);
+
+            void Check(Exception? failure, bool expectRetained)
+            {
+                string path = Path.Combine(root, Guid.NewGuid().ToString("N") + ".pdf");
+                string work = Path.Combine(root, Guid.NewGuid().ToString("N"));
+                Directory.CreateDirectory(work);
+                File.WriteAllBytes(path, bytes);
+                bool uncertainOrDispatched = false;
+                int dispatches = 0;
+                Exception? observed = null;
+                try
+                {
+                    CharacterPdfSharePolicy.DispatchChooser(() =>
+                    {
+                        dispatches++;
+                        Require(uncertainOrDispatched, "A native dispatch must retain its publication until its outcome is known.");
+                        if (failure is not null) throw failure;
+                    }, ref uncertainOrDispatched);
+                }
+                catch (Exception error) { observed = error; }
+                finally
+                {
+                    CharacterPdfSharePolicy.CleanupFinishedExport(
+                        () => Directory.Delete(work, recursive: true), path, uncertainOrDispatched);
+                }
+
+                Require(dispatches == 1 && ReferenceEquals(observed, failure),
+                    "PDF dispatch must preserve its outcome without retrying.");
+                Require(!Directory.Exists(work) && File.Exists(path) == expectRetained,
+                    "PDF cleanup must remove only a definitively refused publication.");
+                if (expectRetained)
+                    Require(File.ReadAllBytes(path).SequenceEqual(bytes), "A possible reader lost its exact PDF bytes.");
+                Require(File.ReadAllBytes(retained).SequenceEqual(bytes), "A new handoff changed a previous publication.");
+            }
+
+            // More refusals than the cache limit must still leave room for a retry.
+            for (int attempt = 0; attempt <= CharacterPdfSharePolicy.MaximumPendingFiles; attempt++)
+                Check(new CharacterPdfShareException(CharacterPdfShareFailure.ChooserUnavailable,
+                    "No chooser activity."), expectRetained: false);
+            Require(Directory.GetFiles(root).Length == 1
+                && CharacterPdfSharePolicy.HasCapacity(Directory.GetFiles(root).Length, bytes.Length),
+                "Confirmed chooser refusals exhausted the PDF share cache.");
+            Check(new IOException("Dispatch outcome is unknown."), expectRetained: true);
+            Check(new OperationCanceledException(), expectRetained: true);
+            Check(null, expectRetained: true);
+        }
+        finally { Directory.Delete(root, recursive: true); }
+        Console.WriteLine("PASS PDF chooser refusal cleanup, uncertain dispatch retention, exact bytes and path isolation.");
     }
 
     // The managed MAUI target has no platform announcer. Keep the actual page

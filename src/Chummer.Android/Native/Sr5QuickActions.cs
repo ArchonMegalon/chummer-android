@@ -99,6 +99,14 @@ internal sealed record Sr5QuickActionsSource(Sr5LocalPlayFrame Frame, CharacterW
         .GroupBy(w => Guid.Parse(w.Guid)).Where(g => g.Count() == 1).Select(g => g.Single())
         .Where(w => w.Equipped).ToArray();
 
+    public IReadOnlyList<CharacterWeaponFireState> EquippedAmmunition(Guid? primary)
+    {
+        if (Frame.Snapshot.Play is not { } play || Weapons is null) return [];
+        var equipped = EquippedWeapons.Select(w => Guid.Parse(w.Guid)).ToHashSet();
+        return play.Weapons.Where(w => equipped.Contains(w.Identity.WeaponId))
+            .OrderBy(w => w.Identity.WeaponId == primary ? 0 : 1).ToArray();
+    }
+
     public Sr5QuickAction Resolve(Sr5QuickActionKind kind, Sr5QuickActionFavorites favorites,
         CharacterSr5RangedAttackChoice? rangedChoice = null)
     {

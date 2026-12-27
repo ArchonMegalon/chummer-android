@@ -20,6 +20,7 @@ public sealed partial class RunnerSessionCoordinator
 
     private readonly object _toolbarSaveSync = new();
     private readonly Dictionary<(OwnerScope, CharacterWorkspaceId), ToolbarSaveOutcome> _toolbarSaveOutcomes = new();
+    private readonly Dictionary<(OwnerScope, CharacterWorkspaceId, long), NativeSyncDisplay> _toolbarSaveConfirmations = new();
     private int _toolbarSaveBusy;
 
     private static string UnverifiedToolbarSaveMessage => PhoneStrings.Get("ToolbarSaveUnverified",
@@ -51,7 +52,15 @@ public sealed partial class RunnerSessionCoordinator
     }
 
     public bool CanSaveToolbarRunner => !IsBusy && Volatile.Read(ref _toolbarSaveBusy) == 0
-        && State.Profile is not null && CurrentToolbarSaveOutcome?.RequiresReview != true;
+        && State.Profile is not null && !HasPendingToolbarSaveConfirmation(State)
+        && CurrentToolbarSaveOutcome?.RequiresReview != true;
+
+    private bool HasPendingToolbarSaveConfirmation(CharacterOverviewState view)
+    {
+        if (view.DisplayOwnerContext is not { } owner || view.WorkspaceId is not { } id) return false;
+        lock (_toolbarSaveSync)
+            return _toolbarSaveConfirmations.ContainsKey((owner.Owner, id, view.ContentRevision));
+    }
 
     public bool CanCheckToolbarSave => !IsBusy && Volatile.Read(ref _toolbarSaveBusy) == 0
         && CurrentToolbarSaveOutcome is { Status: not ToolbarSaveStatus.Saving }
@@ -119,6 +128,7 @@ public sealed partial class RunnerSessionCoordinator
                 RefuseToolbarSaveBeforeDispatch(original);
                 return;
             }
+            if (HasPendingToolbarSaveConfirmation(original)) return;
             lock (_toolbarSaveSync)
             {
                 // Selection may have changed since toolbar availability was read.

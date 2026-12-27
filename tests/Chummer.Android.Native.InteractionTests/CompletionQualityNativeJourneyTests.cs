@@ -842,6 +842,7 @@ internal static partial class AfterRunAuthorityHarness
                     "Recovered Quality draft requires the actual completion page at the top of the Shell stack.");
                 Require(page.Suggestions.Observed is not null
                     && Field<CharacterCreationCompletionReviewInputs?>("_inputs") is null
+                    && Field<string>("_archetypeId") == string.Empty
                     && page.LoadObservations.Count == 0
                     && Field<CompletionAssistantProposal?>("_proposal") is null
                     && !MinimalVisible(page).Any(row => row.AutomationId?.StartsWith("completion-quality-", StringComparison.Ordinal) == true),
@@ -890,6 +891,8 @@ internal static partial class AfterRunAuthorityHarness
                         && runtime.Coordinator.IsCreationCompletionInputsCurrent(adoptedInputs)
                         && Field<object?>("_draftReview") is null,
                         "SETUP hydration must occur after recovered proposal assignment during its first draft review.");
+                    Require(Field<string>("_archetypeId") == assignedProposal!.Intent.ArchetypeId,
+                        "Recovered Quality must restore its original archetype before draft review; an empty style forces the player to discard the proposal by correcting it.");
                     requestsAtHydration = fixture.CompletionRequests;
                     var display = runtime.Coordinator.State;
                     // Draft work is off the UI context; complete the actual reload here,

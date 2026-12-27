@@ -78,7 +78,7 @@ public sealed partial class CreationCompletionPage
         var permissions = new CompletionAdditivePermissions([], []);
         return new CompletionAssistantIntent(owner, inputs.SnapshotDigest, _archetypeId, permissions, new())
         {
-            PlayStyle = "min-max",
+            PlayStyle = _playStyle,
             RolePriority = _primarySkillSourceId is { } primary
                 ? new(CompletionRolePriorityKind.PrimarySkill, primary) : null,
             VehicleRequirements = vehicleRequirements,
@@ -137,6 +137,7 @@ public sealed partial class CreationCompletionPage
         AddBlockers(_blockers);
         panel.Add(NativeTheme.Title(VehicleCopy("Title", "Vehicles and drones (optional)")));
         panel.Add(NativeTheme.Body(VehicleCopy("Help", "Choose what this runner needs for this AI request, or skip. Existing choices stay unchanged."), NativeTheme.Muted));
+        panel.Add(PlayStyleSummary(_playStyle));
 
         string transportLabel = VehicleCopy("Transport", "Transport"), droneLabel = VehicleCopy("Drones", "Drone role");
         Picker transport = RolePicker(transportLabel, "transport", [

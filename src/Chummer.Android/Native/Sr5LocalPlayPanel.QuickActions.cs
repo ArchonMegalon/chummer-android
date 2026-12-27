@@ -46,8 +46,10 @@ internal sealed partial class Sr5LocalPlayPanel
         if (presenter.Screen.Pending is not null || presenter.Screen.Frame is not { } frame || !presenter.IsCurrent(frame)) return;
         try
         {
-            // Only a pinned card needs equipment before the first Play render.
-            if (!_quickFavorites.Read(frame.Context).PrimaryPinned) return;
+            // A runner with no loaded totals and no pinned weapon has no
+            // equipment to render. Manage favorites can still request the list.
+            if (frame.Snapshot.Play?.Weapons is not { Count: > 0 }
+                && !_quickFavorites.Read(frame.Context).PrimaryPinned) return;
             var weapons = await coordinator.ReadQuickActionWeaponsAsync(frame.Context,
                 () => _visible && ReferenceEquals(_presenter, presenter) && presenter.IsCurrent(frame), token);
             if (token.IsCancellationRequested || !_visible || !ReferenceEquals(_presenter, presenter)
@@ -56,7 +58,7 @@ internal sealed partial class Sr5LocalPlayPanel
             _quickWeaponsContext = frame.Context;
         }
         catch (Exception e) when (e is IOException or InvalidDataException or InvalidOperationException or UnauthorizedAccessException or JsonException)
-        { /* Weapon availability fails closed; Perception remains independently usable. */ }
+        { /* Equipment and ammo availability fail closed; skill pools remain independent. */ }
     }
 
     private void RenderQuickActions(Sr5LocalPlayPresenter presenter)

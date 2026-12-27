@@ -54,6 +54,7 @@ internal static partial class Checks
         await ReaderFences();
         await PerceptionWithoutEquipment();
         await DeferredFavorites();
+        await EquippedAmmunition();
         await ProductPanel();
         await ExplanationDetails();
         await ExplanationFrameFences();
@@ -252,6 +253,35 @@ internal static partial class Checks
         replacement.Tap();
         await Wait(() => panel.Button(id) != replacement);
         Check(Sr5QuickDiceRollView.Calls == 2 && Sr5QuickDiceRollView.Pool == 7, "A new tap on the reopened view works.");
+    }
+
+    private static async Task EquippedAmmunition()
+    {
+        Preferences.Default.Data.Clear();
+        var original = Frame(Context());
+        var frame = original with { Snapshot = original.Snapshot with
+        {
+            Play = original.Snapshot.Play! with { Weapons =
+            [
+                new(new(Sword, 1, Guid.Empty), "Stowed", 12, null, [], null, "one"),
+                new(new(Club, 1, Guid.Empty), "Backup", 0, null, [], null, "two"),
+                new(new(Pistol, 1, Guid.Empty), "Primary", 5, null, [], null, "three")
+            ] }
+        } };
+        var (coordinator, client) = Coordinator(frame);
+        client.Section = Weapons(Weapon(Sword, "Stowed", false), Weapon(Pistol, "Primary"), Weapon(Club, "Backup"));
+        int reads = 0;
+        client.OnRead = () => ++reads;
+        var panel = new Sr5LocalPlayPanel(coordinator);
+        await panel.Open(frame);
+        Check(reads == 1, "Loaded totals require an equipment read even without a favorite.");
+        var ammo = Source(frame, client.Section).EquippedAmmunition(Pistol);
+        Check(ammo.Select(w => w.AmmoRemaining).SequenceEqual([5, 0]),
+            "Only equipped totals, including zero, with primary first.");
+        Check(new Sr5QuickActionsSource(frame, null).EquippedAmmunition(Pistol).Count == 0
+            && Source(frame, Weapons(Weapon(Pistol, "A"), Weapon(Pistol, "B")))
+                .EquippedAmmunition(Pistol).Count == 0,
+            "Missing equipment or duplicate identities cannot publish ammunition.");
     }
 
     private static async Task DeferredFavorites()

@@ -37,6 +37,9 @@ public sealed record Sr5NaturalRecoveryPending(Sr5RecoveryCommand Command,
         && WasTrustedLocalSingleUser == owner.Owner.IsLocalSingleUser;
 }
 
+internal sealed class Sr5ConditionTransferNotDispatchedException(Exception innerException)
+    : IOException("Condition-transfer review could not be retained before submission.", innerException) { }
+
 public sealed class Sr5NaturalRecoveryJournal(string directory)
 {
     // Full source-bound reviews contain authority, not just a small command. Still bounded and private.
@@ -167,25 +170,42 @@ public sealed class Sr5NaturalRecoveryJournal(string directory)
         if (bytes.Length > MaximumBytes) throw new InvalidDataException("Condition-transfer review is too large.");
         lock (_sync)
         {
-            Directory.CreateDirectory(directory);
-            AndroidPrivateFileDurability.SyncDirectory(Path.GetDirectoryName(Path.GetFullPath(directory))!);
-            if (Directory.EnumerateFileSystemEntries(directory).Take(MaximumEntries).Count() >= MaximumEntries)
-                throw new IOException("Recovery storage is full. Retain unresolved originals.");
             string path = TransferFileName(pending.Review.OwnerId, new(pending.Review.CharacterId));
             if (ReadTransferPath(path) is not null || ReadPath(FileName(pending.Review.OwnerId, new(pending.Review.CharacterId))) is not null)
                 throw new InvalidOperationException("An original recovery action is pending.");
-            string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            // A collision or unreadable original above cannot prove non-dispatch.
+            // Only classify a failed preparation. Once publication starts, even
+            // an absent journal cannot disprove an earlier durable intent.
+            bool publishing = false;
             try
             {
-                using (var stream = new FileStream(temp, new FileStreamOptions
+                Directory.CreateDirectory(directory);
+                AndroidPrivateFileDurability.SyncDirectory(Path.GetDirectoryName(Path.GetFullPath(directory))!);
+                if (Directory.EnumerateFileSystemEntries(directory).Take(MaximumEntries).Count() >= MaximumEntries)
+                    throw new IOException("Recovery storage is full. Retain unresolved originals.");
+                string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                try
                 {
-                    Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None,
-                    Options = FileOptions.WriteThrough, UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite
-                })) { stream.Write(bytes); stream.Flush(flushToDisk: true); }
-                File.Move(temp, path, overwrite: false); AndroidPrivateFileDurability.SyncDirectory(directory);
-                if (!pending.SameOriginal(ReadTransferPath(path))) throw new IOException("Condition-transfer readback failed.");
+                    using (var stream = new FileStream(temp, new FileStreamOptions
+                    {
+                        Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None,
+                        Options = FileOptions.WriteThrough, UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite
+                    })) { stream.Write(bytes); stream.Flush(flushToDisk: true); }
+                    publishing = true;
+                    File.Move(temp, path, overwrite: false);
+                    AndroidPrivateFileDurability.SyncDirectory(directory);
+                    if (!pending.SameOriginal(ReadTransferPath(path))) throw new IOException("Condition-transfer readback failed.");
+                }
+                finally { if (File.Exists(temp)) File.Delete(temp); }
             }
-            finally { if (File.Exists(temp)) File.Delete(temp); }
+            catch (Exception ex) when (!publishing && ex is (IOException or UnauthorizedAccessException))
+            {
+                // A competing original remains unresolved.
+                // If either read fails, that uncertainty must also reach the caller.
+                if (ReadTransferPath(path) is not null
+                    || ReadPath(FileName(pending.Review.OwnerId, new(pending.Review.CharacterId))) is not null) throw;
+                throw new Sr5ConditionTransferNotDispatchedException(ex);
+            }
         }
     }
     public void ClearTransfer(Sr5ConditionTransferPending expected)

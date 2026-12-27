@@ -7,6 +7,30 @@ namespace Chummer.Android.Native;
 
 internal sealed partial class Sr5LocalPlayPanel
 {
+    private static string ExplainPlaySkillPool(Sr5LocalPlayFrame frame, CharacterSheetSkillValue skill)
+    {
+        var play = frame.Snapshot.Play!;
+        var attributes = play.Derived.Attributes.Where(a => a.Name == skill.Attribute).Take(2).ToArray();
+        var lines = new List<string>
+        {
+            Sr5LocalPlayDisplayText.SkillPool(skill, play.Derived.UnavailableReason),
+            Sr5QuickActionsText.Format("Pool source: {0}.", skill.Name),
+            Sr5QuickActionsText.Format("Effective skill rating: {0}; attribute {1}: {2}.",
+                skill.EffectiveRating?.ToString() ?? Sr5QuickActionsText.Text("Unavailable"), skill.Attribute,
+                attributes.Length == 1 ? attributes[0].Total.ToString() : Sr5QuickActionsText.Text("Unavailable"))
+        };
+        int? wounds = play.Derived.Condition?.WoundModifier ?? play.Derived.AiCondition?.WoundModifier;
+        lines.Add(wounds is { } woundModifier
+            ? Sr5QuickActionsText.Format("Current wound modifier: {0} (already included).", woundModifier)
+            : Sr5QuickActionsText.Text("Wound modifier attribution unavailable for this action."));
+        lines.Add(play.MechanicalEffects?.DicePoolPenalty is { } sustaining
+            ? Sr5QuickActionsText.Format("Current sustaining modifier: {0} (already included).", sustaining)
+            : Sr5QuickActionsText.Text("Sustaining modifier attribution unavailable for this action."));
+        lines.Add(PlayText("Specialization applicability and amendment contributions are not itemized for this pool."));
+        lines.Add(Sr5QuickActionsText.Text("Use the displayed total; do not add these contributions again. Limits and damage are handled separately."));
+        return string.Join("\n\n", lines);
+    }
+
     private static string LocalActionText(Sr5LocalPlayAction action, Sr5LocalPlayFrame frame)
     {
         action.Payload.TryGetValue("trackerId", out var tracker);

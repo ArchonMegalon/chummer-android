@@ -163,6 +163,9 @@ internal static partial class AfterRunAuthorityHarness
                 Require(!hotReturn.IsCompleted && projections == initialProjections && !panel.CanRefreshSavedDamage
                     && IssuedElements(play).Any(e => e.AutomationId == "sr5-table-opening-status"),
                     "Quick return must wait with opening feedback before session dispatch.");
+                Require(!IssuedElements(play).Any(e => e.AutomationId == "sr5-local-play-overview"
+                    || e.AutomationId == "sr5-local-play-all-actions"),
+                    "Opening published working Play controls before current ownership was admitted.");
                 using var canceledLifetime = new CancellationTokenSource();
                 var canceledWait = replacementView.WaitForReadToDrainAsync(canceledLifetime.Token);
                 canceledLifetime.Cancel();
@@ -201,6 +204,102 @@ internal static partial class AfterRunAuthorityHarness
                 Require(await account.Owner.RunReadAsync(owner, SavedWithSources, default) == savedBefore,
                     "First entry or hot return changed saved character bytes.");
 
+                // Inline details and the compact/expanded switch use synchronous
+                // handlers. Navigation above must still enter an async page callback.
+                async Task TapInline(string id)
+                {
+                    var button = IssuedElements(play).OfType<Button>().Single(b => b.AutomationId == id);
+                    Require(button.IsEnabled && button.IsVisible, "Inline control unavailable: " + id);
+                    ((IButtonController)button).SendClicked();
+                    await ui.DrainDispatchedAsyncVoidAsync();
+                }
+                if (initialEdge)
+                {
+                    Require(IssuedElements(play).Any(e => e.AutomationId == "sr5-local-play-note"),
+                        "The explicit Open all Play actions command must expand Play.");
+                    await TapInline("sr5-local-play-all-actions");
+                }
+
+                // Exercise the real managed panel after admission. Reviewing a
+                // source pool and expanding controls must remain read-only.
+                var compactFrame = Presenter().Screen.Frame!;
+                string compactLedger = Ledger();
+                string compactWorkspace = WorkspaceBytes();
+                Require(IssuedElements(play).Count(e => e.AutomationId == "sr5-local-play-overview") == 1
+                    && !IssuedElements(play).Any(e => e.AutomationId == "sr5-local-play-note"),
+                    "Current Play must open with one compact overview and retain notes behind expansion.");
+                foreach (var action in compactFrame.Actions.Where(a => a.Id is "edge-spend" or "edge-restore"))
+                    Require(IssuedElements(play).OfType<Button>().Count(b => b.AutomationId == "sr5-local-play-" + action.Id) == 1,
+                        "Compact Play lost an existing Edge action or duplicated its control: " + action.Id);
+                foreach (string id in new[] { "physical", "stun", "edge" })
+                {
+                    var tracker = compactFrame.Snapshot.Trackers.Single(t => t.Definition.TrackerId == id);
+                    var label = IssuedElements(play).OfType<Label>()
+                        .Single(e => e.AutomationId == "sr5-local-play-overview-" + id);
+                    Require(label.IsVisible && label.Text == Sr5LocalPlayPanel.TrackerText(tracker,
+                        compactFrame.Snapshot.Play!.Condition5412?.Current),
+                        "Compact Play did not preserve the current tracker and physical/overflow split: " + id);
+                }
+                Require(compactFrame.Snapshot.Play!.Weapons.Count == 0
+                    && Field(panel, "_quickWeaponsContext") is null
+                    && IssuedElements(play).Count(e => e.AutomationId == "sr5-local-play-overview-no-ammo") == 1
+                    && !IssuedElements(play).Any(e => e.AutomationId?.StartsWith(
+                        "sr5-local-play-overview-ammo-", StringComparison.Ordinal) == true),
+                    "The unarmed runner needs an empty ammunition state with no equipment read or reload prompt.");
+                var pools = IssuedElements(play).OfType<Button>()
+                    .Where(e => e.AutomationId?.StartsWith("sr5-local-play-overview-pool-", StringComparison.Ordinal) == true).ToArray();
+                Require(pools.Length is > 0 and <= 4 && pools.All(p => p.MinimumHeightRequest >= 48),
+                    "The real fixture must expose a bounded set of usable pool review targets.");
+                var poolFacts = compactFrame.Snapshot.Play.Derived.Skills
+                    .Where(s => compactFrame.Snapshot.Play.Derived.UnavailableReason is null
+                        && s.UnavailableReason is null && s.DicePool is not null).ToArray();
+                Require(pools.All(p => poolFacts.Any(s => p.Text == Sr5LocalPlayDisplayText.SkillPool(s, null))),
+                    "Compact pool totals were not supplied by the admitted Core projection.");
+                var firstDetail = IssuedElements(play).OfType<Label>()
+                    .Single(e => e.AutomationId == pools[0].AutomationId + "-detail");
+                Require(!firstDetail.IsVisible, "A pool breakdown expanded before a tap.");
+                await TapInline(pools[0].AutomationId!);
+                Require(firstDetail.IsVisible && firstDetail.Text.Contains("\n\n", StringComparison.Ordinal),
+                    "Tapping the actual pool did not reveal inline source detail.");
+                var firstFact = poolFacts.First(s => pools[0].Text == Sr5LocalPlayDisplayText.SkillPool(s, null));
+                var attributes = compactFrame.Snapshot.Play.Derived.Attributes
+                    .Where(a => a.Name == firstFact.Attribute).ToArray();
+                Require(firstDetail.Text.Contains(Sr5QuickActionsText.Format(
+                    "Effective skill rating: {0}; attribute {1}: {2}.",
+                    firstFact.EffectiveRating?.ToString() ?? Sr5QuickActionsText.Text("Unavailable"), firstFact.Attribute,
+                    attributes.Length == 1 ? attributes[0].Total.ToString() : Sr5QuickActionsText.Text("Unavailable")), StringComparison.Ordinal)
+                    && firstDetail.Text.Contains(PhoneStrings.Get(
+                        "PlayPanel.Specialization applicability and amendment contributions are not itemized for this pool.",
+                        "Specialization applicability and amendment contributions are not itemized for this pool."), StringComparison.Ordinal),
+                    "Pool review lost typed source terms or implied unavailable attribution.");
+                if (pools.Length > 1)
+                {
+                    await TapInline(pools[1].AutomationId!);
+                    Require(!firstDetail.IsVisible, "Opening another pool left an unbounded set of breakdowns expanded.");
+                    await TapInline(pools[1].AutomationId!);
+                }
+                else await TapInline(pools[0].AutomationId!);
+                var stalePool = pools[0];
+                await TapInline("sr5-local-play-all-actions");
+                Require(IssuedElements(play).Any(e => e.AutomationId == "sr5-local-play-note")
+                    && IssuedElements(play).OfType<Button>().Any(e => e.AutomationId == "sr5-quick-perception-pin"),
+                    "Expanding Play lost existing actions or favorite controls.");
+                var scopedIds = IssuedElements(play).Where(e => e.AutomationId?.StartsWith("sr5-local-play-", StringComparison.Ordinal) == true
+                    || e.AutomationId?.StartsWith("sr5-quick-", StringComparison.Ordinal) == true).Select(e => e.AutomationId).ToArray();
+                Require(scopedIds.Distinct(StringComparer.Ordinal).Count() == scopedIds.Length,
+                    "Expanded Play duplicated an action or automation identity.");
+                ((IButtonController)stalePool).SendClicked();
+                Require(!firstDetail.IsVisible, "A retired pool control changed its stale view.");
+                var staleExpansion = IssuedElements(play).OfType<Button>()
+                    .Single(e => e.AutomationId == "sr5-local-play-all-actions");
+                await TapInline("sr5-local-play-all-actions");
+                ((IButtonController)staleExpansion).SendClicked();
+                Require(!IssuedElements(play).Any(e => e.AutomationId == "sr5-local-play-note")
+                    && ReferenceEquals(Presenter().Screen.Frame, compactFrame)
+                    && Ledger() == compactLedger && WorkspaceBytes() == compactWorkspace,
+                    "Read-only working Play interaction changed source data or admitted a retired expansion control.");
+                Progress("working Play: bounded current trackers/ammo/pools, inline source review, expansion and stale controls");
+
                 // Use the real favorite control, then hold full projection at
                 // its client boundary. The opening must already contain one
                 // completed, read-only observation, never a competing reader.
@@ -216,6 +315,14 @@ internal static partial class AfterRunAuthorityHarness
                         && b.IsVisible && b.IsEnabled) == expected, "The favorite must follow the pin selection.");
                 }
                 await TogglePerceptionPin(true);
+                var favoriteStore = (Sr5QuickActionStore)Field(panel, "_quickFavorites")!;
+                var pinnedFavorite = favoriteStore.Read(Presenter().Screen.Frame!.Context);
+                await TapInline("sr5-local-play-all-actions");
+                await TapInline("sr5-local-play-all-actions");
+                Require(favoriteStore.Read(Presenter().Screen.Frame!.Context) == pinnedFavorite
+                    && IssuedElements(play).OfType<Button>().Count(b => b.AutomationId == "sr5-quick-perception-why") == 1
+                    && IssuedElements(play).OfType<Button>().Count(b => b.AutomationId == "sr5-quick-perception-roll") == 1,
+                    "Expanding and collapsing Play lost or duplicated the pinned favorite's existing actions.");
                 int readsBeforePinned = observation.ConditionReads;
                 int observationsBeforePinned = observation.OpeningObservations;
                 object? openingMonitor = null;

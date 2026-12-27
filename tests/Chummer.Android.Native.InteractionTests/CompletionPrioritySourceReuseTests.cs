@@ -34,8 +34,10 @@ internal static partial class AfterRunAuthorityHarness
         // Use the same actual compiler as preview/finalization, then bind its
         // exact graph to the concrete retained read view before source replay.
         typeof(CharacterCreationCompletionFinalizationProjector)
-            .GetMethod("CompilePrerequisiteSelection", BindingFlags.Static | BindingFlags.NonPublic)!
-            .Invoke(null, [root, (CharacterCreationPrerequisiteDraft)prerequisite[1]!]);
+            .GetMethod("CompilePrerequisiteSelection", BindingFlags.Static | BindingFlags.NonPublic,
+                null, [typeof(XElement), typeof(CharacterCreationPrerequisiteDraft), typeof(bool), typeof(string)], null)!
+            .Invoke(null, [root, (CharacterCreationPrerequisiteDraft)prerequisite[1]!, false,
+                CharacterCreationCompletionReviewSchemas.RuleSourceExecutionV4]);
         string compiledXml = root.ToString(SaveOptions.DisableFormatting);
         var read = (CharacterCreationCompiledGraphRead)typeof(CharacterCreationCompiledGraphRead)
             .GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic).Single()
@@ -53,6 +55,8 @@ internal static partial class AfterRunAuthorityHarness
         Require(proof is not null && (bool)resolve.Invoke(proof, resolved)!, "SETUP actual native priority proof refused.");
         string digest = (string)resolved[4]!;
         var revalidate = graphType.GetMethod("RevalidatePrioritySource8110", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var compile = graphType.GetMethod("CompilePrioritySkillGrants3563", BindingFlags.Instance | BindingFlags.NonPublic,
+            null, [proofType], null)!;
         object Graph(ICharacterSourceDataContext source) => Activator.CreateInstance(graphType,
             BindingFlags.Instance | BindingFlags.NonPublic, null, [root, source, new List<Func<bool>>(), null], null)!;
         bool Check(object graph, object? grant = null, string? expected = null)
@@ -64,8 +68,16 @@ internal static partial class AfterRunAuthorityHarness
         }
 
         using var count = new PrioritySourceCounter8565();
+        var unseeded = Graph(context);
+        Require(Check(unseeded) && Check(unseeded) && count.Hits == 0 && count.InitialSeeds8566 == 0 && Cold(),
+            "An uncompiled graph seeded or reused a private priority observation.");
         var graph = Graph(context);
-        Require(Check(graph) && count.Hits == 0 && Check(graph) && count.Hits == 1 && Cold(),
+        // Only the real compiler's completed grant/owner reconciliation may seed
+        // reuse. Calling revalidation on a bare graph must remain cold.
+        compile.Invoke(graph, [proof]);
+        Require(count.InitialSeeds8566 == 1 && count.Hits == 0,
+            "Actual priority compilation did not issue exactly one initial source observation.");
+        Require(Check(graph) && count.Hits == 1 && Check(graph) && count.Hits == 2 && Cold(),
             "Real retained priority cold/warm observations differ or bypass initial evaluation.");
         int hits = count.Hits;
         Require(!Check(graph, expected: CharacterCreationFinalizationDigest.Compute("foreign-priority8565"))
@@ -100,6 +112,9 @@ internal static partial class AfterRunAuthorityHarness
         var proxy = (PrioritySourceAdapter8565)(object)adapter;
         proxy.Target = context;
         var publicGraph = Graph(adapter);
+        compile.Invoke(publicGraph, [proof]);
+        Require(count.InitialSeeds8566 == 1 && count.Hits == hits,
+            "A caller-supplied context acquired a compiler-seeded priority observation.");
         Require(Check(publicGraph), "Forwarded public context failed its existing cold replay.");
         int calls = proxy.Calls;
         Require(Check(publicGraph) && proxy.Calls > calls && count.Hits == hits,

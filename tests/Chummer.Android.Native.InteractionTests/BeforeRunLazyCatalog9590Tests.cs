@@ -143,6 +143,15 @@ internal static partial class AfterRunAuthorityHarness
 
     // Exercise the real base appearance before the child is the stack top. The
     // existing direct Prepare test does not model Android's PushAsync ordering.
+    private static IEnumerable<NativePageBase> BeforeRunDestinations9597(
+        RunnerSessionCoordinator coordinator, Sr5BeforeRunGearFrame gear, Sr5BeforeRunSustainedSpellFrame sustained)
+    {
+        // Use the same typed constructors as navigation, including their defaults.
+        yield return new Sr5BeforeRunGearPage(coordinator, gear);
+        yield return new Sr5BeforeRunLoadoutsPage(coordinator, gear);
+        yield return new Sr5BeforeRunSustainedSpellsPage(coordinator, sustained);
+    }
+
     public static async Task RunBeforeRunNavigation9597Async(string contentRoot)
     {
         using var ui = new IssuedPageUiContext();
@@ -162,12 +171,11 @@ internal static partial class AfterRunAuthorityHarness
             await (Task)typeof(Sr5TableWizardPage).GetMethod("LoadBeforeRunConditionMonitorAsync", BindingFlags.Instance | BindingFlags.NonPublic)!
                 .Invoke(parent, [entry, 0L, CancellationToken.None])!;
             object Frame(string name) => typeof(Sr5TableWizardPage).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(parent)!;
-            foreach (Type pageType in new[] { typeof(Sr5BeforeRunGearPage), typeof(Sr5BeforeRunLoadoutsPage), typeof(Sr5BeforeRunSustainedSpellsPage) })
+            foreach (var page in BeforeRunDestinations9597(runtime.Coordinator,
+                (Sr5BeforeRunGearFrame)Frame("_beforeRunGear"),
+                (Sr5BeforeRunSustainedSpellFrame)Frame("_beforeRunSustainedSpells")))
             {
-                object[] arguments = pageType == typeof(Sr5BeforeRunGearPage)
-                    ? [runtime.Coordinator, Frame("_beforeRunGear"), null!]
-                    : [runtime.Coordinator, Frame(pageType == typeof(Sr5BeforeRunLoadoutsPage) ? "_beforeRunGear" : "_beforeRunSustainedSpells")];
-                var page = (NativePageBase)Activator.CreateInstance(pageType, BindingFlags.Instance | BindingFlags.NonPublic, null, arguments, null)!;
+                var pageType = page.GetType();
                 var navigation = new NavigationPage(page);
                 // Navigation is not yet published to this destination when appearance runs.
                 await navigation.PushAsync(new ContentPage());
@@ -261,13 +269,10 @@ internal static partial class AfterRunAuthorityHarness
             foreach (object frame in new[] { gearFrame, sustainedFrame })
                 Require(frame.GetType().GetProperty("Catalog")!.GetValue(frame) is null,
                     "Navigation frames must carry no preloaded catalog or mutation authority.");
-            foreach (Type pageType in new[] { typeof(Sr5BeforeRunGearPage), typeof(Sr5BeforeRunLoadoutsPage), typeof(Sr5BeforeRunSustainedSpellsPage) })
+            foreach (var destination in BeforeRunDestinations9597(runtime.Coordinator,
+                (Sr5BeforeRunGearFrame)gearFrame, (Sr5BeforeRunSustainedSpellFrame)sustainedFrame))
             {
-                object[] arguments = pageType == typeof(Sr5BeforeRunGearPage)
-                    ? [runtime.Coordinator, gearFrame, null!]
-                    : [runtime.Coordinator, pageType == typeof(Sr5BeforeRunLoadoutsPage) ? gearFrame : sustainedFrame];
-                var destination = (Page)Activator.CreateInstance(pageType, BindingFlags.Instance | BindingFlags.NonPublic,
-                    null, arguments, null)!;
+                var pageType = destination.GetType();
                 var navigation = new NavigationPage(destination);
                 try
                 {
@@ -279,7 +284,7 @@ internal static partial class AfterRunAuthorityHarness
                 }
                 finally
                 {
-                    pageType.GetMethod("OnDisappearing", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(destination, null);
+                    IssuedPageLifecycle(destination, "OnDisappearing");
                     GC.KeepAlive(navigation);
                 }
             }

@@ -253,6 +253,7 @@ public sealed partial class RunnerSessionCoordinator
         lock (_toolbarSaveSync)
         {
             Task previous = AutomaticSavedRunnerSync;
+            var key = (saved.Owner.Owner, saved.WorkspaceId, saved.Revision);
             _lastUploadLookup = null;
             Interlocked.Increment(ref _automaticSavedRunnerSyncBusy);
             AutomaticSavedRunnerSync = Task.Run(async () =>
@@ -280,11 +281,17 @@ public sealed partial class RunnerSessionCoordinator
                 finally
                 {
                     lifetime.Dispose();
+                    lock (_toolbarSaveSync)
+                        if (_toolbarSaveConfirmations.TryGetValue(key, out var latest) && ReferenceEquals(latest, display))
+                            _toolbarSaveConfirmations.Remove(key);
                     Interlocked.Decrement(ref _automaticSavedRunnerSyncBusy);
                     try { NotifyChanged(); }
                     catch (Exception error) when (error is not OutOfMemoryException) { }
                 }
             });
+            // Bind the Save button to this exact confirmation under the same lock
+            // as its task. A later reopen can join the tail before this task exits.
+            _toolbarSaveConfirmations[key] = display;
         }
     }
 
