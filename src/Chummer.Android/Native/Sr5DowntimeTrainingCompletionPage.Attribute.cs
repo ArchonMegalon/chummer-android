@@ -69,7 +69,7 @@ public sealed partial class Sr5DowntimeTrainingCompletionPage
             _localOwner, _attributeEditor, () => presenter.Binding, Coordinator), EntryCurrent);
         _attributeCheckpoints = Sr5CareerAttributeCheckpointStore.CreateDefault(owner);
         _attributeCareer = new Sr5CareerAttributeCoordinator(presenter, owner);
-        _skills.ItemsSource = _attributeEditor.Attributes.Select(q =>
+        _skills.ItemsSource = Sr5CareerAttributeChoices.ForPicker(_attributeEditor).Select(q =>
             $"{q.DisplayName} · {q.EffectiveValue} → {q.TargetValue} · "
             + (q.KarmaCost >= 0 ? $"{q.KarmaCost} Karma" : Text("Cost unavailable"))
             + $" · {q.Identity.Abbreviation}:{q.Identity.Kind}"
@@ -133,7 +133,8 @@ public sealed partial class Sr5DowntimeTrainingCompletionPage
     private async Task ReviewAttributeAsync()
     {
         if (_plan.AttributeAdvancement is not null || _attributeEditor is null || _binding is null || !CleanRevision(_binding)) return;
-        if (_skills.SelectedIndex < 0 || _skills.SelectedIndex >= _attributeEditor.Attributes.Count
+        var choices = Sr5CareerAttributeChoices.ForPicker(_attributeEditor);
+        if (_skills.SelectedIndex < 0 || _skills.SelectedIndex >= choices.Count
             || !DateOnly.TryParseExact(_date.Text, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date)
             || date < _plan.StartsOn || date.Year > CharacterCareerCalendarRules.FirstWeekMaximumYear
             || string.IsNullOrWhiteSpace(_gm.Text))
@@ -141,7 +142,7 @@ public sealed partial class Sr5DowntimeTrainingCompletionPage
             _status.Text = Text("Select a saved attribute, enter a game date on or after the planned start, and record the GM's completion decision (including any changed end date).");
             return;
         }
-        var target = _attributeEditor.Attributes[_skills.SelectedIndex];
+        var target = choices[_skills.SelectedIndex];
         string gmDecision = _gm.Text.Trim();
         var binding = _binding;
         if (!await CanPrepareTrainingReviewAsync(binding)) return;
