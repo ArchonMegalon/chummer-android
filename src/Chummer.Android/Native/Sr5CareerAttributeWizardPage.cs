@@ -16,6 +16,7 @@ internal sealed record Sr5CareerAttributeWizardDependencies(
 public sealed class Sr5CareerAttributeWizardPage : NativePageBase
 {
     private readonly CareerAttributeAdvanceEditorState _editor;
+    private readonly IReadOnlyList<CharacterCareerAttributeAdvanceQuote> _attributeChoices;
     private readonly Sr5CareerAttributeCoordinator _authority;
     private readonly Sr5CareerAttributeCheckpointStore _store;
     private readonly ISr5CareerAttributeCheckpointAuthority _checkpointAuthority;
@@ -104,7 +105,8 @@ public sealed class Sr5CareerAttributeWizardPage : NativePageBase
                 Text("The SR5 Attribute route requires the current exact runner revision."));
         }
 
-        _selected = editor.Attributes.FirstOrDefault();
+        _attributeChoices = Sr5CareerAttributeChoices.ForPicker(editor);
+        _selected = _attributeChoices.FirstOrDefault();
         Title = Text("Advance attribute");
         AutomationId = Sr5CareerWizardRoutes.AttributeChoose;
 
@@ -123,8 +125,8 @@ public sealed class Sr5CareerAttributeWizardPage : NativePageBase
         {
             AutomationId = "sr5-career-attribute-picker",
             Title = Text("Saved attribute"),
-            ItemsSource = editor.Attributes.Select(AttributeLabel).ToArray(),
-            SelectedIndex = editor.Attributes.Count > 0 ? 0 : -1,
+            ItemsSource = _attributeChoices.Select(AttributeLabel).ToArray(),
+            SelectedIndex = _attributeChoices.Count > 0 ? 0 : -1,
             BackgroundColor = NativeTheme.Surface,
             TextColor = NativeTheme.Text
         }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, global::Microsoft.Maui.Controls.Picker.TextColorProperty);
@@ -265,8 +267,8 @@ public sealed class Sr5CareerAttributeWizardPage : NativePageBase
     {
         if (!RecoveryView().CanChoose) return;
         _selected = _attributes.SelectedIndex >= 0
-            && _attributes.SelectedIndex < _editor.Attributes.Count
-            ? _editor.Attributes[_attributes.SelectedIndex]
+            && _attributes.SelectedIndex < _attributeChoices.Count
+            ? _attributeChoices[_attributes.SelectedIndex]
             : null;
         RefreshEnabledState();
     }
@@ -278,7 +280,7 @@ public sealed class Sr5CareerAttributeWizardPage : NativePageBase
         bool showChoices = view.CanChoose || view.CanResume;
         _choices.IsVisible = showChoices;
         _attributes.IsVisible = showChoices;
-        _attributes.IsEnabled = view.CanChoose && !IsPageActionRunning && _editor.Attributes.Count > 0;
+        _attributes.IsEnabled = view.CanChoose && !IsPageActionRunning && _attributeChoices.Count > 0;
         _rating.IsVisible = _cost.IsVisible = showChoices;
         _rating.Text = !showChoices ? string.Empty : _selected is null
             ? Text("No exact attribute quote is available.")
@@ -546,7 +548,7 @@ public sealed class Sr5CareerAttributeWizardPage : NativePageBase
         _checkpoint = null;
         _recoveryDraft = null;
         // A stale review's quote is never a substitute for the current editor.
-        _selected = _editor.Attributes.FirstOrDefault();
+        _selected = _attributeChoices.FirstOrDefault();
         _attributes.SelectedIndex = _selected is null ? -1 : 0;
         _recovery.Text = string.Empty;
         RefreshEnabledState();
@@ -602,7 +604,7 @@ public sealed class Sr5CareerAttributeWizardPage : NativePageBase
                 _recoveryDraft = draft;
                 _selected = draft.Quote;
                 _recovery.Text = Text("You can resume your review. No Karma has been spent.");
-                int index = _editor.Attributes
+                int index = _attributeChoices
                     .Select((candidate, candidateIndex) => (candidate, candidateIndex))
                     .First(pair => pair.candidate.Identity == draft.Quote.Identity)
                     .candidateIndex;

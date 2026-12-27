@@ -4,6 +4,19 @@ using Chummer.Presentation.Overview;
 
 namespace Chummer.Android.Native;
 
+internal static class Sr5CareerAttributeChoices
+{
+    // Older files also store an inactive second Magic rating. Keep the full
+    // editor for receipt recovery, and use the same list for labels and taps.
+    internal static IReadOnlyList<CharacterCareerAttributeAdvanceQuote> ForPicker(
+        CareerAttributeAdvanceEditorState editor)
+        => editor.Attributes.Where(quote => quote is not
+        {
+            Identity.Abbreviation: "MAGAdept",
+            Blocker: CharacterCareerAttributeAdvanceBlocker.SpecialAttributeDisabled
+        }).ToArray();
+}
+
 // Display/admission only. Recovery never substitutes a fresh quote for the
 // saved action, or treats its historical balance as the runner's live balance.
 internal sealed record Sr5CareerAttributeRecoveryView(
