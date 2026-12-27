@@ -28,6 +28,7 @@
     <Compile Include="OutputCancellationTests.cs" />
     <Compile Include="LocalPlayHotReentryRuntimeTests.cs" />
     <Compile Include="LocalArmedPlayRuntimeTests.cs" />
+    <Compile Include="ManualArmedPlayRuntimeTests.cs" />
     <Compile Include="CareerAutosoftPurchaseRuntimeTests.cs" />
     <Compile Include="GearRead9605Tests.cs" />
     <Compile Include="IssuedArmConditionPageRuntimeTests.cs" />

@@ -27,7 +27,7 @@ internal static partial class AfterRunAuthorityHarness
             ProductionApplicationResources.Apply(Application.Current!);
             using var account = new ActualAccountFixture();
             await using var runtime = new NativeRewardRuntime(contentRoot, retainedRuleSources: true,
-                durablePlay: true, beforeRunGear: true,
+                durablePlay: true, beforeRunGear: true, runContacts: true,
                 creationCompletion: true, creationFinalization: true, productionCreationOverview: true,
                 accountService: account.Account, linkedOwners: account.Owner);
             var clock = System.Diagnostics.Stopwatch.StartNew();

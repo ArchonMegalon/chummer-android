@@ -148,6 +148,11 @@ internal static class Program
             await AfterRunAuthorityHarness.RunLocalNativeArmedPlayAsync(args[1]);
             return;
         }
+        if (args is ["--local-play-armed-manual", _])
+        {
+            await AfterRunAuthorityHarness.RunLocalManualArmedPlayAsync(args[1]);
+            return;
+        }
         if (args is ["--local-play-armed-import-refusal", _, _])
         {
             await AfterRunAuthorityHarness.RunArmedPlayImportRefusalAsync(args[1], File.ReadAllText(args[2]));
