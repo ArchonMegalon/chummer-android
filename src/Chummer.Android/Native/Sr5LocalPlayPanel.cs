@@ -1,6 +1,7 @@
 using Chummer.Presentation.Overview;
 using Chummer.Contracts.Characters;
 using Chummer.Contracts.Session;
+using Chummer.Contracts.Trackers;
 using Chummer.Android.Platform;
 using static Chummer.Android.Native.Sr5CareerFlowStrings;
 
@@ -508,7 +509,7 @@ internal sealed partial class Sr5LocalPlayPanel(RunnerSessionCoordinator coordin
         }
         body.Add(NativeTheme.Eyebrow(Text("Current run overlay")));
         foreach (var tracker in frame.Snapshot.Trackers)
-            body.Add(NativeTheme.Body(Sr5LocalPlayDisplayText.Tracker(tracker.Definition.TrackerId, tracker.Definition.Label, tracker.CurrentValue, tracker.Definition.MaximumValue)));
+            body.Add(NativeTheme.Body(TrackerText(tracker, frame.Snapshot.Play?.Condition5412?.Current)));
         if (frame.Snapshot.Play is { } play)
         {
             var d = play.Derived;
@@ -899,13 +900,28 @@ internal sealed partial class Sr5LocalPlayPanel(RunnerSessionCoordinator coordin
         }
     }
 
+    internal static string TrackerText(TrackerSnapshot tracker, SessionPlayConditionState5412? condition)
+    {
+        var definition = tracker.Definition;
+        // Core tracks ordinary Physical damage separately from overflow. Only use
+        // the split when the condition and tracker agree in this same snapshot.
+        if (definition.TrackerId == "physical"
+            && condition is { PhysicalMaximum: > 0, OverflowLimit: > 0, Physical: >= 0, Overflow: >= 0 }
+            && tracker.CurrentValue == condition.Physical && definition.MaximumValue == condition.PhysicalMaximum
+            && condition.Physical <= condition.PhysicalMaximum && condition.Overflow <= condition.OverflowLimit)
+            return Format("{0}: {1}/{2} · Overflow {3}/{4}", Text("Physical damage"),
+                condition.Physical, condition.PhysicalMaximum, condition.Overflow, condition.OverflowLimit);
+
+        return Sr5LocalPlayDisplayText.Tracker(definition.TrackerId, definition.Label,
+            tracker.CurrentValue, definition.MaximumValue);
+    }
+
     private void RenderAcceptedAction(SessionOverlaySnapshot committed)
     {
         body.Add(NativeTheme.Eyebrow(Text("Table action saved")));
         foreach (var tracker in committed.Trackers)
         {
-            var accepted = NativeTheme.Body(Sr5LocalPlayDisplayText.Tracker(tracker.Definition.TrackerId,
-                tracker.Definition.Label, tracker.CurrentValue, tracker.Definition.MaximumValue));
+            var accepted = NativeTheme.Body(TrackerText(tracker, committed.Play?.Condition5412?.Current));
             accepted.AutomationId = "sr5-local-play-accepted-" + tracker.Definition.TrackerId;
             body.Add(accepted);
         }

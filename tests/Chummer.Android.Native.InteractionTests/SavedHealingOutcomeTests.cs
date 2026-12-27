@@ -8,6 +8,7 @@ using Chummer.Application.Session;
 using Chummer.Application.Workspaces;
 using Chummer.Contracts.Characters;
 using Chummer.Contracts.Session;
+using Chummer.Contracts.Trackers;
 using Chummer.Contracts.Workspaces;
 using Chummer.Infrastructure.Files;
 using Chummer.Infrastructure.Workspaces;
@@ -1070,8 +1071,45 @@ internal static partial class AfterRunAuthorityHarness
             "First week failed saved readback.");
     }
 
+    private static void CheckLocalPlayDamageSummary()
+    {
+        var culture = CultureInfo.CurrentUICulture;
+        try
+        {
+            CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo("en-US");
+            var physical = new TrackerDefinition("physical", TrackerCategories.Condition, "Physical damage", 0, 0, 10, []);
+            var condition = new SessionPlayConditionState5412(PhysicalMaximum: 10, StunMaximum: 10,
+                Physical: 10, Stun: 2, Overflow: 2, Body: 4, OverflowLimit: 4, Stabilized: null, Health: null);
+            foreach (var (filled, overflow) in new[] { (0, 0), (2, 0), (10, 0), (10, 2), (10, 4) })
+                Require(Sr5LocalPlayPanel.TrackerText(new(physical, filled),
+                    condition with { Physical = filled, Overflow = overflow })
+                    == $"Physical damage: {filled}/10 · Overflow {overflow}/4",
+                    "Display the ordinary Play track and overflow separately without double counting.");
+
+            foreach (var inconsistent in new[] { null, condition with { Physical = 9 },
+                condition with { PhysicalMaximum = 11 }, condition with { Overflow = -1 },
+                condition with { OverflowLimit = 0 } })
+                Require(Sr5LocalPlayPanel.TrackerText(new(physical, 10), inconsistent) == "Physical damage: 10 / 10",
+                    "Do not infer overflow from a missing or inconsistent condition.");
+            Require(Sr5LocalPlayPanel.TrackerText(new(physical with { TrackerId = "stun" }, 2), condition)
+                == "Stun damage: 2 / 10", "Do not change the Stun track.");
+            foreach (var (language, split) in new[]
+            {
+                ("de-AT", "Körperlicher Schaden: 10/10 · Überzähliger Schaden 2/4"),
+                ("es-MX", "Daño físico: 10/10 · Desbordamiento 2/4")
+            })
+            {
+                CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(language);
+                Require(Sr5LocalPlayPanel.TrackerText(new(physical, 10), condition) == split,
+                    "Localize the split Play values.");
+            }
+        }
+        finally { CultureInfo.CurrentUICulture = culture; }
+    }
+
     public static async Task RunSavedHealingOutcomeAsync(string contentRoot)
     {
+        CheckLocalPlayDamageSummary();
         using var ui = new IssuedPageUiContext();
         await ui.RunAsync(() => CheckCommittedHealingAsync(contentRoot, ui, returnReceipt: true));
         await ui.RunAsync(() => CheckConditionTransferRenderAsync(contentRoot, ui));
