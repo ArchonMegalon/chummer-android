@@ -567,23 +567,49 @@ internal static partial class AfterRunAuthorityHarness
                 storeField.SetValue(runtime.Coordinator, previewStore);
                 try
                 {
+                    async Task CheckPreviewAsync(bool eligible, int workspaceReads, int inspections, string failure,
+                        CancellationToken token = default)
+                    {
+                        int beforeWorkspace = observation.WorkspaceReads;
+                        int beforeInspection = previewStore.Inspections;
+                        var result = await runtime.Coordinator.ReadOpeningSavedDamageEligibilityAsync(previewContext, token);
+                        Require((result is not null) == eligible
+                            && observation.WorkspaceReads == beforeWorkspace + workspaceReads
+                            && previewStore.Inspections == beforeInspection + inspections, failure);
+                    }
+                    await CheckPreviewAsync(true, 1, 2,
+                        "An absent origin must allow the real saved-workspace preview without creating an origin.");
                     previewStore.Origin = originalOrigin;
-                    Require(await runtime.Coordinator.ReadOpeningSavedDamageEligibilityAsync(previewContext, default) is not null,
-                        "An exact unused origin must remain eligible without initial-Edge authority.");
+                    await CheckPreviewAsync(true, 1, 2,
+                        "An exact unused origin must retain the real workspace read and final journal inspection.");
                     var binding = originalOrigin.Authority.Binding;
+                    var priorVersion = binding.Version with
+                    {
+                        VersionId = (previewContext.Revision - 1).ToString(System.Globalization.CultureInfo.InvariantCulture)
+                    };
                     foreach (var mismatch in new[]
                     {
                         binding with { OwnerId = "another-owner" },
                         binding with { Version = binding.Version with { CharacterId = "another-runner" } },
-                        binding with { Version = binding.Version with { VersionId = "0" } },
-                        binding with { Version = binding.Version with { RuntimeFingerprint = "another-runtime" } },
-                        binding with { SourceDigest = new string('0', 64) }
+                        binding with { Version = priorVersion },
+                        binding with { Version = binding.Version with { RulesetId = "sr6" } },
+                        binding with { Version = binding.Version with { RuntimeFingerprint = "another-runtime" } }
                     })
                     {
                         previewStore.Origin = originalOrigin with { Authority = originalOrigin.Authority with { Binding = mismatch } };
-                        Require(await runtime.Coordinator.ReadOpeningSavedDamageEligibilityAsync(previewContext, default) is null,
-                            "A mismatched journal origin admitted the saved injury preview.");
+                        await CheckPreviewAsync(false, 0, 1,
+                            "A known mismatched origin must be rejected before the full workspace read.");
                     }
+                    previewStore.Origin = originalOrigin with { Authority = originalOrigin.Authority with { Binding = null! } };
+                    await CheckPreviewAsync(false, 0, 1,
+                        "An unbound origin must be rejected before the full workspace read.");
+                    var digestMismatch = originalOrigin with
+                    {
+                        Authority = originalOrigin.Authority with { Binding = binding with { SourceDigest = new string('0', 64) } }
+                    };
+                    previewStore.Origin = digestMismatch;
+                    await CheckPreviewAsync(false, 1, 2,
+                        "Matching version metadata must still compare the exact live saved-source digest.");
                     previewStore.Origin = originalOrigin;
                     var intent = new SessionPlayOperation("preview-history", new string('a', 64), "apply",
                         originalOrigin.OverlayId, binding.Version, [], null, DateTimeOffset.UtcNow);
@@ -597,11 +623,76 @@ internal static partial class AfterRunAuthorityHarness
                     })
                     {
                         previewStore.Operations = [new(1, intent, result)];
-                        Require(await runtime.Coordinator.ReadOpeningSavedDamageEligibilityAsync(previewContext, default) is null,
-                            "Pending, uncertain or committed history admitted the saved injury preview.");
+                        await CheckPreviewAsync(false, 0, 1,
+                            "Pending, uncertain or committed history must be rejected before the full workspace read.");
                     }
                     previewStore.Operations = [];
+                    foreach (string history in new[] { "condition", "recovery", "calendar", "focus" })
+                    {
+                        previewStore.OtherHistory = history;
+                        await CheckPreviewAsync(false, 0, 1,
+                            "Every journal history category must reject the preview before the full workspace read.");
+                    }
+                    previewStore.OtherHistory = null;
+                    // History can appear after the cheap check. It must still
+                    // be rejected by the complete inspection after the workspace.
+                    foreach (string history in new[] { "operation", "condition", "recovery", "calendar", "focus", "origin", "digest" })
+                    {
+                        int finalInspection = previewStore.Inspections + 2;
+                        previewStore.BeforeInspect = inspection =>
+                        {
+                            if (inspection != finalInspection) return;
+                            if (history == "operation") previewStore.Operations = [new(1, intent, null)];
+                            else if (history == "origin") previewStore.Origin = originalOrigin with
+                            {
+                                Authority = originalOrigin.Authority with { Binding = binding with { Version = priorVersion } }
+                            };
+                            else if (history == "digest") previewStore.Origin = digestMismatch;
+                            else previewStore.OtherHistory = history;
+                        };
+                        try
+                        {
+                            await CheckPreviewAsync(false, 1, 2,
+                                "The early check must not replace the complete final journal and source fences.");
+                        }
+                        finally
+                        {
+                            previewStore.BeforeInspect = null;
+                            previewStore.Operations = [];
+                            previewStore.OtherHistory = null;
+                            previewStore.Origin = originalOrigin;
+                        }
+                    }
+                    using (var canceledPreview = new CancellationTokenSource())
+                    {
+                        canceledPreview.Cancel();
+                        await CheckPreviewAsync(false, 0, 0,
+                            "Canceled optional eligibility must not inspect the journal or load a workspace.", canceledPreview.Token);
+                    }
+                    using (var waitingPreview = new CancellationTokenSource())
+                    {
+                        Require(account.Owner.TryAcquire(owner, out var heldOwner) && heldOwner is not null,
+                            "The cancellation fixture could not hold the current owner lease.");
+                        using (heldOwner)
+                        {
+                            int beforeWorkspace = observation.WorkspaceReads;
+                            int beforeInspection = previewStore.Inspections;
+                            var waiting = runtime.Coordinator.ReadOpeningSavedDamageEligibilityAsync(previewContext, waitingPreview.Token);
+                            Require(!waiting.IsCompleted, "Optional eligibility did not wait for the owner lease.");
+                            waitingPreview.Cancel();
+                            bool declined = false;
+                            try { declined = await waiting.WaitAsync(TimeSpan.FromSeconds(5)) is null; }
+                            catch (OperationCanceledException) when (waitingPreview.IsCancellationRequested) { declined = true; }
+                            Require(declined && observation.WorkspaceReads == beforeWorkspace
+                                && previewStore.Inspections == beforeInspection,
+                                "Cancellation must retire a waiting owner-bound read without journal or workspace access.");
+                        }
+                    }
+                    await CheckPreviewAsync(true, 1, 2,
+                        "An earlier rejection must not cache eligibility or suppress a new exact preview.");
                     previewStore.Unavailable = true;
+                    await CheckPreviewAsync(false, 0, 1,
+                        "Unavailable journal inspection must decline the optional preview before reading the workspace.");
                     int beforeUnavailable = observation.ConditionReads;
                     var checkedUnavailable = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                     session.BeforeProjection = () =>
@@ -737,6 +828,9 @@ internal sealed class HotReentryPreviewJournal(ISessionPlayStore inner) : ISessi
     internal readonly ISessionPlayStore Inner = inner;
     internal SessionPlayOrigin? Origin;
     internal IReadOnlyList<SessionPlayStoredOperation> Operations = [];
+    internal string? OtherHistory;
+    internal Action<int>? BeforeInspect;
+    internal int Inspections;
     internal bool Unavailable;
     internal int Writes;
     public T Execute<T>(OwnerScope owner, string characterId, Func<ISessionPlayTransaction, T> action)
@@ -746,6 +840,8 @@ internal sealed class HotReentryPreviewJournal(ISessionPlayStore inner) : ISessi
     }
     public T Inspect<T>(OwnerScope owner, string characterId, Func<ISessionPlayReader?, T> action)
     {
+        int inspection = Interlocked.Increment(ref Inspections);
+        BeforeInspect?.Invoke(inspection);
         if (Unavailable) throw new SessionPlayException(SessionPlayFailures.Unavailable("read-only-inspection-unavailable"));
         return Inner.Inspect(owner, characterId, reader => action(new PreviewReader(this, reader!)));
     }
@@ -753,10 +849,14 @@ internal sealed class HotReentryPreviewJournal(ISessionPlayStore inner) : ISessi
     {
         public SessionPlayOrigin? ReadOrigin() => fixture.Origin;
         public IReadOnlyList<SessionPlayStoredOperation> ReadOperations() => fixture.Operations;
-        public IReadOnlyList<SessionConditionTransferStored> ReadConditionTransfers() => original.ReadConditionTransfers();
-        public IReadOnlyList<SessionNaturalRecoveryStored> ReadNaturalRecoveries() => original.ReadNaturalRecoveries();
-        public IReadOnlyList<SessionCalendarContinuation> ReadCalendarContinuations() => original.ReadCalendarContinuations();
-        public IReadOnlyList<SessionFocusContinuationStored7490> ReadFocusContinuations7490() => original.ReadFocusContinuations7490();
+        public IReadOnlyList<SessionConditionTransferStored> ReadConditionTransfers() =>
+            fixture.OtherHistory == "condition" ? [default!] : original.ReadConditionTransfers();
+        public IReadOnlyList<SessionNaturalRecoveryStored> ReadNaturalRecoveries() =>
+            fixture.OtherHistory == "recovery" ? [default!] : original.ReadNaturalRecoveries();
+        public IReadOnlyList<SessionCalendarContinuation> ReadCalendarContinuations() =>
+            fixture.OtherHistory == "calendar" ? [default!] : original.ReadCalendarContinuations();
+        public IReadOnlyList<SessionFocusContinuationStored7490> ReadFocusContinuations7490() =>
+            fixture.OtherHistory == "focus" ? [default!] : original.ReadFocusContinuations7490();
     }
 }
 
@@ -775,6 +875,7 @@ public class HotReentryObservation : DispatchProxy
     public AndroidAccountOwnerContextAccessor Owner = null!;
     public HotReentryReadDelay? Next;
     public int ConditionReads;
+    public int WorkspaceReads;
     public bool Nested = true;
     public bool SkipOpening;
     public bool DeclineOpening;
@@ -792,6 +893,7 @@ public class HotReentryObservation : DispatchProxy
     // DispatchProxy must generate that implementation and route it through Invoke.
     protected override object? Invoke(MethodInfo? method, object?[]? args)
     {
+        if (method!.Name == "GetWorkspaceAsync") Interlocked.Increment(ref WorkspaceReads);
         if (method!.Name == "get_SupportsNestedDisplayObservations")
             return CanObserveNestedReads;
         if (method.Name == "ObserveWorkspaceDisplayAsync" && method.GetGenericArguments().Single() == typeof(bool))
