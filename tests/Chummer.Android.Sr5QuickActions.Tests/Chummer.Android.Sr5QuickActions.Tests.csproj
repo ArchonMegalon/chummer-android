@@ -19,12 +19,16 @@
     <Reference Include="Chummer.Engine.Contracts" Condition="'$(ChummerCoreContractsAssembly)' != ''">
       <HintPath>$(ChummerCoreContractsAssembly)</HintPath>
     </Reference>
+    <Compile Include="$(ChummerCoreEngineRoot)/Chummer.Application/Owners/IOwnerContextAccessor.cs" />
+    <Compile Include="$(ChummerCoreEngineRoot)/Chummer.Application/Owners/IOwnerContextLease.cs" />
+    <Compile Include="$(ChummerCoreEngineRoot)/Chummer.Application/Owners/IOwnerContextLeaseAccessor.cs" />
     <Compile Include="$(ChummerCoreEngineRoot)/Chummer.Application/Owners/OwnerContextStamp.cs" />
+    <Compile Include="$(ChummerCoreEngineRoot)/Chummer.Application/Workspaces/IWorkspaceCurrentWeaponsCapability.cs" />
     <Compile Include="../../src/Chummer.Android/Native/Sr5QuickActions.cs" />
     <Compile Include="../../src/Chummer.Android/Native/Sr5QuickActionsText.cs" />
     <Compile Include="../../src/Chummer.Android/Native/Sr5QuickDiceRollSession.cs" />
     <Compile Include="../../src/Chummer.Android/Native/Sr5LocalPlayPanel.QuickActions.cs" />
     <Compile Include="../../src/Chummer.Android/Native/RunnerSessionCoordinator.QuickActions.cs" />
-    <Compile Include="Program.cs;NativeSeams.cs;RangedChecks.cs" />
+    <Compile Include="Program.cs;NativeSeams.cs;RangedChecks.cs;RetainedWeaponsChecks.cs" />
   </ItemGroup>
 </Project>

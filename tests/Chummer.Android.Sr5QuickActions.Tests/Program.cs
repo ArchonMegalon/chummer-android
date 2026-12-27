@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Chummer.Android.Native;
 using Chummer.Application.Owners;
+using Chummer.Application.Workspaces;
 using Chummer.Contracts.Characters;
 using Chummer.Contracts.Owners;
 using Chummer.Contracts.Session;
@@ -52,6 +53,7 @@ internal static partial class Checks
         IdentityAndAvailability();
         await StaleAndDoubleTap();
         await ReaderFences();
+        await RetainedWeaponReads();
         await PerceptionWithoutEquipment();
         await DeferredFavorites();
         await EquippedAmmunition();
@@ -160,10 +162,11 @@ internal static partial class Checks
         held.SetResult(); Check(await first && !single.IsBusy, "gate released after shared UI finishes");
     }
 
-    private static (RunnerSessionCoordinator coordinator, LocalWeapons client) Coordinator(Sr5LocalPlayFrame frame)
+    private static (RunnerSessionCoordinator coordinator, LocalWeapons client) Coordinator(Sr5LocalPlayFrame frame,
+        IWorkspaceCurrentWeaponsCapability? weapons = null, IOwnerContextAccessor? owners = null)
     {
         var client = new LocalWeapons { Section = Weapons(Weapon(Sword, "Sword"), Weapon(Club, "Club"), Weapon(Pistol, "Pistol")) };
-        var coordinator = new RunnerSessionCoordinator { Context = frame.Context, FreshFrame = frame, _client = client };
+        var coordinator = new RunnerSessionCoordinator(weapons, owners) { Context = frame.Context, FreshFrame = frame, _client = client };
         return (coordinator, client);
     }
 
