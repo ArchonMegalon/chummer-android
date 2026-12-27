@@ -398,8 +398,12 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
     private bool _initialized;
     private bool _disposed;
     private readonly System.Runtime.CompilerServices.ConditionalWeakTable<WorkspaceOutputBinding, object> _handledOutputs = new();
-    private int _outputRequested;
+    private readonly AsyncLocal<OutputRequest?> _outputRequest = new();
+    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<WorkspaceOutputBinding, OutputCancellation> _outputCancellations = new();
     private (WorkspaceOutputBinding Binding, object Receipt, string Notice)? _outputNotice;
+
+    private sealed record OutputRequest(WorkspaceOutputBinding? PreviousBinding, CancellationToken CancellationToken);
+    private sealed record OutputCancellation(CancellationToken CancellationToken);
     private const string AccountRecoveryPendingNotice = "Account recovery is still finishing.";
     private string? _notice;
     private NativeDurableSaveNotice? _durableSaveNotice;
@@ -4115,7 +4119,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         ArgumentException.ThrowIfNullOrWhiteSpace(commandId);
         if (commandId == "new_character_origin") return;
         _notice = null;
-        await _presenter.ExecuteCommandAsync(commandId, cancellationToken);
+        await PrepareOutputRequestAsync(() => _presenter.ExecuteCommandAsync(commandId, cancellationToken), cancellationToken);
         await SyncShellAsync(cancellationToken);
         await ProcessPendingOutputsAsync(cancellationToken);
     }
@@ -4124,7 +4128,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(controlId);
         _notice = null;
-        await _presenter.HandleUiControlAsync(controlId, cancellationToken);
+        await PrepareOutputRequestAsync(() => _presenter.HandleUiControlAsync(controlId, cancellationToken), cancellationToken);
         await SyncShellAsync(cancellationToken);
         await ProcessPendingOutputsAsync(cancellationToken);
     }
@@ -4140,7 +4144,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         WorkspaceSurfaceActionDefinition action,
         CancellationToken cancellationToken)
     {
-        await _presenter.ExecuteWorkspaceActionAsync(action, cancellationToken);
+        await PrepareOutputRequestAsync(() => _presenter.ExecuteWorkspaceActionAsync(action, cancellationToken), cancellationToken);
         await SyncShellAsync(cancellationToken);
         await ProcessPendingOutputsAsync(cancellationToken);
     }
@@ -7239,7 +7243,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
                 || string.Equals(action.TargetId, State.ActiveSectionId, StringComparison.Ordinal)));
         try
         {
-            await _presenter.ExecuteDialogActionAsync(actionId, cancellationToken);
+            await PrepareOutputRequestAsync(() => _presenter.ExecuteDialogActionAsync(actionId, cancellationToken), cancellationToken);
         }
         finally
         {
@@ -7432,19 +7436,19 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
     {
         // Download retains the stored format. A projection stays JSON; it is
         // never converted or advertised as a native character.
-        await _presenter.ExecuteCommandAsync("save_character_as", cancellationToken);
+        await PrepareOutputRequestAsync(() => _presenter.ExecuteCommandAsync("save_character_as", cancellationToken), cancellationToken);
         await ProcessPendingOutputsAsync(cancellationToken);
     }
 
     public async Task ExportAsync(CancellationToken cancellationToken = default)
     {
-        await _presenter.ExportAsync(cancellationToken);
+        await PrepareOutputRequestAsync(() => _presenter.ExportAsync(cancellationToken), cancellationToken);
         await ProcessPendingOutputsAsync(cancellationToken);
     }
 
     public async Task PrintAsync(CancellationToken cancellationToken = default)
     {
-        await _presenter.PrintAsync(cancellationToken);
+        await PrepareOutputRequestAsync(() => _presenter.PrintAsync(cancellationToken), cancellationToken);
         await ProcessPendingOutputsAsync(cancellationToken);
     }
 
@@ -8658,61 +8662,85 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         Volatile.Write(ref _surface, new NativeSurfaceProjection(_surfaceResolver.Resolve(state, shell), owner));
     }
 
-    private async Task ProcessPendingOutputsAsync(CancellationToken cancellationToken = default)
+    private async Task PrepareOutputRequestAsync(Func<Task> prepare, CancellationToken cancellationToken)
     {
-        Interlocked.Exchange(ref _outputRequested, 1);
-        if (!await _outputGate.WaitAsync(0, cancellationToken))
-        {
-            return;
-        }
-
+        OutputRequest? previous = _outputRequest.Value;
+        _outputRequest.Value = new OutputRequest(State.PendingOutputBinding, cancellationToken);
         try
         {
-            do
+            await prepare();
+            CaptureOutputCancellation();
+        }
+        finally { _outputRequest.Value = previous; }
+    }
+
+    private void CaptureOutputCancellation()
+    {
+        WorkspaceOutputBinding? binding = State.PendingOutputBinding;
+        if (binding is null) return;
+        OutputRequest? request = _outputRequest.Value;
+        // StateChanged runs in the preparing call's execution context, before
+        // its explicit drain. Retain that call's token on this exact binding;
+        // another call or notification retaining an older receipt cannot replace it.
+        CancellationToken token = request is not null && !ReferenceEquals(binding, request.PreviousBinding)
+            ? request.CancellationToken : default;
+        _outputCancellations.GetValue(binding, _ => new OutputCancellation(token));
+    }
+
+    private async Task ProcessPendingOutputsAsync(CancellationToken cancellationToken = default)
+    {
+        // Every publication queues a drain. Explicit callers also wait for an
+        // event-owned delivery instead of reporting completion at a busy gate.
+        // Cancellation of a waiter never cancels another request's delivery.
+        await _outputGate.WaitAsync(cancellationToken);
+        try
+        {
+            CharacterOverviewState state = State;
+            WorkspaceOutputBinding? binding = state.PendingOutputBinding;
+            object? receipt = (object?)state.PendingDownload ?? (object?)state.PendingExport ?? state.PendingPrint;
+            if (binding is null || receipt is null || _handledOutputs.TryGetValue(binding, out _)
+                || !IsOutputCurrent(binding, receipt)
+                // A concurrent publication may be visible before its event has
+                // captured the caller. That event will enqueue its own drain.
+                || !_outputCancellations.TryGetValue(binding, out OutputCancellation? request)) return;
+            // A picker/print attempt can already have external effects. Never
+            // replay it, including when cancellation preceded native selection.
+            _handledOutputs.Add(binding, new object());
+            using var deliveryCancellation = CancellationTokenSource.CreateLinkedTokenSource(
+                request.CancellationToken, binding.CancellationToken, _lifetime.Token);
+            CancellationToken deliveryToken = deliveryCancellation.Token;
+            bool IsCurrent() => !deliveryToken.IsCancellationRequested && IsOutputCurrent(binding, receipt);
+            try
             {
-                Interlocked.Exchange(ref _outputRequested, 0);
-                CharacterOverviewState state = State;
-                WorkspaceOutputBinding? binding = state.PendingOutputBinding;
-                object? receipt = (object?)state.PendingDownload ?? (object?)state.PendingExport ?? state.PendingPrint;
-                if (binding is null || receipt is null || _handledOutputs.TryGetValue(binding, out _)
-                    || !IsOutputCurrent(binding, receipt)) continue;
-                // A picker/print attempt can already have external effects. Never
-                // replay it because a later observation or account transition failed.
-                _handledOutputs.Add(binding, new object());
-                bool IsCurrent() => IsOutputCurrent(binding, receipt);
-                using var deliveryCancellation = CancellationTokenSource.CreateLinkedTokenSource(
-                    cancellationToken, binding.CancellationToken);
-                CancellationToken deliveryToken = deliveryCancellation.Token;
-                try
+                deliveryToken.ThrowIfCancellationRequested();
+                if (!IsCurrent()) return;
+                string? notice = receipt switch
                 {
-                    string? notice = receipt switch
-                    {
-                        WorkspaceDownloadReceipt download => await SaveBoundOutputAsync(download.FileName,
-                            MimeType(download.Format), download.ContentBase64, IsCurrent, deliveryToken),
-                        WorkspaceExportReceipt export => await SaveBoundOutputAsync(export.FileName,
-                            MimeType(export.Format), export.ContentBase64, IsCurrent, deliveryToken,
-                            characterJson: export.Format == WorkspaceDocumentFormat.Json),
-                        WorkspacePrintReceipt print => await _system.PrintPdfAsync(print.FileName,
-                            print.ContentBase64, print.Title, IsCurrent, deliveryToken)
-                            ? "Print dialog opened." : "Printing is not available on this device.",
-                        _ => null
-                    };
-                    if (notice is not null && IsCurrent())
-                    {
-                        _notice = notice;
-                        _outputNotice = (binding, receipt, notice);
-                    }
-                }
-                catch (Exception error) when (error is not OutOfMemoryException
-                    and not StackOverflowException and not AccessViolationException)
+                    WorkspaceDownloadReceipt download => await SaveBoundOutputAsync(download.FileName,
+                        MimeType(download.Format), download.ContentBase64, IsCurrent, deliveryToken),
+                    WorkspaceExportReceipt export => await SaveBoundOutputAsync(export.FileName,
+                        MimeType(export.Format), export.ContentBase64, IsCurrent, deliveryToken,
+                        characterJson: export.Format == WorkspaceDocumentFormat.Json),
+                    WorkspacePrintReceipt print => await _system.PrintPdfAsync(print.FileName,
+                        print.ContentBase64, print.Title, IsCurrent, deliveryToken)
+                        ? "Print dialog opened." : "Printing is not available on this device.",
+                    _ => null
+                };
+                if (notice is not null && IsCurrent())
                 {
-                    if (IsCurrent())
-                    {
-                        _notice = "Output stopped. Reopen the runner before trying again.";
-                        _outputNotice = (binding, receipt, _notice);
-                    }
+                    _notice = notice;
+                    _outputNotice = (binding, receipt, notice);
                 }
-            } while (Interlocked.Exchange(ref _outputRequested, 0) != 0);
+            }
+            catch (Exception error) when (error is not OutOfMemoryException
+                and not StackOverflowException and not AccessViolationException)
+            {
+                if (IsCurrent())
+                {
+                    _notice = "Output stopped. Reopen the runner before trying again.";
+                    _outputNotice = (binding, receipt, _notice);
+                }
+            }
         }
         finally
         {
@@ -8720,23 +8748,24 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
             // The presenter also drains an empty output queue on a save. Its
             // completion does not by itself change the selected runner.
             NotifySaveFeedbackProgress();
-            // A publication between the final read and gate release still drains.
-            if (Volatile.Read(ref _outputRequested) != 0) _ = ProcessPendingOutputsAsync();
         }
     }
 
     private bool IsOutputCurrent(WorkspaceOutputBinding binding, object receipt)
-        => binding.Matches(State, receipt) && IsNativePersistenceOwnerCurrent(binding.OriginalOwner);
+        => !_disposed && binding.Matches(State, receipt) && IsNativePersistenceOwnerCurrent(binding.OriginalOwner);
 
     private async Task<string> SaveBoundOutputAsync(string fileName, string mediaType, string contentBase64,
         Func<bool> isCurrent, CancellationToken ct, bool characterJson = false)
     {
+        ct.ThrowIfCancellationRequested();
         if (!isCurrent()) throw new OperationCanceledException("The original output context changed.");
         byte[] bytes = Convert.FromBase64String(contentBase64);
         try
         {
             await using MemoryStream stream = new(bytes, writable: false);
             bool saved = await _documents.SaveAsAsync(fileName, mediaType, stream, isCurrent, ct);
+            ct.ThrowIfCancellationRequested();
+            if (!isCurrent()) throw new OperationCanceledException("The original output context changed.");
             if (!saved) return "Save cancelled.";
             string notice = $"Saved {Path.GetFileName(fileName)}.";
             if (characterJson && bytes.Length > AndroidCharacterDocumentReader.MaxDocumentBytes)
@@ -8843,6 +8872,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
 
     private void OnPresenterStateChanged(object? sender, EventArgs e)
     {
+        CaptureOutputCancellation();
         ObserveSyncDisplay();
         Interlocked.Increment(ref _pdfShareEpoch);
         if (_outputNotice is { } output && !IsOutputCurrent(output.Binding, output.Receipt))

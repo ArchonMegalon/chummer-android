@@ -27,6 +27,7 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
     private CareerSocialEntry? _context;
     private string? _notice;
     private string? _recoveryStatus;
+    private string? _previewStatus;
     private Label? _recoveryStatusLabel;
     private readonly TimeProvider _clock;
     private readonly Func<IDispatcherTimer>? _timerFactory;
@@ -617,14 +618,25 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
                 Refresh(); return;
         }
         var request = new Sr5RecoveryRequest(screen.Entry.Runner.WorkspaceId, Guid.NewGuid(), activity?.Quote.ActivityId ?? Guid.NewGuid(), action, track, starts, gameTime);
-        long generation = _generation; var token = _lifetime.Token; _busy = true; _notice = Text("Checking saved rules, wounds and calendar…"); Refresh();
+        long generation = _generation; var token = _lifetime.Token; _busy = true; _notice = null;
+        // A preview only reads. Keep its feedback separate from save/recovery
+        // guidance, and update the issued status without rebuilding the draft.
+        _previewStatus = Text("Checking saved rules, wounds and calendar…");
+        Refresh();
         try
         {
+            StartRecoveryProgress(generation, token);
             var review = await Coordinator.PreviewNaturalRecoveryAsync(screen, request, () => Current(generation), token);
             if (Current(generation) && Coordinator.IsNaturalRecoveryEntryCurrent(screen.Entry)) { _review = review; _notice = review is null ? Text("This action is unavailable or changed. Reload the saved runner and review again.") : null; }
         }
         catch (Exception ex) when (ex is not OutOfMemoryException) { if (Current(generation)) _notice = Text("This action is unavailable or changed. Reload the saved runner and review again."); }
-        finally { if (Current(generation)) { _busy = false; Refresh(); } }
+        finally
+        {
+            // Selection admission may have expired while the read was pending.
+            // Retire this timer even then, without touching a reopened page.
+            if (generation == _generation) StopRecoveryProgress();
+            if (Current(generation)) { _busy = false; Refresh(); }
+        }
     }
     private bool CanOpenPrerequisite(NativeRecoveryScreen screen)
         => PrerequisiteContextCurrent(screen)
@@ -875,7 +887,7 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
 
     private string RecoveryProgressText()
     {
-        string stage = _recoveryStatus ?? (_screen is null
+        string stage = _previewStatus ?? _recoveryStatus ?? (_screen is null
             ? Text("Loading saved play condition and recovery… You can go back while this is checked.")
             : Text("Checking your saved progress…"));
         return _elapsedSeconds is { } seconds
@@ -905,6 +917,7 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
         var progress = _progress;
         _progress = null;
         _elapsedSeconds = null;
+        _previewStatus = null;
         try { progress?.Dispose(); }
         catch (Exception ex) when (ex is not OutOfMemoryException) { }
     }

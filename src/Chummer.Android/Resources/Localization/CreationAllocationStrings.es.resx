@@ -970,6 +970,9 @@ Valor de ataque (Muy cerca / Cerca / Media / Lejos / Muy lejos): {3}</value></da
   <data name="Finalization.CashLifestyle" xml:space="preserve"><value>Estilo de vida para el dinero inicial</value></data>
   <data name="Finalization.CashDiceTotal" xml:space="preserve"><value>Total de dados para el dinero inicial</value></data>
   <data name="LifeCompletion.SpellCategory" xml:space="preserve"><value>Categoría de hechizos</value></data>
+  <data name="LifeCompletion.RemoveSpecialization" xml:space="preserve"><value>Quitar especialización</value></data>
+  <data name="LifeCompletion.RemoveSkill" xml:space="preserve"><value>Quitar selecciones de habilidad</value></data>
+  <data name="LifeCompletion.RemoveSkillHelp" xml:space="preserve"><value>Solo se quitan las opciones que añadiste para esta habilidad. Se conservan las que conceden los módulos de vida.</value></data>
   <data name="LifeCompletion.SpiritCategory" xml:space="preserve"><value>Categoría de espíritus</value></data>
   <data name="LifeCompletion.TalentRestrictionsHelp" xml:space="preserve"><value>Elige ambas categorías para este talento y continúa. No se selecciona nada automáticamente.</value></data>
   <data name="LifeCompletion.TalentRestrictionsRequired" xml:space="preserve"><value>Elige una categoría de hechizos y otra de espíritus para este talento y continúa.</value></data>

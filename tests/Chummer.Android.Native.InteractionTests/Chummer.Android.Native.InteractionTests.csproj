@@ -24,6 +24,8 @@
     <Compile Include="RccPlayEntryRuntimeTests.cs" />
     <Compile Include="LocalPlayNoEffectRuntimeTests.cs" />
     <Compile Include="LocalPlayRestartRuntimeTests.cs" />
+    <Compile Include="RestPreviewProgressTests.cs" />
+    <Compile Include="OutputCancellationTests.cs" />
     <Compile Include="LocalPlayHotReentryRuntimeTests.cs" />
     <Compile Include="CareerAutosoftPurchaseRuntimeTests.cs" />
     <Compile Include="GearRead9605Tests.cs" />
