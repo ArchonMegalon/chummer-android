@@ -39,6 +39,12 @@ internal static class Program
             return;
         }
 
+        if (args is ["--direct-live-rest-page", var liveRestContentRoot])
+        {
+            await AfterRunAuthorityHarness.RunDirectLiveRestPageChainAsync(liveRestContentRoot);
+            return;
+        }
+
         if (args is ["--first-saved-rest-after-restart-page", var restartedRestContentRoot])
         {
             await AfterRunAuthorityHarness.RunFirstSavedRestAfterRestartPageRouteAsync(restartedRestContentRoot);
@@ -584,6 +590,17 @@ if (args.Length == 3 && args[0] == "--before-run-contacts-cloned-local")
             && args[2] == "--campaign-refusal-only")
         {
             await AfterRunAuthorityHarness.RunHostedCampaignRefusalAsync(args[1]);
+            return;
+        }
+        if (args is ["--verify-troll-starter" or "--verify-troll-starter-albinism", var trollRoot])
+        {
+            await AfterRunAuthorityHarness.RunCreationStarterBuildAsync(
+                trollRoot, albinism: args[0] == "--verify-troll-starter-albinism");
+            return;
+        }
+        if (args is ["--verify-troll-albinism-ii-refusal", var albinismRoot])
+        {
+            await AfterRunAuthorityHarness.VerifyUnsupportedAlbinismPredicateAsync(albinismRoot);
             return;
         }
         if (args is ["--verify-rigger-preferences", var riggerRoot])

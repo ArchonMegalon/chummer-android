@@ -156,7 +156,8 @@ internal static partial class AfterRunAuthorityHarness
         bool checkSelectedDraftReviewRejection = false, bool expireCampaignReviewAdmission = false,
         bool checkColdPageRestart = false, bool checkColdPageUnavailable = false, bool checkColdPageOwnerChange = false,
         bool checkRiggerPreferences = false,
-        RiggerPreferenceContinuationCase riggerContinuation = RiggerPreferenceContinuationCase.RenewedSession)
+        RiggerPreferenceContinuationCase riggerContinuation = RiggerPreferenceContinuationCase.RenewedSession,
+        bool? trollAlbinism = null)
     {
         using var ui = new IssuedPageUiContext();
 
@@ -254,7 +255,8 @@ internal static partial class AfterRunAuthorityHarness
                 await AccountStartupTask(runtime.Coordinator).WaitAsync(TimeSpan.FromSeconds(10));
                 if (checkColdPageOwnerChange)
                     await PreconditionHostedColdPageOwnerSettingsAsync(runtime, fixture);
-                var ready = PrepareActualFinalizationReadyContext(runtime, stopBeforeAttributes: false);
+                var starter = trollAlbinism is { } albinism ? PrepareTrollStarterBuild(runtime, albinism) : null;
+                var ready = starter?.Stored ?? PrepareActualFinalizationReadyContext(runtime, stopBeforeAttributes: false);
                 CloneFinalizationRecordFixture(runtime, fixture.Owner.Capture().Owner, ready);
                 CharacterWorkspaceId? riggerOtherWorkspace = null;
                 // Both switches use the shell's real roster, which is loaded once on initialization.
@@ -318,7 +320,12 @@ internal static partial class AfterRunAuthorityHarness
                 var loaded = await coordinator.LoadCreationCompletionPolicyInputsAsync();
                 Require(loaded.Value is { RuleSourceExecutionSchema: CharacterCreationCompletionReviewSchemas.RuleSourceExecutionV4,
                         SourcebookSelection: not null }, "SETUP: retained rule inputs required: " + string.Join(",", loaded.Blockers));
+                if (starter is not null) AssertTrollStarterInputs(starter, loaded.Value!, "before Send");
                 var peer = InstallNativeQualityPeer(fixture, runtime, loaded.Value!, suggestNewQuality: true,
+                    onPrepared: prepared =>
+                    {
+                        if (starter is not null) AssertTrollStarterPrepared(starter, prepared);
+                    },
                     keepAnotherQuality: deselectOptionalQuality);
                 HostedDraftPageObservation Observe()
                 {
@@ -352,7 +359,7 @@ internal static partial class AfterRunAuthorityHarness
                 shell.Items.Add(new ShellContent { Content = root });
                 window.Page = shell;
                 await JoinAppearanceAsync(root, 0);
-                await ClickHostedAsync(CompletionPageControl<Button>(root, "creation-completion-open"));
+                await ClickHostedAsync(RequireStarterEntry());
                 var page = (CreationCompletionPage)root.Navigation.NavigationStack.Last();
                 Depart(root);
                 long departed = IssuedPageField<long>(root, "_appearanceGeneration");
@@ -371,7 +378,9 @@ internal static partial class AfterRunAuthorityHarness
                 var archetype = CompletionPageControl<Picker>(page, "creation-completion-archetype");
                 archetype.SelectedIndex = archetype.ItemsSource.Cast<string>().ToList().IndexOf(
                     checkRiggerPreferences ? CreationCompletionPage.Copy("Archetype.Rigger", "Rigger")
+                        : starter is not null ? CreationCompletionPage.Copy("Archetype.Samurai", "Street samurai")
                         : CreationCompletionPage.Copy("Archetype.General", "General survivor"));
+                if (starter is not null) SelectTrollStarterPrimarySkill(page, starter, loaded.Value!);
                 // Leave the native-language picker alone. The hosted request must
                 // work without a mandatory manual language choice.
                 var request = CompletionPageControl<Button>(page, "creation-completion-ai-request");
@@ -630,6 +639,14 @@ internal static partial class AfterRunAuthorityHarness
                     return;
                 }
                 await ClickHostedAsync(request);
+                if (starter is not null)
+                {
+                    Require(alerts.Messages.Last().Contains("Street samurai", StringComparison.Ordinal)
+                        && alerts.Messages.Last().Contains("Blades", StringComparison.Ordinal),
+                        "Troll Starter consent lost the selected role or primary Blades.");
+                    Require(DraftPageFieldOrNull<CompletionQualityChoiceDraft>(page, "_qualityDraft") is not null,
+                        TrollStarterFailure(page, peer, service!, "Send -> hosted quality review"));
+                }
                 Require(alerts.Titles.Count == 1 && alerts.Titles[0]
                         == CreationCompletionPage.Copy("Ai.ConsentTitle", "Send this Finish request?"),
                     "The actual hosted request did not obtain exactly one explicit processing consent.");
@@ -639,6 +656,18 @@ internal static partial class AfterRunAuthorityHarness
                     "SETUP: the signed peer must allow AI and serve the current synchronized-source hosted request.");
                 var qualityDraft = DraftPageField<CompletionQualityChoiceDraft>(page, "_qualityDraft");
                 var expected = qualityDraft.Selection.SelectedOptionIds.Order(StringComparer.Ordinal).ToArray();
+                if (starter is not null)
+                {
+                    var originalIntent = runtime.CompletionCustody.ReadActiveRounds().Single().Original.Open?.Intent;
+                    Require(sent.OpenCalls == 1 && sent.RoundCalls == 2
+                        && originalIntent is not null && originalIntent.ArchetypeId == CompletionAssistantRules.StreetSamurai
+                        && originalIntent.RolePriority is { Kind: CompletionRolePriorityKind.PrimarySkill } priority
+                        && priority.SourceSkillId == starter.BladesId
+                        && starter.QualityOptionIds.All(expected.Contains)
+                        && qualityDraft.Selection.RemovedOriginalOptionIds.Count == 0
+                        && qualityDraft.Selection.AcceptedNegativeOptionIds.Count == 0,
+                        "Troll Starter lost its transmitted role/focus, duplicated generation, removed authored qualities or invented negative consent.");
+                }
                 Require(expected.Length is > 0 and <= 32
                     && expected.Distinct(StringComparer.Ordinal).Count() == expected.Length
                     && qualityDraft.Snapshot.Options.Any(option => !option.Original && expected.Contains(option.Id))
@@ -728,6 +757,9 @@ internal static partial class AfterRunAuthorityHarness
                     };
                 }
                 await ClickHostedAsync(CompletionPageControl<Button>(page, "completion-quality-confirm"));
+                if (starter is not null)
+                    Require(DraftPageFieldOrNull<CharacterCreationCompletionDraftReview>(page, "_draftReview") is not null,
+                        TrollStarterFailure(page, peer, service!, "confirmed qualities -> Core draft review"));
                 if (reviewCashAfterCampaignRefusal)
                 {
                     try
@@ -944,6 +976,7 @@ internal static partial class AfterRunAuthorityHarness
                     $"Hosted review stopped after {service.CampaignDraftPreparations} prepares and {service.DraftReviewCalls} completions. "
                     + string.Join(",", DraftPageField<IReadOnlyList<string>>(page, "_blockers")));
                 var draft = DraftPageField<CharacterCreationCompletionDraftReview>(page, "_draftReview");
+                if (starter is not null) AssertTrollStarterReview(starter, page, proposal, draft);
                 var confirmed = Observe();
                 int confirmedReads = peer.ConfirmedQualityReads;
                 Require(confirmedReads >= 3,
@@ -998,6 +1031,11 @@ internal static partial class AfterRunAuthorityHarness
                     && owners.Capture() == owner,
                     "The linked draft was not saved as exactly one editable Creation revision under the original owner.");
                 var reopened = await coordinator.LoadCreationCompletionInputsAsync();
+                if (starter is not null)
+                {
+                    Require(reopened.Value is not null, "Troll Starter reload failed: " + string.Join(",", reopened.Blockers));
+                    AssertTrollStarterInputs(starter, reopened.Value!, "after Apply/reload");
+                }
                 var savedIds = reopened.Value?.Skills.CompositeBaseline?.Selections.QualityOptionIds;
                 Require(savedIds is not null && savedIds.Order(StringComparer.Ordinal).SequenceEqual(expected),
                     "The persisted draft lost or changed checked hosted qualities after Apply.");
@@ -1064,9 +1102,15 @@ internal static partial class AfterRunAuthorityHarness
                     MinimalRequireNoMachineValues(savedPage);
                     // A stale gesture from the departed proposal must not repeat Apply.
                     ((IButtonController)apply).SendClicked();
+                    if (starter is not null) ((IButtonController)request).SendClicked();
                     await JoinHostedReviewAsync(ui.DrainDispatchedAsyncVoidAsync());
                     Console.WriteLine("Saved page matched. Checking the persisted draft again.");
                     var reread = await coordinator.LoadCreationCompletionInputsAsync();
+                    if (starter is not null)
+                    {
+                        Require(reread.Value is not null, "Troll Starter second reload failed: " + string.Join(",", reread.Blockers));
+                        AssertTrollStarterInputs(starter, reread.Value!, "after reopened page/stale Apply");
+                    }
                     Require(reread.Value?.Skills.CompositeBaseline?.Selections.QualityOptionIds
                             .Order(StringComparer.Ordinal).SequenceEqual(expected) == true,
                         "The second persisted draft read changed the accepted hosted quality IDs.");
@@ -1118,7 +1162,7 @@ internal static partial class AfterRunAuthorityHarness
                         + $"linked={coordinator.Account.IsLinked}, wizard={coordinator.State.CreationWizard is not null}";
                     Console.WriteLine("Returning Creation dashboard: " + state);
                     Require(!pendingSave && !recovery && entries.Length == 1 && entries[0].IsEnabled,
-                        "Expected one usable Starter suggestions action after the confirmed save. " + state);
+                        "Expected one usable visible Starter suggestions action for the saved Creation draft. " + state);
                     return entries[0];
                 }
 

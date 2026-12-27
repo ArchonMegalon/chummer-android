@@ -167,7 +167,12 @@ internal static partial class AfterRunAuthorityHarness
     public static Task RunFirstSavedRestAfterRestartPageRouteAsync(string contentRoot)
         => RunFirstSavedRestPageRouteAsync(contentRoot, restartBeforeFirstReservation: true);
 
-    private static async Task RunFirstSavedRestPageRouteAsync(string contentRoot, bool restartBeforeFirstReservation)
+    // Separate acceptance path: one held live session, three direct acknowledgements, no original-result lookup.
+    public static Task RunDirectLiveRestPageChainAsync(string contentRoot)
+        => RunFirstSavedRestPageRouteAsync(contentRoot, restartBeforeFirstReservation: false, directLiveChain: true);
+
+    private static async Task RunFirstSavedRestPageRouteAsync(string contentRoot, bool restartBeforeFirstReservation,
+        bool directLiveChain = false)
     {
         using var ui = new IssuedPageUiContext();
         await ui.RunAsync(async () =>
@@ -175,9 +180,11 @@ internal static partial class AfterRunAuthorityHarness
             var culture = CultureInfo.CurrentUICulture;
             CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo("en-US");
             string directory = Directory.CreateTempSubdirectory("chummer-first-rest-page-").FullName;
-            string marker = restartBeforeFirstReservation ? "FIRST_SAVED_REST_AFTER_RESTART_PAGE" : "FIRST_SAVED_REST_PAGE";
-            int expectedPhysical = restartBeforeFirstReservation ? 0 : 3;
+            string marker = directLiveChain ? "DIRECT_LIVE_REST_PAGE_CHAIN"
+                : restartBeforeFirstReservation ? "FIRST_SAVED_REST_AFTER_RESTART_PAGE" : "FIRST_SAVED_REST_PAGE";
+            int expectedPhysical = restartBeforeFirstReservation || directLiveChain ? 0 : 3;
             string stage = "setup";
+            string directCounts = "";
             void Progress(string next)
             {
                 stage = next;
@@ -388,6 +395,232 @@ internal static partial class AfterRunAuthorityHarness
                         && state.SavedRevision == expected.Revision, "Normal offline startup did not restore the saved runner.");
                     runtime.Id = workspaceId; // Test handle only; startup selected the runner from persisted preferences.
                     Check(await SavedAsync(runtime) == expected, "Fresh runtime startup changed the saved recovery or damage.");
+                }
+
+                if (directLiveChain)
+                {
+                    var reviewField = typeof(Sr5NaturalRecoveryPage).GetField("_review", BindingFlags.Instance | BindingFlags.NonPublic)!;
+                    var outcomeField = typeof(Sr5NaturalRecoveryPage).GetField("_savedOutcome", BindingFlags.Instance | BindingFlags.NonPublic)!;
+                    var screenField = typeof(Sr5NaturalRecoveryPage).GetField("_screen", BindingFlags.Instance | BindingFlags.NonPublic)!;
+                    var bridgeField = typeof(RunnerSessionCoordinator).GetField("_sessionRecovery", BindingFlags.Instance | BindingFlags.NonPublic)!;
+                    var journal = new Sr5NaturalRecoveryJournal(Path.Combine(directory, "natural-recovery"));
+                    var issuedReviews = new List<NativeRecoveryReview>();
+                    var accepted = new List<SessionNaturalRecoveryReceipt>();
+                    CharacterWorkspaceId liveId;
+                    SavedRestPageSnapshot directSaved;
+                    Sr5RecoveryActivity directRoll;
+
+                    SessionNaturalRecoveryStored[] Rows(NativeRewardRuntime runtime) => new FileSessionLedgerStore(directory)
+                        .Inspect(account.Owner.Capture().Owner, runtime.Id.Value,
+                            reader => reader!.ReadNaturalRecoveries().OrderBy(row => row.Ordinal).ToArray());
+                    void CheckOriginalRows(NativeRewardRuntime runtime)
+                    {
+                        var rows = Rows(runtime);
+                        Check(rows.Length == accepted.Count && rows.All(row => row.Receipt is not null && row.NoEffect is null)
+                            && rows.Select(row => row.Intent.Command.Request.OperationId).Distinct().Count() == accepted.Count,
+                            "Expected exactly the original committed operations, without an unresolved or duplicate result.");
+                        for (int i = 0; i < rows.Length; i++)
+                        {
+                            var command = issuedReviews[i].Review.Command with { ExplicitlyConfirmed = true };
+                            Check(rows[i].Intent.Command == command && rows[i].Receipt!.Operation.Command == command
+                                && SessionPlayEncoding.Digest(rows[i].Intent.Review) == SessionPlayEncoding.Digest(issuedReviews[i].SessionReview)
+                                && SessionPlayEncoding.Digest(rows[i].Receipt) == SessionPlayEncoding.Digest(accepted[i]),
+                                "Durable history replaced an original page command, review or directly acknowledged receipt.");
+                        }
+                    }
+                    void SetCampaignTime(Sr5NaturalRecoveryPage page, DateTimeOffset time)
+                    {
+                        IssuedElements(page).OfType<DatePicker>().Single(p => p.AutomationId == "sr5-healing-date").Date = time.UtcDateTime.Date;
+                        IssuedElements(page).OfType<TimePicker>().Single(p => p.AutomationId == "sr5-healing-time").Time = time.UtcDateTime.TimeOfDay;
+                    }
+                    void CheckRolledPage(Sr5NaturalRecoveryPage page, Sr5RecoveryActivity activity)
+                    {
+                        var roll = activity.Roll!;
+                        Check(CharacterSr5DowntimeHealingRules.IsCoherent(roll, activity.Started)
+                            && roll.DicePool == 7 && activity.Completed is null && activity.Cancelled is null,
+                            "The single production roll is incoherent or already applied healing.");
+                        Check(Copy(page).Contains($"Saved roll: {roll.Hits} {(roll.Hits == 1 ? "hit" : "hits")}.", StringComparison.Ordinal)
+                            && Buttons(page).Any(b => b.AutomationId == "sr5-healing-complete") == (activity.Completion?.CanComplete == true)
+                            && !Buttons(page).Any(b => b.AutomationId is "sr5-healing-roll" or "sr5-healing-start"
+                                or "sr5-healing-plan-Stun" or "sr5-healing-confirm" or "sr5-healing-recover"),
+                            "The page must display the actual saved roll and only Core-authorized continuation.");
+                        if (roll.Glitch)
+                            Check(activity.Completion is { CanComplete: false }
+                                && Copy(page).Contains("Review the saved glitch with your GM.", StringComparison.Ordinal),
+                                "A saved glitch must retain its GM review requirement.");
+                        else if (roll.Hits == 0)
+                            Check(activity.Completion is { BoxesHealed: 0, DamageBoxesAfter: 2 },
+                                "A zero-hit result must not promise healing.");
+                    }
+
+                    Progress("prepare-direct-live-rest");
+                    await using (var live = CreateRuntime())
+                    {
+                        await PrepareFirstSavedRestAsync(live, account, Check, Progress, includePhysicalDamage: false);
+                        liveId = live.Id;
+                        var owner = account.Owner.Capture();
+                        var realBridge = live.Services.GetRequiredService<ISr5SessionRecoveryBridge>();
+                        Check(realBridge is Sr5SessionRecoveryBridge && ReferenceEquals(bridgeField.GetValue(live.Coordinator), realBridge),
+                            "Direct recovery requires the actual production bridge.");
+                        // Calendar setup advanced the saved revision. Hold a fresh real Play frame at that revision
+                        // throughout all three actions; never reopen Play between Reserve, Start and Roll.
+                        Progress("hold-fresh-live-session");
+                        var play = live.Coordinator.CreateLocalPlayPresenter(() => live.Coordinator.CaptureLocalPlayContext(1));
+                        Check(play is not null, "The durable live presenter is unavailable.");
+                        await play!.LoadAsync(default);
+                        var frame = play.Screen.Frame;
+                        Check(frame is not null && play.IsCurrent(frame) && frame.Snapshot.Play is not null
+                            && play.Screen.LoadFailure is null && play.Screen.Pending is null, "A fresh live session was not admitted.");
+                        var initial = await ReadAsync(live);
+                        var original = await SavedAsync(live);
+                        Check(original is { Physical: 0, Stun: 2, OperationCount: 0 }
+                            && frame!.Snapshot.Play!.Condition5412?.Current == initial.Session!.Canonical
+                            && initial.State.Activities.Count == 0
+                            && initial.State.Tracks.Single(t => t.Track == CharacterSr5HealingTrack.Stun).Quote is
+                                { CanPlan: true, DamageBoxesBefore: 2, DicePool: 7 },
+                            "The first saved week must admit the original Body 4 / Willpower 3 Stun rest.");
+                        var origin = new FileSessionLedgerStore(directory).Inspect(owner.Owner, live.Id.Value, reader => reader!.ReadOrigin());
+                        Check(origin is not null && origin.Authority.Binding.Version.VersionId == original.Revision.ToString(CultureInfo.InvariantCulture),
+                            "The held live origin must match the saved calendar revision.");
+                        Check(new FileSessionLedgerStore(directory).Inspect(owner.Owner, live.Id.Value,
+                            reader => reader!.ReadOperations().Count == 0 && reader.ReadConditionTransfers().Count == 0),
+                            "The held live session must have no earlier Play operations or condition transfers.");
+                        var originDigest = SessionPlayEncoding.Digest(origin);
+                        var bridge = DispatchProxy.Create<ISr5SessionRecoveryBridge, DirectLiveRecoveryObserver>();
+                        var observer = (DirectLiveRecoveryObserver)(object)bridge;
+                        observer.Inner = (Sr5SessionRecoveryBridge)realBridge;
+                        var (page, navigation) = await OpenAsync(live);
+                        try
+                        {
+                            async Task<Sr5RecoveryActivity> ConfirmDirectAsync(Sr5RecoveryAction action, string actionStage,
+                                string buttonId, string reviewCopy, Sr5RecoveryPhase phase, DateTimeOffset at)
+                            {
+                                Progress(actionStage + "-review");
+                                Check(play.IsCurrent(frame!) && ReferenceEquals(play.Screen.Frame, frame) && account.Owner.Capture() == owner,
+                                    "The held live session or owner changed between actions.");
+                                var before = await SavedAsync(live);
+                                // Start and Roll use the saved interval; only Reserve asks for campaign time.
+                                if (action == Sr5RecoveryAction.Reserve) SetCampaignTime(page, at);
+                                await TapAsync(page, buttonId);
+                                var review = reviewField.GetValue(page) as NativeRecoveryReview;
+                                Check(review is { SessionReview: not null } && !review.Review.Command.ExplicitlyConfirmed
+                                    && review.Screen.Entry.Owner == owner && review.Review.Command.Request.Action == action
+                                    && review.Review.Command.Request.WorkspaceId == live.Id && review.Review.Command.WorkspaceRevision == original.Revision
+                                    && review.Review.Command.Request.Track == CharacterSr5HealingTrack.Stun
+                                    && review.Review.Command.Request.OperationId != Guid.Empty && review.Review.Command.Request.ActivityId != Guid.Empty
+                                    && review.SessionReview.OriginDigest == originDigest && review.SessionReview.OverlayId == origin!.OverlayId
+                                    && review.SessionReview.Condition.Current == initial.Session!.Canonical
+                                    && Buttons(page).Any(b => b.AutomationId == "sr5-healing-confirm")
+                                    && Copy(page).Contains(reviewCopy, StringComparison.Ordinal),
+                                    "The page did not issue this exact owner-bound live action review.");
+                                var command = review!.Review.Command with { ExplicitlyConfirmed = true };
+                                Check(!issuedReviews.Any(r => r.Review.Command.Request.OperationId == command.Request.OperationId)
+                                    && (accepted.Count == 0 || command.Request.ActivityId == accepted[0].Operation.Activity.Quote.ActivityId)
+                                    && command.Request.StartsAtUtc == initial.State.Calendar.Single().Start && command.Request.GameTimeUtc == at
+                                    && await SavedAsync(live) == before, "Review replaced the original activity or changed saved state.");
+                                issuedReviews.Add(review);
+                                Progress(actionStage + "-acknowledgement");
+                                // Observe only dispatch/readback. Concrete production ReviewExisting remains in use.
+                                bridgeField.SetValue(live.Coordinator, bridge);
+                                try { await TapAsync(page, "sr5-healing-confirm"); }
+                                finally { bridgeField.SetValue(live.Coordinator, realBridge); }
+
+                                // ReloadAsync consumes the transient attempt after a successful readback.
+                                // Inspect both the confirmed outcome and the screen left by this same click.
+                                var confirmed = outcomeField.GetValue(page) as Sr5RecoveryActivity;
+                                var shown = screenField.GetValue(page) as NativeRecoveryScreen;
+                                var pending = journal.Read(owner, live.Id);
+                                var transfer = journal.ReadTransfer(owner, live.Id);
+                                var rows = Rows(live);
+                                directCounts = $"submits={observer.Submissions.Count} receipts={observer.Receipts.Count}"
+                                    + $" acknowledgedReads={observer.Acknowledgements.Count} recoveryAttempts={observer.RecoveryAttempts}"
+                                    + $" unexpectedCalls={observer.UnexpectedCalls} outcomePresent={confirmed is not null} screenPresent={shown is not null}"
+                                    + $" journalPending={(pending is null ? 0 : 1)} transferPending={(transfer is null ? 0 : 1)}"
+                                    + $" operations={rows.Length} rolls={rows.Count(row => row.Receipt?.Operation.Activity.Roll is not null)}";
+                                Console.WriteLine($"{marker} stage={stage} {directCounts}");
+                                // Fail here, before any helper reload or original lookup can turn pending into success.
+                                Check(confirmed is not null && pending is null && transfer is null
+                                    && shown is { Pending: null, TransferPending: null, State.UnavailableReason: null,
+                                        Session: { HasJournal: true, Blocker: null, NeedsTransfer: false } }
+                                    && shown.State.Activities.Count == 1
+                                    && observer.RecoveryAttempts == 0 && observer.UnexpectedCalls == 0
+                                    && observer.Submissions.Count == issuedReviews.Count && observer.Receipts.Count == issuedReviews.Count
+                                    && observer.Acknowledgements.Count == issuedReviews.Count,
+                                    "Direct acknowledgement failed; no recovery, retry or later action is permitted. " + directCounts);
+                                var receipt = observer.Receipts.Last();
+                                var acknowledged = observer.Acknowledgements.Last();
+                                Progress(actionStage + "-verify-original");
+                                Check(SessionPlayEncoding.Digest(observer.Submissions.Last()) == SessionPlayEncoding.Digest(review.SessionReview)
+                                    && receipt.Intent.Command == command && receipt.Operation.Command == command
+                                    && receipt.Operation.CommandDigest == CharacterSr5NaturalRecoveryTransaction.Digest(command)
+                                    && receipt.Operation.RecordedRevision == original.Revision && receipt.Operation.Activity.Phase == phase
+                                    && receipt.Operation.Activity.Quote.ActivityId == command.Request.ActivityId
+                                    && receipt.Condition == initial.Session!.Canonical
+                                    && SessionPlayEncoding.Digest(receipt.Intent.Review) == SessionPlayEncoding.Digest(review.SessionReview)
+                                    && SessionPlayEncoding.Digest(confirmed!) == SessionPlayEncoding.Digest(receipt.Operation.Activity)
+                                    && SessionPlayEncoding.Digest(shown!.State.Activities.Single()) == SessionPlayEncoding.Digest(receipt.Operation.Activity)
+                                    && shown.Entry.Owner == owner && shown.Entry.Runner.WorkspaceId == live.Id
+                                    && acknowledged.Operation == command.Request.OperationId && acknowledged.Character == live.Id.Value
+                                    && acknowledged.Digest == SessionPlayEncoding.Digest(receipt),
+                                    "The direct acknowledgement does not prove the exact original command, activity and damage.");
+                                SessionNaturalRecoveryRules.ValidateReceipt(receipt, receipt.Intent);
+                                accepted.Add(receipt);
+                                Progress(actionStage + "-verify-history");
+                                CheckOriginalRows(live);
+                                var saved = await SavedAsync(live);
+                                var activity = await ActivityAsync(live, phase);
+                                Progress(actionStage + "-verify-page");
+                                Check(saved.OperationCount == accepted.Count && saved.Physical == original.Physical && saved.Stun == original.Stun
+                                    && saved.Revision == original.Revision && play.IsCurrent(frame!) && ReferenceEquals(play.Screen.Frame, frame)
+                                    && SessionPlayEncoding.Digest(activity) == SessionPlayEncoding.Digest(receipt.Operation.Activity)
+                                    && (action == Sr5RecoveryAction.Roll ? activity.Roll?.RollId == command.Request.OperationId : activity.Roll is null)
+                                    && !Buttons(page).Any(b => b.AutomationId is "sr5-healing-confirm" or "sr5-healing-recover"),
+                                    "Direct recovery changed pending damage, repeated a roll, or lost its held session.");
+                                return activity;
+                            }
+
+                            var starts = initial.State.Calendar.Single().Start;
+                            var reserved = await ConfirmDirectAsync(Sr5RecoveryAction.Reserve, "reserve", "sr5-healing-plan-Stun",
+                                "No currency cost.", Sr5RecoveryPhase.Reserved, starts);
+                            Check(Buttons(page).Any(b => b.AutomationId == "sr5-healing-start") && reserved.Roll is null,
+                                "Direct Reserve must expose Start without rolling.");
+                            var directStarted = await ConfirmDirectAsync(Sr5RecoveryAction.Start, "start", "sr5-healing-start",
+                                "Starting does not heal damage.", Sr5RecoveryPhase.Started, starts);
+                            Check(Buttons(page).Any(b => b.AutomationId == "sr5-healing-roll") && directStarted.Roll is null
+                                && SessionPlayEncoding.Digest(directStarted.Reservation) == SessionPlayEncoding.Digest(reserved.Reservation),
+                                "Direct Start must preserve the reservation and expose one Roll.");
+                            directRoll = await ConfirmDirectAsync(Sr5RecoveryAction.Roll, "roll", "sr5-healing-roll",
+                                "Confirm this in-game interval is finished.", Sr5RecoveryPhase.Rolled, directStarted.Reservation.Plan.CompletesAtUtc);
+                            Progress("review-single-production-roll");
+                            CheckRolledPage(page, directRoll);
+                            directSaved = await SavedAsync(live);
+                            Check(directSaved.OperationCount == 3 && Rows(live).Count(row => row.Receipt?.Operation.Activity.Roll is not null) == 1
+                                && SessionPlayEncoding.Digest(directRoll.Started) == SessionPlayEncoding.Digest(directStarted.Started),
+                                "The chain must retain exactly one roll for the original started interval.");
+                        }
+                        finally { IssuedPageLifecycle(page, "OnDisappearing"); GC.KeepAlive(navigation); GC.KeepAlive(play); }
+                    }
+
+                    Progress("cold-direct-chain-readback");
+                    await using (var cold = CreateRuntime())
+                    {
+                        await ReopenAsync(cold, liveId, directSaved);
+                        CheckOriginalRows(cold);
+                        var (page, navigation) = await OpenAsync(cold);
+                        try
+                        {
+                            var retained = await ActivityAsync(cold, Sr5RecoveryPhase.Rolled);
+                            Check(SessionPlayEncoding.Digest(retained) == SessionPlayEncoding.Digest(directRoll),
+                                "Cold runtime readback replaced the original activity or single roll.");
+                            CheckRolledPage(page, retained);
+                            Check(await SavedAsync(cold) == directSaved, "Cold readback changed saved damage or recovery history.");
+                            CheckOriginalRows(cold);
+                        }
+                        finally { IssuedPageLifecycle(page, "OnDisappearing"); GC.KeepAlive(navigation); }
+                    }
+                    ui.AssertHealthy();
+                    Progress("passed");
+                    return;
                 }
 
                 if (restartBeforeFirstReservation)
@@ -672,8 +905,8 @@ internal static partial class AfterRunAuthorityHarness
             catch (Exception error)
             {
                 Console.WriteLine($"{marker} stage={stage} failed={error.GetType().Name}");
-                if (restartBeforeFirstReservation)
-                    throw new InvalidOperationException($"{marker} stage={stage} failed={error.GetType().Name}");
+                if (restartBeforeFirstReservation || directLiveChain)
+                    throw new InvalidOperationException($"{marker} stage={stage} failed={error.GetType().Name} {directCounts}".TrimEnd());
                 throw;
             }
             finally
@@ -686,6 +919,53 @@ internal static partial class AfterRunAuthorityHarness
 
     private sealed record SavedRestPageSnapshot(string Document, long Revision, int Physical, int Stun,
         string RecoveryRows, int OperationCount, string? LatestActivityDigest);
+
+    // Dispatch observer only: every admitted result comes unchanged from the real production bridge.
+    // Never let an original-result recovery repair a failed direct submission in this regression.
+    public class DirectLiveRecoveryObserver : DispatchProxy
+    {
+        internal Sr5SessionRecoveryBridge Inner { get; set; } = null!;
+        internal List<SessionNaturalRecoveryReview> Submissions { get; } = [];
+        internal List<SessionNaturalRecoveryReceipt> Receipts { get; } = [];
+        internal List<(string Character, Guid Operation, string Digest)> Acknowledgements { get; } = [];
+        internal int RecoveryAttempts { get; private set; }
+        internal int UnexpectedCalls { get; private set; }
+
+        protected override object? Invoke(MethodInfo? method, object?[]? args)
+        {
+            switch (method?.Name)
+            {
+                case nameof(ISr5SessionRecoveryBridge.Execute):
+                    Submissions.Add((SessionNaturalRecoveryReview)args![2]!);
+                    break;
+                case nameof(ISr5SessionRecoveryBridge.ReadAcknowledged):
+                    Acknowledgements.Add(((string)args![2]!, (Guid)args[3]!, (string)args[4]!));
+                    break;
+                case nameof(ISr5SessionRecoveryBridge.Read):
+                case nameof(ISr5SessionRecoveryBridge.ReadSavedOutcome):
+                    break;
+                case nameof(ISr5SessionRecoveryBridge.Recover):
+                    RecoveryAttempts++;
+                    throw new InvalidOperationException("Direct live recovery must not perform an original-result lookup.");
+                default:
+                    UnexpectedCalls++;
+                    throw new InvalidOperationException("Unexpected bridge call during direct live confirmation.");
+            }
+            try
+            {
+                var result = method!.Invoke(Inner, args);
+                if (method.Name == nameof(ISr5SessionRecoveryBridge.Execute)
+                    && result is SessionApiResult<SessionNaturalRecoveryReceipt> { IsImplemented: true, Failure: null, Payload: { } receipt })
+                    Receipts.Add(receipt);
+                return result;
+            }
+            catch (TargetInvocationException error) when (error.InnerException is not null)
+            {
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error.InnerException).Throw();
+                throw;
+            }
+        }
+    }
 
     // Shared canonical setup: keep the original first-reservation assertions and request path intact.
     private static async Task PrepareFirstSavedRestAsync(NativeRewardRuntime runtime, ActualAccountFixture account,
