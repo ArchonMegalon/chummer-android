@@ -27,6 +27,18 @@ internal static class Program
             return;
         }
 
+        if (args is ["--rest-preview-progress", var progressRoot])
+        {
+            await AfterRunAuthorityHarness.RunRestPreviewProgressAsync(progressRoot);
+            return;
+        }
+
+        if (args is ["--output-cancellation", var outputRoot])
+        {
+            await AfterRunAuthorityHarness.RunOutputCancellationAsync(outputRoot);
+            return;
+        }
+
         if (args is ["--first-saved-rest-after-restart-page", var restartedRestContentRoot])
         {
             await AfterRunAuthorityHarness.RunFirstSavedRestAfterRestartPageRouteAsync(restartedRestContentRoot);
