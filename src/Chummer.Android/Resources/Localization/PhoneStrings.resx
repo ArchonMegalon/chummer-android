@@ -5,6 +5,9 @@
   <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
   <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
   <data name="GearAvailableNuyen" xml:space="preserve"><value>Available nuyen</value></data>
+  <data name="Sr5RecoveryCompletionCheckUnconfirmed" xml:space="preserve"><value>Check finished. The original recovery completion is still unconfirmed.</value></data>
+  <data name="Sr5RecoveryBackToPlay" xml:space="preserve"><value>Back to Play</value></data>
+  <data name="Sr5RecoveryPlayReturnHint" xml:space="preserve"><value>Play will reload the saved condition when you return.</value></data>
   <data name="ShellRunners" xml:space="preserve"><value>Runners</value></data>
   <data name="ShellRunner" xml:space="preserve"><value>Runner</value></data>
   <data name="ShellStories" xml:space="preserve"><value>Stories</value></data>

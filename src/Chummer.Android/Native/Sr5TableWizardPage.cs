@@ -75,7 +75,7 @@ public sealed class Sr5TableWizardPage : NativePageBase, ISr5QuickDiceHost
         {
             _durablePlay = new Sr5LocalPlayPanel(coordinator, _body,
                 (title, message) => DisplayAlertAsync(title, message, Text("Confirm"), Text("Cancel")),
-                () => Navigation.PushAsync(new Sr5NaturalRecoveryPage(Coordinator)),
+                () => Navigation.PushAsync(new Sr5NaturalRecoveryPage(Coordinator, openedFromPlay: true)),
                 openDrugDoseReview: OpenDrugDoseReviewAsync,
                 openSavedGearReview: frame => Navigation.PushAsync(new Sr5BeforeRunGearPage(Coordinator, frame)),
                 showQuickActionExplanation: (title, message) => DisplayAlertAsync(title, message, Sr5QuickActionsText.Text("Close")),
