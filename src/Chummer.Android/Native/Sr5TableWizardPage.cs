@@ -1564,6 +1564,7 @@ public sealed class Sr5TableWizardQuotePage : NativePageBase
 public sealed class Sr5TableWizardReviewPage : NativePageBase
 {
     private readonly Sr5TableWizardSession _session;
+    private readonly long _reviewActivation;
     private readonly Chummer.Application.Owners.OwnerContextStamp? _reviewOwner;
     private readonly Sr5TableWizardTransactionStore _transactionStore;
     private Sr5TableWizardTransactionJournal _transaction;
@@ -1573,6 +1574,9 @@ public sealed class Sr5TableWizardReviewPage : NativePageBase
         Spacing = 14
     };
     private readonly Button _confirm;
+    private readonly Label _savingStatus = NativeTheme.Body(Text("Saving runner…"), NativeTheme.Muted);
+    private bool _confirmationAttempted;
+    private long _savingAppearance;
 
     public Sr5TableWizardReviewPage(
         RunnerSessionCoordinator coordinator,
@@ -1581,6 +1585,7 @@ public sealed class Sr5TableWizardReviewPage : NativePageBase
         Sr5TableWizardTransactionJournal transaction) : base(coordinator)
     {
         _reviewOwner = coordinator.State.DisplayOwnerContext;
+        _reviewActivation = coordinator.CaptureAfterRunRewardBinding(Guid.Empty).ActivationGeneration;
         _session = session ?? throw new ArgumentNullException(nameof(session));
         _transactionStore = transactionStore ?? throw new ArgumentNullException(nameof(transactionStore));
         _transaction = transaction ?? throw new ArgumentNullException(nameof(transaction));
@@ -1596,7 +1601,17 @@ public sealed class Sr5TableWizardReviewPage : NativePageBase
         _confirm = NativeTheme.PrimaryButton(Text("Confirm and save exact action"));
         _confirm.AutomationId = "sr5-table-wizard-confirm";
         _confirm.Clicked += async (_, _) => await RunWithConditionalRefreshAsync(ConfirmAsync);
+        _savingStatus.AutomationId = "sr5-table-wizard-saving";
+        _savingStatus.IsVisible = false;
         Content = new ScrollView { Content = _body };
+    }
+
+    protected override void OnDisappearing()
+    {
+        _savingAppearance = 0;
+        _savingStatus.IsVisible = false;
+        _confirm.IsEnabled = false;
+        base.OnDisappearing();
     }
 
     protected override void Refresh()
@@ -1605,7 +1620,8 @@ public sealed class Sr5TableWizardReviewPage : NativePageBase
         Sr5TableWizardState state = _session.State;
         Sr5TableWizardActionState selected = state.SelectedAction
             ?? throw new InvalidOperationException("The reviewed table action disappeared.");
-        bool current = MatchesCurrent(state.Snapshot) && _reviewOwner == Coordinator.State.DisplayOwnerContext;
+        bool current = MatchesCurrent(state.Snapshot) && _reviewOwner == Coordinator.State.DisplayOwnerContext
+            && Coordinator.CaptureAfterRunRewardBinding(Guid.Empty).ActivationGeneration == _reviewActivation;
 
         _body.Add(NativeTheme.Eyebrow(Text("Digest-bound review")));
         _body.Add(NativeTheme.Title(TitleFor(selected)));
@@ -1630,119 +1646,217 @@ public sealed class Sr5TableWizardReviewPage : NativePageBase
             stale.AutomationId = "sr5-table-wizard-review-stale";
             _body.Add(NativeTheme.Card(stale));
         }
-        _confirm.IsEnabled = current && state.CanConfirm;
+        bool saving = IsCurrentAppearanceGeneration(_savingAppearance)
+            && _reviewOwner == Coordinator.State.DisplayOwnerContext;
+        _savingStatus.IsVisible = saving;
+        _body.Add(_savingStatus);
+        _confirm.IsEnabled = current && state.CanConfirm && !_confirmationAttempted
+            && _transaction.Phase == Sr5TableWizardTransactionPhase.Reviewed;
         _body.Add(_confirm);
         _body.Add(NativeTheme.Body(
             Text("Confirming does not use a generic editor. It sends the exact typed request through the existing revision-checked save boundary."),
             NativeTheme.Muted));
 #if CHUMMER_API36_PROOF_INSTRUMENTATION
-        PublishApi36ProofState(current ? "review-ready" : "stale", settled: true);
+        PublishApi36ProofState(!current ? "stale" : _confirmationAttempted
+            ? _transaction.Phase == Sr5TableWizardTransactionPhase.Applied ? "applied" : "applying"
+            : "review-ready", settled: !saving);
 #endif
     }
 
     private async Task<bool> ConfirmAsync()
     {
-        Sr5TableWizardState state = _session.State;
+        // A failed admission readback can still have persisted Applying. This page
+        // must never reuse that review, even after disappearance and reappearance.
+        if (_confirmationAttempted) return false;
+        long appearance = CaptureAppearanceGeneration();
+        RunnerSessionCoordinator coordinator = Coordinator;
+        CharacterOverviewState issuingRunner = coordinator.State;
+        Sr5TableWizardSession session = _session;
+        Sr5TableWizardState state = session.State;
+        Sr5TableWizardTransactionStore store = _transactionStore;
+        Sr5TableWizardTransactionJournal reviewed = _transaction;
+        Sr5TableWizardTransactionJournal journal = reviewed;
+
+        bool Current() => IsCurrentAppearanceGeneration(appearance)
+            && ReferenceEquals(Coordinator, coordinator)
+            && coordinator.CaptureAfterRunRewardBinding(Guid.Empty).ActivationGeneration == _reviewActivation
+            && _reviewOwner == issuingRunner.DisplayOwnerContext
+            && issuingRunner.Session.OwnerContext == _reviewOwner
+            && issuingRunner.Session.ActiveWorkspaceId == state.Snapshot.WorkspaceId
+            && coordinator.State.DisplayOwnerContext == _reviewOwner
+            && coordinator.State.Session.OwnerContext == issuingRunner.Session.OwnerContext
+            && coordinator.State.Session.ActiveWorkspaceId == issuingRunner.Session.ActiveWorkspaceId
+            && coordinator.State.WorkspaceId == state.Snapshot.WorkspaceId
+            && ReferenceEquals(_session, session) && ReferenceEquals(session.State, state)
+            && ReferenceEquals(_transaction, journal)
+            && journal.TransactionId == reviewed.TransactionId
+            && journal.CoreRequest == reviewed.CoreRequest
+            && (reviewed.CoreRequest is null || reviewed.CoreOwnerId == _reviewOwner?.Owner.NormalizedValue);
+
+        bool ReadyToDispatch() => Current() && MatchesCurrent(state.Snapshot)
+            && Equals(coordinator.State.Session, issuingRunner.Session);
+
+        if (!Current()) return false;
         Sr5TableWizardActionState selected = state.SelectedAction
             ?? throw new InvalidOperationException("Choose an exact table action first.");
-        if (!MatchesCurrent(state.Snapshot) || _reviewOwner != Coordinator.State.DisplayOwnerContext)
+        if (!ReadyToDispatch() || !state.CanConfirm
+            || reviewed.Phase != Sr5TableWizardTransactionPhase.Reviewed || reviewed.Quote != selected)
         {
             await DisplayAlertAsync(
                 Text("Runner changed"),
                 Text("Reopen the table wizard and review the current runner revision."),
                 Text("OK"));
-            return true;
+            return Current();
         }
 
-        if (!_transactionStore.TryBeginApplying(
-                _transaction,
-                out Sr5TableWizardTransactionJournal? applying))
-        {
-            await DisplayAlertAsync(
-                Text("Confirmation already claimed"),
-                Text("This exact review is stale, already applying, or already has a receipt. Reopen Playtime to recover it."),
-                Text("OK"));
-            return true;
-        }
-        _transaction = applying!;
-#if CHUMMER_API36_PROOF_INSTRUMENTATION
-        PublishApi36ProofState("applying", settled: false);
-#endif
-
-        long expectedRevision = state.Snapshot.WorkspaceRevision;
-        Coordinator.ResetWizardMutationObservation();
+        Sr5TableWizardTransactionJournal? undispatched = null;
+        _confirmationAttempted = true;
+        _confirm.IsEnabled = false;
+        _savingAppearance = appearance;
+        _savingStatus.IsVisible = true;
         try
         {
-        if (selected.Identity.Kind == Sr5TableWizardActionKind.FireWeapon)
-        {
-            await Coordinator.ApplyCareerWeaponFireAsync(
-                _session.CreateWeaponRequest(confirmed: true));
-        }
-        else
-        {
-            await Coordinator.ApplyCareerEdgeUseEditAsync(
-                _session.CreateEdgeRequest(confirmed: true));
-        }
+            // Capture the exact typed request on the UI thread, before any wait.
+            CareerWeaponFireRequest? weaponRequest = selected.Identity.Kind == Sr5TableWizardActionKind.FireWeapon
+                ? session.CreateWeaponRequest(confirmed: true) : null;
+            CareerEdgeUseEditRequest? edgeRequest = weaponRequest is null
+                ? session.CreateEdgeRequest(confirmed: true) : null;
+            if (reviewed.CoreRequest is { } reviewedRequest
+                && Sr5TableWizardTypedTransactionPresenter.CreateReview(session, reviewed.OwnerId,
+                    reviewed.TransactionId, reviewed.Version, reviewed.CoreOwnerId).CoreRequest != reviewedRequest)
+            {
+                await DisplayAlertAsync(Text("Runner changed"),
+                    Text("Reopen the table wizard and review the current action."), Text("OK"));
+                return Current();
+            }
+            await Task.Yield();
+            if (!ReadyToDispatch()) return false;
 
+            var admission = await Task.Run(() =>
+            {
+                bool admitted = store.TryBeginApplying(reviewed, out var claimedJournal);
+                return (Admitted: admitted, Journal: claimedJournal);
+            });
+            if (admission.Admitted)
+                undispatched = admission.Journal;
+            // Retain even an unverified Applying write for the original operation.
+            // This changes no controls and never replaces another journal.
+            if (admission.Journal is { } claimed && ReferenceEquals(_transaction, reviewed))
+                _transaction = journal = claimed;
+            if (!ReadyToDispatch()) return false;
+            if (!admission.Admitted || admission.Journal is null)
+            {
+                await DisplayAlertAsync(
+                    Text("Confirmation already claimed"),
+                    Text("This exact review is stale, already applying, or already has a receipt. Reopen Playtime to recover it."),
+                    Text("OK"));
+                return Current();
+            }
+            Sr5TableWizardTransactionJournal applying = admission.Journal;
+#if CHUMMER_API36_PROOF_INSTRUMENTATION
+            PublishApi36ProofState("applying", settled: false);
+#endif
+            // No await separates the final appearance/owner/session/revision check
+            // from dispatch. The pool only receives the captured store and journal.
+            if (!ReadyToDispatch()) return false;
+            coordinator.ResetWizardMutationObservation();
+            // The coordinator owns all outcomes once invoked, even if it throws.
+            undispatched = null;
+            if (weaponRequest is not null)
+                await coordinator.ApplyCareerWeaponFireAsync(weaponRequest);
+            else
+                await coordinator.ApplyCareerEdgeUseEditAsync(edgeRequest!);
+
+            if (!Current()) return false;
+            if (coordinator.LastWizardMutationResult is { Outcome: WorkspaceWizardOutcome.Rejected }
+                || !coordinator.WizardMutationDispatched && coordinator.State.Error is not null)
+            {
+                // Admission is already durable or uncertain. Rejection must not
+                // reopen this journal for another confirmation of the same request.
+                await DisplayAlertAsync(Text("Action not applied"),
+                    Text("Keep this operation for read-only receipt recovery before another confirmation."), Text("OK"));
+                return Current();
+            }
+
+            Sr5TableWizardSnapshot? observed = null;
+            if (coordinator.State.Error is null
+                && coordinator.State.ContentRevision == state.Snapshot.WorkspaceRevision + 1)
+            {
+                observed = await new RunnerSessionSr5TableWizardPhoneAuthority(coordinator)
+                    .LoadAsync(state.Snapshot.Lane, CancellationToken.None);
+            }
+            if (!Current()) return false;
+            WorkspaceWizardResult? durable = applying.CoreRequest is { } pending
+                && applying.CoreOwnerId == _reviewOwner?.Owner.NormalizedValue
+                ? await coordinator.LookupWizardMutationAsync(pending, CancellationToken.None, applying.CoreOwnerId) : null;
+            if (!Current()) return false;
+            if (applying.CoreRequest is not null && durable?.Applied != true && durable?.Outcome != WorkspaceWizardOutcome.Legacy
+                || observed is null || !MatchesCurrent(observed))
+            {
+                await DisplayAlertAsync(
+                    Text("Save not verified"),
+                    Text("The save result has not been verified. Keep this review and reopen the runner to recover it."),
+                    Text("OK"));
+                return Current();
+            }
+
+            // Receipt persistence can block on the same backend as admission.
+            Sr5TableWizardSnapshot verified = observed;
+            var completion = await Task.Run(() =>
+            {
+                bool completed = store.TryComplete(applying, verified, out var applied);
+                return (Completed: completed, Journal: applied);
+            });
+            if (!Current() || !MatchesCurrent(verified)) return false;
+            if (!completion.Completed || completion.Journal is null)
+            {
+                await DisplayAlertAsync(
+                    Text("Save not verified"),
+                    Text("The save result has not been verified. Keep this review and reopen the runner to recover it."),
+                    Text("OK"));
+                return Current();
+            }
+
+            _transaction = journal = completion.Journal;
+#if CHUMMER_API36_PROOF_INSTRUMENTATION
+            PublishApi36ProofState("applied", settled: true);
+#endif
+            await DisplayAlertAsync(
+                Text("Table action saved"),
+                Format(
+                    "Verified runner revision {0}. Receipt {1}.",
+                    journal.Receipt!.AppliedWorkspaceRevision,
+                    Sr5TableWizardPage.ShortDigest(journal.Receipt.ReceiptDigest)),
+                Text("OK"));
+            if (!Current() || !MatchesCurrent(verified)) return false;
+            await ReturnToOwningLaneAsync();
+            // The lane owns final receipt rendering; this review has disappeared.
+            return false;
         }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
-            if (!Coordinator.WizardMutationDispatched)
-                _transactionStore.TryReturnToReview(_transaction, out _);
+            if (!Current()) return false;
+            // Neither an exception nor the coordinator's mutable dispatch flag
+            // proves that a claimed journal is safe to return to Reviewed.
             await DisplayAlertAsync(Text("Action not verified"),
-                Coordinator.WizardMutationDispatched
-                    ? Text("Keep this operation for read-only receipt recovery before another confirmation.")
-                    : Text("The action was rejected before dispatch. Reopen the review."), Text("OK"));
-            return true;
+                Text("Keep this operation for read-only receipt recovery before another confirmation."), Text("OK"));
+            return Current();
         }
-        if (Coordinator.LastWizardMutationResult is { Outcome: WorkspaceWizardOutcome.Rejected }
-            || !Coordinator.WizardMutationDispatched && Coordinator.State.Error is not null)
+        finally
         {
-            if (_transactionStore.TryReturnToReview(_transaction, out var rejected)) _transaction = rejected!;
-            await DisplayAlertAsync(Text("Action not applied"),
-                Text("The action was rejected before saving. Reopen the current review."), Text("OK"));
-            return true;
+            if (undispatched is { } originalClaim)
+            {
+                // A verified claim outlived its review before dispatch. Compare
+                // the entire versioned journal under the store lock. Never retry
+                // an uncertain write or release another operation's claim.
+                await Task.Run(() => store.TryReturnToReview(originalClaim, out _));
+            }
+            if (_savingAppearance == appearance)
+            {
+                _savingAppearance = 0;
+                _savingStatus.IsVisible = false;
+            }
         }
-
-        Sr5TableWizardSnapshot? observed = null;
-        if (Coordinator.State.Error is null
-            && Coordinator.State.WorkspaceId == state.Snapshot.WorkspaceId
-            && Coordinator.State.ContentRevision == expectedRevision + 1)
-        {
-            observed = await new RunnerSessionSr5TableWizardPhoneAuthority(Coordinator)
-                .LoadAsync(state.Snapshot.Lane, CancellationToken.None);
-        }
-        WorkspaceWizardResult? durable = _transaction.CoreRequest is { } pending
-            && _transaction.CoreOwnerId == _reviewOwner?.Owner.NormalizedValue
-            ? await Coordinator.LookupWizardMutationAsync(pending, CancellationToken.None, _transaction.CoreOwnerId) : null;
-        if (_reviewOwner != Coordinator.State.DisplayOwnerContext
-            || _transaction.CoreRequest is not null && durable?.Applied != true && durable?.Outcome != WorkspaceWizardOutcome.Legacy
-            || observed is null
-            || !MatchesCurrent(observed)
-            || !_transactionStore.TryComplete(_transaction, observed, out var applied))
-        {
-            await DisplayAlertAsync(
-                Text("Save not verified"),
-                Text("The save result has not been verified. Keep this review and reopen the runner to recover it."),
-                Text("OK"));
-            return true;
-        }
-
-        _transaction = applied!;
-#if CHUMMER_API36_PROOF_INSTRUMENTATION
-        PublishApi36ProofState("applied", settled: true);
-#endif
-        await DisplayAlertAsync(
-            Text("Table action saved"),
-            Format(
-                "Verified runner revision {0}. Receipt {1}.",
-                applied!.Receipt!.AppliedWorkspaceRevision,
-                Sr5TableWizardPage.ShortDigest(applied.Receipt.ReceiptDigest)),
-            Text("OK"));
-        await ReturnToOwningLaneAsync();
-        // The Playtime lane owns the final receipt and proof state. Refreshing
-        // this disappeared review page would publish a stale review over it.
-        return false;
     }
 
     private async Task ReturnToOwningLaneAsync()

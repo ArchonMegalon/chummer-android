@@ -34,6 +34,7 @@
     <Compile Include="IssuedArmConditionPageRuntimeTests.cs" />
     <Compile Include="SustainedSpellCancellation9590Tests.cs" />
     <Compile Include="BeforeRunLazyCatalog9590Tests.cs" />
+    <Compile Include="BeforeRunEdgeConfirmProgressTests.cs" />
     <Compile Include="BeforeRunPurchaseEntryTests.cs" />
     <Compile Include="BeforeRunContactSelectionTests.cs" />
     <Compile Include="CurrentCondition9590Tests.cs" />
