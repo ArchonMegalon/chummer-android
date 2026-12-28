@@ -30,6 +30,7 @@ UI_FILES = (
     "Chummer.Presentation/IOwnerBoundWorkspacePersistenceClient.cs",
     "Chummer.Presentation/Overview/CharacterOverviewPresenter.WorkspaceMutations.cs",
     "Chummer.Presentation/Overview/CharacterOverviewPresenter.Persistence.cs",
+    "Chummer.Presentation/Overview/CharacterOverviewPresenter.ConditionMonitor.cs",
 )
 
 
@@ -51,6 +52,7 @@ class OwnerBoundEditorInventoryTests(unittest.TestCase):
         self.native = ANDROID / "src/Chummer.Android/Native"
         self.coordinator = self.native / "RunnerSessionCoordinator.cs"
         self.presenter = FORWARD / UI_FILES[2]
+        self.condition_presenter = FORWARD / UI_FILES[4]
         self.original_read = inventory._read_text
         # A hostile case must start from a complete source-positive chain.
         # This is explicitly not an installed-package or successful-run claim.
@@ -104,24 +106,27 @@ class OwnerBoundEditorInventoryTests(unittest.TestCase):
             self.assertFalse(inventory._native_condition_owner_guarded(self.native, Path(directory)))
 
     def test_interface_defaults_or_adjacent_concrete_methods_are_insufficient(self):
-        source = self.original_read(self.presenter)
         for kind in ("PrimaryArm", "ConditionMonitor"):
+            presenter = self.presenter if kind == "PrimaryArm" else self.condition_presenter
+            source = self.original_read(presenter)
             method = f"Apply{kind}EditAsync"
             declaration = f"public Task<CommandResult<WorkspaceRevisionReceipt>> {method}("
-            body = inventory._csharp_method_source(self.presenter, method, declaration,
-                declaring_type=self.declaring_type(self.presenter))
+            body = inventory._csharp_method_source(presenter, method, declaration,
+                declaring_type=self.declaring_type(presenter))
             self.assertIsNotNone(body)
+            dispatch = ("ApplyOriginalWorkspaceXmlMutationAsync" if kind == "PrimaryArm"
+                        else "ApplyConditionMonitorMutationAsync")
             variants = {
                 "default-only": source.replace(body, "", 1),
                 "duplicate": source.replace(body, body + "\n" + body, 1),
                 "unbound": source.replace(body, body.replace("expectedOwner", "ignoredOwner"), 1),
                 "adjacent-type": source.replace(body, "", 1) + "\npublic sealed class Unrelated\n{\n" + body + "\n}\n",
-                "adjacent-method": source.replace(body, body.replace("ApplyOriginalWorkspaceXmlMutationAsync", "UnboundMutation"), 1)
+                "adjacent-method": source.replace(body, body.replace(dispatch, "UnboundMutation"), 1)
                     + "\npublic sealed class Other\n{\n" + body.replace(method, "UnrelatedMutation") + "\n}\n",
             }
             for name, changed in variants.items():
                 with self.subTest(kind=kind, corruption=name), patch.object(inventory, "_read_text",
-                        side_effect=lambda p: changed if p == self.presenter else self.original_read(p)):
+                        side_effect=lambda p: changed if p == presenter else self.original_read(p)):
                     self.assertFalse(inventory._owner_bound_editor_presenter_guarded(FORWARD, kind))
             interface = FORWARD / UI_FILES[0]
             original = self.original_read(interface)
@@ -135,7 +140,10 @@ class OwnerBoundEditorInventoryTests(unittest.TestCase):
         interface = FORWARD / UI_FILES[1]
         original = self.original_read(interface)
         head, body = original.split("public interface IOwnerBoundWorkspacePersistencePresenter", 1)
-        changed = head + "public interface IOwnerBoundWorkspacePersistencePresenter" + body.replace(" SaveAsync(", " MissingSaveAsync(", 1)
+        declaration = "Task<CommandResult<WorkspaceSaveReceipt>> SaveAsync(\n"
+        self.assertEqual(1, body.count(declaration))
+        changed = head + "public interface IOwnerBoundWorkspacePersistencePresenter" + body.replace(
+            declaration, declaration.replace(" SaveAsync(", " MissingSaveAsync("), 1)
         # The identical Save signature still present on the client is not the
         # required presenter capability and cannot satisfy its missing member.
         with patch.object(inventory, "_read_text", side_effect=lambda p:
@@ -157,20 +165,20 @@ class OwnerBoundEditorInventoryTests(unittest.TestCase):
             with self.assertRaises(AssertionError):
                 self.assert_damage_chain()
         cases = (
-            ("ApplyOriginalWorkspaceXmlMutationAsync", "private async Task ApplyOriginalWorkspaceXmlMutationAsync(",
+            ("ApplyOriginalWorkspaceXmlMutationAsync", "private async Task ApplyOriginalWorkspaceXmlMutationAsync(", self.primary,
              "expectedOwner: originalOwner", "expectedOwner: null"),
-            ("ApplyOriginalWorkspaceXmlMutationAsync", "private async Task ApplyOriginalWorkspaceXmlMutationAsync(",
+            ("ApplyOriginalWorkspaceXmlMutationAsync", "private async Task ApplyOriginalWorkspaceXmlMutationAsync(", self.primary,
              "observeCanonical: observe", "observeCanonical: null"),
-            ("ApplyWorkspaceXmlMutationAsync", "private async Task ApplyWorkspaceXmlMutationAsync(",
+            ("ApplyWorkspaceXmlMutationAsync", "private async Task ApplyWorkspaceXmlMutationAsync(", self.condition,
              "if (expectedOwner.HasValue && boundClient is null)", "if (false)"),
-            ("ApplyWorkspaceXmlMutationAsync", "private async Task ApplyWorkspaceXmlMutationAsync(",
+            ("ApplyWorkspaceXmlMutationAsync", "private async Task ApplyWorkspaceXmlMutationAsync(", self.condition,
              "read.Value.ContentRevision != expectedContentRevision", "false"),
-            ("ApplyWorkspaceXmlMutationAsync", "private async Task ApplyWorkspaceXmlMutationAsync(",
+            ("ApplyWorkspaceXmlMutationAsync", "private async Task ApplyWorkspaceXmlMutationAsync(", self.condition,
              "observeCanonical?.Invoke(replacementResult);", ""),
         )
-        for method, declaration, old, new in cases:
+        for method, declaration, check, old, new in cases:
             with self.subTest(guard=old):
-                self.reject_change(self.presenter, method, declaration, old, new, self.condition)
+                self.reject_change(self.presenter, method, declaration, old, new, check)
 
     def test_primary_arm_original_capture_gate_receipts_and_save_are_required(self):
         cases = (
@@ -200,6 +208,74 @@ class OwnerBoundEditorInventoryTests(unittest.TestCase):
             "public async Task<PrimaryArmEditorState?> PreparePrimaryArmEditAsync(",
             "read.Value.SavedRevision != expectedSavedRevision", "false", self.primary)
 
+    def test_split_condition_dispatch_requires_original_frame_and_typed_authority(self):
+        self.reject_change(self.condition_presenter, "ApplyConditionMonitorEditAsync",
+            "public Task<CommandResult<WorkspaceRevisionReceipt>> ApplyConditionMonitorEditAsync(",
+            "expectedContentRevision, expectedOwner, observe, operation.Token",
+            "expectedContentRevision, State.DisplayOwnerContext, observe, operation.Token", self.condition)
+        for old, new in (
+            ("LastWizardMutationResult?.Outcome == WorkspaceWizardOutcome.Unknown", "false"),
+            ('bound, original, "conditionmonitor"', 'bound, State, "conditionmonitor"'),
+            ("original.DisplayOwnerContext == stamp", "true"),
+            ("else if (_client is IOwnerBoundWorkspaceMutationClient)", "else if (false)"),
+            ("_client is IWorkspaceWizardMutationClient && monitor is { SourceDerivedEditAvailable: true }", "false"),
+            ("typed ? !monitor.SourceDerivedEditAvailable : !monitor.LegacySavedEditAvailable", "false"),
+            ("!IsDisplayGenerationCurrent(generation)", "false"),
+            ("State.WorkspaceId != id || State.ContentRevision != revision", "false"),
+            ("!IsOriginalPersistenceOwnerCurrent(owner)", "false"),
+            ("original.SavedRevision != revision", "false"),
+            ("tracks.Length != 1", "false"),
+            ("monitor.Tracks.Any(track => track.ActsAsAlternateTrack)", "false"),
+            ("string.IsNullOrWhiteSpace(monitor.SourceAuthorityDigest)", "false"),
+            ("request.Filled == track.Filled", "false"),
+            ("reviewed.SourceAuthorityDigest != monitor.SourceAuthorityDigest", "false"),
+            ("Confirmed: true", "Confirmed: false"),
+            ("expectedOwner: owner", "expectedOwner: State.DisplayOwnerContext"),
+            ("typedAction: typedAction", "typedAction: null"),
+            ("conditionReview: typedAction is WorkspaceConditionCorrection ? reviewRead : null", "conditionReview: null"),
+            ("result.Outcome != WorkspaceOperationOutcome.Success", "false"),
+            ("receipt.Id != id", "false"),
+            ("receipt.ContentRevision != revision + 1", "false"),
+            ("receipt.SavedRevision != original.SavedRevision", "false"),
+            ("observe?.Invoke(result);", ""),
+            ("await ApplyWorkspaceXmlMutationAsync(id, revision,", "await ApplyOriginalWorkspaceXmlMutationAsync(id, revision,"),
+        ):
+            with self.subTest(guard=old):
+                self.reject_change(self.condition_presenter, "ApplyConditionMonitorMutationAsync",
+                    "private async Task ApplyConditionMonitorMutationAsync(", old, new, self.condition)
+
+    def test_condition_shared_dispatch_requires_saved_sr5_and_never_falls_back_after_typed_result(self):
+        for old, new in (
+            ("observeCanonical = null,", "observeCanonical = null)"),
+            ("originalOwner != conditionReview.Owner", "false"),
+            ("!IsOriginalPersistenceOwnerCurrent(conditionReview.Owner)", "false"),
+            ("!IsDisplayGenerationCurrent(conditionReview.Generation)", "false"),
+            ("read.Value.SavedRevision != expectedContentRevision", "false"),
+            ('string.Equals(read.Value.Document.RulesetId, "sr5", StringComparison.OrdinalIgnoreCase)', "true"),
+            ('|| !string.Equals(read.Value.Document.RulesetId, "sr5", StringComparison.OrdinalIgnoreCase)', '|| string.Equals(read.Value.Document.RulesetId, "sr5", StringComparison.OrdinalIgnoreCase)'),
+            ("new WorkspaceWizardRequest(expectedWorkspaceId, expectedContentRevision,", "new WorkspaceWizardRequest(expectedWorkspaceId, State.ContentRevision,"),
+            ("expectedWorkspaceId, expectedContentRevision, typedAction), typedAction)", "expectedWorkspaceId, expectedContentRevision, typedAction), OtherAction)"),
+            ("typedClient.ApplyWizardMutationAsync(typedOwner, request,", "typedClient.ApplyWizardMutationAsync(CurrentOwner, request,"),
+            ("LastWizardMutationResult = new(WorkspaceWizardOutcome.Unknown,", "LastWizardMutationResult = new(WorkspaceWizardOutcome.Rejected,"),
+            ("dispatched ? WorkspaceWizardOutcome.Unknown : WorkspaceWizardOutcome.Rejected", "WorkspaceWizardOutcome.Rejected"),
+            ("result.Outcome == WorkspaceWizardOutcome.Legacy && dispatched", "false"),
+            ("!MatchesConditionWizardReceipt(result, request, typedOwner)", "false"),
+            ("if (result.Outcome != WorkspaceWizardOutcome.Legacy)", "if (result.Applied)"),
+            ("!result.Applied || result.Receipt is not { } receipt", "result.Receipt is not { } receipt"),
+            ("observeCanonical?.Invoke(applied);", ""),
+            ("if (typedAction is WorkspaceConditionCorrection)\n                            return new(false, null,", "if (false)\n                            return new(false, null,"),
+        ):
+            with self.subTest(guard=old):
+                self.reject_change(self.presenter, "ApplyWorkspaceXmlMutationAsync",
+                    "private async Task ApplyWorkspaceXmlMutationAsync(", old, new, self.condition)
+        for old in ("receipt.WorkspaceId == request.WorkspaceId", "receipt.OwnerId == owner.Owner.NormalizedValue",
+                    "receipt.OperationId == request.OperationId", "receipt.PreviousRevision == request.ExpectedContentRevision",
+                    "receipt.CommandDigest == Chummer.Application.Workspaces.WorkspaceWizardTransaction.RequestDigest(request)",
+                    "Chummer.Application.Workspaces.WorkspaceWizardTransaction.ValidLedger("):
+            with self.subTest(receipt=old):
+                self.reject_change(self.condition_presenter, "MatchesConditionWizardReceipt",
+                    "private static bool MatchesConditionWizardReceipt(", old, "true", self.condition)
+
     def test_condition_original_render_gate_receipts_and_dirty_semantics_are_required(self):
         for old, new in (
             ("CharacterOverviewState original = Coordinator.State;", "CharacterOverviewState original = LaterState;"),
@@ -217,6 +293,8 @@ class OwnerBoundEditorInventoryTests(unittest.TestCase):
                     "internal Task<bool> TryApplyBoundConditionMonitorEditAsync(", old, "false", self.condition)
         for old, new in (
             ("request, owner, workspaceId, original.ContentRevision", "request, owner, workspaceId, State.ContentRevision"),
+            ("!result.Success", "false"),
+            ("result.Outcome != WorkspaceOperationOutcome.Success", "false"),
             ("receipt.Id != workspaceId", "false"),
             ("receipt.ContentRevision != original.ContentRevision + 1", "false"),
             ("receipt.SavedRevision != original.SavedRevision", "false"),
@@ -255,17 +333,67 @@ class OwnerBoundEditorInventoryTests(unittest.TestCase):
             self.assertIsNone(inventory._csharp_method_source(path, "Refresh", "protected override void Refresh(",
                 declaring_type="public sealed class Wanted"))
 
+    def test_partial_members_must_be_unique_and_remain_in_the_owned_file(self):
+        persistence = FORWARD / UI_FILES[3]
+        cases = (
+            (self.condition_presenter, "ApplyConditionMonitorEditAsync", "public Task<CommandResult<WorkspaceRevisionReceipt>> ApplyConditionMonitorEditAsync(", self.condition),
+            (self.condition_presenter, "ApplyConditionMonitorMutationAsync", "private async Task ApplyConditionMonitorMutationAsync(", self.condition),
+            (self.condition_presenter, "MatchesConditionWizardReceipt", "private static bool MatchesConditionWizardReceipt(", self.condition),
+            (self.presenter, "ApplyPrimaryArmEditAsync", "public Task<CommandResult<WorkspaceRevisionReceipt>> ApplyPrimaryArmEditAsync(", self.primary),
+            (self.presenter, "ApplyOriginalWorkspaceXmlMutationAsync", "private async Task ApplyOriginalWorkspaceXmlMutationAsync(", self.primary),
+            (self.presenter, "PreparePrimaryArmEditAsync", "public async Task<PrimaryArmEditorState?> PreparePrimaryArmEditAsync(", self.primary),
+            (self.presenter, "ApplyWorkspaceXmlMutationAsync", "private async Task ApplyWorkspaceXmlMutationAsync(", self.condition),
+            (persistence, "RunOriginalPersistenceGestureAsync<T>", "private async Task<CommandResult<T>> RunOriginalPersistenceGestureAsync<T>(", self.condition),
+            (persistence, "IsOriginalPersistenceOwnerCurrent", "private bool IsOriginalPersistenceOwnerCurrent(", self.condition),
+            (persistence, "SaveAsync", "public Task<CommandResult<WorkspaceSaveReceipt>> SaveAsync(", self.primary),
+            (persistence, "SaveCoreAsync", "private async Task SaveCoreAsync(", self.primary),
+        )
+        for path, method, declaration, check in cases:
+            source = self.original_read(path)
+            body = inventory._csharp_method_source(path, method, declaration, declaring_type=self.declaring_type(path))
+            self.assertIsNotNone(body)
+            for other in (self.presenter, self.condition_presenter, persistence):
+                if other == path:
+                    continue
+                original_other = self.original_read(other)
+                opening = original_other.index("{", original_other.index(self.declaring_type(other))) + 1
+                alternate = (body.replace("async ", "", 1) if "async " in declaration
+                             else body.replace("public ", "public async ", 1)
+                             if declaration.startswith("public ") else body)
+                for copies, moved, member in ((1, False, body), (2, False, body), (1, True, body),
+                                               (1, False, alternate)):
+                    changes = {other: original_other[:opening] + "\n" + (member + "\n") * copies + original_other[opening:]}
+                    if moved:
+                        changes[path] = source.replace(body, "", 1)
+                    with self.subTest(method=method, other=other.name, copies=copies, moved=moved,
+                                      async_variant=member != body), patch.object(
+                            inventory, "_read_text", side_effect=lambda p: changes[p] if p in changes else self.original_read(p)):
+                        self.assertFalse(check())
+                # The same signature on an unrelated type grants no authority
+                # and does not create an ambiguity in the presenter partials.
+                changed = original_other + "\npublic sealed class Foreign\n{\n" + body + "\n}\n"
+                with self.subTest(method=method, other=other.name, unrelated=True), patch.object(inventory, "_read_text",
+                        side_effect=lambda p: changed if p == other else self.original_read(p)):
+                    self.assertTrue(check())
+
     def assert_damage_chain(self):
         self.assertTrue(inventory._owner_bound_editor_presenter_guarded(FORWARD, "ConditionMonitor"))
         self.assertTrue(inventory._owner_bound_editor_save_guarded(FORWARD))
         page = self.native / "Sr5PlaytimeDamageWizardPage.cs"
         declaring = "public sealed class Sr5PlaytimeDamageReviewPage"
         self.assertTrue(inventory._csharp_method_contains(page, "Sr5PlaytimeDamageReviewPage",
-            "public Sr5PlaytimeDamageReviewPage(", "_reviewFrame = coordinator.State;",
-            "_originalOwner = _reviewFrame.DisplayOwnerContext;", declaring_type=declaring))
+            "public Sr5PlaytimeDamageReviewPage(",
+            ": this(coordinator, store, journal, TimeProvider.System, null)", declaring_type=declaring))
+        self.assertTrue(inventory._csharp_method_contains(page, "Sr5PlaytimeDamageReviewPage",
+            "internal Sr5PlaytimeDamageReviewPage(", "_reviewFrame = coordinator.State;",
+            "_originalOwner = _reviewFrame.DisplayOwnerContext;",
+            "_originalOwner is not { IsValid: true } displayed",
+            "displayed.Owner != _journal.Quote.Original.AccountOwner",
+            "!_store.IsBoundTo(displayed.Owner, _journal.Quote.Original.WorkspaceId, _journal.Quote.Original.Track)",
+            declaring_type=declaring))
         self.assertTrue(inventory._csharp_method_contains(page, "Refresh", "protected override void Refresh(",
             "long renderGeneration = ++_renderGeneration;", "long appearanceGeneration = CaptureAppearanceGeneration();",
-            "ConfirmAsync(renderGeneration, appearanceGeneration, identity)", declaring_type=declaring))
+            "ConfirmAsync(renderGeneration, appearanceGeneration, identity, confirm, progress)", declaring_type=declaring))
         confirm = inventory._csharp_method_source(page, "ConfirmAsync", "private async Task ConfirmAsync(", declaring_type=declaring)
         self.assertIsNotNone(confirm)
         self.assertNotIn("TryReturnToReview(", confirm)
@@ -291,13 +419,25 @@ class OwnerBoundEditorInventoryTests(unittest.TestCase):
             "WithWorkspaceActivationGateAsync<WorkspaceSaveReceipt?>", "!IsNativeEditDisplayCurrent(expected)",
             "expected.ContentRevision != expected.SavedRevision", "expected.DisplayOwnerContext is not { IsValid: true } owner",
             "!isCurrentReview()", "await bound.ApplyConditionMonitorEditAsync(",
-            "request, owner, workspaceId, expected.ContentRevision", "committed.Id != workspaceId",
+            "request, owner, workspaceId, expected.ContentRevision",
+            "!mutation.Success || mutation.Outcome != WorkspaceOperationOutcome.Success", "committed.Id != workspaceId",
             "committed.ContentRevision != expected.ContentRevision + 1", "committed.SavedRevision != expected.SavedRevision",
-            "await persistence.SaveAsync(", "owner, workspaceId, committed.ContentRevision",
+            "committed.SavedRevision != committed.ContentRevision",
+            "CommandResult<WorkspaceSaveReceipt> saved = committed.SavedRevision == committed.ContentRevision",
+            "? await ReadConditionCheckpointAsync(owner, workspaceId, committed, cancellationToken)",
+            ": await persistence.SaveAsync(owner, workspaceId, committed.ContentRevision, cancellationToken)",
+            "!saved.Success || saved.Outcome != WorkspaceOperationOutcome.Success",
             "receipt.Id != workspaceId", "receipt.ContentRevision != committed.ContentRevision",
             "receipt.SavedRevision != committed.ContentRevision", "return receipt;",
             declaring_type=self.declaring_type(self.coordinator)))
         self.assertEqual(1, helper.count("!isCurrentReview()"))  # No new page cancellation after dispatch.
+        self.assertTrue(inventory._csharp_method_contains(self.coordinator, "ReadConditionCheckpointAsync",
+            "private async Task<CommandResult<WorkspaceSaveReceipt>> ReadConditionCheckpointAsync(",
+            "IOwnerBoundWorkspaceMutationClient client", "await client.GetWorkspaceAsync(owner, id, token)",
+            "!observed.Success || observed.Outcome != WorkspaceOperationOutcome.Success",
+            "observed.Value is not { } saved || saved.Id != id",
+            "saved.ContentRevision != committed.ContentRevision || saved.SavedRevision != committed.ContentRevision",
+            "return new(true, new(id,", declaring_type=self.declaring_type(self.coordinator)))
 
     def test_same_signature_sibling_or_nested_members_cannot_supply_actual_authority(self):
         persistence = FORWARD / UI_FILES[3]
@@ -312,7 +452,10 @@ class OwnerBoundEditorInventoryTests(unittest.TestCase):
             (persistence, "IsOriginalPersistenceOwnerCurrent", "private bool IsOriginalPersistenceOwnerCurrent(", self.condition),
             (persistence, "SaveAsync", "public Task<CommandResult<WorkspaceSaveReceipt>> SaveAsync(", self.primary),
             (persistence, "SaveCoreAsync", "private async Task SaveCoreAsync(", self.primary),
-            (self.presenter, "ApplyConditionMonitorEditAsync", "public Task<CommandResult<WorkspaceRevisionReceipt>> ApplyConditionMonitorEditAsync(", self.condition),
+            (self.condition_presenter, "ApplyConditionMonitorEditAsync", "public Task<CommandResult<WorkspaceRevisionReceipt>> ApplyConditionMonitorEditAsync(", self.condition),
+            (self.condition_presenter, "ApplyConditionMonitorMutationAsync", "private async Task ApplyConditionMonitorMutationAsync(", self.condition),
+            (self.condition_presenter, "MatchesConditionWizardReceipt", "private static bool MatchesConditionWizardReceipt(", self.condition),
+            (self.presenter, "ApplyWorkspaceXmlMutationAsync", "private async Task ApplyWorkspaceXmlMutationAsync(", self.condition),
             (self.native / "ConditionMonitorEditPage.cs", "Refresh", "protected override void Refresh(", self.condition),
             (self.native / "PrimaryArmPage.cs", "SaveAsync", "private async Task SaveAsync(", self.primary),
         )
@@ -366,10 +509,30 @@ class OwnerBoundEditorInventoryTests(unittest.TestCase):
 
     def test_damage_confirmation_rejects_owner_receipt_save_and_navigation_drift(self):
         cases = (
+            (self.native / "Sr5PlaytimeDamageWizardPage.cs", "Sr5PlaytimeDamageReviewPage", "public Sr5PlaytimeDamageReviewPage(",
+             ": this(coordinator, store, journal, TimeProvider.System, null)", ": this(OtherCoordinator, store, journal, TimeProvider.System, null)"),
+            (self.native / "Sr5PlaytimeDamageWizardPage.cs", "Sr5PlaytimeDamageReviewPage", "internal Sr5PlaytimeDamageReviewPage(",
+             "_reviewFrame = coordinator.State;", "_reviewFrame = LaterState;"),
+            (self.native / "Sr5PlaytimeDamageWizardPage.cs", "Refresh", "protected override void Refresh(",
+             "ConfirmAsync(renderGeneration, appearanceGeneration, identity, confirm, progress)", "ConfirmAsync(renderGeneration, appearanceGeneration, identity, OtherConfirm, progress)"),
+            (self.coordinator, "TryApplyAndSaveBoundConditionMonitorEditAsync", "internal Task<WorkspaceSaveReceipt?> TryApplyAndSaveBoundConditionMonitorEditAsync(",
+             "!mutation.Success", "false"),
+            (self.coordinator, "TryApplyAndSaveBoundConditionMonitorEditAsync", "internal Task<WorkspaceSaveReceipt?> TryApplyAndSaveBoundConditionMonitorEditAsync(",
+             "mutation.Outcome != WorkspaceOperationOutcome.Success", "false"),
+            (self.coordinator, "TryApplyAndSaveBoundConditionMonitorEditAsync", "internal Task<WorkspaceSaveReceipt?> TryApplyAndSaveBoundConditionMonitorEditAsync(",
+             "committed.SavedRevision == committed.ContentRevision", "false"),
+            (self.coordinator, "TryApplyAndSaveBoundConditionMonitorEditAsync", "internal Task<WorkspaceSaveReceipt?> TryApplyAndSaveBoundConditionMonitorEditAsync(",
+             "ReadConditionCheckpointAsync(owner, workspaceId, committed, cancellationToken)", "persistence.SaveAsync(owner, workspaceId, committed.ContentRevision, cancellationToken)"),
             (self.coordinator, "TryApplyAndSaveBoundConditionMonitorEditAsync", "internal Task<WorkspaceSaveReceipt?> TryApplyAndSaveBoundConditionMonitorEditAsync(",
              "owner, workspaceId, committed.ContentRevision", "State.DisplayOwnerContext.Value, workspaceId, committed.ContentRevision"),
             (self.coordinator, "TryApplyAndSaveBoundConditionMonitorEditAsync", "internal Task<WorkspaceSaveReceipt?> TryApplyAndSaveBoundConditionMonitorEditAsync(",
              "receipt.SavedRevision != committed.ContentRevision", "false"),
+            (self.coordinator, "ReadConditionCheckpointAsync", "private async Task<CommandResult<WorkspaceSaveReceipt>> ReadConditionCheckpointAsync(",
+             "client.GetWorkspaceAsync(owner, id, token)", "client.GetWorkspaceAsync(CurrentOwner, id, token)"),
+            (self.coordinator, "ReadConditionCheckpointAsync", "private async Task<CommandResult<WorkspaceSaveReceipt>> ReadConditionCheckpointAsync(",
+             "observed.Outcome != WorkspaceOperationOutcome.Success", "false"),
+            (self.coordinator, "ReadConditionCheckpointAsync", "private async Task<CommandResult<WorkspaceSaveReceipt>> ReadConditionCheckpointAsync(",
+             "saved.SavedRevision != committed.ContentRevision", "false"),
             (self.native / "Sr5PlaytimeDamageWizardPage.cs", "ConfirmAsync", "private async Task ConfirmAsync(",
              "_reviewFrame,", "Coordinator.State,"),
             (self.native / "Sr5PlaytimeDamageWizardPage.cs", "ConfirmAsync", "private async Task ConfirmAsync(",
@@ -387,6 +550,110 @@ class OwnerBoundEditorInventoryTests(unittest.TestCase):
                                   changed if p == path else self.original_read(p)):
                     with self.assertRaises(AssertionError):
                         self.assert_damage_chain()
+
+    def test_comments_strings_and_identifier_suffixes_cannot_supply_editor_guards(self):
+        cases = (
+            (self.presenter, "ApplyWorkspaceXmlMutationAsync", "private async Task ApplyWorkspaceXmlMutationAsync(",
+             "if (expectedOwner.HasValue && boundClient is null)", "if (false)", self.primary),
+            (self.presenter, "ApplyWorkspaceXmlMutationAsync", "private async Task ApplyWorkspaceXmlMutationAsync(",
+             "observeCanonical?.Invoke(replacementResult);", "return replacementResult;", self.condition),
+            (self.condition_presenter, "ApplyConditionMonitorMutationAsync", "private async Task ApplyConditionMonitorMutationAsync(",
+             "if (_client is IOwnerBoundWorkspaceProjectionClient bound)", "if (false)", self.condition),
+        )
+        for path, method, declaration, marker, replacement, check in cases:
+            for decoy in ("// " + marker + "\n", "/* " + marker + " */ ",
+                          "string decoy = " + json.dumps(marker) + "; ",
+                          'string decoy = @"' + marker.replace('"', '""') + '"; '):
+                with self.subTest(method=method, decoy=decoy):
+                    self.reject_change(path, method, declaration, marker, decoy + replacement, check)
+        for method in ("GetWorkspaceAsync", "ReplaceWorkspaceDocumentAsync"):
+            for check in (self.primary, self.condition):
+                with self.subTest(method=method, check=check.__name__):
+                    self.reject_change(self.presenter, "ApplyWorkspaceXmlMutationAsync",
+                        "private async Task ApplyWorkspaceXmlMutationAsync(",
+                        "boundClient." + method + "(", "unboundClient." + method + "(", check)
+
+    def test_empty_interfaces_cannot_borrow_commented_or_quoted_contracts(self):
+        for filename, declaring, checks in (
+            (UI_FILES[0], "public interface IOwnerBoundWorkspaceMutationPresenter",
+             (self.primary, self.condition)),
+            (UI_FILES[1], "public interface IOwnerBoundWorkspacePersistencePresenter",
+             (lambda: inventory._owner_bound_editor_save_guarded(FORWARD),)),
+        ):
+            interface = FORWARD / filename
+            original = self.original_read(interface)
+            contract = inventory._csharp_declaring_type_source(original, declaring)[0]
+            empty = declaring + " { }\n"
+            for decoy in ("", "/*\n" + contract + "\n*/", "\n".join("// " + line for line in contract.splitlines()),
+                          'class Decoy { const string Text = @"' + contract.replace('"', '""') + '"; }'):
+                changed = original.replace(contract, empty + decoy, 1)
+                with self.subTest(interface=filename, decoy=decoy[:20]), patch.object(inventory, "_read_text",
+                        side_effect=lambda p: changed if p == interface else self.original_read(p)):
+                    for check in checks:
+                        self.assertFalse(check())
+
+    def test_primary_arm_does_not_require_condition_partial_or_dispatch_parameters(self):
+        is_file = Path.is_file
+        with patch.object(Path, "is_file", lambda p: p != self.condition_presenter and is_file(p)):
+            self.assertTrue(self.primary())
+            self.assertFalse(self.condition())
+        source = self.original_read(self.presenter)
+        changed = source.replace("WorkspaceWizardAction? typedAction = null,", "")
+        changed = changed.replace("ConditionReviewRead? conditionReview = null)", ")")
+        self.assertNotEqual(source, changed)
+        with patch.object(inventory, "_read_text", side_effect=lambda p:
+                          changed if p == self.presenter else self.original_read(p)):
+            self.assertTrue(self.primary())
+
+    def test_condition_partial_is_hash_bound_and_referenced_for_phone_and_tablet(self):
+        tree = ast.parse(SCRIPT.read_text())
+        build = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "build_inventory")
+        inputs = next(node for node in ast.walk(build) if isinstance(node, ast.Assign)
+                      and any(isinstance(target, ast.Name) and target.id == "android_inputs" for target in node.targets))
+        self.assertEqual(1, sum(isinstance(node, ast.Constant)
+            and node.value == "CharacterOverviewPresenter.ConditionMonitor.cs" for node in ast.walk(inputs.value)))
+        mapping = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "_known_phone_mapping")
+        condition_refs = []
+        for node in ast.walk(mapping):
+            if isinstance(node, ast.Dict):
+                for key, value in zip(node.keys, node.values):
+                    if isinstance(key, ast.Constant) and key.value == "sourceRefs" and isinstance(value, ast.List):
+                        refs = [entry.value for entry in value.elts if isinstance(entry, ast.Constant)]
+                        if "chummer-presentation/Chummer.Presentation/Overview/ConditionMonitorEditorState.cs" in refs:
+                            self.assertEqual(len(value.elts), len(refs))
+                            condition_refs.append(refs)
+        self.assertEqual(2, len(condition_refs))
+        for refs in condition_refs:
+            self.assertEqual(1, refs.count("chummer-presentation/" + UI_FILES[4]))
+
+    def test_absent_legacy_and_core_roots_do_not_grant_primary_arm_coverage(self):
+        payload = json.loads((REPO / "docs/ANDROID_CHUMMER5_EDITABILITY_INVENTORY.generated.json").read_text())
+        rows = [row for row in payload["rows"] if row["phone"]["surface"] == "PrimaryArmPage"]
+        self.assertTrue(rows)
+        arguments = {name: {} if name in {"condition_e2e_receipts", "contact_pet_e2e_receipts"} else None
+            for name in list(inspect.signature(inventory._known_phone_mapping).parameters)[4:]}
+        with tempfile.TemporaryDirectory() as directory, patch.object(inventory, "REPO_ROOT", ANDROID):
+            for row in rows:
+                with self.subTest(row=row["id"]):
+                    mapped = inventory._known_phone_mapping(row, Path(directory) / "legacy", FORWARD,
+                        Path(directory) / "core", **arguments)
+                    self.assertIsNotNone(mapped)
+                    self.assertEqual("missing", mapped["status"])
+                    self.assertFalse(mapped.get("completionProven", False))
+
+    def test_dashboard_and_career_mappings_require_verified_legacy_source(self):
+        payload = json.loads((ANDROID / "docs/ANDROID_CHUMMER5_EDITABILITY_INVENTORY.generated.json").read_text())
+        rows = [row for row in payload["rows"] if row["phone"]["surface"] == "ConditionMonitorEditPage"
+                and ("ConditionMonitorUserControl.Designer.cs::" in row["id"]
+                     or "CharacterCareer.cs::Chummer.CharacterCareer::runtime::cb@" in row["id"])]
+        self.assertEqual(5, len(rows))
+        arguments = {name: {} if name in {"condition_e2e_receipts", "contact_pet_e2e_receipts"} else None
+                     for name in list(inspect.signature(inventory._known_phone_mapping).parameters)[4:]}
+        with tempfile.TemporaryDirectory() as directory, patch.object(inventory, "REPO_ROOT", ANDROID):
+            for row in rows:
+                with self.subTest(row=row["id"]):
+                    self.assertIsNone(inventory._known_phone_mapping(
+                        row, Path(directory) / "missing", FORWARD, WORKSPACE / "chummer-core-engine", **arguments))
 
     def test_new_interface_inputs_are_hash_bound_and_existing_rows_keep_evidence_boundary(self):
         # Inspect the real list, not unrelated source markers; do not generate an inventory.
