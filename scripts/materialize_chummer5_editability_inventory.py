@@ -6053,8 +6053,13 @@ def _validated_explicit_save_phone_e2e_receipt(
         "buildPageSha256": REPO_ROOT / "src" / "Chummer.Android" / "Native" / "BuildPage.cs",
         "morePageSha256": REPO_ROOT / "src" / "Chummer.Android" / "Native" / "MorePage.cs",
         "coordinatorSha256": REPO_ROOT / "src" / "Chummer.Android" / "Native" / "RunnerSessionCoordinator.cs",
+        "toolbarSaveCoordinatorSha256": REPO_ROOT / "src" / "Chummer.Android" / "Native" / "RunnerSessionCoordinator.ToolbarSave.cs",
+        "syncFeedbackCoordinatorSha256": REPO_ROOT / "src" / "Chummer.Android" / "Native" / "RunnerSessionCoordinator.SyncFeedback.cs",
+        "ownerBoundPersistenceInterfaceSha256": presentation_root / "Chummer.Presentation" / "IOwnerBoundWorkspacePersistenceClient.cs",
         "presenterInterfaceSha256": presentation_root / "Chummer.Presentation" / "Overview" / "ICharacterOverviewPresenter.cs",
         "presenterPersistenceSha256": presentation_root / "Chummer.Presentation" / "Overview" / "CharacterOverviewPresenter.Persistence.cs",
+        "presenterMutationSha256": presentation_root / "Chummer.Presentation" / "Overview" / "CharacterOverviewPresenter.WorkspaceMutations.cs",
+        "presenterConditionMonitorSha256": presentation_root / "Chummer.Presentation" / "Overview" / "CharacterOverviewPresenter.ConditionMonitor.cs",
     }
     if not all(
         path.is_file()
@@ -7461,80 +7466,85 @@ def _contains(path: Path, *markers: str) -> bool:
     return all(marker in text for marker in markers)
 
 
+_CSHARP_NON_CODE = re.compile(
+    r'//[^\n]*|/\*[\s\S]*?\*/|(?:\$?@|@\$)"(?:""|[^"])*"'
+    r'|\$?"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\''
+)
+
+
 def _csharp_method_source(
     path: Path,
     method_name: str,
     declaration_marker: str,
     *,
     declaring_type: str | None = None,
+    other_partials: tuple[Path, ...] = (),
 ) -> str | None:
-    """Return one exact C# method member, bounded by its declaring indentation."""
+    """Return one owned C# member, rejecting duplicates in reviewed partials."""
 
-    if not path.is_file():
+    if other_partials and declaring_type is None:
         return None
-    text = _read_text(path)
-    structural = text
-    if declaring_type is not None:
-        # Opt-in lexical bounds for these reviewed file-scoped C# sources, not
-        # a C# compiler. Preserve offsets, ignore comments/string/char literals,
-        # and fail closed for raw literals not used by the admitted source.
-        if '"""' in text:
+    parts = []
+    for source_path in (path, *other_partials):
+        if not source_path.is_file():
             return None
-        structural = re.sub(
-            r'//[^\n]*|/\*[\s\S]*?\*/|(?:\$?@|@\$)"(?:""|[^"])*"'
-            r'|\$?"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'',
-            lambda token: re.sub(r"[^\n]", " ", token.group(0)), text,
-        )
-        types = list(re.finditer(
-            rf"(?m)^(?P<indent>[ \t]*){re.escape(declaring_type)}(?=[\s:{{])", structural))
-        types = [match for match in types if
-                 structural.count("{", 0, match.start()) == structural.count("}", 0, match.start())]
-        if len(types) != 1:
-            return None
-        start = types[0]
-        opening = structural.find("{", start.end())
-        if opening < 0:
-            return None
-        depth, end = 0, None
-        for brace in re.finditer(r"[{}]", structural[opening:]):
-            depth += 1 if brace.group() == "{" else -1
-            if depth == 0:
-                end = opening + brace.end()
-                break
-        if end is None:
-            return None
-        text = text[start.start():end]
-        structural = structural[start.start():end]
+        text = _read_text(source_path)
+        structural = text
+        if declaring_type is not None:
+            bounded = _csharp_declaring_type_source(text, declaring_type)
+            if bounded is None:
+                return None
+            text, structural = bounded
+        parts.append((text, structural))
+    text = "\n".join(part[0] for part in parts)
+    structural = "\n".join(part[1] for part in parts)
     declaration = re.compile(
         rf"(?m)^(?P<indent>[ \t]*)(?:public|private|protected|internal)"
         rf"[^\n]*\b{re.escape(method_name)}\s*\("
     )
-    matches = [
+    candidates = [
         match
         for match in declaration.finditer(structural)
         if declaring_type is None or
         structural.count("{", 0, match.start()) - structural.count("}", 0, match.start()) == 1
+    ]
+    matches = [
+        match for match in candidates
         # A first-line parameter selector distinguishes real overloads without
         # borrowing markers from their bodies or an adjacent member.
         if declaration_marker in (
-            text[match.start():].partition("\n")[0]
+            structural[match.start():].partition("\n")[0]
             if declaration_marker.partition("(")[2] else match.group(0)
         )
     ]
-    if len(matches) != 1:
+    # Other partials can invalidate uniqueness, never supply the owned member.
+    if len(matches) != 1 or matches[0].start() >= len(parts[0][0]):
         return None
     match = matches[0]
     if declaring_type is not None:
-        # End at this member's own body, not a following member/type. Nested
-        # type members are excluded by depth above even with flat indentation.
-        parens, parameters_end = 0, None
-        for token in re.finditer(r"[()]", structural[match.end() - 1:]):
-            parens += 1 if token.group() == "(" else -1
-            if parens == 0:
-                parameters_end = match.end() - 1 + token.end()
-                break
+        # End at this member's own body, not the next member/type. Nested
+        # type members are excluded by depth even with flat indentation.
+        def parameter_end(candidate: re.Match[str]) -> int | None:
+            parens = 0
+            for token in re.finditer(r"[()]", structural[candidate.end() - 1:]):
+                parens += 1 if token.group() == "(" else -1
+                if parens == 0:
+                    return candidate.end() - 1 + token.end()
+            return None
+
+        parameters_end = parameter_end(match)
         if parameters_end is None:
             return None
+        parameters = re.sub(r"\s+", "", structural[match.end() - 1:parameters_end])
+        for candidate in candidates:
+            if candidate.start() == match.start():
+                continue
+            candidate_end = parameter_end(candidate)
+            # async and return type do not distinguish overloads; compare the
+            # whole parameter list so real forwarding overloads stay distinct.
+            if candidate_end is None or parameters == re.sub(
+                    r"\s+", "", structural[candidate.end() - 1:candidate_end]):
+                return None
         body = re.search(r"\{|=>|;", structural[parameters_end:])
         if body is None or body.group() == ";":
             return None
@@ -7561,21 +7571,72 @@ def _csharp_method_source(
     return text[match.start():end].rstrip()
 
 
+def _csharp_declaring_type_source(text: str, declaring_type: str) -> tuple[str, str] | None:
+    """Bound one top-level declaration, preserving source and lexical offsets."""
+    # Opt-in lexical bounds for these reviewed file-scoped C# sources, not
+    # a C# compiler. Preserve offsets, ignore comments/string/char literals,
+    # and fail closed for raw literals not used by the admitted source.
+    if '"""' in text:
+        return None
+    structural = _CSHARP_NON_CODE.sub(
+        lambda token: re.sub(r"[^\n]", " ", token.group(0)), text,
+    )
+    types = list(re.finditer(
+        rf"(?m)^(?P<indent>[ \t]*){re.escape(declaring_type)}(?=[\s:{{])", structural))
+    types = [match for match in types if
+             structural.count("{", 0, match.start()) == structural.count("}", 0, match.start())]
+    if len(types) != 1:
+        return None
+    start = types[0]
+    opening = structural.find("{", start.end())
+    if opening < 0:
+        return None
+    depth, end = 0, None
+    for brace in re.finditer(r"[{}]", structural[opening:]):
+        depth += 1 if brace.group() == "{" else -1
+        if depth == 0:
+            end = opening + brace.end()
+            break
+    if end is None:
+        return None
+    return text[start.start():end], structural[start.start():end]
+
+
 def _csharp_method_contains(
     path: Path,
     method_name: str,
     declaration_marker: str,
     *markers: str,
     declaring_type: str | None = None,
+    other_partials: tuple[Path, ...] = (),
 ) -> bool:
     """Require reviewed markers in order inside one exact C# method."""
 
-    source = _csharp_method_source(path, method_name, declaration_marker, declaring_type=declaring_type)
+    source = _csharp_method_source(path, method_name, declaration_marker,
+        declaring_type=declaring_type, other_partials=other_partials)
     if source is None:
         return False
+    # Keep the older unscoped recognizers unchanged. Scoped members must match
+    # code tokens, or complete literal tokens used by the reviewed expression.
+    non_code = list(_CSHARP_NON_CODE.finditer(source)) if declaring_type else []
     offset = 0
     for marker in markers:
         found = source.find(marker, offset)
+        while found >= 0 and declaring_type:
+            end = found + len(marker)
+            identifier_fragment = (
+                marker[0].isidentifier() and found > 0 and re.match(r"[\w@]", source[found - 1])
+                or re.match(r"\w", marker[-1]) and end < len(source) and re.match(r"\w", source[end])
+            )
+            hidden = any(
+                token.start() < end and token.end() > found
+                and (token.group().startswith(("//", "/*"))
+                     or token.start() < found or token.end() > end)
+                for token in non_code
+            )
+            if not identifier_fragment and not hidden:
+                break
+            found = source.find(marker, found + 1)
         if found < 0:
             return False
         offset = found + len(marker)
@@ -7585,65 +7646,179 @@ def _csharp_method_contains(
 def _owner_bound_editor_presenter_guarded(presentation_root: Path, kind: str) -> bool:
     """Inspect the declared source capability, not package, runtime or E2E proof.
 
-    The fail-closed interface default alone is insufficient. Both concrete
-    overloads must carry the original owner into the existing canonical observer.
+    The fail-closed interface default alone is insufficient. Each reviewed
+    overload must carry the original owner into the existing canonical observer.
     """
     if kind not in {"PrimaryArm", "ConditionMonitor"}:
         return False
     interface = presentation_root / "Chummer.Presentation/IOwnerBoundWorkspaceMutationClient.cs"
-    presenter = presentation_root / "Chummer.Presentation/Overview/CharacterOverviewPresenter.WorkspaceMutations.cs"
-    persistence = presentation_root / "Chummer.Presentation/Overview/CharacterOverviewPresenter.Persistence.cs"
+    overview = presentation_root / "Chummer.Presentation/Overview"
+    workspace = overview / "CharacterOverviewPresenter.WorkspaceMutations.cs"
+    condition = overview / "CharacterOverviewPresenter.ConditionMonitor.cs"
+    persistence = overview / "CharacterOverviewPresenter.Persistence.cs"
+    # A missing condition partial cannot remove primary-arm capability. When
+    # present it still participates in duplicate-member rejection.
+    partials = (workspace, persistence) + ((condition,) if condition.is_file() else ())
+    declaring = "public sealed partial class CharacterOverviewPresenter"
+    presenter = condition if kind == "ConditionMonitor" else workspace
+
+    def contains(path: Path, method: str, declaration: str, *markers: str) -> bool:
+        return _csharp_method_contains(path, method, declaration, *markers,
+            declaring_type=declaring, other_partials=tuple(p for p in partials if p != path))
+
     method = f"Apply{kind}EditAsync"
     signature = f"public Task<CommandResult<WorkspaceRevisionReceipt>> {method}("
-    body = _csharp_method_source(presenter, method, signature,
-        declaring_type="public sealed partial class CharacterOverviewPresenter")
+    body = _csharp_method_source(presenter, method, signature, declaring_type=declaring,
+        other_partials=tuple(p for p in partials if p != presenter))
     if body is None or body.count("RunOriginalPersistenceGestureAsync<WorkspaceRevisionReceipt>(") != 1:
         return False
     # Interfaces omit the access modifier. Bound the one declared interface;
     # no other client or default implementation can supply its signature.
     if not interface.is_file():
         return False
-    source = _read_text(interface)
-    marker = "public interface IOwnerBoundWorkspaceMutationPresenter\n{"
-    if source.count(marker) != 1:
+    bounded = _csharp_declaring_type_source(_read_text(interface),
+        "public interface IOwnerBoundWorkspaceMutationPresenter")
+    if bounded is None:
         return False
-    contract = source.split(marker, 1)[1].split("\n}", 1)[0]
+    contract = bounded[1]
     required = (f"Task<CommandResult<WorkspaceRevisionReceipt>> {method}(\n"
         f"        {kind}EditRequest request, OwnerContextStamp expectedOwner,")
     if contract.count(required) != 1:
         return False
-    arguments = ("expectedOwner, request.WorkspaceId,\n            request.ExpectedContentRevision"
-                 if kind == "PrimaryArm" else "expectedOwner, workspaceId,\n            expectedContentRevision")
-    target = ("request.WorkspaceId, request.ExpectedContentRevision, expectedOwner,"
-              if kind == "PrimaryArm" else "workspaceId, expectedContentRevision, expectedOwner,")
-    return (
-        _csharp_method_contains(presenter, method, signature,
-            f"{kind}EditRequest request, OwnerContextStamp expectedOwner,",
-            f"return RunOriginalPersistenceGestureAsync<WorkspaceRevisionReceipt>({arguments}",
-            "(_, observe) => ApplyOriginalWorkspaceXmlMutationAsync(", target,
-            f"WorkspaceXmlMutationCatalog.Apply{kind}Edit(xml, request), observe, ct));",
-            declaring_type="public sealed partial class CharacterOverviewPresenter")
-        and _csharp_method_contains(presenter, "ApplyOriginalWorkspaceXmlMutationAsync",
-            "private async Task ApplyOriginalWorkspaceXmlMutationAsync(",
-            "OwnerContextStamp originalOwner,", "await ApplyWorkspaceXmlMutationAsync(workspaceId, revision,",
-            "expectedOwner: originalOwner, observeCanonical: observe)",
-            declaring_type="public sealed partial class CharacterOverviewPresenter")
-        and _csharp_method_contains(presenter, "ApplyWorkspaceXmlMutationAsync",
-            "private async Task ApplyWorkspaceXmlMutationAsync(",
-            "CharacterWorkspaceId expectedWorkspaceId,", "long expectedContentRevision,",
-            "OwnerContextStamp? expectedOwner = null", "observeCanonical = null)",
-            "OwnerContextStamp? originalOwner = expectedOwner ?? originalState.DisplayOwnerContext;",
-            "if (expectedOwner.HasValue && boundClient is null)", "return;",
-            "originalOwner != State.DisplayOwnerContext", "return;",
-            "boundClient.GetWorkspaceAsync(", "originalOwner ?? throw",
+    shared = contains(workspace, "ApplyWorkspaceXmlMutationAsync",
+        "private async Task ApplyWorkspaceXmlMutationAsync(",
+        "CharacterWorkspaceId expectedWorkspaceId,", "long expectedContentRevision,",
+        "OwnerContextStamp? expectedOwner = null",
+        "Action<CommandResult<WorkspaceRevisionReceipt>>? observeCanonical = null",
+        "OwnerContextStamp? originalOwner = expectedOwner ?? originalState.DisplayOwnerContext;",
+        "if (expectedOwner.HasValue && boundClient is null)", "return;",
+        "originalOwner != State.DisplayOwnerContext", "return;",
+        "boundClient.GetWorkspaceAsync(", "originalOwner ?? throw",
+        "read.Value.ContentRevision != expectedContentRevision",
+        "boundClient.ReplaceWorkspaceDocumentAsync(", "originalOwner ?? throw",
+        "expectedWorkspaceId, expectedContentRevision, replacement,",
+        "observeCanonical?.Invoke(replacementResult);", "return replacementResult;")
+    if not shared or not _presenter_original_gesture_guarded(persistence,
+            declaring_type=declaring, other_partials=tuple(p for p in partials if p != persistence)):
+        return False
+    if kind == "PrimaryArm":
+        return (contains(workspace, method, signature,
+            "PrimaryArmEditRequest request, OwnerContextStamp expectedOwner,",
+            "return RunOriginalPersistenceGestureAsync<WorkspaceRevisionReceipt>(expectedOwner, request.WorkspaceId,\n"
+            "            request.ExpectedContentRevision, (_, observe) => ApplyOriginalWorkspaceXmlMutationAsync(",
+            "request.WorkspaceId, request.ExpectedContentRevision, expectedOwner,",
+            "WorkspaceXmlMutationCatalog.ApplyPrimaryArmEdit(xml, request), observe, ct));")
+            and contains(workspace, "ApplyOriginalWorkspaceXmlMutationAsync",
+                "private async Task ApplyOriginalWorkspaceXmlMutationAsync(",
+                "OwnerContextStamp originalOwner,", "await ApplyWorkspaceXmlMutationAsync(workspaceId, revision,",
+                "expectedOwner: originalOwner, observeCanonical: observe)"))
+
+    mutation = _csharp_method_source(condition, "ApplyConditionMonitorMutationAsync",
+        "private async Task ApplyConditionMonitorMutationAsync(", declaring_type=declaring,
+        other_partials=(workspace, persistence))
+    if mutation is None or mutation.count("await ApplyWorkspaceXmlMutationAsync(") != 1:
+        return False
+    if "ReplaceWorkspaceDocumentAsync(" in mutation or "SaveAsync(" in mutation:
+        return False
+    return (contains(condition, method, signature,
+        "ConditionMonitorEditRequest request, OwnerContextStamp expectedOwner,",
+        "CharacterWorkspaceId workspaceId, long expectedContentRevision, CancellationToken ct)",
+        "return RunOriginalPersistenceGestureAsync<WorkspaceRevisionReceipt>(expectedOwner, workspaceId,\n"
+        "            expectedContentRevision, async (original, observe) =>",
+        "using PresenterOperationLease operation = EnterPresenterOperation(ct);",
+        "await ApplyConditionMonitorMutationAsync(request, original, workspaceId,\n"
+        "                    expectedContentRevision, expectedOwner, observe, operation.Token)")
+        and contains(condition, "ApplyConditionMonitorMutationAsync",
+            "private async Task ApplyConditionMonitorMutationAsync(",
+            "CharacterOverviewState original, CharacterWorkspaceId id, long revision,",
+            "OwnerContextStamp? owner, Action<CommandResult<WorkspaceRevisionReceipt>?>? observe,",
+            "if (LastWizardMutationRequest?.Action is WorkspaceConditionCorrection\n"
+            "            && LastWizardMutationResult?.Outcome == WorkspaceWizardOutcome.Unknown)",
+            "observe?.Invoke(new(false, null,", "WorkspaceOperationOutcome.Unavailable));", "return;",
+            "long generation = CaptureDisplayGeneration();",
+            "if (_client is IOwnerBoundWorkspaceProjectionClient bound)",
+            "await WorkspaceSectionRenderer.RenderCheckedSectionAsync(",
+            'bound, original, "conditionmonitor", null, null, ct)',
+            "observe is not null && owner is { IsValid: true } stamp && original.DisplayOwnerContext == stamp",
+            "reviewRead = new(stamp, generation, document);",
+            "else if (_client is IOwnerBoundWorkspaceMutationClient)\n"
+            "                throw new InvalidOperationException(",
+            "bool typed = _client is IWorkspaceWizardMutationClient && monitor is { SourceDerivedEditAvailable: true };",
+            "monitor is not { CareerEditable: true }",
+            "typed ? !monitor.SourceDerivedEditAvailable : !monitor.LegacySavedEditAvailable",
+            "!IsDisplayGenerationCurrent(generation)",
+            "State.WorkspaceId != id || State.ContentRevision != revision",
+            "!IsOriginalPersistenceOwnerCurrent(owner)", "if (typed)",
+            "monitor.Tracks.Where(track => track.Track == request.Track).ToArray()",
+            "original.SavedRevision != revision || revision == long.MaxValue",
+            "request.Track is not (WorkspaceConditionMonitorTrack.Physical or WorkspaceConditionMonitorTrack.Stun)",
+            "tracks.Length != 1 || monitor.Tracks.Any(track => track.ActsAsAlternateTrack)",
+            "string.IsNullOrWhiteSpace(monitor.SourceAuthorityDigest)",
+            "track.EditableMaximum is <= 0 or > 1000 || track.Filled < 0 || track.Filled > track.EditableMaximum",
+            "request.Filled < 0 || request.Filled > track.EditableMaximum || request.Filled == track.Filled",
+            "original.ActiveConditionMonitor is { } reviewed",
+            "reviewed.SourceAuthorityDigest != monitor.SourceAuthorityDigest",
+            "reviewed.Tracks.Count(row => row == track) != 1",
+            "typedAction = new WorkspaceConditionCorrection(",
+            "request.Track == WorkspaceConditionMonitorTrack.Physical, track.Filled,",
+            "track.EditableMaximum, request.Filled, monitor.SourceAuthorityDigest, Confirmed: true)",
+            "catch (Exception error)", "observe?.Invoke(new(false, null, error.Message, WorkspaceOperationOutcome.Unavailable));",
+            "return;", "await ApplyWorkspaceXmlMutationAsync(id, revision,",
+            "WorkspaceXmlMutationCatalog.ApplyConditionMonitorEdit(xml, request, monitor), ct,",
+            "expectedOwner: owner,", "typedAction: typedAction,",
+            "conditionReview: typedAction is WorkspaceConditionCorrection ? reviewRead : null,",
+            "observeCanonical: result =>", "if (result.Success && (result.Outcome != WorkspaceOperationOutcome.Success",
+            "result.Value is not { } receipt || receipt.Id != id",
+            "revision == long.MaxValue || receipt.ContentRevision != revision + 1",
+            "receipt.SavedRevision != original.SavedRevision", "receipt.SavedRevision != receipt.ContentRevision",
+            "result = new(false, null,", "WorkspaceOperationOutcome.Unavailable);", "observe?.Invoke(result);")
+        and contains(workspace, "ApplyWorkspaceXmlMutationAsync", "private async Task ApplyWorkspaceXmlMutationAsync(",
+            "observeCanonical = null,", "WorkspaceWizardAction? typedAction = null,",
+            "ConditionReviewRead? conditionReview = null)",
+            "if (conditionReview is not null)",
+            "typedAction is not WorkspaceConditionCorrection || boundClient is null",
+            "originalOwner != conditionReview.Owner", "!IsOriginalPersistenceOwnerCurrent(conditionReview.Owner)",
+            "!IsDisplayGenerationCurrent(conditionReview.Generation)",
+            "State.WorkspaceId != expectedWorkspaceId || State.ContentRevision != expectedContentRevision",
+            "State.DisplayOwnerContext != conditionReview.Owner", "WorkspaceOperationOutcome.Conflict);",
+            "read = conditionReview?.Document ?? await (boundClient is null",
+            "if (!read.Success || read.Value is null)", "read.Value.Id.Value,", "expectedWorkspaceId.Value,",
             "read.Value.ContentRevision != expectedContentRevision",
-            "boundClient.ReplaceWorkspaceDocumentAsync(", "originalOwner ?? throw",
-            "expectedWorkspaceId, expectedContentRevision, replacement,",
-            "observeCanonical?.Invoke(replacementResult);", "return replacementResult;",
-            declaring_type="public sealed partial class CharacterOverviewPresenter")
-        and _presenter_original_gesture_guarded(persistence,
-            declaring_type="public sealed partial class CharacterOverviewPresenter")
-    )
+            "read.Value.Document.Format != WorkspaceDocumentFormat.NativeXml",
+            "if (typedAction is WorkspaceConditionCorrection\n"
+            "                            && (read.Outcome != WorkspaceOperationOutcome.Success",
+            "read.Value.SavedRevision != expectedContentRevision",
+            '|| !string.Equals(read.Value.Document.RulesetId, "sr5", StringComparison.OrdinalIgnoreCase)',
+            "WorkspaceOperationOutcome.Unavailable);",
+            "if (typedAction is not null && _client is IWorkspaceWizardMutationClient typedClient)",
+            "originalOwner is not { IsValid: true } typedOwner", "WorkspaceOperationOutcome.Unavailable);",
+            "new WorkspaceWizardRequest(expectedWorkspaceId, expectedContentRevision,",
+            "WorkspaceWizardTransaction.OperationIdentity(", "expectedWorkspaceId, expectedContentRevision, typedAction), typedAction)",
+            "LastWizardMutationRequest = request;",
+            "if (typedAction is WorkspaceConditionCorrection) _conditionMutationOwner = typedOwner;",
+            "result = await typedClient.ApplyWizardMutationAsync(typedOwner, request, () =>",
+            "dispatched = true;", "WizardMutationDispatched = true;",
+            "LastWizardMutationResult = new(WorkspaceWizardOutcome.Unknown,",
+            "catch", "LastWizardMutationResult = new(dispatched ? WorkspaceWizardOutcome.Unknown : WorkspaceWizardOutcome.Rejected,",
+            "throw;", "if (typedAction is WorkspaceConditionCorrection",
+            "result.Outcome == WorkspaceWizardOutcome.Legacy && dispatched",
+            "!MatchesConditionWizardReceipt(result, request, typedOwner)",
+            "result = new(WorkspaceWizardOutcome.Unknown,", "LastWizardMutationResult = result;",
+            "if (result.Outcome != WorkspaceWizardOutcome.Legacy)",
+            "if (!result.Applied || result.Receipt is not { } receipt)", "WorkspaceOperationOutcome.Unavailable);",
+            "var applied = new CommandResult<WorkspaceRevisionReceipt>(true,",
+            "new(expectedWorkspaceId, receipt.CommittedRevision, receipt.CommittedRevision), null,",
+            "WorkspaceOperationOutcome.Success);", "observeCanonical?.Invoke(applied);", "return applied;",
+            "if (typedAction is WorkspaceConditionCorrection)\n"
+            "                            return new(false, null,", "WorkspaceOperationOutcome.Unavailable);",
+            "LastWizardMutationResult = null;", "string mutatedXml = mutateXml(read.Value.Document.Content);")
+        and contains(condition, "MatchesConditionWizardReceipt", "private static bool MatchesConditionWizardReceipt(",
+            "=> !result.Applied || result.Receipt is { } receipt",
+            "receipt.WorkspaceId == request.WorkspaceId", "receipt.OwnerId == owner.Owner.NormalizedValue",
+            "receipt.OperationId == request.OperationId", "receipt.PreviousRevision == request.ExpectedContentRevision",
+            "receipt.CommandDigest == Chummer.Application.Workspaces.WorkspaceWizardTransaction.RequestDigest(request)",
+            "Chummer.Application.Workspaces.WorkspaceWizardTransaction.ValidLedger(",
+            "request.WorkspaceId, receipt.CommittedRevision, [receipt])"))
 
 
 def _owner_bound_editor_save_guarded(presentation_root: Path) -> bool:
@@ -7651,17 +7826,21 @@ def _owner_bound_editor_save_guarded(presentation_root: Path) -> bool:
     interface = presentation_root / "Chummer.Presentation/IOwnerBoundWorkspacePersistenceClient.cs"
     if not interface.is_file():
         return False
-    source = _read_text(interface)
-    marker = "public interface IOwnerBoundWorkspacePersistencePresenter\n{"
-    if source.count(marker) != 1:
+    bounded = _csharp_declaring_type_source(_read_text(interface),
+        "public interface IOwnerBoundWorkspacePersistencePresenter")
+    if bounded is None:
         return False
-    contract = source.split(marker, 1)[1].split("\n}", 1)[0]
+    contract = bounded[1]
     return (contract.count("Task<CommandResult<WorkspaceSaveReceipt>> SaveAsync(\n"
             "        OwnerContextStamp originalOwner, CharacterWorkspaceId workspaceId,\n"
             "        long expectedContentRevision, CancellationToken ct);") == 1
         and _presenter_save_authority_guarded(presentation_root /
             "Chummer.Presentation/Overview/CharacterOverviewPresenter.Persistence.cs",
-            declaring_type="public sealed partial class CharacterOverviewPresenter"))
+            declaring_type="public sealed partial class CharacterOverviewPresenter",
+            other_partials=tuple(path for path in (
+                presentation_root / "Chummer.Presentation/Overview/CharacterOverviewPresenter.WorkspaceMutations.cs",
+                presentation_root / "Chummer.Presentation/Overview/CharacterOverviewPresenter.ConditionMonitor.cs",
+            ) if path.is_file())))
 
 
 def _native_editor_frame_guarded(coordinator: Path) -> bool:
@@ -7707,7 +7886,11 @@ def _native_primary_arm_owner_guarded(native: Path, presentation_root: Path) -> 
             "if (!OriginalViewIsCurrent()) return null;", "read.Value.Id.Value, currentWorkspace.Value.Value",
             "read.Value.ContentRevision != expectedContentRevision", "read.Value.SavedRevision != expectedSavedRevision",
             "return OriginalViewIsCurrent() ? editor : null;",
-            declaring_type="public sealed partial class CharacterOverviewPresenter")
+            declaring_type="public sealed partial class CharacterOverviewPresenter",
+            other_partials=tuple(path for path in (
+                presenter.parent / "CharacterOverviewPresenter.Persistence.cs",
+                presenter.parent / "CharacterOverviewPresenter.ConditionMonitor.cs",
+            ) if path.is_file()))
         and _csharp_method_contains(native / "BuildPage.cs", "AddDossier", "private void AddDossier(",
             "CharacterOverviewState original = Coordinator.State;", "CaptureAppearanceGeneration();",
             "long render = _dossierRenderGeneration;", "render != _dossierRenderGeneration",
@@ -7821,9 +8004,26 @@ def _native_condition_owner_guarded(native: Path, presentation_root: Path, *, ta
             "original.DisplayOwnerContext is not { IsValid: true } owner", "original.WorkspaceId is not { } workspaceId",
             "IOwnerBoundWorkspaceMutationPresenter bound", "await bound.ApplyConditionMonitorEditAsync(",
             "request, owner, workspaceId, original.ContentRevision, cancellationToken)",
-            "!result.Success || result.Value is not { } receipt", "receipt.Id != workspaceId",
+            "!result.Success || result.Outcome != WorkspaceOperationOutcome.Success",
+            "result.Value is not { } receipt", "receipt.Id != workspaceId",
             "receipt.ContentRevision != original.ContentRevision + 1", "receipt.SavedRevision != original.SavedRevision",
+            "receipt.SavedRevision != receipt.ContentRevision", "return Unverified();",
+            "if (receipt.SavedRevision == receipt.ContentRevision)",
+            "await ReadConditionCheckpointAsync(owner, workspaceId, receipt, cancellationToken)",
+            "!saved.Success || saved.Outcome != WorkspaceOperationOutcome.Success",
+            "saved.Value is not { } checkpoint", "return Unverified();",
+            "await PublishConditionCheckpointAsync(original, owner, checkpoint);", "return true;",
             "!IsNativeMutationObservationCurrent(original, receipt.ContentRevision)", "State.SavedRevision != original.SavedRevision",
+            declaring_type="public sealed partial class RunnerSessionCoordinator")
+        and _csharp_method_contains(coordinator, "ReadConditionCheckpointAsync",
+            "private async Task<CommandResult<WorkspaceSaveReceipt>> ReadConditionCheckpointAsync(",
+            "_client is not IOwnerBoundWorkspaceMutationClient client", "WorkspaceOperationOutcome.Unavailable);",
+            "await client.GetWorkspaceAsync(owner, id, token)",
+            "!observed.Success || observed.Outcome != WorkspaceOperationOutcome.Success",
+            "observed.Value is not { } saved || saved.Id != id",
+            "saved.ContentRevision != committed.ContentRevision || saved.SavedRevision != committed.ContentRevision",
+            "WorkspaceOperationOutcome.Unavailable);", "return new(true, new(id,",
+            "ContentRevision: saved.ContentRevision, SavedRevision: saved.SavedRevision), null, WorkspaceOperationOutcome.Success)",
             declaring_type="public sealed partial class RunnerSessionCoordinator"))
 
 
@@ -7920,7 +8120,130 @@ def _native_collection_owner_guarded(page: Path, coordinator: Path) -> bool:
     )
 
 
-def _presenter_save_authority_guarded(path: Path, *, declaring_type: str | None = None) -> bool:
+def _native_explicit_save_guarded(native: Path, presentation_root: Path) -> bool:
+    """Follow both buttons through the current toolbar receipt/notice authority."""
+    coordinator = native / "RunnerSessionCoordinator.cs"
+    toolbar = native / "RunnerSessionCoordinator.ToolbarSave.cs"
+    feedback = native / "RunnerSessionCoordinator.SyncFeedback.cs"
+    parts = (coordinator, toolbar, feedback)
+    coordinator_type = "public sealed partial class RunnerSessionCoordinator"
+
+    def member(path: Path, name: str, declaration: str, *markers: str) -> bool:
+        return _csharp_method_contains(path, name, declaration, *markers,
+            declaring_type=coordinator_type,
+            other_partials=tuple(part for part in parts if part != path))
+
+    if not all(path.is_file() for path in parts):
+        return False
+    bounded = _csharp_declaring_type_source(_read_text(coordinator), coordinator_type)
+    toolbar_type = _csharp_declaring_type_source(_read_text(toolbar), coordinator_type)
+    if bounded is None or toolbar_type is None:
+        return False
+    return (
+        _csharp_method_contains(native / "BuildPage.cs", "BuildPage", "public BuildPage(",
+            'AutomationId = "build-save-runner"',
+            "Command = new Command(async () => await RunAsync(SaveRunnerAsync))",
+            "ToolbarItems.Add(_save);", declaring_type="public sealed class BuildPage")
+        and _csharp_method_contains(native / "BuildPage.cs", "SaveRunnerAsync", "private async Task SaveRunnerAsync(",
+            "var original = Coordinator.State;", "long appearance = CaptureAppearanceGeneration();",
+            "if (!IsCurrentAppearanceGeneration(appearance) || !Coordinator.CanSaveToolbarRunner) return;",
+            "if (!Coordinator.IsCreationFinalizationDisplayCurrent(original))",
+            "Coordinator.RefuseToolbarSaveBeforeDispatch(original);", "return;",
+            "await Coordinator.SaveAsync();", declaring_type="public sealed class BuildPage")
+        and _csharp_method_contains(native / "MorePage.cs", "AddFiles", "private void AddFiles(",
+            'save.AutomationId = "more-save-runner"',
+            "save.Clicked += async (_, _) => await RunAsync(() => Coordinator.SaveAsync());",
+            declaring_type="public class MorePage")
+        and member(coordinator, "SaveAsync", "public async Task SaveAsync(",
+            "if (_client is IOwnerBoundWorkspaceMutationClient)",
+            "await SaveToolbarRunnerAsync(cancellationToken);", "return;",
+            "CharacterOverviewState original = State;", "_durableSaveNotice = null;",
+            "else await _presenter.SaveAsync(cancellationToken);",
+            "bool durableSaveVerified = IsSyncDisplayCurrent(display)",
+            "IsNativePersistenceViewCurrent(original, receipt?.ContentRevision ?? State.ContentRevision)",
+            "State.Error is null", "State.ContentRevision > 0", "State.ContentRevision == State.SavedRevision",
+            "if (durableSaveVerified && State.WorkspaceId is { } verifiedWorkspaceId)",
+            "_durableSaveNotice = new NativeDurableSaveNotice(",
+            "verifiedWorkspaceId,", "receipt?.SavedRevision ?? State.SavedRevision)",
+            "OriginalOwner = original.DisplayOwnerContext",
+            "SetSyncDisplayNotice(display, SaveSyncMessage(original.DisplayOwnerContext, syncResult));")
+        and "public bool CanSaveToolbarRunner => !IsBusy && Volatile.Read(ref _toolbarSaveBusy) == 0\n"
+            "        && State.Profile is not null && !HasPendingToolbarSaveConfirmation(State)\n"
+            "        && CurrentToolbarSaveOutcome?.RequiresReview != true;" in toolbar_type[1]
+        and member(toolbar, "SaveToolbarRunnerAsync", "private async Task SaveToolbarRunnerAsync(",
+            "if (!CanSaveToolbarRunner || Interlocked.CompareExchange(ref _toolbarSaveBusy, 1, 0) != 0) return;",
+            "CharacterOverviewState original = State;",
+            "if (original.DisplayOwnerContext is not { IsValid: true } owner || original.WorkspaceId is not { } id",
+            "|| original.ContentRevision <= 0 || !IsNativePersistenceOwnerCurrent(owner)",
+            "|| _presenter is not IOwnerBoundWorkspacePersistencePresenter bound)",
+            "RefuseToolbarSaveBeforeDispatch(original);", "return;",
+            "if (HasPendingToolbarSaveConfirmation(original)) return;",
+            "if (_toolbarSaveOutcomes.TryGetValue((owner.Owner, id), out var retained) && retained.RequiresReview) return;",
+            "display = BeginSyncDisplay(original, outcome.Message);", "_durableSaveNotice = null;",
+            "WorkspaceSaveObservation observed = await bound.ObserveSaveAsync(owner, id, original.ContentRevision, ct);",
+            "CommandResult<WorkspaceSaveReceipt>? saved = observed.CanonicalResult;",
+            "bool verified = saved is { Success: true, Value: { } receipt }",
+            "&& receipt.Id == id && receipt.ContentRevision == original.ContentRevision",
+            "&& receipt.SavedRevision == original.ContentRevision;",
+            "outcome = verified", "Status = ToolbarSaveStatus.Saved",
+            "Status = observed.RefusedBeforeDispatch || saved is { Success: false, Value: null,",
+            "Outcome: WorkspaceOperationOutcome.Missing or WorkspaceOperationOutcome.Conflict or WorkspaceOperationOutcome.Corrupt }",
+            "? ToolbarSaveStatus.Refused : ToolbarSaveStatus.Uncertain",
+            "if (outcome.Status == ToolbarSaveStatus.Refused)",
+            "outcome = outcome with { RequiresReview = false, Message = RefusedToolbarSaveMessage };",
+            "SetToolbarSaveOutcome(outcome);",
+            "if (!verified || !IsNativePersistenceViewCurrent(original, original.ContentRevision)) return;",
+            "await RefreshLifeModuleDashboardAfterSaveAsync(original, saved!.Value!, ct);",
+            "if (State.Error is not null || State.SavedRevision != original.ContentRevision) return;",
+            "expectedOwner: owner);",
+            "if (!IsSyncDisplayCurrent(display) || !IsNativePersistenceViewCurrent(original, original.ContentRevision)",
+            "|| State.Error is not null || State.SavedRevision != original.ContentRevision) return;",
+            "string message = SaveSyncMessage(owner, observation?.Result);",
+            "_durableSaveNotice = new NativeDurableSaveNotice(id, original.ContentRevision) { OriginalOwner = owner };",
+            "display.SavedRevision = original.ContentRevision;", "SetSyncDisplayNotice(display, message);",
+            "catch (Exception error) when (error is not OutOfMemoryException)",
+            "outcome.Status == ToolbarSaveStatus.Saving",
+            "Status = ToolbarSaveStatus.Uncertain", "finally",
+            "Interlocked.Exchange(ref _toolbarSaveBusy, 0);")
+        and member(coordinator, "IsNativePersistenceOwnerCurrent", "private bool IsNativePersistenceOwnerCurrent(",
+            "if (_client is not IOwnerBoundWorkspaceMutationClient bound) return originalOwner is null;",
+            "originalOwner is { IsValid: true } owner && bound.CaptureOwnerContext() == owner;", "return false;")
+        and member(coordinator, "IsNativePersistenceViewCurrent", "private bool IsNativePersistenceViewCurrent(",
+            "State.WorkspaceId == original.WorkspaceId && State.ContentRevision == revision",
+            "State.DisplayOwnerContext == original.DisplayOwnerContext",
+            "IsNativePersistenceOwnerCurrent(original.DisplayOwnerContext)")
+        and "public bool HasDurableSaveNotice\n"
+            "        => _durableSaveNotice is { } saved && saved.Matches(State)\n"
+            "           && IsNativePersistenceOwnerCurrent(saved.OriginalOwner);" in bounded[1]
+        and _csharp_method_contains(coordinator, "Matches", "public bool Matches(CharacterOverviewState state)",
+            "state.Error is null", "state.DisplayOwnerContext == OriginalOwner",
+            "state.WorkspaceId is { } activeWorkspaceId",
+            "string.Equals(WorkspaceId.Value, activeWorkspaceId.Value, StringComparison.Ordinal)",
+            "SavedRevision > 0", "state.ContentRevision == SavedRevision", "state.SavedRevision == SavedRevision",
+            declaring_type="public sealed record NativeDurableSaveNotice(")
+        and member(feedback, "IsSyncDisplayCurrent", "private bool IsSyncDisplayCurrent(",
+            "ReferenceEquals(_syncDisplay, display) && !_lifetime.IsCancellationRequested",
+            "display.Observe(State) && IsNativePersistenceOwnerCurrent(display.Authority)")
+        and member(feedback, "SetSyncDisplayNotice", "private void SetSyncDisplayNotice(",
+            "if (!IsSyncDisplayCurrent(display) || !ReferenceEquals(_notice, display.Text)) return;",
+            "display.Text = new(text.AsSpan());", "display.Terminal = true;", "_notice = display.Text;")
+        and _csharp_method_contains(
+            presentation_root / "Chummer.Presentation/Overview/CharacterOverviewPresenter.Persistence.cs",
+            "ObserveSaveAsync", "public async Task<WorkspaceSaveObservation> ObserveSaveAsync(",
+            "CharacterOverviewState originalState = State;",
+            "if (!originalOwner.IsValid || originalState.DisplayOwnerContext != originalOwner",
+            "|| originalState.WorkspaceId != workspaceId || expectedContentRevision <= 0",
+            "|| originalState.ContentRevision != expectedContentRevision",
+            "|| !IsOriginalPersistenceOwnerCurrent(originalOwner))",
+            "return new(null, RefusedBeforeDispatch: true);",
+            "CommandResult<WorkspaceSaveReceipt>? observed = null;",
+            "await SaveCoreAsync(originalState, ct, result => observed = result)", "return new(observed);",
+            declaring_type="public sealed partial class CharacterOverviewPresenter")
+    )
+
+
+def _presenter_save_authority_guarded(path: Path, *, declaring_type: str | None = None,
+        other_partials: tuple[Path, ...] = ()) -> bool:
     """Follow both public save entrypoints into the same owner-bound implementation.
 
     SaveAsync intentionally delegates rather than declaring async itself. Require
@@ -7932,7 +8255,7 @@ def _presenter_save_authority_guarded(path: Path, *, declaring_type: str | None 
             path, "SaveAsync", "public Task SaveAsync(",
             "CancellationToken ct)",
             "=> SaveCoreAsync(State, ct);",
-            declaring_type=declaring_type,
+            declaring_type=declaring_type, other_partials=other_partials,
         )
         and _csharp_method_contains(
             path, "SaveAsync", "public Task<CommandResult<WorkspaceSaveReceipt>> SaveAsync(",
@@ -7940,7 +8263,7 @@ def _presenter_save_authority_guarded(path: Path, *, declaring_type: str | None 
             "CharacterWorkspaceId workspaceId, long expectedContentRevision, CancellationToken ct)",
             "=> RunOriginalPersistenceGestureAsync<WorkspaceSaveReceipt>(originalOwner, workspaceId,",
             "expectedContentRevision, (state, observe) => SaveCoreAsync(state, ct, observe));",
-            declaring_type=declaring_type,
+            declaring_type=declaring_type, other_partials=other_partials,
         )
         and _csharp_method_contains(
             path, "SaveCoreAsync", "private async Task SaveCoreAsync(",
@@ -7969,13 +8292,14 @@ def _presenter_save_authority_guarded(path: Path, *, declaring_type: str | None 
             "if (!IsOriginalPersistenceOwnerCurrent(originalOwner) || !IsDisplayGenerationCurrent(displayGeneration))",
             '"postcommit save recovery"',
             "PublishPostCommitState(State with",
-            declaring_type=declaring_type,
+            declaring_type=declaring_type, other_partials=other_partials,
         )
-        and _presenter_original_gesture_guarded(path, declaring_type=declaring_type)
+        and _presenter_original_gesture_guarded(path, declaring_type=declaring_type, other_partials=other_partials)
     )
 
 
-def _presenter_original_gesture_guarded(path: Path, *, declaring_type: str | None = None) -> bool:
+def _presenter_original_gesture_guarded(path: Path, *, declaring_type: str | None = None,
+        other_partials: tuple[Path, ...] = ()) -> bool:
     """Shared original-owner result observation, independent of checkpoint support."""
     return (
         _csharp_method_contains(
@@ -7989,7 +8313,7 @@ def _presenter_original_gesture_guarded(path: Path, *, declaring_type: str | Non
             "WorkspaceOperationOutcome.Conflict",
             "await operation(originalState, result => observed = result)",
             "return observed ?? new(false, null,",
-            declaring_type=declaring_type,
+            declaring_type=declaring_type, other_partials=other_partials,
         )
         and _csharp_method_contains(
             path, "IsOriginalPersistenceOwnerCurrent", "private bool IsOriginalPersistenceOwnerCurrent(",
@@ -7999,7 +8323,7 @@ def _presenter_original_gesture_guarded(path: Path, *, declaring_type: str | Non
             "&& State.DisplayOwnerContext == original",
             "&& bound.CaptureOwnerContext() == original;",
             "return false;",
-            declaring_type=declaring_type,
+            declaring_type=declaring_type, other_partials=other_partials,
         )
     )
 
@@ -8175,35 +8499,13 @@ def _known_phone_mapping(
     if save_mapping is not None:
         route, surface, automation_id = save_mapping
         native_root = REPO_ROOT / "src" / "Chummer.Android" / "Native"
-        build_page = native_root / "BuildPage.cs"
-        more_page = native_root / "MorePage.cs"
-        coordinator = native_root / "RunnerSessionCoordinator.cs"
         overview = presentation_root / "Chummer.Presentation" / "Overview"
         presenter_interface = overview / "ICharacterOverviewPresenter.cs"
-        presenter_persistence = overview / "CharacterOverviewPresenter.Persistence.cs"
         e2e_driver = REPO_ROOT / "tests" / "run_api36_explicit_save_e2e.py"
         implemented = (
-            _contains(
-                build_page,
-                'AutomationId = "build-save-runner"',
-                "Coordinator.SaveAsync",
-            )
-            and _contains(
-                more_page,
-                'save.AutomationId = "more-save-runner"',
-                "Coordinator.SaveAsync",
-            )
-            and _contains(
-                coordinator,
-                "public async Task SaveAsync",
-                "_presenter.SaveAsync",
-                "public bool HasDurableSaveNotice",
-                "_durableSaveNotice?.Matches(State) == true",
-                "State.ContentRevision == State.SavedRevision",
-                '_notice = "Saved."',
-            )
+            _native_explicit_save_guarded(native_root, presentation_root)
             and _contains(presenter_interface, "Task SaveAsync(CancellationToken ct)")
-            and _presenter_save_authority_guarded(presenter_persistence)
+            and _owner_bound_editor_save_guarded(presentation_root)
         )
         e2e_scripted = _contains(
             e2e_driver,
@@ -8229,8 +8531,13 @@ def _known_phone_mapping(
                 "src/Chummer.Android/Native/BuildPage.cs",
                 "src/Chummer.Android/Native/MorePage.cs",
                 "src/Chummer.Android/Native/RunnerSessionCoordinator.cs",
+                "src/Chummer.Android/Native/RunnerSessionCoordinator.ToolbarSave.cs",
+                "src/Chummer.Android/Native/RunnerSessionCoordinator.SyncFeedback.cs",
+                "chummer-presentation/Chummer.Presentation/IOwnerBoundWorkspacePersistenceClient.cs",
                 "chummer-presentation/Chummer.Presentation/Overview/ICharacterOverviewPresenter.cs",
                 "chummer-presentation/Chummer.Presentation/Overview/CharacterOverviewPresenter.Persistence.cs",
+                "chummer-presentation/Chummer.Presentation/Overview/CharacterOverviewPresenter.WorkspaceMutations.cs",
+                "chummer-presentation/Chummer.Presentation/Overview/CharacterOverviewPresenter.ConditionMonitor.cs",
             ],
             "presenterMutation": "ICharacterOverviewPresenter.SaveAsync",
             "persistenceAssertion": (
@@ -11494,7 +11801,7 @@ def _known_phone_mapping(
     ):
         expected_handler = "chkCritterPowerCount_CheckedChanged"
         legacy_source = (
-            presentation_root / "Chummer" / "Forms" / "Character Forms" / f"{class_name}.cs"
+            chummer5_root / "Chummer" / "Forms" / "Character Forms" / f"{class_name}.cs"
         )
         page = REPO_ROOT / "src" / "Chummer.Android" / "Native" / "CritterPowerCountPage.cs"
         editor = REPO_ROOT / "src" / "Chummer.Android" / "Native" / "CollectionEditorPages.cs"
@@ -11544,12 +11851,21 @@ def _known_phone_mapping(
                 'automationId: $"critter-power-count-open-{critterPowerId:N}"',
                 "new CritterPowerCountPage",
             )
-            and _contains(
-                coordinator,
-                "ApplyCritterPowerCountEditAsync",
-                "ExpectedContentRevision",
-                "_presenter.ApplyCritterPowerCountEditAsync",
-                "_presenter.SaveAsync",
+            and _csharp_method_contains(
+                coordinator, "ApplyCritterPowerCountEditAsync", "public async Task ApplyCritterPowerCountEditAsync(",
+                "if (State.WorkspaceId != request.WorkspaceId",
+                "|| State.ContentRevision != request.ExpectedContentRevision)",
+                "throw new InvalidOperationException(",
+                "await _presenter.ApplyCritterPowerCountEditAsync(request, cancellationToken);",
+                'await SaveAndRefreshAfterEditAsync("Critter Power count state saved.", cancellationToken);',
+                declaring_type="public sealed partial class RunnerSessionCoordinator",
+            )
+            and _csharp_method_contains(
+                coordinator, "SaveAndRefreshAfterEditAsync", "private async Task SaveAndRefreshAfterEditAsync(",
+                "if (State.Error is null)", "await _presenter.SaveAsync(cancellationToken);",
+                "_notice = State.Error is null ? successNotice : null;",
+                "await SyncShellAsync(cancellationToken);", "NotifyChanged();",
+                declaring_type="public sealed partial class RunnerSessionCoordinator",
             )
             and _contains(
                 request,
@@ -23643,7 +23959,7 @@ def _known_phone_mapping(
             track, expected_handler = dashboard_condition
             tracks = (track,)
             legacy_dashboard = (
-                presentation_root
+                chummer5_root
                 / "Chummer"
                 / "Controls"
                 / "Dashboards"
@@ -23665,7 +23981,7 @@ def _known_phone_mapping(
             ):
                 return None
             legacy_character = (
-                presentation_root
+                chummer5_root
                 / "Chummer"
                 / "Forms"
                 / "Character Forms"
@@ -23760,6 +24076,7 @@ def _known_phone_mapping(
                 "chummer-presentation/Chummer.Presentation/Overview/ConditionMonitorEditRequest.cs",
                 "chummer-presentation/Chummer.Presentation/Overview/ConditionMonitorEditorState.cs",
                 "chummer-presentation/Chummer.Presentation/Overview/WorkspaceXmlMutationCatalog.cs",
+                "chummer-presentation/Chummer.Presentation/Overview/CharacterOverviewPresenter.ConditionMonitor.cs",
                 "chummer-presentation/Chummer.Presentation/IOwnerBoundWorkspaceMutationClient.cs",
                 "chummer-presentation/Chummer.Presentation/IOwnerBoundWorkspacePersistenceClient.cs",
                 "chummer-presentation/Chummer.Presentation/Overview/CharacterOverviewPresenter.WorkspaceMutations.cs",
@@ -23785,6 +24102,7 @@ def _known_phone_mapping(
                     "chummer-presentation/Chummer.Presentation/Overview/ConditionMonitorEditRequest.cs",
                     "chummer-presentation/Chummer.Presentation/Overview/ConditionMonitorEditorState.cs",
                     "chummer-presentation/Chummer.Presentation/Overview/WorkspaceXmlMutationCatalog.cs",
+                    "chummer-presentation/Chummer.Presentation/Overview/CharacterOverviewPresenter.ConditionMonitor.cs",
                     "chummer-presentation/Chummer.Presentation/IOwnerBoundWorkspaceMutationClient.cs",
                     "chummer-presentation/Chummer.Presentation/IOwnerBoundWorkspacePersistenceClient.cs",
                     "chummer-presentation/Chummer.Presentation/Overview/CharacterOverviewPresenter.WorkspaceMutations.cs",
@@ -24449,6 +24767,8 @@ def build_inventory(
         REPO_ROOT / "src" / "Chummer.Android" / "Native" / "BuildFlowPages.cs",
         REPO_ROOT / "src" / "Chummer.Android" / "Native" / "BuildPage.cs",
         REPO_ROOT / "src" / "Chummer.Android" / "Native" / "MorePage.cs",
+        REPO_ROOT / "src" / "Chummer.Android" / "Native" / "RunnerSessionCoordinator.ToolbarSave.cs",
+        REPO_ROOT / "src" / "Chummer.Android" / "Native" / "RunnerSessionCoordinator.SyncFeedback.cs",
         REPO_ROOT / "src" / "Chummer.Android" / "Native" / "CareerReputationPage.cs",
         REPO_ROOT / "src" / "Chummer.Android" / "Native" / "CareerActiveSkillAdvancePage.cs",
         REPO_ROOT / "src" / "Chummer.Android" / "Native" / "SituationalModifiersPage.cs",
@@ -24835,6 +25155,7 @@ def build_inventory(
         core_engine_root / "Chummer.Rulesets.Hosting" / "Presentation" / "WorkspaceSurfaceActionCatalog.cs",
         core_engine_root / "Chummer.Rulesets.Sr5" / "Sr5ShellCatalogs.cs",
         presentation_root / "Chummer.Presentation" / "Overview" / "CharacterOverviewPresenter.WorkspaceMutations.cs",
+        presentation_root / "Chummer.Presentation" / "Overview" / "CharacterOverviewPresenter.ConditionMonitor.cs",
         presentation_root / "Chummer.Presentation" / "Overview" / "CareerReputationEditRequest.cs",
         presentation_root / "Chummer.Presentation" / "Overview" / "SituationalModifiersEditRequest.cs",
         presentation_root / "Chummer.Presentation" / "Overview" / "PrimaryArmEditRequest.cs",

@@ -305,6 +305,177 @@ class Chummer5EditabilityInventoryTests(unittest.TestCase):
                     )
                     self.assertEqual("missing", mapping["status"])
 
+    def test_save_authority_rejects_native_entry_receipt_notice_and_refusal_bypasses(self) -> None:
+        native = REPO / "src/Chummer.Android/Native"
+        coordinator = native / "RunnerSessionCoordinator.cs"
+        toolbar = native / "RunnerSessionCoordinator.ToolbarSave.cs"
+        feedback = native / "RunnerSessionCoordinator.SyncFeedback.cs"
+        presenter = PRESENTATION_ROOT / "Chummer.Presentation/Overview/CharacterOverviewPresenter.Persistence.cs"
+        original_read = inventory._read_text
+        rows, arguments = self._save_authority_rows_and_receipt_arguments()
+        rows = [row for row in rows if row["legacy"]["controlName"] != inventory.CRITTER_POWER_COUNT_CONTROL]
+        self.assertTrue(inventory._native_explicit_save_guarded(native, PRESENTATION_ROOT))
+        cases = [
+            (native / "BuildPage.cs", "Command = new Command(async () => await RunAsync(SaveRunnerAsync))",
+             "Command = new Command(() => { })"),
+            (native / "BuildPage.cs", "await Coordinator.SaveAsync();", "await Task.CompletedTask;"),
+            (native / "MorePage.cs", "save.Clicked += async (_, _) => await RunAsync(() => Coordinator.SaveAsync());",
+             "save.Clicked += async (_, _) => await Task.CompletedTask;"),
+            (coordinator, "await SaveToolbarRunnerAsync(cancellationToken);", "await Task.CompletedTask;"),
+            (toolbar, "private async Task SaveToolbarRunnerAsync(", "private async Task DetachedSaveToolbarRunnerAsync("),
+            (toolbar, "!CanSaveToolbarRunner ||", "false ||"),
+            (toolbar, "!IsNativePersistenceOwnerCurrent(owner)", "false"),
+            (toolbar, "if (HasPendingToolbarSaveConfirmation(original)) return;", "if (false) return;"),
+            (toolbar, "&& retained.RequiresReview) return;", "&& false) return;"),
+            (toolbar, "await bound.ObserveSaveAsync(owner, id, original.ContentRevision, ct)",
+             "await bound.ObserveSaveAsync(owner, id, State.ContentRevision, ct)"),
+            (toolbar, "saved = observed.CanonicalResult;", "saved = null;"),
+            (toolbar, "bool verified = saved is { Success: true, Value: { } receipt }",
+             "bool verified = saved is { Value: { } receipt }"),
+            (toolbar, "receipt.Id == id", "true"),
+            (toolbar, "receipt.ContentRevision == original.ContentRevision", "true"),
+            (toolbar, "receipt.SavedRevision == original.ContentRevision", "true"),
+            (toolbar, "? ToolbarSaveStatus.Refused : ToolbarSaveStatus.Uncertain",
+             "? ToolbarSaveStatus.Refused : ToolbarSaveStatus.Saved"),
+            (toolbar, "WorkspaceOperationOutcome.Missing or WorkspaceOperationOutcome.Conflict or WorkspaceOperationOutcome.Corrupt",
+             "WorkspaceOperationOutcome.Unavailable"),
+            (toolbar, "if (!verified || !IsNativePersistenceViewCurrent(original, original.ContentRevision)) return;",
+             "if (false) return;"),
+            (toolbar, "|| State.Error is not null || State.SavedRevision != original.ContentRevision) return;",
+             "|| false) return;"),
+            (toolbar, "new NativeDurableSaveNotice(id, original.ContentRevision) { OriginalOwner = owner }",
+             "new NativeDurableSaveNotice(id, State.SavedRevision) { OriginalOwner = owner }"),
+            (coordinator, "&& IsNativePersistenceOwnerCurrent(saved.OriginalOwner);", "&& true;"),
+            (coordinator, "&& state.DisplayOwnerContext == OriginalOwner", "&& true"),
+            (coordinator, "&& state.SavedRevision == SavedRevision;", "&& true;"),
+            (feedback, "if (!IsSyncDisplayCurrent(display) || !ReferenceEquals(_notice, display.Text)) return;",
+             "if (false) return;"),
+            (feedback, "_notice = display.Text;", "_notice = null;"),
+            (presenter, "await SaveCoreAsync(originalState, ct, result => observed = result)",
+             "await Task.CompletedTask"),
+            (presenter, "return new(null, RefusedBeforeDispatch: true);", "return new(null);"),
+        ]
+        for path, old, new in cases:
+            original = original_read(path)
+            body = (inventory._csharp_method_source(path, "SaveToolbarRunnerAsync",
+                "private async Task SaveToolbarRunnerAsync(",
+                declaring_type="public sealed partial class RunnerSessionCoordinator")
+                if path == toolbar else original)
+            self.assertIsNotNone(body)
+            self.assertIn(old, body, path.name)
+            changed = original.replace(body, body.replace(old, new, 1), 1)
+
+            def read_changed(candidate, changed=changed, path=path):
+                return changed if candidate == path else original_read(candidate)
+
+            with self.subTest(path=path.name, removed=old), \
+                    patch.object(inventory, "_read_text", side_effect=read_changed):
+                self.assertFalse(inventory._native_explicit_save_guarded(native, PRESENTATION_ROOT))
+                for row in rows:
+                    mapping = inventory._known_phone_mapping(
+                        row, inventory.DEFAULT_CHUMMER5_ROOT, PRESENTATION_ROOT, CORE_ROOT, **arguments)
+                    self.assertEqual("missing", mapping["status"], row["id"])
+
+    def test_save_authority_critter_count_requires_selected_legacy_root_and_real_save_helper(self) -> None:
+        rows, arguments = self._save_authority_rows_and_receipt_arguments()
+        rows = [row for row in rows if row["legacy"]["controlName"] == inventory.CRITTER_POWER_COUNT_CONTROL]
+        selected_root = Path("/isolated/selected-chummer5")
+        original_contains = inventory._contains
+        for available in (True, False):
+            observed = []
+
+            def contains(path, *markers):
+                if path.name in {"CharacterCreate.cs", "CharacterCareer.cs"}:
+                    observed.append(path)
+                    return available if path.is_relative_to(selected_root) else True
+                return original_contains(path, *markers)
+
+            with self.subTest(legacy_available=available), patch.object(inventory, "_contains", side_effect=contains):
+                for row in rows:
+                    mapping = inventory._known_phone_mapping(
+                        row, selected_root, PRESENTATION_ROOT, CORE_ROOT, **arguments)
+                    self.assertEqual("implemented_pending_emulator" if available else "missing", mapping["status"])
+                    self.assertEqual("scripted_not_executed", mapping["e2e"]["status"])
+                self.assertEqual(2, len(observed))
+                self.assertTrue(all(path.is_relative_to(selected_root) for path in observed))
+
+        coordinator = REPO / "src/Chummer.Android/Native/RunnerSessionCoordinator.cs"
+        original_read = inventory._read_text
+        original = original_read(coordinator)
+        for method, declaration, old, new in (
+            ("ApplyCritterPowerCountEditAsync", "public async Task ApplyCritterPowerCountEditAsync(",
+             'await SaveAndRefreshAfterEditAsync("Critter Power count state saved.", cancellationToken);',
+             "await Task.CompletedTask;"),
+            ("ApplyCritterPowerCountEditAsync", "public async Task ApplyCritterPowerCountEditAsync(",
+             "State.ContentRevision != request.ExpectedContentRevision", "false"),
+            ("SaveAndRefreshAfterEditAsync", "private async Task SaveAndRefreshAfterEditAsync(",
+             "if (State.Error is null)", "if (true)"),
+            ("SaveAndRefreshAfterEditAsync", "private async Task SaveAndRefreshAfterEditAsync(",
+             "await _presenter.SaveAsync(cancellationToken);", "await Task.CompletedTask;"),
+        ):
+            body = inventory._csharp_method_source(coordinator, method, declaration,
+                declaring_type="public sealed partial class RunnerSessionCoordinator")
+            self.assertIsNotNone(body)
+            self.assertIn(old, body)
+            changed = original.replace(body, body.replace(old, new, 1), 1)
+            # Unrelated saves remain in the file; they must not satisfy this edit's callee.
+            self.assertIn("_presenter.SaveAsync", changed)
+
+            def read_changed(candidate, changed=changed):
+                return changed if candidate == coordinator else original_read(candidate)
+
+            with self.subTest(method=method, removed=old), patch.object(inventory, "_read_text", side_effect=read_changed):
+                for row in rows:
+                    mapping = inventory._known_phone_mapping(
+                        row, inventory.DEFAULT_CHUMMER5_ROOT, PRESENTATION_ROOT, CORE_ROOT, **arguments)
+                    self.assertEqual("missing", mapping["status"])
+
+    def test_save_authority_receipt_rejects_missing_or_stale_partial_and_contract_hashes(self) -> None:
+        native = REPO / "src/Chummer.Android/Native"
+        overview = PRESENTATION_ROOT / "Chummer.Presentation/Overview"
+        paths = {
+            "driverSha256": REPO / "tests/run_api36_explicit_save_e2e.py",
+            "sharedDriverSha256": REPO / "tests/run_api36_editing_e2e.py",
+            "creationFixtureSha256": REPO / "tests/fixtures/creation-explicit-save-e2e.chum5",
+            "careerFixtureSha256": REPO / "tests/fixtures/career-explicit-save-e2e.chum5",
+            "buildPageSha256": native / "BuildPage.cs",
+            "morePageSha256": native / "MorePage.cs",
+            "coordinatorSha256": native / "RunnerSessionCoordinator.cs",
+            "toolbarSaveCoordinatorSha256": native / "RunnerSessionCoordinator.ToolbarSave.cs",
+            "syncFeedbackCoordinatorSha256": native / "RunnerSessionCoordinator.SyncFeedback.cs",
+            "ownerBoundPersistenceInterfaceSha256": PRESENTATION_ROOT / "Chummer.Presentation/IOwnerBoundWorkspacePersistenceClient.cs",
+            "presenterInterfaceSha256": overview / "ICharacterOverviewPresenter.cs",
+            "presenterPersistenceSha256": overview / "CharacterOverviewPresenter.Persistence.cs",
+            "presenterMutationSha256": overview / "CharacterOverviewPresenter.WorkspaceMutations.cs",
+            "presenterConditionMonitorSha256": overview / "CharacterOverviewPresenter.ConditionMonitor.cs",
+        }
+        controls = {f"{form}.{control}": {key: "pass" for key in inventory.EXPLICIT_SAVE_CONTROL_E2E_PROOF_KEYS}
+                    for form, control in inventory.EXPLICIT_SAVE_CONTROLS}
+        receipt = {
+            "schema": "chummer.android.editing-e2e/v1", "status": "pass", "profile": "phone",
+            "journey": "explicit-save", "apiLevel": 36, "apkSha256": "a" * 64,
+            "controlCount": len(controls), "controls": controls,
+            "journeys": {key: "pass" for key in inventory.EXPLICIT_SAVE_E2E_JOURNEYS},
+            **{key: inventory._sha256_file(path) for key, path in paths.items()},
+        }
+        receipt_path = inventory.EXPLICIT_SAVE_PHONE_E2E_RECEIPT
+        original_read, original_hash = inventory._read_text, inventory._sha256_file
+        candidate = receipt
+        with patch.object(inventory, "_read_text", side_effect=lambda path:
+                json.dumps(candidate) if path == receipt_path else original_read(path)), \
+                patch.object(inventory, "_sha256_file", side_effect=lambda path:
+                    "b" * 64 if path == receipt_path else original_hash(path)):
+            self.assertIsNotNone(inventory._validated_explicit_save_phone_e2e_receipt(PRESENTATION_ROOT))
+            for key in paths:
+                for stale in (False, True):
+                    candidate = copy.deepcopy(receipt)
+                    if stale:
+                        candidate[key] = "0" * 64
+                    else:
+                        del candidate[key]
+                    with self.subTest(hash=key, stale=stale):
+                        self.assertIsNone(inventory._validated_explicit_save_phone_e2e_receipt(PRESENTATION_ROOT))
+
     def test_parser_includes_direct_dynamic_and_event_wired_controls_fail_closed(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

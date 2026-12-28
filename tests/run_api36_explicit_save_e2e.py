@@ -24,6 +24,39 @@ CONTROLS = (
 CONTROL_PROOF_KEYS = ("invoked", "workspacePersisted", "processRestartReadback")
 
 
+def source_input_paths(android_root: Path, workspace_root: Path) -> dict[str, Path]:
+    native = android_root / "src" / "Chummer.Android" / "Native"
+    presentation = workspace_root / "chummer-presentation" / "Chummer.Presentation"
+    overview = presentation / "Overview"
+    return {
+        "sharedDriverSha256": Path(shared.__file__).resolve(),
+        "buildPageSha256": native / "BuildPage.cs",
+        "morePageSha256": native / "MorePage.cs",
+        "coordinatorSha256": native / "RunnerSessionCoordinator.cs",
+        "toolbarSaveCoordinatorSha256": native / "RunnerSessionCoordinator.ToolbarSave.cs",
+        "syncFeedbackCoordinatorSha256": native / "RunnerSessionCoordinator.SyncFeedback.cs",
+        "ownerBoundPersistenceInterfaceSha256": presentation / "IOwnerBoundWorkspacePersistenceClient.cs",
+        "presenterInterfaceSha256": overview / "ICharacterOverviewPresenter.cs",
+        "presenterPersistenceSha256": overview / "CharacterOverviewPresenter.Persistence.cs",
+        "presenterMutationSha256": overview / "CharacterOverviewPresenter.WorkspaceMutations.cs",
+        "presenterConditionMonitorSha256": overview / "CharacterOverviewPresenter.ConditionMonitor.cs",
+    }
+
+
+def snapshot_input_hashes(input_paths: dict[str, Path]) -> dict[str, str]:
+    missing = [str(path) for path in input_paths.values() if not path.is_file()]
+    if missing:
+        raise RuntimeError(f"Explicit-save E2E input graph is incomplete: {missing!r}")
+    return {key: shared.sha256(path) for key, path in input_paths.items()}
+
+
+def assert_input_hashes_unchanged(
+    input_paths: dict[str, Path], expected: dict[str, str],
+) -> None:
+    if snapshot_input_hashes(input_paths) != expected:
+        raise RuntimeError("Explicit-save E2E inputs changed during the run; refusing a success receipt")
+
+
 def prepare_runner(
     device: shared.Device,
     fixture_name: str,
@@ -203,27 +236,24 @@ def main() -> int:
     driver = Path(__file__).resolve()
     android_root = driver.parents[1]
     workspace_root = args.workspace_root.resolve()
-    source_paths = {
-        "sharedDriverSha256": Path(shared.__file__).resolve(),
-        "buildPageSha256": android_root / "src" / "Chummer.Android" / "Native" / "BuildPage.cs",
-        "morePageSha256": android_root / "src" / "Chummer.Android" / "Native" / "MorePage.cs",
-        "coordinatorSha256": android_root / "src" / "Chummer.Android" / "Native" / "RunnerSessionCoordinator.cs",
-        "presenterInterfaceSha256": workspace_root / "chummer-presentation" / "Chummer.Presentation" / "Overview" / "ICharacterOverviewPresenter.cs",
-        "presenterPersistenceSha256": workspace_root / "chummer-presentation" / "Chummer.Presentation" / "Overview" / "CharacterOverviewPresenter.Persistence.cs",
-    }
-    if not all(path.is_file() for path in source_paths.values()):
-        missing = [str(path) for path in source_paths.values() if not path.is_file()]
-        raise RuntimeError(f"Explicit-save E2E source graph is incomplete: {missing!r}")
-
+    apk = args.apk.resolve()
     creation_fixture = args.creation_runner.resolve()
     career_fixture = args.career_runner.resolve()
+    input_paths = {
+        "apkSha256": apk,
+        "driverSha256": driver,
+        **source_input_paths(android_root, workspace_root),
+        "creationFixtureSha256": creation_fixture,
+        "careerFixtureSha256": career_fixture,
+    }
+    input_hashes = snapshot_input_hashes(input_paths)
     device = shared.Device(args.adb.resolve(), args.serial, args.evidence.resolve())
     api = device.shell("getprop", "ro.build.version.sdk")
     if api != "36":
         raise RuntimeError(f"Explicit-save E2E requires API 36, got {api!r}")
 
     subprocess.run(
-        [str(args.adb), "-s", args.serial, "install", "--no-streaming", "-r", str(args.apk.resolve())],
+        [str(args.adb), "-s", args.serial, "install", "--no-streaming", "-r", str(apk)],
         check=True,
         timeout=300,
     )
@@ -247,6 +277,7 @@ def main() -> int:
         "Career explicit save proof marker",
     )
 
+    assert_input_hashes_unchanged(input_paths, input_hashes)
     controls = {
         control: {key: "pass" for key in CONTROL_PROOF_KEYS}
         for control in CONTROLS
@@ -259,12 +290,8 @@ def main() -> int:
         "profile": "phone",
         "journey": "explicit-save",
         "apiLevel": int(api),
-        "apk": str(args.apk.resolve()),
-        "apkSha256": shared.sha256(args.apk.resolve()),
-        "driverSha256": shared.sha256(driver),
-        **{key: shared.sha256(path) for key, path in source_paths.items()},
-        "creationFixtureSha256": shared.sha256(creation_fixture),
-        "careerFixtureSha256": shared.sha256(career_fixture),
+        "apk": str(apk),
+        **input_hashes,
         "controlCount": len(controls),
         "controls": controls,
         "phoneShellObservations": {

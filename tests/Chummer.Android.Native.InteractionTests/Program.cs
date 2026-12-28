@@ -374,6 +374,11 @@ internal static class Program
             await AfterRunAuthorityHarness.RunBeforeRunLazyCatalog9590Async(args[1]);
             return;
         }
+        if (args.Length == 2 && args[0] == "--before-run-edge-confirm-progress-content-root")
+        {
+            await AfterRunAuthorityHarness.RunBeforeRunEdgeConfirmProgressAsync(args[1]);
+            return;
+        }
         if (args.Length == 2 && args[0] == "--before-run-navigation-content-root")
         {
             await AfterRunAuthorityHarness.RunBeforeRunNavigation9597Async(args[1]);
