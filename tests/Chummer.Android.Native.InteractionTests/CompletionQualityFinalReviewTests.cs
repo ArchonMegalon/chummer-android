@@ -11,6 +11,7 @@ internal static partial class AfterRunAuthorityHarness
 {
     internal static async Task RunCompletionQualityFinal8535Async(string contentRoot)
     {
+        AssertCompletionVehicleOfferIdentity();
         // Real Core character, policy, quote and planner; synthetic authenticated
         // transport inputs. SkillLimits proves this review boundary only. It is
         // explicitly not all-domain Complete or native linked-account acceptance.
@@ -187,6 +188,28 @@ internal static partial class AfterRunAuthorityHarness
         }
         AssertCompletionFilesUnchanged(runtime, files);
         Console.WriteLine("PASS final Quality review leaves actual retained character/workspace files unchanged; no provider or Apply dispatched");
+    }
+
+    private static void AssertCompletionVehicleOfferIdentity()
+    {
+        // Synthetic quote rows exercise control identity only, not Core eligibility.
+        // A purchase source alone does not identify the reviewed requirements.
+        var source = Guid.Parse("11111111-1111-1111-1111-111111111111");
+        var offers = new[] { 2, 4 }.Select(seats =>
+        {
+            var needs = new CharacterCreationVehicleRequirements(CharacterCreationMobilityRequirement.OwnedTransport,
+                CharacterCreationDroneRequirement.NotRequired, seats, 0, true);
+            return new CompletionEquipmentVehicleOption(CharacterCreationFinalizationDigest.Compute(needs),
+                "Synthetic transport offer", needs, [source], 9000m, 4, 0, 0);
+        }).ToArray();
+        Require(offers.Select(CreationCompletionPage.VehicleActionId).Distinct(StringComparer.Ordinal).Count() == 2,
+            "Single-purchase offers sharing a source need distinct controls for their reviewed requirements.");
+        var equipment = new CompletionEquipmentQuote(CharacterCreationFinalizationDigest.Compute(offers), [], offers, []);
+        var first = CompletionEquipmentChoices.Choose(equipment, null, offers[0].Id);
+        var next = CompletionEquipmentChoices.Choose(equipment, first, offers[1].Id);
+        Require(CompletionEquipmentChoices.IsValid(next) && next.VehicleOptionId == offers[1].Id
+            && first.VehicleOptionId == offers[0].Id && next.ChoicesDigest == equipment.ChoicesDigest,
+            "Selecting the other control must retain its exact offered identity and quote binding.");
     }
 
     private static (CompletionRoundRequest Command, CompletionRoundResponse Response) QualityFinalWire8535(

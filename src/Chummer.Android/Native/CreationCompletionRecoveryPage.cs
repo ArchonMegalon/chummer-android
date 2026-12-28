@@ -10,8 +10,8 @@ internal sealed class CreationCompletionRecoveryPage : ContentPage
     private CancellationTokenSource? _operationLifetime;
     private ActivityIndicator? _spinner;
     private Label? _loadingStatus;
-    private Func<bool>? _operationOwnerCurrent;
-    private long _appearance;
+    private Func<bool>? _operationContextCurrent;
+    private long _appearance, _observedSelection;
 
     internal CreationCompletionRecoveryPage(RunnerSessionCoordinator coordinator)
     {
@@ -45,12 +45,12 @@ internal sealed class CreationCompletionRecoveryPage : ContentPage
         Dispatcher.Dispatch(() =>
         {
             if (!_visible || appearance != _appearance) return;
-            if (_operationOwnerCurrent?.Invoke() == false)
+            if (_operationContextCurrent?.Invoke() == false)
             {
                 _operationLifetime?.Cancel();
                 StopLoadingFeedback();
             }
-            if (_observed is { } read && !_coordinator.CanDisplayColdCompletion(read))
+            if (_observed is { } read && !CanDisplayObserved(read))
             {
                 _observed = null;
                 _operationLifetime?.Cancel();
@@ -65,8 +65,18 @@ internal sealed class CreationCompletionRecoveryPage : ContentPage
         long appearance = _appearance;
         using var lifetime = new CancellationTokenSource();
         _operationLifetime = lifetime;
-        var owner = _coordinator.State.Session.OwnerContext;
-        _operationOwnerCurrent = () => _coordinator.State.Session.OwnerContext == owner;
+        var display = _coordinator.State;
+        long selection = _coordinator.SaveFeedbackContext.Selection;
+        bool ContextCurrent()
+        {
+            var current = _coordinator.State;
+            return _coordinator.SaveFeedbackContext.Selection == selection
+                && current.Session.OwnerContext == display.Session.OwnerContext
+                && current.DisplayOwnerContext == display.DisplayOwnerContext
+                && current.WorkspaceId == display.WorkspaceId
+                && current.Session.ActiveWorkspaceId == display.WorkspaceId;
+        }
+        _operationContextCurrent = ContextCurrent;
         _busy = true;
         _navigationFailed = false;
         _observed = null;
@@ -76,14 +86,17 @@ internal sealed class CreationCompletionRecoveryPage : ContentPage
         {
             // Let the spinner paint before any synchronous read/projection work.
             await Task.Delay(50, lifetime.Token);
-            observed = await _coordinator.RecoverColdCompletionAsync(lifetime.Token);
+            // A delayed check belongs to the original selection, including A -> B -> A.
+            // Do not let a queued Changed notification retarget it to another runner.
+            if (ContextCurrent())
+                observed = await _coordinator.RecoverColdCompletionAsync(lifetime.Token);
         }
         catch (Exception error) when (error is not OutOfMemoryException) { }
         finally
         {
             StopLoadingFeedback();
             _operationLifetime = null;
-            _operationOwnerCurrent = null;
+            _operationContextCurrent = null;
             _busy = false;
         }
         if (!_visible) return;
@@ -94,9 +107,15 @@ internal sealed class CreationCompletionRecoveryPage : ContentPage
             await CheckAsync();
             return;
         }
-        _observed = observed;
+        _observed = !lifetime.IsCancellationRequested && ContextCurrent() ? observed : null;
+        _observedSelection = selection;
         Render();
     }
+
+    private bool CanDisplayObserved(ColdCompletionReadback observed)
+        => _coordinator.SaveFeedbackContext.Selection == _observedSelection
+            && _coordinator.State.Session.ActiveWorkspaceId?.Value == observed.Custody.Workspace
+            && _coordinator.CanDisplayColdCompletion(observed);
     private void StopLoadingFeedback()
     {
         if (_spinner is not null) _spinner.IsRunning = _spinner.IsVisible = false;
@@ -110,7 +129,7 @@ internal sealed class CreationCompletionRecoveryPage : ContentPage
         StopLoadingFeedback();
         _body.Clear();
         var observed = _observed;
-        bool confirmed = observed is not null && _coordinator.CanDisplayColdCompletion(observed);
+        bool confirmed = observed is not null && CanDisplayObserved(observed);
         _body.Add(NativeTheme.Body(confirmed
             ? observed!.Custody.Draft
                 ? CreationCompletionPage.Copy("Draft.Saved", "Your suggestions are saved in Creation. Continue editing your saved draft; you can finish again later.")
@@ -150,18 +169,18 @@ internal sealed class CreationCompletionRecoveryPage : ContentPage
             if (!confirmed) { await CheckAsync(); return; }
             using var lifetime = new CancellationTokenSource();
             _operationLifetime = lifetime;
-            _operationOwnerCurrent = () => _coordinator.CanDisplayColdCompletion(observed!);
+            _operationContextCurrent = () => CanDisplayObserved(observed!);
             _busy = true;
             _navigationFailed = false;
             Render();
             try
             {
                 await Task.Delay(50, lifetime.Token);
-                if (!_visible || appearance != _appearance || !_coordinator.CanDisplayColdCompletion(observed!)) return;
+                if (!_visible || appearance != _appearance || !CanDisplayObserved(observed!)) return;
                 bool opened = await _coordinator.NavigateColdCompletionAsync(observed!, async () =>
                 {
                     if (!_visible || appearance != _appearance || lifetime.IsCancellationRequested
-                        || !_coordinator.CanDisplayColdCompletion(observed!))
+                        || !CanDisplayObserved(observed!))
                         throw new OperationCanceledException();
                     await Navigation.PopToRootAsync();
                 }, pageLifetime: lifetime.Token); // Navigation may retire this page before original custody acknowledgement.
@@ -170,7 +189,7 @@ internal sealed class CreationCompletionRecoveryPage : ContentPage
             }
             catch (OperationCanceledException)
             {
-                if (_visible && appearance == _appearance && _coordinator.CanDisplayColdCompletion(observed!))
+                if (_visible && appearance == _appearance && CanDisplayObserved(observed!))
                     _navigationFailed = true;
             }
             catch (Exception error) when (error is not OutOfMemoryException)
@@ -181,7 +200,7 @@ internal sealed class CreationCompletionRecoveryPage : ContentPage
             {
                 StopLoadingFeedback();
                 _operationLifetime = null;
-                _operationOwnerCurrent = null;
+                _operationContextCurrent = null;
                 _busy = false;
                 if (_visible) Render();
             }

@@ -1,4 +1,6 @@
 using System.Text.Json;
+using Chummer.Application.Owners;
+using Chummer.Application.Workspaces;
 using Chummer.Contracts.Characters;
 using Chummer.Contracts.Workspaces;
 using Chummer.Presentation;
@@ -8,6 +10,8 @@ namespace Chummer.Android.Native;
 
 public sealed partial class RunnerSessionCoordinator
 {
+    private readonly IWorkspaceCurrentWeaponsCapability? _quickActionWeapons;
+
     internal async Task<CharacterWeaponsSection?> ReadQuickActionWeaponsAsync(Sr5LocalPlayContext context,
         Func<bool> isCurrent, CancellationToken token)
     {
@@ -21,12 +25,37 @@ public sealed partial class RunnerSessionCoordinator
             var before = await TryRefreshWorkspaceAuthorityAsync(workspace, expectedPayloadSha256: null, ct,
                 allowReadOnlyProductCapture: true, expectedOwner: context.Owner);
             if (before is null || !before.Matches(State) || !Current()) return null;
-            var json = await client.GetSectionAsync(context.Owner, workspace, "weapons", ct);
+            CharacterWeaponsSection? weapons;
+            if (_quickActionWeapons is { } currentWeapons)
+            {
+                if (_damageJournalOwnerAccessor is not IOwnerContextLeaseAccessor owners) return null;
+                // The first Play read can bind a private rules environment. Ask Core
+                // for this owner's saved equipment under those rules. A failed
+                // admission must never fall back to the ordinary section reader.
+                weapons = await Task.Run(() =>
+                {
+                    ct.ThrowIfCancellationRequested();
+                    if (!owners.TryAcquire(context.Owner, out var lease)) return null;
+                    using (lease)
+                    {
+                        if (lease.Stamp != context.Owner) return null;
+                        var result = currentWeapons.GetCurrentDisplayWeapons(owners, context.Owner, lease, workspace, ct);
+                        return result.Success && result.Outcome == WorkspaceOperationOutcome.Success
+                            ? result.Value : null;
+                    }
+                }, ct);
+                if (weapons is null) return null;
+            }
+            else
+            {
+                var json = await client.GetSectionAsync(context.Owner, workspace, "weapons", ct);
+                weapons = json?.Deserialize<CharacterWeaponsSection>(new JsonSerializerOptions(JsonSerializerDefaults.Web));
+            }
             if (!Current()) return null;
             var after = await TryRefreshWorkspaceAuthorityAsync(workspace, expectedPayloadSha256: null, ct,
                 allowReadOnlyProductCapture: true, expectedOwner: context.Owner);
             if (before != after || !before.Matches(State) || !Current()) return null;
-            return json?.Deserialize<CharacterWeaponsSection>(new JsonSerializerOptions(JsonSerializerDefaults.Web));
+            return weapons;
         }
         return _client is IOwnerBoundWorkspaceDisplayObservationClient display
             ? await display.ObserveWorkspaceDisplayAsync(context.Owner, workspace, Read, token)

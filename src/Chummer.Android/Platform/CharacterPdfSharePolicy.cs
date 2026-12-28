@@ -34,6 +34,20 @@ public static class CharacterPdfSharePolicy
         return CharacterPdfShareFailure.PreparationFailed;
     }
 
+    // The native adapter translates ActivityNotFoundException to ChooserUnavailable.
+    // That refusal proves no handoff occurred; every other dispatch failure remains
+    // uncertain and must preserve the immutable publication for a possible reader.
+    public static void DispatchChooser(Action startActivity, ref bool uncertainOrDispatched)
+    {
+        uncertainOrDispatched = true;
+        try { startActivity(); }
+        catch (CharacterPdfShareException error) when (error.Failure == CharacterPdfShareFailure.ChooserUnavailable)
+        {
+            uncertainOrDispatched = false;
+            throw;
+        }
+    }
+
     // Work cleanup may fail independently of publication cleanup. A canceled or
     // stale-context export never received the seven-day share grace period.
     // Keep an uncertain/dispatched handoff intact even when work cleanup fails.

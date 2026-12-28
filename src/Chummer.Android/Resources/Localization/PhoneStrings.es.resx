@@ -1941,4 +1941,220 @@ Configuración {3}</value>
   <data name="EditorUXCyberwareSaleQuote" xml:space="preserve">
     <value>¿Eliminar estos ciberimplantes de forma permanente y recibir {0} Nuyen?</value>
   </data>
+  <data name="PlayPanel.Current wounds and Edge" xml:space="preserve"><value>Heridas y Edge actuales</value></data>
+  <data name="PlayPanel.{0}: unavailable" xml:space="preserve"><value>{0}: no disponible</value></data>
+  <data name="PlayPanel.Equipped ammunition" xml:space="preserve"><value>Munición de armas equipadas</value></data>
+  <data name="PlayPanel.Equipped ammunition is unavailable. Reload Play." xml:space="preserve"><value>La munición de armas equipadas no está disponible. Recarga Juego.</value></data>
+  <data name="PlayPanel.No equipped weapon has a current ammunition total." xml:space="preserve"><value>Ningún arma equipada tiene un total actual de munición.</value></data>
+  <data name="PlayPanel.Open all Play actions for more ammunition and pools." xml:space="preserve"><value>Abre todas las acciones de Juego para ver más munición y reservas.</value></data>
+  <data name="PlayPanel.Current skill pools · tap for source details" xml:space="preserve"><value>Reservas actuales de habilidades · toca para ver su origen</value></data>
+  <data name="PlayPanel.Current skill pools are unavailable." xml:space="preserve"><value>Las reservas actuales de habilidades no están disponibles.</value></data>
+  <data name="PlayPanel.Show compact Play" xml:space="preserve"><value>Mostrar Juego compacto</value></data>
+  <data name="PlayPanel.Show all Play actions" xml:space="preserve"><value>Mostrar todas las acciones de Juego</value></data>
+  <data name="PlayPanel.Specialization applicability and amendment contributions are not itemized for this pool." xml:space="preserve"><value>Esta reserva no detalla la aplicación de especializaciones ni las aportaciones de ajustes de reglas.</value></data>
+  <data name="Sr5AmendReviewAbsent" xml:space="preserve"><value>No aparece en este cálculo</value></data>
+  <data name="Sr5AmendReviewAllValues" xml:space="preserve"><value>Todos los valores recibidos</value></data>
+  <data name="Sr5AmendReviewAlternativeTitle" xml:space="preserve"><value>Revisar alternativa de reglas guardada</value></data>
+  <data name="Sr5AmendReviewAmendScope" xml:space="preserve"><value>Comprueba cómo afectan las reglas entrantes al runner guardado en el teléfono. Elige «Comparar ambas copias» para revisar el runner y las reglas antes de confirmar.</value></data>
+  <data name="Sr5AmendReviewBranchScope" xml:space="preserve"><value>Revisa todos los cambios del runner y las reglas. Al confirmar, se usará la copia seleccionada completa y se conservará la del teléfono como alternativa.</value></data>
+  <data name="Sr5AmendReviewCalculated" xml:space="preserve"><value>Valores calculados disponibles</value></data>
+  <data name="Sr5AmendReviewChangedValues" xml:space="preserve"><value>Cambios calculados</value></data>
+  <data name="Sr5AmendReviewChanges" xml:space="preserve"><value>Se recibieron {0} valores modificados para el mismo runner. Revisa ambos conjuntos de reglas abajo.</value></data>
+  <data name="Sr5AmendReviewChoices" xml:space="preserve"><value>Conservar deja intactos el runner y las reglas del teléfono. Recibir o restaurar guarda la rama elegida completa y conserva la rama del teléfono con sus fuentes en Alternativas de reglas guardadas. La vista del mismo runner es solo una vista previa.</value></data>
+  <data name="Sr5AmendReviewComplete" xml:space="preserve"><value>Ambos cálculos indican una cobertura completa de sus secciones declaradas.</value></data>
+  <data name="Sr5AmendReviewCompleteBranch" xml:space="preserve"><value>Comparar ambas copias</value></data>
+  <data name="Sr5AmendReviewContext" xml:space="preserve"><value>Contexto: {0}</value></data>
+  <data name="Sr5AmendReviewCoverage" xml:space="preserve"><value>Cobertura y limitaciones</value></data>
+  <data name="Sr5AmendReviewCoverageReasons" xml:space="preserve"><value>Se indicaron {0} limitaciones del cálculo. Los valores no disponibles siguen siendo desconocidos.</value></data>
+  <data name="Sr5AmendReviewEmpty" xml:space="preserve"><value>No hay filas en esta vista. Revisa la cobertura y las limitaciones.</value></data>
+  <data name="Sr5AmendReviewHiddenDetail" xml:space="preserve"><value>Detalle no disponible</value></data>
+  <data name="Sr5AmendReviewIncomingRules" xml:space="preserve"><value>Reglas entrantes</value></data>
+  <data name="Sr5AmendReviewIncomingValue" xml:space="preserve"><value>Reglas entrantes: {0}</value></data>
+  <data name="Sr5AmendReviewIncomplete" xml:space="preserve"><value>La cobertura es incompleta. Los efectos desconocidos o sin calcular pueden variar, incluso en secciones sin valores modificados.</value></data>
+  <data name="Sr5AmendReviewKeepPhone" xml:space="preserve"><value>Conservar runner y reglas del teléfono</value></data>
+  <data name="Sr5AmendReviewMetricAccuracy" xml:space="preserve"><value>Precisión</value></data>
+  <data name="Sr5AmendReviewMetricAllocatedBase" xml:space="preserve"><value>Base asignada</value></data>
+  <data name="Sr5AmendReviewMetricAllocatedKarma" xml:space="preserve"><value>Karma asignado</value></data>
+  <data name="Sr5AmendReviewMetricAmmoRemaining" xml:space="preserve"><value>Munición restante</value></data>
+  <data name="Sr5AmendReviewMetricAppliesToRating" xml:space="preserve"><value>Se aplica al nivel</value></data>
+  <data name="Sr5AmendReviewMetricArmorCapacity" xml:space="preserve"><value>Capacidad de armadura</value></data>
+  <data name="Sr5AmendReviewMetricArmorRating" xml:space="preserve"><value>Valor de armadura</value></data>
+  <data name="Sr5AmendReviewMetricAttribute" xml:space="preserve"><value>Atributo</value></data>
+  <data name="Sr5AmendReviewMetricAugmentedMaximum" xml:space="preserve"><value>Máximo aumentado</value></data>
+  <data name="Sr5AmendReviewMetricAugmentedModifier" xml:space="preserve"><value>Modificador de aumentos</value></data>
+  <data name="Sr5AmendReviewMetricAvailability" xml:space="preserve"><value>Disponibilidad</value></data>
+  <data name="Sr5AmendReviewMetricAvailable" xml:space="preserve"><value>Disponible</value></data>
+  <data name="Sr5AmendReviewMetricBudgetRemaining" xml:space="preserve"><value>Presupuesto restante</value></data>
+  <data name="Sr5AmendReviewMetricBudgetTotal" xml:space="preserve"><value>Presupuesto total</value></data>
+  <data name="Sr5AmendReviewMetricBudgetUsed" xml:space="preserve"><value>Presupuesto usado</value></data>
+  <data name="Sr5AmendReviewMetricCapacityUsed" xml:space="preserve"><value>Capacidad usada</value></data>
+  <data name="Sr5AmendReviewMetricCarryoverExcess" xml:space="preserve"><value>Exceso de remanente</value></data>
+  <data name="Sr5AmendReviewMetricCarryoverLimit" xml:space="preserve"><value>Límite de remanente</value></data>
+  <data name="Sr5AmendReviewMetricCondition" xml:space="preserve"><value>Condición</value></data>
+  <data name="Sr5AmendReviewMetricDamage" xml:space="preserve"><value>Daño</value></data>
+  <data name="Sr5AmendReviewMetricDefense" xml:space="preserve"><value>Defensa</value></data>
+  <data name="Sr5AmendReviewMetricDicePool" xml:space="preserve"><value>Reserva de dados</value></data>
+  <data name="Sr5AmendReviewMetricDrainPool" xml:space="preserve"><value>Reserva de drenaje</value></data>
+  <data name="Sr5AmendReviewMetricEnabled" xml:space="preserve"><value>Activado</value></data>
+  <data name="Sr5AmendReviewMetricEncumbrance" xml:space="preserve"><value>Carga</value></data>
+  <data name="Sr5AmendReviewMetricEssence" xml:space="preserve"><value>Esencia</value></data>
+  <data name="Sr5AmendReviewMetricExclude" xml:space="preserve"><value>Excluido</value></data>
+  <data name="Sr5AmendReviewMetricFadePool" xml:space="preserve"><value>Reserva de desvanecimiento</value></data>
+  <data name="Sr5AmendReviewMetricInitiative" xml:space="preserve"><value>Iniciativa</value></data>
+  <data name="Sr5AmendReviewMetricInitiativeAdditiveDice" xml:space="preserve"><value>Dados adicionales de iniciativa</value></data>
+  <data name="Sr5AmendReviewMetricInitiativeBaseDice" xml:space="preserve"><value>Dados base de iniciativa</value></data>
+  <data name="Sr5AmendReviewMetricInitiativeDice" xml:space="preserve"><value>Dados de iniciativa</value></data>
+  <data name="Sr5AmendReviewMetricInitiativeDiceModifier" xml:space="preserve"><value>Modificador de dados de iniciativa</value></data>
+  <data name="Sr5AmendReviewMetricInitiativeModifier" xml:space="preserve"><value>Modificador de iniciativa</value></data>
+  <data name="Sr5AmendReviewMetricKarmaCost" xml:space="preserve"><value>Coste de Karma</value></data>
+  <data name="Sr5AmendReviewMetricKarmaDelta" xml:space="preserve"><value>Cambio de Karma</value></data>
+  <data name="Sr5AmendReviewMetricKarmaInvestment" xml:space="preserve"><value>Karma invertido</value></data>
+  <data name="Sr5AmendReviewMetricKarmaRemaining" xml:space="preserve"><value>Karma restante</value></data>
+  <data name="Sr5AmendReviewMetricKnowledgePoints" xml:space="preserve"><value>Puntos de conocimiento</value></data>
+  <data name="Sr5AmendReviewMetricKnowledgePointsUsed" xml:space="preserve"><value>Puntos de conocimiento usados</value></data>
+  <data name="Sr5AmendReviewMetricLearnedRating" xml:space="preserve"><value>Nivel aprendido</value></data>
+  <data name="Sr5AmendReviewMetricLegality" xml:space="preserve"><value>Legalidad</value></data>
+  <data name="Sr5AmendReviewMetricMagic" xml:space="preserve"><value>Magia</value></data>
+  <data name="Sr5AmendReviewMetricMaximum" xml:space="preserve"><value>Máximo</value></data>
+  <data name="Sr5AmendReviewMetricMentalLimit" xml:space="preserve"><value>Límite mental</value></data>
+  <data name="Sr5AmendReviewMetricMinimum" xml:space="preserve"><value>Mínimo</value></data>
+  <data name="Sr5AmendReviewMetricModifier" xml:space="preserve"><value>Modificador</value></data>
+  <data name="Sr5AmendReviewMetricNativeLanguage" xml:space="preserve"><value>Lengua materna</value></data>
+  <data name="Sr5AmendReviewMetricNativeLanguages" xml:space="preserve"><value>Lenguas maternas</value></data>
+  <data name="Sr5AmendReviewMetricNegativeKarma" xml:space="preserve"><value>Karma negativo</value></data>
+  <data name="Sr5AmendReviewMetricNuyenFromKarma" xml:space="preserve"><value>Nuyen de Karma</value></data>
+  <data name="Sr5AmendReviewMetricOverflowModifier" xml:space="preserve"><value>Modificador de exceso de daño</value></data>
+  <data name="Sr5AmendReviewMetricOverspend" xml:space="preserve"><value>Gasto excesivo</value></data>
+  <data name="Sr5AmendReviewMetricPackageQuantity" xml:space="preserve"><value>Cantidad por paquete</value></data>
+  <data name="Sr5AmendReviewMetricParentMetatype" xml:space="preserve"><value>Metatipo de origen</value></data>
+  <data name="Sr5AmendReviewMetricPhysicalLimit" xml:space="preserve"><value>Límite físico</value></data>
+  <data name="Sr5AmendReviewMetricPhysicalMaximum" xml:space="preserve"><value>Máximo físico</value></data>
+  <data name="Sr5AmendReviewMetricPhysicalRecovery" xml:space="preserve"><value>Recuperación física</value></data>
+  <data name="Sr5AmendReviewMetricPhysicalThreshold" xml:space="preserve"><value>Umbral físico</value></data>
+  <data name="Sr5AmendReviewMetricPool" xml:space="preserve"><value>Reserva</value></data>
+  <data name="Sr5AmendReviewMetricPositiveKarma" xml:space="preserve"><value>Karma positivo</value></data>
+  <data name="Sr5AmendReviewMetricPowerPoints" xml:space="preserve"><value>Puntos de poder</value></data>
+  <data name="Sr5AmendReviewMetricPriorityCost" xml:space="preserve"><value>Coste de prioridad</value></data>
+  <data name="Sr5AmendReviewMetricPriorityNuyen" xml:space="preserve"><value>Nuyen de prioridad</value></data>
+  <data name="Sr5AmendReviewMetricPurchaseCost" xml:space="preserve"><value>Coste de compra</value></data>
+  <data name="Sr5AmendReviewMetricQuantity" xml:space="preserve"><value>Cantidad</value></data>
+  <data name="Sr5AmendReviewMetricRating" xml:space="preserve"><value>Nivel</value></data>
+  <data name="Sr5AmendReviewMetricReach" xml:space="preserve"><value>Alcance</value></data>
+  <data name="Sr5AmendReviewMetricRemainingNuyen" xml:space="preserve"><value>Nuyen restantes</value></data>
+  <data name="Sr5AmendReviewMetricResonance" xml:space="preserve"><value>Resonancia</value></data>
+  <data name="Sr5AmendReviewMetricRoundsPerAction" xml:space="preserve"><value>Balas por acción</value></data>
+  <data name="Sr5AmendReviewMetricRuleKarmaCost" xml:space="preserve"><value>Coste de Karma según reglas</value></data>
+  <data name="Sr5AmendReviewMetricRulePointCost" xml:space="preserve"><value>Coste de puntos según reglas</value></data>
+  <data name="Sr5AmendReviewMetricRun" xml:space="preserve"><value>Correr</value></data>
+  <data name="Sr5AmendReviewMetricSelected" xml:space="preserve"><value>Seleccionado</value></data>
+  <data name="Sr5AmendReviewMetricSelectedMetatype" xml:space="preserve"><value>Metatipo seleccionado</value></data>
+  <data name="Sr5AmendReviewMetricSelection" xml:space="preserve"><value>Selección</value></data>
+  <data name="Sr5AmendReviewMetricSocialLimit" xml:space="preserve"><value>Límite social</value></data>
+  <data name="Sr5AmendReviewMetricSourceBook" xml:space="preserve"><value>Libro de origen</value></data>
+  <data name="Sr5AmendReviewMetricSpecializationBonus" xml:space="preserve"><value>Bonificación de especialización</value></data>
+  <data name="Sr5AmendReviewMetricSprint" xml:space="preserve"><value>Esprintar</value></data>
+  <data name="Sr5AmendReviewMetricStartingNuyen" xml:space="preserve"><value>Nuyen iniciales</value></data>
+  <data name="Sr5AmendReviewMetricStunMaximum" xml:space="preserve"><value>Máximo de aturdimiento</value></data>
+  <data name="Sr5AmendReviewMetricStunRecovery" xml:space="preserve"><value>Recuperación de aturdimiento</value></data>
+  <data name="Sr5AmendReviewMetricStunThreshold" xml:space="preserve"><value>Umbral de aturdimiento</value></data>
+  <data name="Sr5AmendReviewMetricTotal" xml:space="preserve"><value>Total</value></data>
+  <data name="Sr5AmendReviewMetricTotalCost" xml:space="preserve"><value>Coste total</value></data>
+  <data name="Sr5AmendReviewMetricUnaugmented" xml:space="preserve"><value>Sin aumentos</value></data>
+  <data name="Sr5AmendReviewMetricUnitCost" xml:space="preserve"><value>Coste unitario</value></data>
+  <data name="Sr5AmendReviewMetricWalk" xml:space="preserve"><value>Caminar</value></data>
+  <data name="Sr5AmendReviewMetricWoundModifier" xml:space="preserve"><value>Modificador por heridas</value></data>
+  <data name="Sr5AmendReviewMetricWoundThreshold" xml:space="preserve"><value>Umbral de heridas</value></data>
+  <data name="Sr5AmendReviewModeAmend" xml:space="preserve"><value>Enmendar reglas existentes</value></data>
+  <data name="Sr5AmendReviewModeOverride" xml:space="preserve"><value>Sustituir reglas coincidentes</value></data>
+  <data name="Sr5AmendReviewModeRecorded" xml:space="preserve"><value>Según lo registrado en las reglas conservadas</value></data>
+  <data name="Sr5AmendReviewNext" xml:space="preserve"><value>Filas siguientes</value></data>
+  <data name="Sr5AmendReviewNo" xml:space="preserve"><value>No</value></data>
+  <data name="Sr5AmendReviewNoChanges" xml:space="preserve"><value>No se recibieron valores modificados para el mismo runner. Los efectos no disponibles aún pueden variar.</value></data>
+  <data name="Sr5AmendReviewNoSources" xml:space="preserve"><value>No se recibieron fuentes con nombre. Esto no demuestra que los conjuntos de reglas sean idénticos.</value></data>
+  <data name="Sr5AmendReviewNotApplicable" xml:space="preserve"><value>No aplicable</value></data>
+  <data name="Sr5AmendReviewNotCalculated" xml:space="preserve"><value>No se recibió un cálculo del mismo runner. Revisa la rama completa y las fuentes conservadas por separado.</value></data>
+  <data name="Sr5AmendReviewNotSelected" xml:space="preserve"><value>Sin seleccionar</value></data>
+  <data name="Sr5AmendReviewOccurrence" xml:space="preserve"><value>Entrada {0} dentro de este cálculo</value></data>
+  <data name="Sr5AmendReviewPackage" xml:space="preserve"><value>Paquete: {0}
+Versión: {1}</value></data>
+  <data name="Sr5AmendReviewPartial" xml:space="preserve"><value>Algunos efectos son desconocidos</value></data>
+  <data name="Sr5AmendReviewPhoneRules" xml:space="preserve"><value>Reglas del teléfono</value></data>
+  <data name="Sr5AmendReviewPhoneValue" xml:space="preserve"><value>Reglas del teléfono: {0}</value></data>
+  <data name="Sr5AmendReviewPosition" xml:space="preserve"><value>Filas {0}–{1} de {2} · página {3} de {4}</value></data>
+  <data name="Sr5AmendReviewPrevious" xml:space="preserve"><value>Filas anteriores</value></data>
+  <data name="Sr5AmendReviewProfile" xml:space="preserve"><value>Perfil de reglas: {0}</value></data>
+  <data name="Sr5AmendReviewPreviewOnly" xml:space="preserve"><value>Solo vista previa</value></data>
+  <data name="Sr5AmendReviewReceiveBranch" xml:space="preserve"><value>Usar copia elegida</value></data>
+  <data name="Sr5AmendReviewRequiredSource" xml:space="preserve"><value>Fuente necesaria</value></data>
+  <data name="Sr5AmendReviewRestoreBranch" xml:space="preserve"><value>Restaurar copia elegida</value></data>
+  <data name="Sr5AmendReviewSameRunner" xml:space="preserve"><value>Ver solo cambios de reglas</value></data>
+  <data name="Sr5AmendReviewScope" xml:space="preserve"><value>Alcance de la comparación</value></data>
+  <data name="Sr5AmendReviewSection" xml:space="preserve"><value>Sección de reglas</value></data>
+  <data name="Sr5AmendReviewSectionArmor" xml:space="preserve"><value>Armadura</value></data>
+  <data name="Sr5AmendReviewSectionAttributes" xml:space="preserve"><value>Atributos</value></data>
+  <data name="Sr5AmendReviewSectionComplexForms" xml:space="preserve"><value>Formas complejas</value></data>
+  <data name="Sr5AmendReviewSectionConstraints" xml:space="preserve"><value>Restricciones</value></data>
+  <data name="Sr5AmendReviewSectionCount" xml:space="preserve"><value>{0} · {1} valores modificados</value></data>
+  <data name="Sr5AmendReviewSectionEquipment" xml:space="preserve"><value>Equipo</value></data>
+  <data name="Sr5AmendReviewSectionGear" xml:space="preserve"><value>Objetos</value></data>
+  <data name="Sr5AmendReviewSectionLifestyles" xml:space="preserve"><value>Estilos de vida</value></data>
+  <data name="Sr5AmendReviewSectionMetatypes" xml:space="preserve"><value>Metatipos</value></data>
+  <data name="Sr5AmendReviewSectionMovement" xml:space="preserve"><value>Movimiento</value></data>
+  <data name="Sr5AmendReviewSectionOther" xml:space="preserve"><value>Otros efectos</value></data>
+  <data name="Sr5AmendReviewSectionPowers" xml:space="preserve"><value>Poderes</value></data>
+  <data name="Sr5AmendReviewSectionPriorities" xml:space="preserve"><value>Prioridades</value></data>
+  <data name="Sr5AmendReviewSectionProfile" xml:space="preserve"><value>Perfil</value></data>
+  <data name="Sr5AmendReviewSectionQualities" xml:space="preserve"><value>Cualidades</value></data>
+  <data name="Sr5AmendReviewSectionSkillCosts" xml:space="preserve"><value>Costes de habilidades</value></data>
+  <data name="Sr5AmendReviewSectionSkills" xml:space="preserve"><value>Habilidades</value></data>
+  <data name="Sr5AmendReviewSectionSpells" xml:space="preserve"><value>Hechizos</value></data>
+  <data name="Sr5AmendReviewSectionStatistics" xml:space="preserve"><value>Estadísticas</value></data>
+  <data name="Sr5AmendReviewSectionStreams" xml:space="preserve"><value>Corrientes</value></data>
+  <data name="Sr5AmendReviewSectionTraditions" xml:space="preserve"><value>Tradiciones</value></data>
+  <data name="Sr5AmendReviewSectionTraits" xml:space="preserve"><value>Rasgos</value></data>
+  <data name="Sr5AmendReviewSectionWeapons" xml:space="preserve"><value>Armas</value></data>
+  <data name="Sr5AmendReviewSides" xml:space="preserve"><value>Reglas del teléfono: {0}
+Reglas entrantes: {1}</value></data>
+  <data name="Sr5AmendReviewSourceMode" xml:space="preserve"><value>Uso: {0}</value></data>
+  <data name="Sr5AmendReviewSourceOrder" xml:space="preserve"><value>Fuente personalizada {0}</value></data>
+  <data name="Sr5AmendReviewSourceScope" xml:space="preserve"><value>El mismo runner guardado en el teléfono se calcula con cada conjunto de reglas conservado. Las fuentes personalizadas entrantes mantienen el orden recibido. Esta vista previa no guarda nada.</value></data>
+  <data name="Sr5AmendReviewSources" xml:space="preserve"><value>Fuentes conservadas</value></data>
+  <data name="Sr5AmendReviewTitle" xml:space="preserve"><value>Revisar actualización de reglas</value></data>
+  <data name="Sr5AmendReviewUnavailable" xml:space="preserve"><value>No se pudo comparar el mismo runner con ambos conjuntos de reglas. Esto no significa que sus efectos no hayan cambiado.</value></data>
+  <data name="Sr5AmendReviewUnknown" xml:space="preserve"><value>No disponible; efectos desconocidos</value></data>
+  <data name="Sr5AmendReviewUnpaired" xml:space="preserve"><value>Estas entradas duplicadas no tienen una correspondencia individual demostrada.</value></data>
+  <data name="Sr5AmendReviewValueOther" xml:space="preserve"><value>Valor</value></data>
+  <data name="Sr5AmendReviewValueUnavailable" xml:space="preserve"><value>No se pudo calcular este valor.</value></data>
+  <data name="Sr5AmendReviewView" xml:space="preserve"><value>Vista de revisión</value></data>
+  <data name="Sr5AmendReviewYes" xml:space="preserve"><value>Sí</value></data>
+  <data name="Sr5AmendReviewValueLabel" xml:space="preserve"><value>Nombre: {0}</value></data>
+  <data name="CompletionPlayStyleTitle" xml:space="preserve"><value>Estilo de juego (opcional)</value></data>
+  <data name="CompletionPlayStyleNone" xml:space="preserve"><value>Sin preferencia</value></data>
+  <data name="CompletionPlayStyleStrengths" xml:space="preserve"><value>Potenciar fortalezas (min-max)</value></data>
+  <data name="CompletionPlayStyleScope" xml:space="preserve"><value>Estilo de juego para esta solicitud: {0}</value></data>
+  <data name="CompletionPlayStyleHelp" xml:space="preserve"><value>Orientación opcional para las sugerencias. Se respetan tus decisiones guardadas y las reglas de Core. Nada cambia hasta pulsar Aplicar.</value></data>
+  <data name="Sr5AmendReviewRevisions" xml:space="preserve"><value>Copia del teléfono: revisión de contenido {0}; revisión guardada {1}.
+Copia elegida: revisión de contenido {2}; revisión guardada {3}.</value></data>
+  <data name="Sr5AmendReviewCalculatedRevisions" xml:space="preserve"><value>Entradas del cálculo de copias completas: contenido del teléfono {0}, guardado {1}; contenido elegido {2}, guardado {3}.</value></data>
+  <data name="Sr5AmendReviewProposedRevision" xml:space="preserve"><value>Revisión local propuesta tras confirmar: {0}. La revisión de origen elegida se conserva por separado.</value></data>
+  <data name="Sr5AmendReviewBranchUnavailable" xml:space="preserve"><value>No se proporcionó el cálculo de las copias completas. Hay información de las fuentes conservadas. Esta vista no cambia el permiso para aplicar la revisión.</value></data>
+  <data name="Sr5AmendReviewBranchNoChanges" xml:space="preserve"><value>No se proporcionaron valores modificados para las copias completas. Los efectos no disponibles aún pueden diferir.</value></data>
+  <data name="Sr5AmendReviewBranchChanges" xml:space="preserve"><value>Se proporcionaron {0} valores modificados para las copias completas. Revisa abajo la copia del teléfono y la elegida.</value></data>
+  <data name="Sr5AmendReviewBranchSides" xml:space="preserve"><value>Copia del teléfono: {0}
+Copia elegida: {1}</value></data>
+  <data name="Sr5AmendReviewPhoneCopyValue" xml:space="preserve"><value>Copia del teléfono: {0}</value></data>
+  <data name="Sr5AmendReviewChosenCopyValue" xml:space="preserve"><value>Copia elegida: {0}</value></data>
+  <data name="Sr5AmendReviewPhoneCopy" xml:space="preserve"><value>Copia del teléfono</value></data>
+  <data name="Sr5AmendReviewChosenCopy" xml:space="preserve"><value>Copia elegida</value></data>
+  <data name="Sr5AmendReviewLimitationNumber" xml:space="preserve"><value>Limitación del cálculo {0}</value></data>
+  <data name="Sr5AmendReviewLimitationDetail" xml:space="preserve"><value>Este cálculo indicó una limitación. Los efectos no disponibles siguen siendo desconocidos.</value></data>
+  <data name="Sr5AmendReviewBranchSourceScope" xml:space="preserve"><value>Cada copia completa usa sus reglas conservadas. Las fuentes personalizadas mantienen el orden recibido. La confirmación usa la copia elegida completa.</value></data>
+  <data name="Sr5AmendReviewSourceComparison" xml:space="preserve"><value>Comparación de fuentes / catálogos</value></data>
+  <data name="Sr5AmendReviewProjectionSource" xml:space="preserve"><value>Información de fuentes / catálogos del cálculo</value></data>
+  <data name="Sr5AmendReviewBindingProvenance" xml:space="preserve"><value>Revisión de contenido {0}; revisión guardada {1}
+Política de orden de fuentes: {2}
+Huella de captura: registrada en la vinculación guardada.
+Huella del conjunto de paquetes: registrada en la vinculación guardada.</value></data>
+  <data name="Sr5AmendReviewPackageNumber" xml:space="preserve"><value>Paquete {0}</value></data>
+  <data name="Sr5AmendReviewNoPackages" xml:space="preserve"><value>No se registraron versiones de paquetes con nombre. Las huellas guardadas identifican las entradas.</value></data>
 </root>

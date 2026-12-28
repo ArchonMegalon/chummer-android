@@ -12,7 +12,7 @@ public sealed partial class CreationCompletionPage
         => option.PurchaseSourceIds.Count switch
         {
             0 => "completion-equipment-no-purchase-" + option.Id,
-            1 => "completion-equipment-vehicle-" + option.PurchaseSourceIds[0].ToString("D"),
+            1 => "completion-equipment-vehicle-" + option.PurchaseSourceIds[0].ToString("D") + "-" + option.Id,
             _ => "completion-equipment-bundle-" + option.Id
         };
 
@@ -368,6 +368,10 @@ public sealed partial class CreationCompletionPage
     {
         if (!current() || !InputsCurrent() || !Coordinator.IsCreationCompletionProposalCurrent(proposal)) return;
         _proposal = proposal; _qualityDraft = null; _review = null; _draftReview = null;
+        // A reopened page defers inference while the original request is retained.
+        // Restore its admitted style before rendering editable choices; selecting
+        // the intended style must not discard this already reviewed proposal.
+        _archetypeId = proposal.Intent.ArchetypeId;
         _proposalNeedingStatus = null;
         _roll = string.Empty; _cashSources = []; _cashDigest = null;
         _blockers = RequiredProposalBlockers(proposal, _blockers);

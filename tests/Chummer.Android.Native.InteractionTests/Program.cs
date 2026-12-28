@@ -143,6 +143,21 @@ internal static class Program
             await AfterRunAuthorityHarness.RunModularMountReviewAsync(args[1]);
             return;
         }
+        if (args is ["--local-play-armed-native", _])
+        {
+            await AfterRunAuthorityHarness.RunLocalNativeArmedPlayAsync(args[1]);
+            return;
+        }
+        if (args is ["--local-play-armed-manual", _])
+        {
+            await AfterRunAuthorityHarness.RunLocalManualArmedPlayAsync(args[1]);
+            return;
+        }
+        if (args is ["--local-play-armed-import-refusal", _, _])
+        {
+            await AfterRunAuthorityHarness.RunArmedPlayImportRefusalAsync(args[1], File.ReadAllText(args[2]));
+            return;
+        }
         if (args is ["--local-play-hot-reentry", _, _])
         {
             await AfterRunAuthorityHarness.RunLocalPlayHotReentryAsync(args[1], args[2]);
@@ -1475,6 +1490,12 @@ if (args.Length == 3 && args[0] == "--before-run-contacts-cloned-local")
             return;
         }
 
+        if (args is ["--sr5-runner-changes"])
+        {
+            Chummer.Android.Native.InteractionTests.Sr5AmendReviewTests.Run();
+            await Sr5RunnerHistoryTests.RunAsync();
+            return;
+        }
         if (args.Length == 1 && args[0] == "--android-continuation-transport")
         {
             await AfterRunAuthorityHarness.RunAndroidContinuationTransportCasesAsync();
@@ -1539,6 +1560,17 @@ if (args.Length == 3 && args[0] == "--before-run-contacts-cloned-local")
         if (args.Length == 2 && args[0] == "--startup-owner-recovery-content-root")
         {
             await AfterRunAuthorityHarness.RunStartupOwnerRecoveryAsync(args[1]);
+            return;
+        }
+        if (args is ["--sr5-amended-attribute"])
+        {
+            await AfterRunAuthorityHarness.RunSr5AmendedAttributeRouteAsync();
+            return;
+        }
+        if (args is ["--empty-runner-create", var emptyRunnerRoot])
+        {
+            await AfterRunAuthorityHarness.RunEmptyRunnerCreateGuardsAsync(emptyRunnerRoot);
+            await AfterRunAuthorityHarness.RunEmptyLocalFirstSaveOfflineReopenAsync(emptyRunnerRoot);
             return;
         }
         if (args.Length == 2 && args[0] == "--initial-phone-route-content-root")

@@ -1,0 +1,493 @@
+using System.Globalization;
+using System.Reflection;
+using System.Text.Json;
+using Chummer.Android.Native;
+using Chummer.Application.Characters;
+using Chummer.Contracts.Characters;
+using Chummer.Contracts.Session;
+using Chummer.Infrastructure.Files;
+using Chummer.Infrastructure.Workspaces;
+using Chummer.Presentation.Creation;
+using Chummer.Presentation.Overview;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Maui.Controls;
+
+internal static partial class AfterRunAuthorityHarness
+{
+    // Entry: --local-play-armed-manual <content-root>
+    // Fresh disposable guest only. Core issues every creation/purchase receipt;
+    // Play owns one reload intent and recovery checkpoints that same journal.
+    // The AI Completion exercise remains --local-play-armed-native.
+    public static async Task RunLocalManualArmedPlayAsync(string contentRoot)
+    {
+        VerifyArmedPlayDiagnosticCodes();
+        using var ui = new IssuedPageUiContext();
+        await RunArmedPlaySafelyAsync(() => ui.RunAsync(async () =>
+        {
+            await VerifyManualArmedPlayUiFixtureAsync(ui);
+            using var application = new LoadedDroneApplication();
+            ProductionApplicationResources.Apply(Application.Current!);
+            using var account = new ActualAccountFixture();
+            await using var runtime = new NativeRewardRuntime(contentRoot, retainedRuleSources: true,
+                durablePlay: true, beforeRunGear: true, careerGearPurchases: true, runContacts: true,
+                creationFinalization: true, productionCreationOverview: true,
+                accountService: account.Account, linkedOwners: account.Owner, realNaturalRecovery: true);
+            var coordinator = runtime.Coordinator;
+            var store = new FileWorkspaceStore(runtime.StateDirectory);
+            string stage = "empty-guest";
+            void Progress(string next)
+            {
+                stage = next;
+                Console.WriteLine("INFO armed-play-manual stage=" + stage);
+            }
+            void Check([System.Diagnostics.CodeAnalysis.DoesNotReturnIf(false)] bool success, string code)
+            {
+                if (!success) Console.WriteLine("FAIL armed-play-manual stage=" + stage + "; code=" + code);
+                Require(success, "SETUP: manual armed Play stopped at " + code);
+            }
+            T Field<T>(object target, string name) => (T)target.GetType()
+                .GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(target)!;
+            T Control<T>(Element page, string id) where T : Element
+            {
+                var matches = IssuedElements(page).OfType<T>().Where(x => x.AutomationId == id).ToArray();
+                Check(matches.Length == 1, "control-missing-or-ambiguous");
+                return matches[0];
+            }
+            Task Click(Element page, string id, bool startsAsyncVoid = true)
+            {
+                return ManualArmedPlayUiAsync(ui, () =>
+                {
+                    var button = Control<Button>(page, id);
+                    Check(button.IsEnabled && button.IsVisible, "control-unavailable");
+                    ((IButtonController)button).SendClicked();
+                }, startsAsyncVoid, stage);
+            }
+            Task Appear(NativePageBase page) => ManualArmedPlayUiAsync(ui,
+                () => IssuedPageLifecycle(page, "OnAppearing"), startsAsyncVoid: true, stage: stage);
+            void Attach(Page page)
+            {
+                // The managed fixture has no native handler to finish scrolling.
+                foreach (var scroll in IssuedElements(page).OfType<ScrollView>())
+                    scroll.ScrollToRequested += (_, _) => scroll.SendScrollFinished();
+            }
+            string Token(string value) => new(value.Select(c => char.IsLetterOrDigit(c) ? char.ToLowerInvariant(c) : '-').ToArray());
+
+            await coordinator.InitializeAsync();
+            await AccountStartupTask(coordinator).WaitAsync(TimeSpan.FromSeconds(15));
+            var owner = account.Owner.Capture();
+            Check(owner.Owner.IsLocalSingleUser && coordinator.State.OpenWorkspaces.Count == 0
+                && account.Requests == 0, "fresh-local-guest-required");
+            Progress("manual-creation");
+            var initial = PrepareActualFinalizationReadyContext(runtime, stopBeforeGear: true);
+            Progress("load-created-draft");
+            await runtime.Shell.InitializeAsync(default);
+            await runtime.Presenter.InitializeAsync(default);
+            await runtime.Presenter.LoadAsync(runtime.Id, default);
+            Check(coordinator.State.DisplayOwnerContext == owner && coordinator.State.Profile?.Created == false,
+                "creation-owner-unavailable");
+
+            var gearPresenter = new CharacterCreationGearInteractionPresenter(
+                runtime.Services.GetRequiredService<ICharacterCreationGearService>(),
+                runtime.Services.GetRequiredService<IOwnerBoundCharacterCreationGearService>());
+            var gearPage = new CreationGearPage(coordinator, gearPresenter, runtime.Presenter);
+            Attach(gearPage);
+            Progress("open-loadout");
+            var creation = new NavigationPage(new ContentPage());
+            application.Window.Page = creation;
+            await creation.PushAsync(gearPage, animated: false);
+            try
+            {
+                using var alerts = new IssuedPageAlerts(gearPage, application.Window);
+                Progress("attach-loadout");
+                await Appear(gearPage);
+                await ui.DrainDispatchedAsyncVoidAsync();
+                Progress("find-light-pistol");
+                var loadout = Field<CharacterCreationLoadoutState>(gearPage, "_loadoutState");
+                Check(loadout is not null, "manual-loadout-catalog-unavailable");
+                var pistol = loadout!.Inputs.Authority.Options.Where(row => row.Kind == CharacterCreationLoadoutKinds.Weapon
+                        && row.Category == "Light Pistols" && row.IsSelectable && row.PricingIsExact
+                        && row.AvailabilityIsExact && row.Blockers.Count == 0 && row.UnitCost > 0)
+                    .OrderBy(row => row.UnitCost).ThenBy(row => row.OptionId, StringComparer.Ordinal).FirstOrDefault();
+                Check(pistol is not null, "light-pistol-catalog-unavailable");
+                var files = CompletionFiles(runtime);
+                Control<Picker>(gearPage, "creation-loadout-type").SelectedIndex = 0;
+                // Category-first navigation is required: the initial catalog does
+                // not expose weapon rows, and a search would reset its category.
+                await Click(gearPage, "creation-loadout-category-" + Token(pistol!.Category), startsAsyncVoid: false);
+                await Click(gearPage, "creation-loadout-add-" + Token(pistol.OptionId), startsAsyncVoid: false);
+                Progress("review-pistol");
+                await Click(gearPage, "creation-loadout-preview");
+                var prepared = Field<CharacterCreationLoadoutPreparedPreview>(gearPage, "_loadoutPrepared");
+                Check(prepared is not null, "manual-loadout-review-unavailable");
+                AssertCompletionFilesUnchanged(runtime, files);
+                Progress("confirm-pistol");
+                await Click(gearPage, "creation-loadout-confirm");
+                var purchased = store.Get(runtime.Id).Value!;
+                var receipts = purchased.Document.AuxiliaryState.CharacterCreationLoadoutReceipts;
+                Check(purchased.ContentRevision == initial.ContentRevision + 1
+                    && purchased.SavedRevision == purchased.ContentRevision
+                    && purchased.Document.Content == initial.Document.Content
+                    && receipts is { Count: 1 }
+                    && receipts[0].PreviewDigest == prepared!.Preview.PreviewDigest
+                    && receipts[0].Draft.Lines.Single().OptionId == pistol.OptionId,
+                    "manual-loadout-receipt-unverified");
+            }
+            finally { IssuedPageLifecycle(gearPage, "OnDisappearing"); }
+
+            // Seal the empty ordinary Gear basket through the same actual service
+            // used by ReadyContext. The pistol is the separate, saved loadout receipt.
+            Progress("confirm-empty-gear");
+            var gear = runtime.Services.GetRequiredService<ICharacterCreationGearService>();
+            var gearPreview = gear.Preview(new(gear.Load(new(runtime.Id)).Value!.Binding, [])).Value!;
+            var gearReceipt = gear.Confirm(new(gearPreview.Binding, [], gearPreview.PreviewDigest,
+                "manual-armed-empty-gear", true));
+            Check(gearReceipt.Outcome == CharacterCreationGearOutcomes.Applied, "gear-stage-unconfirmed");
+            Progress("manual-finalization");
+            await runtime.Shell.InitializeAsync(default);
+            await runtime.Presenter.InitializeAsync(default);
+            await runtime.Presenter.LoadAsync(runtime.Id, default);
+            var ready = coordinator.LoadCreationFinalization().Value;
+            Check(ready is { CanReview: true }, "finalization-unavailable");
+            var finalization = await coordinator.ReviewCreationFinalizationAsync(ready!.Binding, FinalizationFixtureCash(ready));
+            Check(finalization.Value is { CanConfirm: true }, "finalization-review-blocked");
+            var finalized = await coordinator.ConfirmCreationFinalizationAsync(finalization.Value!, "manual-armed-play");
+            Check(finalized.Outcome == CharacterCreationFinalizationOutcomes.Applied, "finalization-not-applied");
+            await coordinator.SwitchWorkspaceAsync(coordinator.State.OpenWorkspaces.Single(x => x.Id == runtime.Id));
+            Check(coordinator.State.Profile?.Created == true && !coordinator.State.IsDirty
+                && coordinator.State.ContentRevision == coordinator.State.SavedRevision,
+                "clean-saved-career-required");
+            Console.WriteLine("PASS armed-play-manual code=manual-loadout-finalized; managed-maui-only");
+
+            Progress("regular-ammunition-purchase");
+            var entry = coordinator.CaptureBeforeRunEntry();
+            Check(entry is not null && entry.Owner == owner, "gear-purchase-entry-unavailable");
+            var shop = new CareerGearPurchasePage(coordinator, entry!);
+            Attach(shop);
+            var beforeRun = new NavigationPage(new ContentPage());
+            application.Window.Page = beforeRun;
+            await beforeRun.PushAsync(shop, animated: false);
+            Guid ammunitionId = Guid.Empty;
+            decimal purchasedRounds = 0;
+            try
+            {
+                using var alerts = new IssuedPageAlerts(shop, application.Window);
+                await Appear(shop);
+                var screen = Field<CareerGearPurchaseScreen>(shop, "_screen");
+                Check(screen?.CatalogResult?.Catalog is not null && screen.Pending is null,
+                    "gear-purchase-catalog-unavailable");
+                var row = screen!.CatalogResult!.Catalog!.Rows.SingleOrDefault(row => CareerGearPurchaseScreen.CanSelect(row)
+                    && row.Name == "Ammo: Regular Ammo"
+                    && row.AmmunitionChoices?.Any(choice => choice.WeaponCategory == "Light Pistols") == true);
+                Check(row is not null, "compatible-regular-ammunition-unavailable");
+                Control<Entry>(shop, "sr5-career-gear-search").Text = row!.Name;
+                await Click(shop, "sr5-career-gear-find");
+                await Click(shop, "sr5-career-gear-select-0");
+                Check(screen.Input?.Row == row, "ammunition-catalog-selection-mismatch");
+                Control<Picker>(shop, "sr5-career-gear-ammunition-category").SelectedIndex =
+                    row.AmmunitionChoices!.ToList().FindIndex(choice => choice.WeaponCategory == "Light Pistols");
+                purchasedRounds = row.Quantity!.DefaultValue;
+                Check(purchasedRounds > 0 && decimal.Truncate(purchasedRounds) == purchasedRounds,
+                    "ammunition-quantity-unavailable");
+                Control<Entry>(shop, "sr5-career-gear-quantity").Text = purchasedRounds.ToString(CultureInfo.CurrentCulture);
+                Check(screen.Input!.TryValues(out var quantity, out _) && quantity == purchasedRounds,
+                    "ammunition-input-incomplete");
+                var files = CompletionFiles(runtime);
+                await Click(shop, "sr5-career-gear-preview");
+                var review = Field<CareerGearPurchaseReview>(shop, "_review");
+                Check(review is not null && review.Preview.Command.Request.Ammunition?.WeaponCategory == "Light Pistols"
+                    && review.Preview.Command.Request.Quantity == purchasedRounds, "ammunition-quote-unavailable");
+                AssertCompletionFilesUnchanged(runtime, files);
+                await Click(shop, "sr5-career-gear-confirm");
+                var completed = Field<CareerGearPurchaseResolution>(shop, "_completedPurchase");
+                Check(completed is { Status: CareerGearPurchaseStatus.Saved, Pending: null, Receipt: not null }
+                    && completed.Receipt.Command.Request == review!.Preview.Command.Request,
+                    "ammunition-purchase-unverified");
+                ammunitionId = completed.Receipt!.Quote.GearId;
+            }
+            finally { IssuedPageLifecycle(shop, "OnDisappearing"); }
+            Check(ammunitionId != Guid.Empty && !coordinator.State.IsDirty
+                && coordinator.State.ContentRevision == coordinator.State.SavedRevision, "ammunition-save-unverified");
+            Console.WriteLine("PASS armed-play-manual code=compatible-ammunition-purchased; managed-maui-only");
+
+            var ledger = runtime.Services.GetRequiredService<FileSessionLedgerStore>();
+            int Operations() => ledger.Inspect(owner.Owner, runtime.Id.Value, reader => reader?.ReadOperations().Count ?? 0);
+            int Transfers() => ledger.Inspect(owner.Owner, runtime.Id.Value, reader => reader?.ReadConditionTransfers().Count ?? 0);
+            string Saved() => JsonSerializer.Serialize(store.Get(runtime.Id).Value);
+            Sr5LocalPlayPanel? panel = null;
+            Guid weaponId = Guid.Empty;
+            int rounds = 0;
+            Progress("play-reload");
+            try
+            {
+                var page = new Sr5TableWizardPage(coordinator, Sr5TableWizardLane.Playtime);
+                Attach(page);
+                application.Window.Page = new NavigationPage(page);
+                using var alerts = new IssuedPageAlerts(page, application.Window, confirm: args => args.SetResult(true));
+                panel = Field<Sr5LocalPlayPanel>(page, "_durablePlay");
+                await ui.DrainDispatchedAsyncVoidAsync();
+                Check(await panel.AppearAsync(CancellationToken.None, openAllActions: true, offerEarlyEdgeReview: false),
+                    "play-admission-unavailable");
+                await ui.DrainDispatchedAsyncVoidAsync();
+                var presenter = Field<Sr5LocalPlayPresenter>(panel, "_presenter");
+                Console.WriteLine("INFO armed-play-manual stage=projection; " + ArmedPlayRefusal(presenter));
+                var frame = presenter.Screen.Frame;
+                Check(frame is not null && presenter.IsCurrent(frame) && frame.Context.Owner == owner
+                    && frame.Context.CleanSaved && frame.Snapshot.BaseCharacterVersion.RulesetId == "sr5"
+                    && presenter.Screen.Pending is null, "current-sr5-play-unavailable");
+                var ammunition = frame!.Snapshot.Play?.Ammunition;
+                var equipment = Field<CharacterWeaponsSection>(panel, "_quickWeapons");
+                Check(ammunition is { Weapons.Count: 1, Inventory.Count: 1 } && equipment is { Weapons.Count: 1 },
+                    "equipped-ammunition-authority-unavailable");
+                weaponId = ammunition!.Weapons.Single().WeaponId;
+                Check(equipment.Weapons.Single().Equipped && Guid.Parse(equipment.Weapons.Single().Guid) == weaponId
+                    && Equals(Field<object>(panel, "_quickWeaponsContext"), frame.Context)
+                    && ammunition.Weapons.Single().LoadedRounds == 0
+                    && ammunition.Weapons.Single().CompatibleGearIds.Contains(ammunitionId)
+                    && ammunition.Inventory.Single().GearId == ammunitionId
+                    && ammunition.Inventory.Single().TotalRounds == purchasedRounds
+                    && ammunition.Inventory.Single().AvailableRounds == purchasedRounds,
+                    "purchased-ammunition-not-compatible-or-equipped");
+                Check(Operations() == 0 && Transfers() == 0, "fresh-run-journal-required");
+                var choices = Sr5LocalPlayAmmoChoice.Project(frame.Snapshot).ToList();
+                int choiceIndex = choices.FindIndex(choice => choice.Transfer.WeaponId == weaponId
+                    && choice.Transfer.GearId == ammunitionId && choice.Transfer.Kind != SessionPlayAmmoTransferKind.Unload);
+                Check(choiceIndex >= 0 && choices[choiceIndex].MaximumRounds > 0, "reload-choice-unavailable");
+                rounds = (int)Math.Min(3, choices[choiceIndex].MaximumRounds);
+                Control<Picker>(page, "sr5-local-play-ammo-choice").SelectedIndex = choiceIndex;
+                Control<Entry>(page, "sr5-local-play-ammo-rounds").Text = rounds.ToString(CultureInfo.InvariantCulture);
+                string savedBefore = Saved();
+                string persistenceBefore = ArmedPlayPersistence(runtime, owner);
+                var files = CompletionFiles(runtime);
+                await Click(page, "sr5-local-play-ammo-review");
+                var reload = presenter.Screen.AmmunitionReview5706;
+                Check(reload is not null && reload.Request.Events.Count == 1
+                    && reload.Request.Events.Single().EventType != SessionPlayEventTypes.WeaponFire
+                    && reload.Request.Events.Single().EventType != SessionPlayEventTypes.WeaponUnload
+                    && Guid.Parse(reload.Request.Events.Single().Payload["weaponId"].StringValue!) == weaponId
+                    && reload.Before.Weapons.Single().LoadedRounds == 0
+                    && reload.After.Weapons.Single().WeaponId == weaponId
+                    && reload.After.Weapons.Single().LoadedGearId == ammunitionId
+                    && reload.After.Weapons.Single().LoadedRounds == rounds
+                    && reload.After.Inventory.Single().AvailableRounds == purchasedRounds - rounds
+                    && reload.After.Inventory.Single().TotalRounds == purchasedRounds,
+                    "reload-review-unavailable-or-wrong-quantities");
+                Check(ArmedPlayPersistence(runtime, owner) == persistenceBefore && presenter.Screen.Pending is null,
+                    "reload-review-mutated-state");
+                AssertCompletionFilesUnchanged(runtime, files);
+                await Click(page, "sr5-local-play-ammo-confirm");
+                Console.WriteLine("INFO armed-play-manual stage=reload-result; " + ArmedPlayRefusal(presenter));
+                var reloaded = presenter.Screen.Frame;
+                Check(alerts.Messages.Count == 1 && presenter.Screen.Pending is null
+                    && presenter.Screen.AmmunitionReview5706 is null && reloaded is not null && presenter.IsCurrent(reloaded)
+                    && reloaded.Snapshot.Play!.Ammunition!.Weapons.Single().LoadedRounds == rounds
+                    && reloaded.Snapshot.Play.Ammunition.Inventory.Single().AvailableRounds == purchasedRounds - rounds
+                    && reloaded.Snapshot.Play.Ammunition.Inventory.Single().TotalRounds == purchasedRounds
+                    && Operations() == 1 && Transfers() == 0 && Saved() == savedBefore,
+                    "reload-journal-unverified");
+                Console.WriteLine("PASS armed-play-manual code=single-reload-journaled; managed-maui-only");
+            }
+            finally { panel?.Disappear(); }
+
+            // Reload is a live overlay, not saved ammunition. Checkpoint this
+            // fixture's one intent through the real bridge, without another reload.
+            Progress("ammunition-checkpoint");
+            var recoveryEntry = coordinator.CaptureNaturalRecoveryEntry();
+            Check(recoveryEntry is not null && recoveryEntry.Owner == owner, "checkpoint-entry-unavailable");
+            var recovery = await coordinator.LoadNaturalRecoveryAsync(recoveryEntry!, () => true, default);
+            Check(recovery is { Pending: null, TransferPending: null,
+                Session: { HasJournal: true, NeedsTransfer: true, Blocker: null, AmmunitionCheckpointPending: true } },
+                "ammunition-checkpoint-unavailable");
+            string beforeCheckpoint = ArmedPlayPersistence(runtime, owner);
+            var checkpointFiles = CompletionFiles(runtime);
+            var transfer = await coordinator.PreviewRecoveryConditionTransferAsync(recovery!, () => true, default);
+            Check(transfer?.Review.Ammunition is not null && ArmedPlayPersistence(runtime, owner) == beforeCheckpoint,
+                "ammunition-checkpoint-review-unavailable");
+            AssertCompletionFilesUnchanged(runtime, checkpointFiles);
+            var resolution = await coordinator.ConfirmRecoveryConditionTransferAsync(transfer!, () => true, default);
+            Check(resolution is { Pending: false, NotDispatched: false }, "ammunition-checkpoint-unverified");
+            var readback = await coordinator.LoadNaturalRecoveryAsync(resolution!.Entry, () => true, default);
+            var savedAmmo = readback?.Session?.CanonicalAmmunition;
+            Check(readback is { Pending: null, TransferPending: null,
+                    Session: { Blocker: null, NeedsTransfer: false, AmmunitionCheckpointPending: false } }
+                && savedAmmo is { Weapons.Count: 1, Inventory.Count: 1 }
+                && savedAmmo.Weapons.Single().WeaponId == weaponId && savedAmmo.Weapons.Single().LoadedGearId == ammunitionId
+                && savedAmmo.Weapons.Single().LoadedRounds == rounds
+                && savedAmmo.Inventory.Single().GearId == ammunitionId
+                && savedAmmo.Inventory.Single().TotalRounds == purchasedRounds
+                && savedAmmo.Inventory.Single().AvailableRounds == purchasedRounds - rounds
+                && Operations() == 1 && Transfers() == 1
+                && coordinator.State.SavedRevision == recoveryEntry!.Runner.SavedRevision + 1
+                && coordinator.State.ContentRevision == coordinator.State.SavedRevision && !coordinator.State.IsDirty,
+                "saved-ammunition-readback-mismatch");
+            Console.WriteLine("PASS armed-play-manual code=ammunition-checkpoint-readback; managed-maui-only");
+
+            Progress("compact-fire-review-cancel");
+            panel = null;
+            try
+            {
+                var page = new Sr5TableWizardPage(coordinator, Sr5TableWizardLane.Playtime);
+                Attach(page);
+                application.Window.Page = new NavigationPage(page);
+                panel = Field<Sr5LocalPlayPanel>(page, "_durablePlay");
+                await ui.DrainDispatchedAsyncVoidAsync();
+                Check(await panel.AppearAsync(CancellationToken.None, offerEarlyEdgeReview: false), "saved-play-reentry-unavailable");
+                await ui.DrainDispatchedAsyncVoidAsync();
+                var presenter = Field<Sr5LocalPlayPresenter>(panel, "_presenter");
+                Console.WriteLine("INFO armed-play-manual stage=saved-projection; " + ArmedPlayRefusal(presenter));
+                var frame = presenter.Screen.Frame;
+                Check(frame is not null && presenter.IsCurrent(frame) && frame.Context.Owner == owner
+                    && frame.Context.CleanSaved && frame.Snapshot.BaseCharacterVersion.RulesetId == "sr5",
+                    "saved-play-context-mismatch");
+                var equipment = Field<CharacterWeaponsSection>(panel, "_quickWeapons");
+                var weapon = frame!.Snapshot.Play!.Weapons.Single();
+                Check(equipment is { Weapons.Count: 1 } && equipment.Weapons.Single().Equipped
+                    && Guid.Parse(equipment.Weapons.Single().Guid) == weaponId
+                    && Equals(Field<object>(panel, "_quickWeaponsContext"), frame.Context)
+                    && weapon.Identity.WeaponId == weaponId && weapon.AmmoRemaining == savedAmmo!.Weapons.Single().LoadedRounds
+                    && weapon.AmmoRemaining > 0, "saved-loaded-equipped-weapon-mismatch");
+                void CheckOverview()
+                {
+                    var overview = Control<Element>(page, "sr5-local-play-overview");
+                    var labels = IssuedElements(overview).OfType<Label>().Where(label => label.AutomationId?.StartsWith(
+                        "sr5-local-play-overview-ammo-", StringComparison.Ordinal) == true).ToArray();
+                    Check(labels.Length == 1 && labels[0].IsVisible
+                        && labels[0].Text == Sr5LocalPlayDisplayText.Loaded(weapon.DisplayName, weapon.AmmoRemaining)
+                        && !IssuedElements(page).Any(e => e.AutomationId is "sr5-local-play-overview-no-ammo" or "sr5-local-play-note"),
+                        "compact-ammunition-display-mismatch");
+                }
+                CheckOverview();
+                var actions = frame.Actions.Where(action => action.EventType == SessionPlayEventTypes.WeaponFire)
+                    .ToDictionary(action => "sr5-local-play-" + action.Id);
+                var fire = IssuedElements(page).OfType<Button>().SingleOrDefault(button =>
+                    button.AutomationId is not null && actions.ContainsKey(button.AutomationId));
+                Check(fire is not null && fire.IsEnabled
+                    && Guid.Parse(actions[fire.AutomationId!].Payload["weaponId"].StringValue!) == weaponId,
+                    "compact-fire-action-unavailable");
+                string State() => JsonSerializer.Serialize(new
+                {
+                    Context = presenter.Screen.Frame?.Context, Snapshot = presenter.Screen.Frame?.Snapshot,
+                    Persistence = ArmedPlayPersistence(runtime, owner), Transfers = Transfers()
+                });
+                string before = State();
+                var files = CompletionFiles(runtime);
+                await Click(page, fire!.AutomationId!);
+                var review = presenter.Screen.AmmunitionReview5706;
+                Check(review is not null && review.Request.Events.Single().EventType == SessionPlayEventTypes.WeaponFire
+                    && Guid.Parse(review.Request.Events.Single().Payload["weaponId"].StringValue!) == weaponId
+                    && review.Before.Weapons.Single().LoadedRounds == rounds
+                    && review.Before.Inventory.Single().GearId == ammunitionId
+                    && review.Before.Inventory.Single().AvailableRounds == purchasedRounds - rounds
+                    && review.Before.Inventory.Single().TotalRounds == purchasedRounds
+                    && review.After.Weapons.Single().LoadedRounds < rounds
+                    && review.After.Weapons.Single().LoadedRounds >= 0
+                    && review.After.Inventory.Single().AvailableRounds == purchasedRounds - rounds
+                    && review.After.Inventory.Single().TotalRounds == purchasedRounds - rounds
+                        + review.After.Weapons.Single().LoadedRounds,
+                    "actual-fire-review-unavailable");
+                Check(presenter.Screen.Pending is null && presenter.Screen.CommittedActionSnapshot is null && State() == before,
+                    "fire-review-spent-ammunition-or-changed-ledger");
+                AssertCompletionFilesUnchanged(runtime, files);
+                Check(Control<Button>(page, "sr5-local-play-ammo-confirm").IsEnabled, "fire-review-confirm-unavailable");
+                await Click(page, "sr5-local-play-ammo-cancel");
+                Check(presenter.Screen.AmmunitionReview5706 is null && presenter.Screen.Pending is null
+                    && presenter.Screen.CommittedActionSnapshot is null && presenter.IsCurrent(frame) && State() == before
+                    && Operations() == 1 && Transfers() == 1,
+                    "fire-cancel-changed-quantities-ledger-or-saved-bytes");
+                AssertCompletionFilesUnchanged(runtime, files);
+                CheckOverview();
+                Check(Control<Button>(page, fire.AutomationId!).IsEnabled
+                    && !IssuedElements(page).Any(e => e.AutomationId == "sr5-local-play-ammo-confirm"),
+                    "fire-cancel-did-not-restore-compact-action");
+                Check(account.Owner.Capture() == owner && account.Requests == 0, "guest-owner-or-provider-request-changed");
+                Console.WriteLine("PASS armed-play-manual code=manual-gear-reload-checkpoint-fire-cancel-unchanged; managed-maui-only");
+            }
+            finally { panel?.Disappear(); }
+        }));
+    }
+
+    private static async Task ManualArmedPlayUiAsync(IssuedPageUiContext ui, Action action,
+        bool startsAsyncVoid, string stage)
+    {
+        string guard = "drain-before-entry";
+        try
+        {
+            // Navigation can leave real async-void work queued. Join it before
+            // BeginAsyncVoid's exclusive admission, as hot-reentry does before
+            // its first click. Never retry an action.
+            await ui.DrainDispatchedAsyncVoidAsync();
+            guard = "callback-entry";
+            if (startsAsyncVoid) await JoinIssuedPageAsync(ui.BeginAsyncVoid(action));
+            else action(); // Category and basket edits have synchronous handlers.
+            guard = "drain-after-entry";
+            await ui.DrainDispatchedAsyncVoidAsync();
+        }
+        catch (Exception error)
+        {
+            // Only fixed codes and pump predicates cross this boundary. The
+            // outer armed-Play wrapper still sanitizes the original exception.
+            Console.WriteLine("FAIL armed-play-manual stage=" + ArmedPlayDiagnosticCode(stage)
+                + "; guard=" + guard + "; code=" + ManualArmedPlayUiGuardCode(error)
+                + "; ui-context=" + ReferenceEquals(SynchronizationContext.Current, ui)
+                + "; ui-thread=" + !ui.IsDispatchRequired);
+            throw;
+        }
+    }
+
+    private static string ManualArmedPlayUiGuardCode(Exception error) => error switch
+    {
+        InvalidOperationException when error.Message.StartsWith(
+            "SETUP: overlapping or off-context async-void admission (", StringComparison.Ordinal) => "async-void-admission",
+        InvalidOperationException when error.Message == "SETUP: callback was not an actual async-void page entry." => "async-void-entry",
+        InvalidOperationException when error.Message == "SETUP: drain must run on the managed UI pump." => "ui-drain-context",
+        IssuedPageUnjoinedException => "page-callback-unjoined",
+        _ => "ui-stage-failed"
+    };
+
+    private static async Task VerifyManualArmedPlayUiFixtureAsync(IssuedPageUiContext ui)
+    {
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        bool priorJoined = false;
+        async void PriorNotification()
+        {
+            await release.Task;
+            priorJoined = true;
+        }
+        Task prior = ui.BeginAsyncVoid(PriorNotification);
+        ui.Dispatch(() => release.SetResult());
+        int synchronousClicks = 0;
+        await ManualArmedPlayUiAsync(ui, () =>
+        {
+            Require(priorJoined, "SETUP: manual UI entry overlapped an earlier notification.");
+            synchronousClicks++;
+        }, startsAsyncVoid: false, stage: "fixture-synchronous-entry");
+        await JoinIssuedPageAsync(prior);
+        Require(synchronousClicks == 1, "SETUP: manual synchronous UI entry was repeated.");
+
+        int asynchronousClicks = 0;
+        bool dispatchedJoined = false;
+        async void DispatchedNotification()
+        {
+            await Task.Yield();
+            dispatchedJoined = true;
+        }
+        async void AsynchronousClick()
+        {
+            asynchronousClicks++;
+            await Task.Yield();
+            ui.Dispatch(DispatchedNotification);
+        }
+        await ManualArmedPlayUiAsync(ui, AsynchronousClick,
+            startsAsyncVoid: true, stage: "fixture-asynchronous-entry");
+        Require(asynchronousClicks == 1 && dispatchedJoined,
+            "SETUP: manual asynchronous UI entry was repeated or left dispatched work unjoined.");
+
+        Require(ManualArmedPlayUiGuardCode(new InvalidOperationException(
+                "SETUP: overlapping or off-context async-void admission (private fixture detail)")) == "async-void-admission"
+            && ManualArmedPlayUiGuardCode(new InvalidOperationException(
+                "SETUP: callback was not an actual async-void page entry.")) == "async-void-entry"
+            && ManualArmedPlayUiGuardCode(new InvalidOperationException(
+                "SETUP: drain must run on the managed UI pump.")) == "ui-drain-context"
+            && ManualArmedPlayUiGuardCode(new InvalidOperationException("private fixture detail")) == "ui-stage-failed",
+            "SETUP: manual UI guard diagnostics must return fixed codes only.");
+    }
+}

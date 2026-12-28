@@ -13,7 +13,12 @@ internal sealed record NativeRecoveryScreen(CareerSocialEntry Entry, Sr5Recovery
     Sr5SessionRecoveryView? Session = null, Sr5ConditionTransferPending? TransferPending = null);
 internal sealed record NativeRecoveryReview(NativeRecoveryScreen Screen, Sr5RecoveryReview Review, SessionNaturalRecoveryReview? SessionReview = null);
 internal sealed record NativeConditionTransferReview(NativeRecoveryScreen Screen, SessionConditionTransferReview Review);
-internal sealed record NativeConditionTransferResolution(CareerSocialEntry Entry, bool Pending);
+internal sealed record NativeConditionTransferResolution(CareerSocialEntry Entry, bool Pending)
+{
+    // Only the journal can prove creation failed without an earlier retained original.
+    // Pending remains true: this is not a verified saved result.
+    internal bool NotDispatched { get; init; }
+}
 internal sealed record NativeRecoveryResolution(CareerSocialEntry Entry, Sr5RecoveryResult Result, bool Pending,
     NativeRecoveryScreen? PreparedScreen = null, NativeRecoveryPlanFailure? PlanFailure = null)
 {
@@ -654,11 +659,18 @@ public sealed partial class RunnerSessionCoordinator
         token.ThrowIfCancellationRequested(); _conditionTransferReviews.Remove(review);
         var entry = review.Screen.Entry;
         var pending = new Sr5ConditionTransferPending(review.Review, entry.Owner.Owner.IsLocalSingleUser);
-        await Task.Run(() => WithRecoveryOwner(entry, true, lease =>
+        try
         {
-            token.ThrowIfCancellationRequested(); if (!current()) return false;
-            _naturalRecoveryJournal!.CreateTransfer(pending); return true;
-        }), token);
+            await Task.Run(() => WithRecoveryOwner(entry, true, lease =>
+            {
+                token.ThrowIfCancellationRequested(); if (!current()) return false;
+                _naturalRecoveryJournal!.CreateTransfer(pending); return true;
+            }), token);
+        }
+        catch (Sr5ConditionTransferNotDispatchedException)
+        {
+            return new(entry, true) { NotDispatched = true };
+        }
         if (!current() || !IsNaturalRecoveryEntryCurrent(entry) || token.IsCancellationRequested) return new(entry, true);
         try
         {

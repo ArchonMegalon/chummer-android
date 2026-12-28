@@ -537,6 +537,13 @@ public sealed class AndroidWorkspaceContinuationRoamingSync(
                 && written.Outcome is AndroidWorkspaceContinuationWriteOutcome.Applied or AndroidWorkspaceContinuationWriteOutcome.AlreadyCurrent
                 && confirmed is not null && written.RemoteRevision == confirmed.Revision && written.ServerToken == confirmed.Token)
             {
+                // Publication can outlive a local edit or slot replacement without
+                // the displayed selection changing. Keep the original receipt in
+                // custody until the actual local snapshot is checked again.
+                var afterWrite = await Task.Run(() => exporter.ObserveStorage(originalOwner, exported.Value), ct).ConfigureAwait(false);
+                if (!Current()) return Result(DesktopWorkspaceRoamingOutcome.Unauthorized);
+                if (!afterWrite.Success || afterWrite.Value != target)
+                    return Pending(PhoneStrings.Get("RoamingSyncChangedDuringCheck", "Your runner changed during the check. Keep the local copy and reopen it."));
                 Persist(originalOwner, () =>
                 {
                     _journal.WriteRoamingBase(originalOwner, workspaceId, Advance(originalOwner, known, local, confirmed.Revision, confirmed.Token, target, original.OperationId));

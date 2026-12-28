@@ -114,6 +114,7 @@ public sealed partial class CreationCompletionPage : NativePageBase
 
     protected override void OnDisappearing()
     {
+        ResetPlayStylePreference();
         Suggestions.ForgetObservation();
         RetireAiRead();
         if (!_applyStarted && !_localHistoryUnavailable && _proposal is { } proposal)
@@ -172,6 +173,7 @@ public sealed partial class CreationCompletionPage : NativePageBase
         bool keepSourceChoices = IsSourceRecoveryRunner(display);
         bool keepLinkChoices = IsAccountLinkRunner(display) || keepSourceChoices;
         var previousDisplay = _display;
+        ResetPlayStylePreference();
         var languageInputs = _languagePickedByPlayer ? _inputs?.SnapshotDigest : null;
         var observations = new List<LoadObservation>();
         LoadObservations = observations;
@@ -388,6 +390,7 @@ public sealed partial class CreationCompletionPage : NativePageBase
 
     protected override void Refresh()
     {
+        if (!PlayStylePreferenceCurrent()) ResetPlayStylePreference();
         long appearance = CaptureAppearanceGeneration();
         RetireStaleProposal(appearance);
         if (Suggestions.Observed is not null && !AiRecoveryObservationCurrent()) Suggestions.ForgetObservation();
@@ -598,6 +601,7 @@ public sealed partial class CreationCompletionPage : NativePageBase
         }
         if (_review is not null)
         {
+            if (_proposal is { } reviewed) _body.Add(PlayStyleSummary(reviewed.Intent.PlayStyle));
             RenderFinalReview(appearance, render);
             return;
         }
@@ -825,7 +829,7 @@ public sealed partial class CreationCompletionPage : NativePageBase
             CultureInfo.CurrentUICulture.TwoLetterISOLanguageName);
     }
 
-    private void RenderChoices(long appearance, long render)
+    private void RenderArchetypeChoice(long appearance, long render)
     {
         // The inferred identity belongs to the original inputs, not the current
         // suggestion style. Keep it available after the player tries another style.
@@ -847,10 +851,16 @@ public sealed partial class CreationCompletionPage : NativePageBase
         };
         _body.Add(NativeTheme.FieldLabel(Copy("Archetype", "Archetype")));
         _body.Add(picker);
+    }
+
+    private void RenderChoices(long appearance, long render)
+    {
+        RenderArchetypeChoice(appearance, render);
         _body.Add(NativeTheme.Body(_archetype?.Confidence == CompletionArchetypeConfidence.NoEvidence
             ? Copy("Neutral", "No clear role yet: a general starter is selected. You can change it.")
             : Copy("Prefill", "Suggested from your current choices. You can change the archetype."), NativeTheme.Muted));
         RenderPrimarySkillPreference(appearance, render);
+        RenderPlayStylePreference(appearance, render);
         if (CompletionRecommendationBuilder.GetRecommendationPack(_archetypeId) is null)
             _body.Add(NativeTheme.Body(Copy("NoPack", "This archetype has no starter suggestions yet. Keep your talent and continue manually, or choose another suggestion style."), NativeTheme.Danger));
         _body.Add(NativeTheme.Body(Copy("KeepChoices", "Your existing choices stay unchanged. Suggestions only fill choices you have not made yet."), NativeTheme.Muted));
@@ -909,25 +919,39 @@ public sealed partial class CreationCompletionPage : NativePageBase
             preferred = choices[0].Identity;
             select(preferred);
         }
+        var picker = CreateMagicIdentityPicker(title, automationId, choices.Select(option =>
+            (option.Identity, MagicCatalogStrings.OptionName(option.Identity.Kind, option.Identity.SourceId, option.Name))).ToArray(),
+            preferred, select, appearance, render);
+        _body.Add(NativeTheme.FieldLabel(title));
+        _body.Add(picker);
+        _body.Add(NativeTheme.Body(Copy("MagicChoiceHelp",
+            "You can change this suggestion before previewing. Saved magic choices stay unchanged."), NativeTheme.Muted));
+    }
+
+    private Picker CreateMagicIdentityPicker(string title, string automationId,
+        (CharacterCreationMagicResonanceOptionIdentity Identity, string Label)[] choices,
+        CharacterCreationMagicResonanceOptionIdentity preferred,
+        Action<CharacterCreationMagicResonanceOptionIdentity> select, long appearance, long render)
+    {
         Picker picker = NativeTheme.WithColors(new Picker()
         {
             Title = title, AutomationId = automationId,
-            ItemsSource = choices.Select(option => MagicCatalogStrings.OptionName(
-                option.Identity.Kind, option.Identity.SourceId, option.Name)).ToArray(),
+            ItemsSource = choices.Select(option => option.Label).ToArray(),
             SelectedIndex = Array.FindIndex(choices, option => option.Identity == preferred),
             TextColor = NativeTheme.Text, TitleColor = NativeTheme.Muted, BackgroundColor = NativeTheme.Surface
         }, global::Microsoft.Maui.Controls.Picker.TextColorProperty, global::Microsoft.Maui.Controls.Picker.TitleColorProperty, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty);
         picker.SelectedIndexChanged += (_, _) =>
         {
-            if (!Current(appearance, render) || _busy || picker.SelectedIndex < 0
+            // A detached or canceled control must not edit a future preference or
+            // consult authority after this presentation has been retired.
+            if (!ReferenceEquals(picker.Parent, _body) || !picker.IsEnabled || _busy || _leaving
+                || _confirming || _discarding || _applyStarted || ReadToken.IsCancellationRequested
+                || HasUnresolvedHostedResult(_blockers) || !Current(appearance, render) || picker.SelectedIndex < 0
                 || picker.SelectedIndex >= choices.Length) return;
             select(choices[picker.SelectedIndex].Identity);
             InvalidateProposal();
         };
-        _body.Add(NativeTheme.FieldLabel(title));
-        _body.Add(picker);
-        _body.Add(NativeTheme.Body(Copy("MagicChoiceHelp",
-            "You can change this suggestion before previewing. Saved magic choices stay unchanged."), NativeTheme.Muted));
+        return picker;
     }
 
     private bool ProposalCurrent(CompletionAssistantProposal proposal)
@@ -1181,7 +1205,7 @@ public sealed partial class CreationCompletionPage : NativePageBase
     {
         if (!CanStartHostedRequest() || _inputs is not { } inputs
             || _display is not { } display || display.DisplayOwnerContext is not { } owner) return;
-        if (!PrimarySkillPreferenceCurrent(inputs))
+        if (!PrimarySkillPreferenceCurrent(inputs) || !PlayStylePreferenceCurrent())
         {
             _blockers = ["completion.ooda.stale"];
             Refresh();

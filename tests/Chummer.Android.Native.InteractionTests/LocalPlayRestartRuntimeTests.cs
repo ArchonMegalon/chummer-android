@@ -219,6 +219,23 @@ internal static partial class AfterRunAuthorityHarness
                     }), "The opening refresh could not reach the UI dispatcher.");
                     await rendered.Task.WaitAsync(TimeSpan.FromSeconds(10));
                 };
+            // Navigation already issued OnAppearing. Join that actual entry;
+            // forcing a second appearance here measures hot reentry instead.
+            async Task JoinNavigationAsync(NativePageBase page)
+            {
+                await ui.DrainDispatchedAsyncVoidAsync();
+                var actualAppearance = typeof(NativePageBase).GetField("_appearanceRefreshActive",
+                    BindingFlags.Instance | BindingFlags.NonPublic)!;
+                var opening = Stopwatch.StartNew();
+                while ((int)actualAppearance.GetValue(page)! != 0)
+                {
+                    Require(opening.Elapsed < TimeSpan.FromSeconds(45), $"{page.GetType().Name} entry did not finish.");
+                    await Task.Delay(20);
+                    await ui.DrainDispatchedAsyncVoidAsync();
+                }
+                Require(ReferenceEquals(navigation.CurrentPage, page)
+                    && pageAlerts.All(a => a.Messages.Count == 0), $"{page.GetType().Name} entry left its page or reported an alert.");
+            }
             async Task Appear(NativePageBase page)
             {
                 Progress("Joining attached appearance: " + page.GetType().Name);
@@ -278,30 +295,17 @@ internal static partial class AfterRunAuthorityHarness
             Progress("Opening Career through rendered row");
             await Click(root, Find(root, "build-sr5-career-wizard"));
             var career = navigation.CurrentPage as Sr5CareerWizardPage ?? throw new InvalidOperationException("Runner did not issue Career.");
-            await Appear(career);
+            await JoinNavigationAsync(career);
             Progress("Opening action family through rendered row");
             var route = Sr5CareerWizardPhoneCatalog.Actions.Single(a => a.ActionId == Sr5CareerWizardActionIds.Playtime);
             var family = Sr5CareerWizardPhoneCatalog.Families.Single(f => f.FamilyId == route.FamilyId);
             await Click(career, Find(career, family.RouteId));
             var familyPage = (NativePageBase)navigation.CurrentPage;
-            await Appear(familyPage);
+            await JoinNavigationAsync(familyPage);
             Progress("Opening Play through rendered row");
             await Click(familyPage, Find(familyPage, route.AutomationId));
             var play = navigation.CurrentPage as Sr5TableWizardPage ?? throw new InvalidOperationException("Career did not issue Play.");
-            // Navigation already issued OnAppearing. Join that actual entry;
-            // forcing a second appearance here measures hot reentry instead.
-            await ui.DrainDispatchedAsyncVoidAsync();
-            var actualAppearance = typeof(NativePageBase).GetField("_appearanceRefreshActive",
-                BindingFlags.Instance | BindingFlags.NonPublic)!;
-            var opening = Stopwatch.StartNew();
-            while ((int)actualAppearance.GetValue(play)! != 0)
-            {
-                Require(opening.Elapsed < TimeSpan.FromSeconds(45), "Ordinary Play entry did not finish.");
-                await Task.Delay(20);
-                await ui.DrainDispatchedAsyncVoidAsync();
-            }
-            Require(ReferenceEquals(navigation.CurrentPage, play)
-                && pageAlerts.All(a => a.Messages.Count == 0), "Ordinary Play entry left its page or reported an alert.");
+            await JoinNavigationAsync(play);
             Progress("Normal Play entry loaded");
             await pageAlerts.Last().PreflightAsync();
             // Preflight verified this informational transport message. Later
@@ -314,6 +318,19 @@ internal static partial class AfterRunAuthorityHarness
                 .GetField("_presenter", fields)!.GetValue(panel)!;
             void SaveEvidence(string name, object value) => File.WriteAllText(Path.Combine(output, phase + "-" + name + ".json"), JsonSerializer.Serialize(value));
             SaveEvidence("entry", new { context = runtime.Coordinator.CaptureLocalPlayContext(1), screen = Presenter()?.Screen });
+            async Task WaitForSavedInjuriesAsync()
+            {
+                await ui.DrainDispatchedAsyncVoidAsync();
+                // LoadAsync is an asynchronous read, not an async-void
+                // click. Wait for its rendered loading state to retire.
+                var deadline = Stopwatch.StartNew();
+                while (IssuedElements(play).Any(e => e.AutomationId == "sr5-after-run-injuries-loading"))
+                {
+                    Require(deadline.Elapsed < TimeSpan.FromSeconds(20), "Saved injury read did not finish.");
+                    await Task.Delay(20);
+                    await ui.DrainDispatchedAsyncVoidAsync();
+                }
+            }
             try
             {
                 if (woundsPhase)
@@ -323,16 +340,7 @@ internal static partial class AfterRunAuthorityHarness
                     // never from editing a saved document or supplying a screen.
                     async Task ReadWounds()
                     {
-                        await ui.DrainDispatchedAsyncVoidAsync();
-                        // LoadAsync is an asynchronous read, not an async-void
-                        // click. Wait for its rendered loading state to retire.
-                        var deadline = Stopwatch.StartNew();
-                        while (IssuedElements(play).Any(e => e.AutomationId == "sr5-after-run-injuries-loading"))
-                        {
-                            Require(deadline.Elapsed < TimeSpan.FromSeconds(20), "Saved injury read did not finish.");
-                            await Task.Delay(20);
-                            await ui.DrainDispatchedAsyncVoidAsync();
-                        }
+                        await WaitForSavedInjuriesAsync();
                         var retry = IssuedElements(play).OfType<Button>().SingleOrDefault(b =>
                             b.AutomationId == "sr5-after-run-injuries-retry");
                         if (retry is not null)
@@ -446,7 +454,7 @@ internal static partial class AfterRunAuthorityHarness
                             await Click(play, Find(play, "sr5-table-playtime-damage-" + token));
                             var damage = navigation.CurrentPage as Sr5PlaytimeDamageWizardPage
                                 ?? throw new InvalidOperationException("Play did not issue the saved damage wizard.");
-                            await Appear(damage);
+                            await JoinNavigationAsync(damage);
                             var picker = IssuedElements(damage).OfType<Picker>().Single(p =>
                                 p.AutomationId == "sr5-playtime-damage-" + token + "-filled");
                             string openId = "sr5-playtime-damage-" + token + "-open-review";
@@ -484,7 +492,7 @@ internal static partial class AfterRunAuthorityHarness
                                 "The damage editor must announce review preparation and freeze the selected boxes.");
                             var review = navigation.CurrentPage as Sr5PlaytimeDamageReviewPage
                                 ?? throw new InvalidOperationException("The damage picker did not issue review.");
-                            await Appear(review);
+                            await JoinNavigationAsync(review);
                             string prefix = "sr5-playtime-damage-" + token;
                             Button confirm = Find(review, prefix + "-confirm");
                             Button cancel = Find(review, prefix + "-cancel");
@@ -507,7 +515,7 @@ internal static partial class AfterRunAuthorityHarness
                                     "A saved change should not require OK before Done.");
                                 Require(ReferenceEquals(navigation.CurrentPage, damage),
                                     "Damage confirmation did not return to its wizard.");
-                                await Appear(damage);
+                                await JoinNavigationAsync(damage);
                                 Button done = Find(damage, prefix + "-receipt-acknowledge");
                                 Require(done.IsVisible && done.IsEnabled && done.Text == Sr5CareerFlowStrings.Text("Done")
                                     && !IssuedElements(damage).Any(e => e.AutomationId == prefix + "-receipt-digest"),
@@ -543,7 +551,9 @@ internal static partial class AfterRunAuthorityHarness
                             Require(ReferenceEquals(navigation.CurrentPage, damage), "Damage confirmation did not return to its wizard.");
                             await navigation.PopAsync();
                             Require(ReferenceEquals(navigation.CurrentPage, play), "Damage review did not return to the same Play page.");
-                            await Appear(play);
+                            // Pop already issued Play's appearance. A second forced
+                            // departure and entry would run a redundant projection.
+                            await JoinNavigationAsync(play);
                             await ReadWounds();
                         }
                         // Initial Edge entry has not yet retained the full Play
@@ -704,14 +714,14 @@ internal static partial class AfterRunAuthorityHarness
                         await recoveryClick;
                         var recoveryPage = navigation.CurrentPage as Sr5PlaytimeDamageWizardPage
                             ?? throw new InvalidOperationException("The pending action did not open its damage track.");
-                        await Appear(recoveryPage);
+                        await JoinNavigationAsync(recoveryPage);
                         Require(damageStore.TryRead(out var returned, out _) && returned is not null
                             && returned.Phase == Sr5PlaytimeDamageTransactionPhase.Reviewed
                             && returned.Quote == intent.Quote && returned.IdempotencyKey == intent.IdempotencyKey
                             && await account.Owner.RunReadAsync(owner, Saved, default) == acceptedWounds.SavedDocument,
                             "Checking the pending result must return the original unchanged quote for explicit review.");
                         await navigation.PopAsync();
-                        await Appear(play);
+                        await JoinNavigationAsync(play);
                         SaveEvidence("pending-damage", new { returnedToReview = true, savedDocumentUnchanged = true });
 
                         await account.LinkAsync("nonzero-reopen-owner-b", "nonzero-reopen-grant-b");
@@ -825,6 +835,9 @@ internal static partial class AfterRunAuthorityHarness
                             && result.OperationId == original.Operation.Intent.OperationId
                             && JsonSerializer.Serialize(result) == JsonSerializer.Serialize(original.Operation.Result),
                             "Recovery did not return the original persisted result.");
+                        // Readback can publish the original before the independent injury
+                        // panel finishes. Observe its visible result without replaying recovery.
+                        await WaitForSavedInjuriesAsync();
                         var savedInjuries = typeof(Sr5TableWizardPage).GetField("_playDamageEntry", fields)!.GetValue(play)!;
                         Require(savedInjuries.GetType().GetField("_monitor", fields)!.GetValue(savedInjuries) is not null
                             || IssuedElements(play).OfType<Button>().Any(b => b.AutomationId == "sr5-after-run-injuries-retry"
@@ -832,9 +845,27 @@ internal static partial class AfterRunAuthorityHarness
                             "Recovery left saved injuries unavailable without a read retry.");
                         await Click(play, Find(play, "sr5-local-play-reload"));
                         Require(Presenter().Screen.Frame is { } frame && Presenter().IsCurrent(frame), "Recovered runner has no usable current frame.");
+                        Require(IssuedElements(play).Count(e => e.AutomationId == "sr5-local-play-overview-edge") == 1
+                            && !IssuedElements(play).Any(e => e.AutomationId is "sr5-local-play-note" or "sr5-local-play-accepted-edge"),
+                            "A recovered runner must show only the current Edge in compact Play.");
+                        // This only switches the displayed controls. It has a
+                        // synchronous handler, unlike the recovery and save commands.
+                        var expand = Find(play, "sr5-local-play-all-actions");
+                        Require(expand.IsEnabled && expand.IsVisible && ReferenceEquals(navigation.CurrentPage, play)
+                            && ReferenceEquals(play.GetParentWindow(), application.Window),
+                            "Recovered Play did not offer the full action list.");
+                        ((IButtonController)expand).SendClicked();
+                        await ui.DrainDispatchedAsyncVoidAsync();
+                        Require(observer.Requests.Count == 0, "Opening the full action list dispatched a mutation.");
                         var entry = IssuedElements(play).OfType<Entry>().Single(e => e.AutomationId == "sr5-local-play-note");
                         entry.Text = "Usable after original restart recovery";
+                        bool? injuryReadDrained = null;
+                        observer.BeforeApply = () =>
+                            injuryReadDrained = runtime.Coordinator.WaitForConditionMonitorReadsAsync(default).IsCompleted;
                         await Click(play, Find(play, "sr5-local-play-note-save"));
+                        Require(injuryReadDrained == true, "The follow-up write raced a saved injury read.");
+                        Require(Presenter().Screen.Pending is null && journal.ReadPending(owner.Owner.NormalizedValue, workspace) is null,
+                            "The follow-up note did not receive a verified result.");
                         Require(observer.Requests.Count == 1 && observer.Requests[0].OperationId != original.Operation.Intent.OperationId
                             && observer.Requests[0].Events.Single().EventType == SessionEventTypes.NoteAppend,
                             "Follow-up rendered action failed or reused the original identity.");
@@ -967,6 +998,7 @@ public class RestartPlaySessionObserver : DispatchProxy
 {
     public ISessionClient Inner = null!;
     public bool ReadbackUnavailable;
+    public Action? BeforeApply;
     public Action<SessionApiResult<SessionOverlaySnapshot>>? AfterCommit;
     public Action<string>? Trace;
     public Func<Task>? BeforeProjection;
@@ -987,6 +1019,7 @@ public class RestartPlaySessionObserver : DispatchProxy
         }
         if (method.Name == "ApplyLocalCharacterPatchesAsync")
         {
+            BeforeApply?.Invoke();
             Requests.Add(args!.OfType<SessionPatchRequest>().Single());
             return ObserveApply((Task<SessionApiResult<SessionOverlaySnapshot>>)method.Invoke(Inner, args)!);
         }

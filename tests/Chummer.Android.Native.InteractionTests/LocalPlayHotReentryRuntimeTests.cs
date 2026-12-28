@@ -163,6 +163,9 @@ internal static partial class AfterRunAuthorityHarness
                 Require(!hotReturn.IsCompleted && projections == initialProjections && !panel.CanRefreshSavedDamage
                     && IssuedElements(play).Any(e => e.AutomationId == "sr5-table-opening-status"),
                     "Quick return must wait with opening feedback before session dispatch.");
+                Require(!IssuedElements(play).Any(e => e.AutomationId == "sr5-local-play-overview"
+                    || e.AutomationId == "sr5-local-play-all-actions"),
+                    "Opening published working Play controls before current ownership was admitted.");
                 using var canceledLifetime = new CancellationTokenSource();
                 var canceledWait = replacementView.WaitForReadToDrainAsync(canceledLifetime.Token);
                 canceledLifetime.Cancel();
@@ -201,6 +204,102 @@ internal static partial class AfterRunAuthorityHarness
                 Require(await account.Owner.RunReadAsync(owner, SavedWithSources, default) == savedBefore,
                     "First entry or hot return changed saved character bytes.");
 
+                // Inline details and the compact/expanded switch use synchronous
+                // handlers. Navigation above must still enter an async page callback.
+                async Task TapInline(string id)
+                {
+                    var button = IssuedElements(play).OfType<Button>().Single(b => b.AutomationId == id);
+                    Require(button.IsEnabled && button.IsVisible, "Inline control unavailable: " + id);
+                    ((IButtonController)button).SendClicked();
+                    await ui.DrainDispatchedAsyncVoidAsync();
+                }
+                if (initialEdge)
+                {
+                    Require(IssuedElements(play).Any(e => e.AutomationId == "sr5-local-play-note"),
+                        "The explicit Open all Play actions command must expand Play.");
+                    await TapInline("sr5-local-play-all-actions");
+                }
+
+                // Exercise the real managed panel after admission. Reviewing a
+                // source pool and expanding controls must remain read-only.
+                var compactFrame = Presenter().Screen.Frame!;
+                string compactLedger = Ledger();
+                string compactWorkspace = WorkspaceBytes();
+                Require(IssuedElements(play).Count(e => e.AutomationId == "sr5-local-play-overview") == 1
+                    && !IssuedElements(play).Any(e => e.AutomationId == "sr5-local-play-note"),
+                    "Current Play must open with one compact overview and retain notes behind expansion.");
+                foreach (var action in compactFrame.Actions.Where(a => a.Id is "edge-spend" or "edge-restore"))
+                    Require(IssuedElements(play).OfType<Button>().Count(b => b.AutomationId == "sr5-local-play-" + action.Id) == 1,
+                        "Compact Play lost an existing Edge action or duplicated its control: " + action.Id);
+                foreach (string id in new[] { "physical", "stun", "edge" })
+                {
+                    var tracker = compactFrame.Snapshot.Trackers.Single(t => t.Definition.TrackerId == id);
+                    var label = IssuedElements(play).OfType<Label>()
+                        .Single(e => e.AutomationId == "sr5-local-play-overview-" + id);
+                    Require(label.IsVisible && label.Text == Sr5LocalPlayPanel.TrackerText(tracker,
+                        compactFrame.Snapshot.Play!.Condition5412?.Current),
+                        "Compact Play did not preserve the current tracker and physical/overflow split: " + id);
+                }
+                Require(compactFrame.Snapshot.Play!.Weapons.Count == 0
+                    && Field(panel, "_quickWeaponsContext") is null
+                    && IssuedElements(play).Count(e => e.AutomationId == "sr5-local-play-overview-no-ammo") == 1
+                    && !IssuedElements(play).Any(e => e.AutomationId?.StartsWith(
+                        "sr5-local-play-overview-ammo-", StringComparison.Ordinal) == true),
+                    "The unarmed runner needs an empty ammunition state with no equipment read or reload prompt.");
+                var pools = IssuedElements(play).OfType<Button>()
+                    .Where(e => e.AutomationId?.StartsWith("sr5-local-play-overview-pool-", StringComparison.Ordinal) == true).ToArray();
+                Require(pools.Length is > 0 and <= 4 && pools.All(p => p.MinimumHeightRequest >= 48),
+                    "The real fixture must expose a bounded set of usable pool review targets.");
+                var poolFacts = compactFrame.Snapshot.Play.Derived.Skills
+                    .Where(s => compactFrame.Snapshot.Play.Derived.UnavailableReason is null
+                        && s.UnavailableReason is null && s.DicePool is not null).ToArray();
+                Require(pools.All(p => poolFacts.Any(s => p.Text == Sr5LocalPlayDisplayText.SkillPool(s, null))),
+                    "Compact pool totals were not supplied by the admitted Core projection.");
+                var firstDetail = IssuedElements(play).OfType<Label>()
+                    .Single(e => e.AutomationId == pools[0].AutomationId + "-detail");
+                Require(!firstDetail.IsVisible, "A pool breakdown expanded before a tap.");
+                await TapInline(pools[0].AutomationId!);
+                Require(firstDetail.IsVisible && firstDetail.Text.Contains("\n\n", StringComparison.Ordinal),
+                    "Tapping the actual pool did not reveal inline source detail.");
+                var firstFact = poolFacts.First(s => pools[0].Text == Sr5LocalPlayDisplayText.SkillPool(s, null));
+                var attributes = compactFrame.Snapshot.Play.Derived.Attributes
+                    .Where(a => a.Name == firstFact.Attribute).ToArray();
+                Require(firstDetail.Text.Contains(Sr5QuickActionsText.Format(
+                    "Effective skill rating: {0}; attribute {1}: {2}.",
+                    firstFact.EffectiveRating?.ToString() ?? Sr5QuickActionsText.Text("Unavailable"), firstFact.Attribute,
+                    attributes.Length == 1 ? attributes[0].Total.ToString() : Sr5QuickActionsText.Text("Unavailable")), StringComparison.Ordinal)
+                    && firstDetail.Text.Contains(PhoneStrings.Get(
+                        "PlayPanel.Specialization applicability and amendment contributions are not itemized for this pool.",
+                        "Specialization applicability and amendment contributions are not itemized for this pool."), StringComparison.Ordinal),
+                    "Pool review lost typed source terms or implied unavailable attribution.");
+                if (pools.Length > 1)
+                {
+                    await TapInline(pools[1].AutomationId!);
+                    Require(!firstDetail.IsVisible, "Opening another pool left an unbounded set of breakdowns expanded.");
+                    await TapInline(pools[1].AutomationId!);
+                }
+                else await TapInline(pools[0].AutomationId!);
+                var stalePool = pools[0];
+                await TapInline("sr5-local-play-all-actions");
+                Require(IssuedElements(play).Any(e => e.AutomationId == "sr5-local-play-note")
+                    && IssuedElements(play).OfType<Button>().Any(e => e.AutomationId == "sr5-quick-perception-pin"),
+                    "Expanding Play lost existing actions or favorite controls.");
+                var scopedIds = IssuedElements(play).Where(e => e.AutomationId?.StartsWith("sr5-local-play-", StringComparison.Ordinal) == true
+                    || e.AutomationId?.StartsWith("sr5-quick-", StringComparison.Ordinal) == true).Select(e => e.AutomationId).ToArray();
+                Require(scopedIds.Distinct(StringComparer.Ordinal).Count() == scopedIds.Length,
+                    "Expanded Play duplicated an action or automation identity.");
+                ((IButtonController)stalePool).SendClicked();
+                Require(!firstDetail.IsVisible, "A retired pool control changed its stale view.");
+                var staleExpansion = IssuedElements(play).OfType<Button>()
+                    .Single(e => e.AutomationId == "sr5-local-play-all-actions");
+                await TapInline("sr5-local-play-all-actions");
+                ((IButtonController)staleExpansion).SendClicked();
+                Require(!IssuedElements(play).Any(e => e.AutomationId == "sr5-local-play-note")
+                    && ReferenceEquals(Presenter().Screen.Frame, compactFrame)
+                    && Ledger() == compactLedger && WorkspaceBytes() == compactWorkspace,
+                    "Read-only working Play interaction changed source data or admitted a retired expansion control.");
+                Progress("working Play: bounded current trackers/ammo/pools, inline source review, expansion and stale controls");
+
                 // Use the real favorite control, then hold full projection at
                 // its client boundary. The opening must already contain one
                 // completed, read-only observation, never a competing reader.
@@ -216,6 +315,14 @@ internal static partial class AfterRunAuthorityHarness
                         && b.IsVisible && b.IsEnabled) == expected, "The favorite must follow the pin selection.");
                 }
                 await TogglePerceptionPin(true);
+                var favoriteStore = (Sr5QuickActionStore)Field(panel, "_quickFavorites")!;
+                var pinnedFavorite = favoriteStore.Read(Presenter().Screen.Frame!.Context);
+                await TapInline("sr5-local-play-all-actions");
+                await TapInline("sr5-local-play-all-actions");
+                Require(favoriteStore.Read(Presenter().Screen.Frame!.Context) == pinnedFavorite
+                    && IssuedElements(play).OfType<Button>().Count(b => b.AutomationId == "sr5-quick-perception-why") == 1
+                    && IssuedElements(play).OfType<Button>().Count(b => b.AutomationId == "sr5-quick-perception-roll") == 1,
+                    "Expanding and collapsing Play lost or duplicated the pinned favorite's existing actions.");
                 int readsBeforePinned = observation.ConditionReads;
                 int observationsBeforePinned = observation.OpeningObservations;
                 object? openingMonitor = null;
@@ -460,23 +567,49 @@ internal static partial class AfterRunAuthorityHarness
                 storeField.SetValue(runtime.Coordinator, previewStore);
                 try
                 {
+                    async Task CheckPreviewAsync(bool eligible, int workspaceReads, int inspections, string failure,
+                        CancellationToken token = default)
+                    {
+                        int beforeWorkspace = observation.WorkspaceReads;
+                        int beforeInspection = previewStore.Inspections;
+                        var result = await runtime.Coordinator.ReadOpeningSavedDamageEligibilityAsync(previewContext, token);
+                        Require((result is not null) == eligible
+                            && observation.WorkspaceReads == beforeWorkspace + workspaceReads
+                            && previewStore.Inspections == beforeInspection + inspections, failure);
+                    }
+                    await CheckPreviewAsync(true, 1, 2,
+                        "An absent origin must allow the real saved-workspace preview without creating an origin.");
                     previewStore.Origin = originalOrigin;
-                    Require(await runtime.Coordinator.ReadOpeningSavedDamageEligibilityAsync(previewContext, default) is not null,
-                        "An exact unused origin must remain eligible without initial-Edge authority.");
+                    await CheckPreviewAsync(true, 1, 2,
+                        "An exact unused origin must retain the real workspace read and final journal inspection.");
                     var binding = originalOrigin.Authority.Binding;
+                    var priorVersion = binding.Version with
+                    {
+                        VersionId = (previewContext.Revision - 1).ToString(System.Globalization.CultureInfo.InvariantCulture)
+                    };
                     foreach (var mismatch in new[]
                     {
                         binding with { OwnerId = "another-owner" },
                         binding with { Version = binding.Version with { CharacterId = "another-runner" } },
-                        binding with { Version = binding.Version with { VersionId = "0" } },
-                        binding with { Version = binding.Version with { RuntimeFingerprint = "another-runtime" } },
-                        binding with { SourceDigest = new string('0', 64) }
+                        binding with { Version = priorVersion },
+                        binding with { Version = binding.Version with { RulesetId = "sr6" } },
+                        binding with { Version = binding.Version with { RuntimeFingerprint = "another-runtime" } }
                     })
                     {
                         previewStore.Origin = originalOrigin with { Authority = originalOrigin.Authority with { Binding = mismatch } };
-                        Require(await runtime.Coordinator.ReadOpeningSavedDamageEligibilityAsync(previewContext, default) is null,
-                            "A mismatched journal origin admitted the saved injury preview.");
+                        await CheckPreviewAsync(false, 0, 1,
+                            "A known mismatched origin must be rejected before the full workspace read.");
                     }
+                    previewStore.Origin = originalOrigin with { Authority = originalOrigin.Authority with { Binding = null! } };
+                    await CheckPreviewAsync(false, 0, 1,
+                        "An unbound origin must be rejected before the full workspace read.");
+                    var digestMismatch = originalOrigin with
+                    {
+                        Authority = originalOrigin.Authority with { Binding = binding with { SourceDigest = new string('0', 64) } }
+                    };
+                    previewStore.Origin = digestMismatch;
+                    await CheckPreviewAsync(false, 1, 2,
+                        "Matching version metadata must still compare the exact live saved-source digest.");
                     previewStore.Origin = originalOrigin;
                     var intent = new SessionPlayOperation("preview-history", new string('a', 64), "apply",
                         originalOrigin.OverlayId, binding.Version, [], null, DateTimeOffset.UtcNow);
@@ -490,11 +623,76 @@ internal static partial class AfterRunAuthorityHarness
                     })
                     {
                         previewStore.Operations = [new(1, intent, result)];
-                        Require(await runtime.Coordinator.ReadOpeningSavedDamageEligibilityAsync(previewContext, default) is null,
-                            "Pending, uncertain or committed history admitted the saved injury preview.");
+                        await CheckPreviewAsync(false, 0, 1,
+                            "Pending, uncertain or committed history must be rejected before the full workspace read.");
                     }
                     previewStore.Operations = [];
+                    foreach (string history in new[] { "condition", "recovery", "calendar", "focus" })
+                    {
+                        previewStore.OtherHistory = history;
+                        await CheckPreviewAsync(false, 0, 1,
+                            "Every journal history category must reject the preview before the full workspace read.");
+                    }
+                    previewStore.OtherHistory = null;
+                    // History can appear after the cheap check. It must still
+                    // be rejected by the complete inspection after the workspace.
+                    foreach (string history in new[] { "operation", "condition", "recovery", "calendar", "focus", "origin", "digest" })
+                    {
+                        int finalInspection = previewStore.Inspections + 2;
+                        previewStore.BeforeInspect = inspection =>
+                        {
+                            if (inspection != finalInspection) return;
+                            if (history == "operation") previewStore.Operations = [new(1, intent, null)];
+                            else if (history == "origin") previewStore.Origin = originalOrigin with
+                            {
+                                Authority = originalOrigin.Authority with { Binding = binding with { Version = priorVersion } }
+                            };
+                            else if (history == "digest") previewStore.Origin = digestMismatch;
+                            else previewStore.OtherHistory = history;
+                        };
+                        try
+                        {
+                            await CheckPreviewAsync(false, 1, 2,
+                                "The early check must not replace the complete final journal and source fences.");
+                        }
+                        finally
+                        {
+                            previewStore.BeforeInspect = null;
+                            previewStore.Operations = [];
+                            previewStore.OtherHistory = null;
+                            previewStore.Origin = originalOrigin;
+                        }
+                    }
+                    using (var canceledPreview = new CancellationTokenSource())
+                    {
+                        canceledPreview.Cancel();
+                        await CheckPreviewAsync(false, 0, 0,
+                            "Canceled optional eligibility must not inspect the journal or load a workspace.", canceledPreview.Token);
+                    }
+                    using (var waitingPreview = new CancellationTokenSource())
+                    {
+                        Require(account.Owner.TryAcquire(owner, out var heldOwner) && heldOwner is not null,
+                            "The cancellation fixture could not hold the current owner lease.");
+                        using (heldOwner)
+                        {
+                            int beforeWorkspace = observation.WorkspaceReads;
+                            int beforeInspection = previewStore.Inspections;
+                            var waiting = runtime.Coordinator.ReadOpeningSavedDamageEligibilityAsync(previewContext, waitingPreview.Token);
+                            Require(!waiting.IsCompleted, "Optional eligibility did not wait for the owner lease.");
+                            waitingPreview.Cancel();
+                            bool declined = false;
+                            try { declined = await waiting.WaitAsync(TimeSpan.FromSeconds(5)) is null; }
+                            catch (OperationCanceledException) when (waitingPreview.IsCancellationRequested) { declined = true; }
+                            Require(declined && observation.WorkspaceReads == beforeWorkspace
+                                && previewStore.Inspections == beforeInspection,
+                                "Cancellation must retire a waiting owner-bound read without journal or workspace access.");
+                        }
+                    }
+                    await CheckPreviewAsync(true, 1, 2,
+                        "An earlier rejection must not cache eligibility or suppress a new exact preview.");
                     previewStore.Unavailable = true;
+                    await CheckPreviewAsync(false, 0, 1,
+                        "Unavailable journal inspection must decline the optional preview before reading the workspace.");
                     int beforeUnavailable = observation.ConditionReads;
                     var checkedUnavailable = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                     session.BeforeProjection = () =>
@@ -630,6 +828,9 @@ internal sealed class HotReentryPreviewJournal(ISessionPlayStore inner) : ISessi
     internal readonly ISessionPlayStore Inner = inner;
     internal SessionPlayOrigin? Origin;
     internal IReadOnlyList<SessionPlayStoredOperation> Operations = [];
+    internal string? OtherHistory;
+    internal Action<int>? BeforeInspect;
+    internal int Inspections;
     internal bool Unavailable;
     internal int Writes;
     public T Execute<T>(OwnerScope owner, string characterId, Func<ISessionPlayTransaction, T> action)
@@ -639,6 +840,8 @@ internal sealed class HotReentryPreviewJournal(ISessionPlayStore inner) : ISessi
     }
     public T Inspect<T>(OwnerScope owner, string characterId, Func<ISessionPlayReader?, T> action)
     {
+        int inspection = Interlocked.Increment(ref Inspections);
+        BeforeInspect?.Invoke(inspection);
         if (Unavailable) throw new SessionPlayException(SessionPlayFailures.Unavailable("read-only-inspection-unavailable"));
         return Inner.Inspect(owner, characterId, reader => action(new PreviewReader(this, reader!)));
     }
@@ -646,10 +849,14 @@ internal sealed class HotReentryPreviewJournal(ISessionPlayStore inner) : ISessi
     {
         public SessionPlayOrigin? ReadOrigin() => fixture.Origin;
         public IReadOnlyList<SessionPlayStoredOperation> ReadOperations() => fixture.Operations;
-        public IReadOnlyList<SessionConditionTransferStored> ReadConditionTransfers() => original.ReadConditionTransfers();
-        public IReadOnlyList<SessionNaturalRecoveryStored> ReadNaturalRecoveries() => original.ReadNaturalRecoveries();
-        public IReadOnlyList<SessionCalendarContinuation> ReadCalendarContinuations() => original.ReadCalendarContinuations();
-        public IReadOnlyList<SessionFocusContinuationStored7490> ReadFocusContinuations7490() => original.ReadFocusContinuations7490();
+        public IReadOnlyList<SessionConditionTransferStored> ReadConditionTransfers() =>
+            fixture.OtherHistory == "condition" ? [default!] : original.ReadConditionTransfers();
+        public IReadOnlyList<SessionNaturalRecoveryStored> ReadNaturalRecoveries() =>
+            fixture.OtherHistory == "recovery" ? [default!] : original.ReadNaturalRecoveries();
+        public IReadOnlyList<SessionCalendarContinuation> ReadCalendarContinuations() =>
+            fixture.OtherHistory == "calendar" ? [default!] : original.ReadCalendarContinuations();
+        public IReadOnlyList<SessionFocusContinuationStored7490> ReadFocusContinuations7490() =>
+            fixture.OtherHistory == "focus" ? [default!] : original.ReadFocusContinuations7490();
     }
 }
 
@@ -668,6 +875,7 @@ public class HotReentryObservation : DispatchProxy
     public AndroidAccountOwnerContextAccessor Owner = null!;
     public HotReentryReadDelay? Next;
     public int ConditionReads;
+    public int WorkspaceReads;
     public bool Nested = true;
     public bool SkipOpening;
     public bool DeclineOpening;
@@ -685,6 +893,7 @@ public class HotReentryObservation : DispatchProxy
     // DispatchProxy must generate that implementation and route it through Invoke.
     protected override object? Invoke(MethodInfo? method, object?[]? args)
     {
+        if (method!.Name == "GetWorkspaceAsync") Interlocked.Increment(ref WorkspaceReads);
         if (method!.Name == "get_SupportsNestedDisplayObservations")
             return CanObserveNestedReads;
         if (method.Name == "ObserveWorkspaceDisplayAsync" && method.GetGenericArguments().Single() == typeof(bool))

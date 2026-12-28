@@ -1,10 +1,17 @@
 using System.Text.Json.Nodes;
 using Chummer.Application.Owners;
+using Chummer.Application.Workspaces;
 using Chummer.Contracts.Characters;
 using Chummer.Contracts.Session;
 using Chummer.Contracts.Workspaces;
 using Chummer.Presentation.Overview;
 
+namespace Chummer.Application.Workspaces
+{
+    // Opaque dependency of Core's store-facing capability signature. This suite
+    // exercises the Android caller with an explicit capability double, not a Core store.
+    public interface IRulesetWorkspaceCodecResolver { }
+}
 namespace Chummer.Presentation
 {
     public interface IOwnerBoundWorkspaceProjectionClient
@@ -107,6 +114,13 @@ namespace Chummer.Android.Native
     }
     public sealed partial class RunnerSessionCoordinator
     {
+        private readonly IOwnerContextAccessor? _damageJournalOwnerAccessor;
+        internal RunnerSessionCoordinator(IWorkspaceCurrentWeaponsCapability? quickActionWeapons = null,
+            IOwnerContextAccessor? damageJournalOwnerAccessor = null)
+        {
+            _quickActionWeapons = quickActionWeapons;
+            _damageJournalOwnerAccessor = damageJournalOwnerAccessor;
+        }
         internal Sr5QuickDiceRollSession QuickDiceSession { get; } = new();
         internal object _client = null!;
         public object State { get; } = new();

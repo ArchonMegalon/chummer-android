@@ -28,6 +28,7 @@ public sealed class Sr5PlaytimeDamageWizardPage : NativePageBase
     private readonly bool _preserveDraftOnContextChange;
     private Sr5CareerMutationOwner? _recoveryOwner;
     private Sr5PlaytimeDamageJournal? _recoveryJournal;
+    private (long Appearance, LoadedDamage Damage)? _pendingLoad;
 
     public Sr5PlaytimeDamageWizardPage(
         RunnerSessionCoordinator coordinator,
@@ -97,10 +98,16 @@ public sealed class Sr5PlaytimeDamageWizardPage : NativePageBase
                 $"sr5-playtime-damage-{token}-loading", NativeTheme.Muted);
             return;
         }
-        // A failed load has no admitted snapshot to render. Do not retry its
-        // owner lease just to display the refusal.
+        // Consume the worker result only in this presentation. One fresh owner-
+        // verified projection admits both the loaded journal and its display;
+        // later renders and action handlers must acquire their own projection.
+        var pending = _pendingLoad;
+        _pendingLoad = null;
         ConditionMonitorTrackState? savedTrack = null;
-        var current = _snapshot is null ? null : ProjectCurrent(out savedTrack);
+        var original = pending is { } load ? load.Damage.Original : _snapshot;
+        var current = original is null ? null : ProjectCurrent(out savedTrack);
+        if (pending is { } completed)
+            AdmitLoadedDamage(completed.Damage, current, completed.Appearance);
         bool changedDraft = _draftSnapshot is not null
             && (_draftSnapshot != _snapshot || current != _draftSnapshot
                 || _journal is { Phase: Sr5PlaytimeDamageTransactionPhase.Applying
@@ -235,6 +242,7 @@ public sealed class Sr5PlaytimeDamageWizardPage : NativePageBase
     private async Task LoadLatestAsync(CancellationToken cancellationToken)
     {
         long appearance = CaptureAppearanceGeneration();
+        _pendingLoad = null;
         _loading = true;
         _notice = null;
         Refresh();
@@ -265,37 +273,43 @@ public sealed class Sr5PlaytimeDamageWizardPage : NativePageBase
                 cancellationToken.ThrowIfCancellationRequested();
                 if (!IsCurrentAppearanceGeneration(appearance)) return;
             }
-            if (loaded.Original is null || ProjectCurrent() != loaded.Original)
-            {
-                _snapshot = null;
-                _journal = null;
-                _notice = Text("The original account's saved damage track is unavailable. Return to Playtime and check the active account. If it is unchanged, check the runner's condition data in Windows, sync the corrected save, and reopen Playtime.");
-                return;
-            }
-            // An After Run choice stops being a draft when this exact review
-            // produced the saved track. Keep the receipt until acknowledgment.
-            if (loaded.Journal is { Phase: Sr5PlaytimeDamageTransactionPhase.Applied, Receipt: { } receipt } applied
-                && _journal?.Quote == applied.Quote
-                && _draftSnapshot == applied.Quote.Original && _draftFilled == receipt.FilledAfter
-                && loaded.Snapshot is { } saved && saved.WorkspaceRevision == receipt.AppliedWorkspaceRevision
-                && saved.Filled == receipt.FilledAfter && saved.EditableMaximum == receipt.EditableMaximum)
-            {
-                _draftSnapshot = null;
-                _draftFilled = null;
-            }
-            _snapshot = loaded.Snapshot;
-            _journal = loaded.Journal;
-            _notice = loaded.Notice;
-            if (loaded.Snapshot is not null && loaded.Journal is { Phase: not Sr5PlaytimeDamageTransactionPhase.Applying })
-            {
-                _recoveryOwner = null;
-                _recoveryJournal = null;
-            }
+            _pendingLoad = (appearance, loaded);
         }
         finally
         {
             // NativePageBase performs the completed render after checking the appearance again.
             _loading = false;
+        }
+    }
+
+    private void AdmitLoadedDamage(LoadedDamage loaded, Sr5PlaytimeDamageSnapshot? current, long appearance)
+    {
+        if (!IsCurrentAppearanceGeneration(appearance)
+            || loaded.Original is null || current != loaded.Original)
+        {
+            _snapshot = null;
+            _journal = null;
+            _notice = Text("The original account's saved damage track is unavailable. Return to Playtime and check the active account. If it is unchanged, check the runner's condition data in Windows, sync the corrected save, and reopen Playtime.");
+            return;
+        }
+        // An After Run choice stops being a draft when this exact review
+        // produced the saved track. Keep the receipt until acknowledgment.
+        if (loaded.Journal is { Phase: Sr5PlaytimeDamageTransactionPhase.Applied, Receipt: { } receipt } applied
+            && _journal?.Quote == applied.Quote
+            && _draftSnapshot == applied.Quote.Original && _draftFilled == receipt.FilledAfter
+            && loaded.Snapshot is { } saved && saved.WorkspaceRevision == receipt.AppliedWorkspaceRevision
+            && saved.Filled == receipt.FilledAfter && saved.EditableMaximum == receipt.EditableMaximum)
+        {
+            _draftSnapshot = null;
+            _draftFilled = null;
+        }
+        _snapshot = loaded.Snapshot;
+        _journal = loaded.Journal;
+        _notice = loaded.Notice;
+        if (loaded.Snapshot is not null && loaded.Journal is { Phase: not Sr5PlaytimeDamageTransactionPhase.Applying })
+        {
+            _recoveryOwner = null;
+            _recoveryJournal = null;
         }
     }
 
@@ -513,9 +527,8 @@ public sealed class Sr5PlaytimeDamageWizardPage : NativePageBase
         if (!Coordinator.TryAcquireDamageJournalOwner(_originalOwner, _workspaceId, out var lease)) return null;
         using (lease)
         {
-            var state = Coordinator.State;
-            var snapshot = ProjectWithHeldOwner(Coordinator, lease!, _workspaceId, _track);
-            if (snapshot is not null && ReferenceEquals(Coordinator.State, state))
+            var snapshot = ProjectWithHeldOwner(Coordinator, lease!, _workspaceId, _track, out var state);
+            if (state is not null)
                 savedTrack = state.ActiveConditionMonitor!.Tracks.Single(candidate => candidate is not null && candidate.Track == _track);
             return snapshot;
         }
@@ -532,16 +545,25 @@ public sealed class Sr5PlaytimeDamageWizardPage : NativePageBase
     internal static Sr5PlaytimeDamageSnapshot? ProjectWithHeldOwner(
         RunnerSessionCoordinator coordinator, IOwnerContextLease lease,
         CharacterWorkspaceId workspaceId, WorkspaceConditionMonitorTrack track)
+        => ProjectWithHeldOwner(coordinator, lease, workspaceId, track, out _);
+
+    private static Sr5PlaytimeDamageSnapshot? ProjectWithHeldOwner(
+        RunnerSessionCoordinator coordinator, IOwnerContextLease lease,
+        CharacterWorkspaceId workspaceId, WorkspaceConditionMonitorTrack track,
+        out CharacterOverviewState? verifiedState)
     {
+        verifiedState = null;
         CharacterOverviewState state = coordinator.State;
         OwnerContextStamp owner = lease.Stamp;
         if (state.WorkspaceId != workspaceId || state.DisplayOwnerContext != owner
             || state.Session.OwnerContext != owner) return null;
-        return Sr5PlaytimeDamageIntegrity.TryProject(
+        if (!Sr5PlaytimeDamageIntegrity.TryProject(
             owner.Owner, state.Profile?.Created == true, state.Rules?.GameEdition,
             state.WorkspaceId, state.ContentRevision, state.SavedRevision, state.IsDirty,
             state.Error, state.ActiveConditionMonitor, track, out var snapshot)
-            && ReferenceEquals(coordinator.State, state) ? snapshot : null;
+            || !ReferenceEquals(coordinator.State, state)) return null;
+        verifiedState = state;
+        return snapshot;
     }
 
     internal static bool TryJournalOperation(RunnerSessionCoordinator coordinator,

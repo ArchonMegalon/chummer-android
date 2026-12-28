@@ -2491,22 +2491,45 @@ internal sealed class RuleUpdateReviewPage : ContentPage
     private RuleUpdateReviewRow[]? _visibleRows;
     private bool _closing;
     private readonly NativePortableRunnerReview? _portable;
+    private readonly bool _sr5;
+    private readonly Sr5AmendReviewScope _comparisonScope;
+    private readonly Button _confirm = NativeTheme.PrimaryButton(string.Empty);
+    private readonly Picker _comparison = NativeTheme.WithColors(new Picker
+    {
+        Title = Sr5AmendReviewPresentation.Text("Scope", "Comparison scope"),
+        AutomationId = "sr5-amend-review-scope", TextColor = NativeTheme.Text
+    }, global::Microsoft.Maui.Controls.Picker.TextColorProperty);
+    private readonly Label _scopeHelp = NativeTheme.Body(string.Empty);
+    private readonly Label _summary = NativeTheme.Body(string.Empty);
+    private bool IsAmendOnly => _comparisonScope.IsAmendOnly;
 
     internal RuleUpdateReviewPage(NativeWorkspaceContinuationReview review, NativePortableRunnerReview? portable = null)
     {
         _portable = portable;
         _decision = new(review);
+        _sr5 = Sr5AmendReviewPresentation.Supports(review.Expected.Snapshot.Workspace.Document.RulesetId);
+        _comparisonScope = new(review.Expected.Snapshot.Workspace.Document.RulesetId);
         WorkspaceRuleUpdatePreview preview = _decision.Preview;
-        Title = "Review rule update";
+        Title = _sr5 ? Sr5AmendReviewPresentation.Text("Title", "Review rule update") : "Review rule update";
         AutomationId = "rule-update-review-page";
         NativeTheme.BindColor(this, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty, NativeTheme.Paper);
         var body = new VerticalStackLayout { Padding = new Thickness(20, 18, 20, 24), Spacing = 12 };
-        body.Add(NativeTheme.Title(preview.RestoresSavedAlternative ? "Review saved rule alternative" : "Review rule update", 24));
-        body.Add(NativeTheme.Body(RuleUpdateReviewPresentation.Revisions(preview)));
-        body.Add(NativeTheme.Body(RuleUpdateReviewPresentation.Readable(preview.Explanation)));
-        var summary = NativeTheme.Body(RuleUpdateReviewPresentation.Summary(preview));
-        summary.AutomationId = "rule-review-summary";
-        body.Add(NativeTheme.Card(summary));
+        body.Add(NativeTheme.Title(preview.RestoresSavedAlternative
+            ? _sr5 ? Sr5AmendReviewPresentation.Text("AlternativeTitle", "Review saved rule alternative") : "Review saved rule alternative"
+            : Title, 24));
+        body.Add(NativeTheme.Body(_sr5 ? Sr5AmendReviewPresentation.Revisions(preview) : RuleUpdateReviewPresentation.Revisions(preview)));
+        if (!_sr5) body.Add(NativeTheme.Body(RuleUpdateReviewPresentation.Readable(preview.Explanation)));
+        if (_sr5)
+        {
+            _comparison.Items.Add(Sr5AmendReviewPresentation.Text("CompleteBranch", "Compare both copies"));
+            _comparison.Items.Add(Sr5AmendReviewPresentation.Text("SameRunner", "Preview rule changes only"));
+            _comparison.SelectedIndex = 0;
+            body.Add(_comparison);
+            _scopeHelp.AutomationId = "sr5-amend-review-scope-help";
+            body.Add(_scopeHelp);
+        }
+        _summary.AutomationId = "rule-review-summary";
+        body.Add(NativeTheme.Card(_summary));
         if (!review.CanConfirm)
         {
             var recovery = NativeTheme.Body(RuleEnvironmentRecoveryPresentation.Message(review.Result), NativeTheme.Danger);
@@ -2514,17 +2537,23 @@ internal sealed class RuleUpdateReviewPage : ContentPage
             body.Add(recovery);
         }
 
-        foreach (string title in new[] { "Calculated changes", "All supplied values", "Coverage and reasons", "Sources and catalogs" })
-            _view.Items.Add(title);
-        foreach (CharacterRuleEffectSection section in _sections)
+        if (_sr5)
         {
-            int count = preview.Calculated?.Changes.Count(row => row.Section == section) ?? 0;
-            _section.Items.Add($"{RuleUpdateReviewPresentation.Humanize(section.ToString())} · {count} changed rows");
+            _view.Title = Sr5AmendReviewPresentation.Text("View", "Review view");
+            _section.Title = Sr5AmendReviewPresentation.Text("Section", "Rule section");
+            _previous.Text = Sr5AmendReviewPresentation.Text("Previous", "Previous rows");
+            _next.Text = Sr5AmendReviewPresentation.Text("Next", "Next rows");
         }
+        foreach (string title in _sr5 ? new[]
+        {
+            Sr5AmendReviewPresentation.Text("ChangedValues", "Calculated changes"),
+            Sr5AmendReviewPresentation.Text("AllValues", "All supplied values"),
+            Sr5AmendReviewPresentation.Text("Coverage", "Coverage and limitations"),
+            Sr5AmendReviewPresentation.Text("Sources", "Retained sources")
+        } : new[] { "Calculated changes", "All supplied values", "Coverage and reasons", "Sources and catalogs" })
+            _view.Items.Add(title);
         _view.SelectedIndex = 0;
-        int firstChanged = preview.Calculated is { } calculated
-            ? Array.FindIndex(_sections, section => calculated.Changes.Any(row => row.Section == section)) : -1;
-        _section.SelectedIndex = Math.Max(0, firstChanged);
+        ConfigureComparison();
         body.Add(_view);
         body.Add(_section);
         _coverage.AutomationId = "rule-review-section-coverage";
@@ -2540,29 +2569,94 @@ internal sealed class RuleUpdateReviewPage : ContentPage
         body.Add(paging);
         _scroll = new ScrollView { Content = body };
 
-        var keep = NativeTheme.ReadingButton(PhoneStrings.Get("KeepCurrent", "Keep current"));
+        var keep = NativeTheme.ReadingButton(_sr5
+            ? Sr5AmendReviewPresentation.Text("KeepPhone", "Keep phone runner and rules")
+            : PhoneStrings.Get("KeepCurrent", "Keep current"));
         keep.AutomationId = "rule-review-keep";
+        if (_sr5)
+        {
+            keep.HeightRequest = -1;
+            keep.MinimumHeightRequest = 50;
+            keep.LineBreakMode = LineBreakMode.WordWrap;
+        }
         keep.Clicked += async (_, _) => await FinishAsync(false);
-        var confirm = NativeTheme.PrimaryButton(preview.RestoresSavedAlternative ? "Restore as new change"
-            : preview.NewLocalRevision is null ? "Preserve local and update" : "Save as new change");
-        confirm.HeightRequest = -1;
-        confirm.MinimumHeightRequest = 50;
-        confirm.LineBreakMode = LineBreakMode.WordWrap;
-        confirm.AutomationId = "rule-review-confirm";
-        confirm.IsEnabled = review.CanConfirm;
-        confirm.Clicked += async (_, _) => await FinishAsync(true);
+        _confirm.HeightRequest = -1;
+        _confirm.MinimumHeightRequest = 50;
+        _confirm.LineBreakMode = LineBreakMode.WordWrap;
+        _confirm.AutomationId = "rule-review-confirm";
+        _confirm.Clicked += async (_, _) => await FinishAsync(true);
         var actions = NativeTheme.WithColors(new VerticalStackLayout { Padding = new Thickness(20, 10), Spacing = 8, BackgroundColor = NativeTheme.Surface }, global::Microsoft.Maui.Controls.VisualElement.BackgroundColorProperty);
-        actions.Add(confirm);
+        if (_sr5)
+        {
+            var choices = NativeTheme.Body(Sr5AmendReviewPresentation.Text("Choices",
+                "Keep leaves the phone runner and rules unchanged. Receive or restore saves the complete chosen branch and preserves the phone branch with its sources in Saved rule alternatives. The same-runner view is a preview only."));
+            choices.AutomationId = "sr5-amend-review-choices";
+            body.Add(choices);
+        }
+        actions.Add(_confirm);
         actions.Add(keep);
         var layout = new Grid { RowDefinitions = { new(GridLength.Star), new(GridLength.Auto) } };
         layout.Add(_scroll, 0, 0);
         layout.Add(actions, 0, 1);
         Content = layout;
+        _comparison.SelectedIndexChanged += (_, _) =>
+        {
+            // Invalidate a pending confirmation even for a queued change while
+            // closing or after retirement. Returning to the branch is a new choice.
+            _comparisonScope.SelectComparison(_comparison.SelectedIndex);
+            if (_closing || !(_portable?.IsCurrent ?? _decision.Review.IsDisplayCurrent))
+            {
+                _confirm.IsEnabled = false;
+                return;
+            }
+            ConfigureComparison();
+            RenderRows();
+        };
         _view.SelectedIndexChanged += (_, _) => { _page = 0; _visibleRows = null; RenderRows(); };
         _section.SelectedIndexChanged += (_, _) => { _page = 0; _visibleRows = null; RenderRows(); };
         _previous.Clicked += (_, _) => { if (_page > 0) { _page--; RenderRows(); } };
         _next.Clicked += (_, _) => { _page++; RenderRows(); };
         RenderRows();
+    }
+
+    private void ConfigureComparison()
+    {
+        WorkspaceRuleUpdatePreview preview = _decision.Preview;
+        UpdateConfirmation();
+        CharacterRuleEffectComparisonDisplay? comparison = IsAmendOnly ? preview.AmendOnly : preview.Calculated;
+        _page = 0;
+        _visibleRows = null;
+        _summary.Text = _sr5 ? Sr5AmendReviewPresentation.Summary(preview, IsAmendOnly) : RuleUpdateReviewPresentation.Summary(preview);
+        if (_sr5)
+            _scopeHelp.Text = IsAmendOnly
+                ? Sr5AmendReviewPresentation.Text("AmendScope", "See how the incoming rules change your saved phone runner. Choose “Compare both copies” to review the runner and the rules before confirming.")
+                : Sr5AmendReviewPresentation.Text("BranchScope", "Review all changes to the runner and the rules. Confirming uses the complete selected copy and keeps your phone copy as an alternative.");
+        _section.Items.Clear();
+        foreach (CharacterRuleEffectSection section in _sections)
+        {
+            int count = comparison?.Changes.Count(row => row.Section == section) ?? 0;
+            _section.Items.Add(_sr5
+                ? Sr5AmendReviewPresentation.Format("SectionCount", "{0} · {1} changed values", Sr5AmendReviewPresentation.Section(section), count)
+                : $"{RuleUpdateReviewPresentation.Humanize(section.ToString())} · {count} changed rows");
+        }
+        int firstChanged = comparison is not null
+            ? Array.FindIndex(_sections, section => comparison.Changes.Any(row => row.Section == section)) : -1;
+        _section.SelectedIndex = Math.Max(0, firstChanged);
+    }
+
+    private void UpdateConfirmation()
+    {
+        WorkspaceRuleUpdatePreview preview = _decision.Preview;
+        _confirm.Text = !_comparisonScope.CanConfirm
+            ? Sr5AmendReviewPresentation.Text("PreviewOnly", "Preview only")
+            : _sr5
+                ? preview.RestoresSavedAlternative
+                    ? Sr5AmendReviewPresentation.Text("RestoreBranch", "Restore selected copy")
+                    : Sr5AmendReviewPresentation.Text("ReceiveBranch", "Use selected copy")
+                : preview.RestoresSavedAlternative ? "Restore as new change"
+                    : preview.NewLocalRevision is null ? "Preserve local and update" : "Save as new change";
+        _confirm.IsEnabled = !_closing && _comparisonScope.CanConfirm && _decision.Review.CanConfirm
+            && (_portable?.IsCurrent ?? _decision.Review.IsDisplayCurrent);
     }
 
     internal static async Task<bool> ShowAsync(INavigation navigation, NativeWorkspaceContinuationReview review,
@@ -2583,15 +2677,22 @@ internal sealed class RuleUpdateReviewPage : ContentPage
         if (!(_portable?.IsCurrent ?? _decision.Review.IsDisplayCurrent)) return;
         WorkspaceRuleUpdatePreview preview = _decision.Preview;
         CharacterRuleEffectSection section = _sections[Math.Max(0, _section.SelectedIndex)];
-        _section.IsVisible = _view.SelectedIndex < 2 && preview.Calculated is not null;
-        _coverage.Text = RuleUpdateReviewPresentation.SectionCoverage(preview, section);
+        _section.IsVisible = _view.SelectedIndex < 2 && (IsAmendOnly ? preview.AmendOnly : preview.Calculated) is not null;
+        _coverage.Text = _sr5 ? Sr5AmendReviewPresentation.SectionCoverage(preview, section, IsAmendOnly)
+            : RuleUpdateReviewPresentation.SectionCoverage(preview, section);
         _coverage.IsVisible = _view.SelectedIndex < 2;
         // Only one bounded page becomes native controls, even for a 65,536-row comparison.
-        var rows = _visibleRows ??= RuleUpdateReviewPresentation.Rows(preview, _view.SelectedIndex, section).ToArray();
+        var rows = _visibleRows ??= (_sr5
+            ? Sr5AmendReviewPresentation.Rows(preview, _view.SelectedIndex, section, IsAmendOnly)
+            : RuleUpdateReviewPresentation.Rows(preview, _view.SelectedIndex, section)).ToArray();
         _page = Math.Clamp(_page, 0, Math.Max(0, (rows.Length - 1) / RowsPerPage));
         int start = _page * RowsPerPage;
-        _position.Text = rows.Length == 0 ? "No rows in this view. Check coverage and reasons."
-            : $"Rows {start + 1}–{Math.Min(start + RowsPerPage, rows.Length)} of {rows.Length} · page {_page + 1} of {(rows.Length + RowsPerPage - 1) / RowsPerPage}";
+        _position.Text = _sr5
+            ? rows.Length == 0 ? Sr5AmendReviewPresentation.Text("Empty", "No rows in this view. Check coverage and limitations.")
+                : Sr5AmendReviewPresentation.Format("Position", "Rows {0}–{1} of {2} · page {3} of {4}", start + 1,
+                    Math.Min(start + RowsPerPage, rows.Length), rows.Length, _page + 1, (rows.Length + RowsPerPage - 1) / RowsPerPage)
+            : rows.Length == 0 ? "No rows in this view. Check coverage and reasons."
+                : $"Rows {start + 1}–{Math.Min(start + RowsPerPage, rows.Length)} of {rows.Length} · page {_page + 1} of {(rows.Length + RowsPerPage - 1) / RowsPerPage}";
         _rows.Clear();
         foreach (RuleUpdateReviewRow row in rows.Skip(start).Take(RowsPerPage))
         {
@@ -2608,15 +2709,27 @@ internal sealed class RuleUpdateReviewPage : ContentPage
     private async Task FinishAsync(bool explicitlyConfirmed)
     {
         if (_closing || !ReferenceEquals(Navigation.ModalStack.LastOrDefault(), this)) return;
+        object? confirmation = explicitlyConfirmed ? _comparisonScope.CaptureConfirmation() : null;
+        if (explicitlyConfirmed && confirmation is null) return;
         _closing = true;
+        _comparison.IsEnabled = false;
+        _confirm.IsEnabled = false;
         try
         {
             await Navigation.PopModalAsync();
-            _decision.Choose(explicitlyConfirmed && (_portable?.IsCurrent ?? true));
+            _decision.Choose(explicitlyConfirmed && _comparisonScope.IsConfirmationCurrent(confirmation)
+                && (_portable?.IsCurrent ?? true));
         }
         catch
         {
             _closing = false;
+            _comparison.IsEnabled = _portable?.IsCurrent ?? _decision.Review.IsDisplayCurrent;
+            if (_comparison.IsEnabled)
+            {
+                ConfigureComparison();
+                RenderRows();
+            }
+            else UpdateConfirmation();
             await DisplayAlertAsync("Rule review", "The review could not close. Your decision was not applied. Close the review again to continue.", "OK");
         }
     }

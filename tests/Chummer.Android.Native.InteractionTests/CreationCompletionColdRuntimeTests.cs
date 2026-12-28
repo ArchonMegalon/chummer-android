@@ -345,7 +345,8 @@ internal static partial class AfterRunAuthorityHarness
                         window.Page = shell;
                         if (scenario is "cold-navigation-lifetime" or "cold-career-navigation-lifetime")
                         {
-                            await AssertColdNavigationLifetimeAsync(cold, recovered!, root, ui, journalFile, retainedBytes!, stages);
+                            await AssertColdNavigationLifetimeAsync(cold, recovered!, root, ui, journalFile, retainedBytes!, stages,
+                                () => freshProbe!.DraftLookupCalls + freshFinalizer!.LookupCalls);
                         }
                         else if (scenario is "cold-draft-commit" or "cold-career-commit" or "cold-page-generation")
                         {
@@ -516,7 +517,7 @@ internal static partial class AfterRunAuthorityHarness
 
     private static async Task AssertColdNavigationLifetimeAsync(NativeRewardRuntime runtime,
         ColdCompletionReadback observed, ContentPage root, IssuedPageUiContext ui,
-        string journalFile, byte[] retainedBytes, ColdCompletionStages stages)
+        string journalFile, byte[] retainedBytes, ColdCompletionStages stages, Func<int> receiptReads)
     {
         var coordinator = runtime.Coordinator;
         var presenterField = typeof(RunnerSessionCoordinator).GetField("_presenter", BindingFlags.Instance | BindingFlags.NonPublic)!;
@@ -612,6 +613,8 @@ internal static partial class AfterRunAuthorityHarness
                 Retained();
             }
 
+            await AssertColdReadContextAsync(coordinator, observed, probe, ui, receiptReads, Retained, stages);
+
             await stages.RunAsync("race.page.PushAsync", () => root.Navigation.PushAsync(page));
             await stages.RunAsync("race.page.initial-OnAppearing.dispatch.join", ui.DrainDispatchedAsyncVoidAsync);
             var staleButton = ColdRecoveryBody(page).Children.OfType<Button>().Single();
@@ -648,6 +651,19 @@ internal static partial class AfterRunAuthorityHarness
                 "A stale page-generation control reopened or navigated.");
             Retained();
 
+            // Same owner and runner after A -> B -> A cannot revive a confirmed
+            // control from the previous selection, even before Changed is delivered.
+            var selectionAdvance = typeof(RunnerSessionCoordinator).GetMethod("AdvanceAfterRunRewardSelection",
+                BindingFlags.Instance | BindingFlags.NonPublic)!;
+            var previousSelectionButton = ColdRecoveryBody(page).Children.OfType<Button>().Single();
+            selectionAdvance.Invoke(coordinator, null);
+            selectionAdvance.Invoke(coordinator, null);
+            await stages.RunAsync("race.page.selection-aba-Continue.join",
+                () => ClickCompletionControlAsync(ui, previousSelectionButton));
+            Require(probe.RefreshCalls == refreshes && root.Navigation.NavigationStack.Count == 2,
+                "A previous selection's Continue reopened or navigated after A -> B -> A.");
+            Retained();
+
             disappearing.Invoke(page, null);
             await stages.RunAsync("race.page.current-OnAppearing.join", () => JoinIssuedPageAsync(ui.BeginAsyncVoid(() => appearing.Invoke(page, null))));
             await stages.RunAsync("race.page.current-OnAppearing.dispatch.join", ui.DrainDispatchedAsyncVoidAsync);
@@ -672,6 +688,69 @@ internal static partial class AfterRunAuthorityHarness
             }
             catch when (failed) { stages.Mark("race.page.cleanup-fault-preserved-original"); }
             finally { presenterField.SetValue(coordinator, originalPresenter); }
+        }
+    }
+
+    private static async Task AssertColdReadContextAsync(RunnerSessionCoordinator coordinator,
+        ColdCompletionReadback observed, ColdCompletionRefreshProbe probe, IssuedPageUiContext ui,
+        Func<int> receiptReads, Action retained, ColdCompletionStages stages)
+    {
+        var appearing = typeof(CreationCompletionRecoveryPage).GetMethod("OnAppearing",
+            BindingFlags.Instance | BindingFlags.NonPublic, binder: null, types: Type.EmptyTypes, modifiers: null)!;
+        var disappearing = typeof(CreationCompletionRecoveryPage).GetMethod("OnDisappearing",
+            BindingFlags.Instance | BindingFlags.NonPublic, binder: null, types: Type.EmptyTypes, modifiers: null)!;
+        var changed = typeof(CreationCompletionRecoveryPage).GetMethod("Changed",
+            BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var lifetime = typeof(CreationCompletionRecoveryPage).GetField("_operationLifetime",
+            BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var selectionAdvance = typeof(RunnerSessionCoordinator).GetMethod("AdvanceAfterRunRewardSelection",
+            BindingFlags.Instance | BindingFlags.NonPublic)!;
+        foreach (string context in new[] { "owner", "workspace", "active-workspace", "selection-aba" })
+        foreach (bool notify in new[] { false, true })
+        {
+            var page = new CreationCompletionRecoveryPage(coordinator);
+            int before = receiptReads();
+            var pending = ui.BeginAsyncVoid(() => appearing.Invoke(page, null));
+            var token = ((CancellationTokenSource)lifetime.GetValue(page)!).Token;
+            try
+            {
+                // Change only the observed read boundary during the page's paint
+                // delay. Withhold Changed in half the cases to expose queued UI work.
+                probe.ObserveState = state => context switch
+                {
+                    "owner" => state with { Session = state.Session with { OwnerContext = new OwnerContextStamp(
+                        observed.ReadOwner.Owner, observed.ReadOwner.AuthorityInstanceId,
+                        observed.ReadOwner.TransitionRevision + 1) } },
+                    "workspace" => state with { WorkspaceId = new("cold-other-selection") },
+                    "active-workspace" => state with { Session = state.Session with
+                        { ActiveWorkspaceId = new("cold-other-selection") } },
+                    _ => state
+                };
+                if (context == "selection-aba")
+                {
+                    // Exercise the coordinator's real selection epoch while the
+                    // observed owner/workspace have already returned to their originals.
+                    selectionAdvance.Invoke(coordinator, null);
+                    selectionAdvance.Invoke(coordinator, null);
+                }
+                if (notify) changed.Invoke(page, new object?[] { null, EventArgs.Empty });
+                await stages.RunAsync("read-context." + context + (notify ? ".notified" : ".queued"),
+                    () => JoinIssuedPageAsync(pending));
+                await ui.DrainDispatchedAsyncVoidAsync();
+                var button = ColdRecoveryBody(page).Children.OfType<Button>().Single();
+                Require(receiptReads() == before && button.IsEnabled
+                    && button.Text == CreationCompletionPage.Copy("CheckResult", "Check save status")
+                    && (!notify || token.IsCancellationRequested)
+                    && !ColdRecoveryBody(page).Children.OfType<ActivityIndicator>().Any(x => x.IsRunning),
+                    "A changed cold-read context performed lookup, rendered a receipt or retained busy UI: " + context);
+                retained();
+            }
+            finally
+            {
+                disappearing.Invoke(page, null);
+                try { await JoinIssuedPageAsync(pending); }
+                finally { probe.ObserveState = null; }
+            }
         }
     }
 
@@ -840,7 +919,7 @@ internal static partial class AfterRunAuthorityHarness
         : IOwnerBoundCharacterCreationFinalizationService
     {
         internal bool Unavailable, TamperReceipt;
-        internal int ConfirmCalls;
+        internal int ConfirmCalls, LookupCalls;
         internal CharacterCreationFinalizationReceiptLookupRequest? LastLookup;
         public CharacterCreationFinalizationResult<CharacterCreationFinalizationState> Load(OwnerContextStamp owner,
             CharacterCreationFinalizationLoadRequest request) => actual.Load(owner, request);
@@ -852,6 +931,7 @@ internal static partial class AfterRunAuthorityHarness
         public CharacterCreationFinalizationResult<CharacterCreationFinalizationReceipt> LookupReceipt(OwnerContextStamp owner,
             CharacterCreationFinalizationReceiptLookupRequest request)
         {
+            LookupCalls++;
             LastLookup = request;
             if (Unavailable) throw new IOException("Injected receipt-read outage.");
             var result = actual.LookupReceipt(owner, request);

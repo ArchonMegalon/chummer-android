@@ -38,10 +38,13 @@ internal static partial class AfterRunAuthorityHarness
             }));
             var original = new FileWorkspaceStore(runtime.StateDirectory).Get(ContactsOwnerA, runtime.Id).Value!;
             var store = JournalAccountStore(ContactsOwnerA, runtime.Id);
+            await CheckDamagePresentationAdmission10813Async(runtime, owners, state, store);
+            await CheckDamagePresentationReceipt10813Async(runtime, owners, state, store);
             var page = new Sr5PlaytimeDamageWizardPage(runtime.Coordinator,
                 WorkspaceConditionMonitorTrack.Physical, runtime.Id, store);
 
-            await DamagePickerLoad10813(page);
+            Require(await DamagePickerCountAdmissions10813Async(page, owners) == 2,
+                "Damage entry must use one journal lease and one fresh presentation lease.");
             var picker = DamagePickerControl10813(page, "physical");
             Require(picker.SelectedIndex == 2, "SETUP: expected two saved physical boxes.");
             picker.SelectedIndex = 7;
@@ -153,6 +156,15 @@ internal static partial class AfterRunAuthorityHarness
                     "Initial/review screen still exposes implementation details.");
             }
             Console.WriteLine("PASS initial/review copy: before/after preserved, automation identity retained, implementation prose removed.");
+            var staleLoad = new Sr5PlaytimeDamageWizardPage(runtime.Coordinator,
+                WorkspaceConditionMonitorTrack.Physical, runtime.Id, store);
+            await DamagePickerLoadAcrossBoundary10813Async(staleLoad, () =>
+            {
+                owners.Set(ContactsOwnerB);
+                owners.Set(ContactsOwnerA);
+            });
+            Require(!DamagePickerElements10813(staleLoad).OfType<Picker>().Any(),
+                "A prepared journal survived an owner A-B-A change before display admission.");
             owners.Set(ContactsOwnerB);
             DamagePickerRefresh10813(fresh);
             DamagePickerRefresh10813(reviewPage);
@@ -173,7 +185,284 @@ internal static partial class AfterRunAuthorityHarness
                 "The synthetic offline runner unexpectedly contacted account transport.");
             Console.WriteLine("PASS changing runner or account clears the previous damage display and preserves the review.");
         });
+        await ui.RunAsync(() => CheckDamageIdleApplyingRead10813Async(contentRoot));
         ui.AssertHealthy();
+    }
+
+    private static async Task CheckDamagePresentationAdmission10813Async(NativeRewardRuntime runtime,
+        ControlledLinkedOwner owners, CharacterOverviewState frame, Sr5PlaytimeDamageJournalStore store)
+    {
+        var monitor = frame.ActiveConditionMonitor!;
+        CharacterOverviewState[] changedFrames =
+        [
+            DamagePickerFrameRevision10813(frame, frame.ContentRevision + 1, frame.SavedRevision + 1),
+            DamagePickerFrameRevision10813(frame, frame.ContentRevision + 1, frame.SavedRevision),
+            frame with { WorkspaceId = new CharacterWorkspaceId("different-damage-presentation") },
+            frame with { ActiveConditionMonitor = monitor with { CareerEditable = false } },
+            frame with { ActiveConditionMonitor = monitor with
+                { SourceDerivedEditAvailable = true, SourceAuthorityDigest = new string('a', 64) } }
+        ];
+        foreach (var changed in changedFrames)
+        {
+            var page = new Sr5PlaytimeDamageWizardPage(runtime.Coordinator,
+                WorkspaceConditionMonitorTrack.Physical, runtime.Id, store);
+            try
+            {
+                await DamagePickerLoadAcrossBoundary10813Async(page, () => DamagePickerSetFrame10813(runtime, changed));
+                Require(!DamagePickerElements10813(page).OfType<Picker>().Any(),
+                    "A prepared journal rendered after its runner/revision/source became stale.");
+            }
+            finally { DamagePickerSetFrame10813(runtime, frame); }
+            DamagePickerRefresh10813(page);
+            Require(!DamagePickerElements10813(page).OfType<Picker>().Any(),
+                "A later render reused a refused load after the original frame returned.");
+            Require(await DamagePickerCountAdmissions10813Async(page, owners) == 2
+                && DamagePickerControl10813(page, "physical").SelectedIndex == 2,
+                "A fresh load did not independently admit the original saved track.");
+        }
+        var departed = new Sr5PlaytimeDamageWizardPage(runtime.Coordinator,
+            WorkspaceConditionMonitorTrack.Physical, runtime.Id, store);
+        await DamagePickerLoadAcrossBoundary10813Async(departed, () =>
+        {
+            var generation = typeof(NativePageBase).GetField("_appearanceGeneration", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            generation.SetValue(departed, (long)generation.GetValue(departed)! + 1);
+        });
+        Require(!DamagePickerElements10813(departed).OfType<Picker>().Any(),
+            "A prepared journal was displayed by a different appearance.");
+        Console.WriteLine("PASS damage presentation: one fresh admission; changed revision/workspace/source/appearance refuses pending display.");
+    }
+
+    private static async Task CheckDamagePresentationReceipt10813Async(NativeRewardRuntime runtime,
+        ControlledLinkedOwner owners, CharacterOverviewState frame, Sr5PlaytimeDamageJournalStore store)
+    {
+        var original = Sr5PlaytimeDamageWizardPage.ProjectForOriginalOwner(runtime.Coordinator,
+            owners.Capture(), runtime.Id, WorkspaceConditionMonitorTrack.Physical)!;
+        Require(Sr5PlaytimeDamageIntegrity.TryQuote(original, original.Filled + 1, Guid.NewGuid(), out var quote),
+            "SETUP: receipt presentation quote unavailable.");
+        Require(store.TryWriteReview(quote, Guid.NewGuid(), out var reviewed, out var blocker), "SETUP: " + blocker);
+        Require(store.TryBeginApplying(reviewed, out var applying, out blocker), "SETUP: " + blocker);
+        var backend = JournalAccountBackend(ContactsOwnerA, runtime.Id);
+        string pendingBytes = backend.Read();
+        var pending = new Sr5PlaytimeDamageWizardPage(runtime.Coordinator,
+            WorkspaceConditionMonitorTrack.Physical, runtime.Id, store);
+        // Keep a genuine execution lease, without dispatching a mutation. An
+        // unchanged display cannot turn this unresolved intent into a retry.
+        using (await store.AcquireApplyingLeaseAsync(applying, CancellationToken.None))
+        {
+            Require(await DamagePickerCountAdmissions10813Async(pending, owners) == 2,
+                "Pending damage presentation repeated its fresh admission.");
+            Require(backend.Read() == pendingBytes
+                && !DamagePickerElements10813(pending).OfType<Picker>().Any()
+                && DamagePickerElements10813(pending).Any(element =>
+                    element.AutomationId == "sr5-playtime-damage-physical-applying-conflict"),
+                "An unresolved damage intent was changed or exposed a retry picker.");
+        }
+        var monitor = frame.ActiveConditionMonitor!;
+        var successor = DamagePickerFrameRevision10813(frame, frame.ContentRevision + 1, frame.SavedRevision + 1)
+            with { ActiveConditionMonitor = monitor with { Tracks = monitor.Tracks.Select(track =>
+                track.Track == WorkspaceConditionMonitorTrack.Physical ? track with { Filled = quote.FilledAfter } : track).ToArray() } };
+        // Only the presenter fixture changes here; production journal recovery
+        // must independently verify the exact successor and persist its receipt.
+        try
+        {
+            DamagePickerSetFrame10813(runtime, successor);
+            Require(await DamagePickerCountAdmissions10813Async(pending, owners) == 2,
+                "Recovered receipt presentation repeated its fresh admission.");
+            Require(store.TryRead(out var applied, out blocker)
+                && applied is { Phase: Sr5PlaytimeDamageTransactionPhase.Applied, Receipt: { } }
+                && applied.IsExact() && applied.Receipt.IsExact()
+                && applied.Receipt.FilledBefore == original.Filled && applied.Receipt.FilledAfter == quote.FilledAfter
+                && applied.Receipt.AppliedWorkspaceRevision == successor.SavedRevision,
+                "The interrupted intent did not recover its exact successor receipt: " + blocker);
+            string receiptBytes = backend.Read();
+            var reopened = new Sr5PlaytimeDamageWizardPage(runtime.Coordinator,
+                WorkspaceConditionMonitorTrack.Physical, runtime.Id, store);
+            Require(await DamagePickerCountAdmissions10813Async(reopened, owners) == 2,
+                "Receipt reopen must use one journal lease and one fresh display lease.");
+            Require(backend.Read() == receiptBytes
+                && DamagePickerElements10813(reopened).Count(element =>
+                    element.AutomationId == "sr5-playtime-damage-physical-receipt") == 1
+                && !DamagePickerElements10813(reopened).OfType<Picker>().Any(),
+                "Receipt reopen changed journal bytes, duplicated the saved card or exposed a retry.");
+            int refreshAdmissions = 0;
+            owners.AfterAcquire = () => Interlocked.Increment(ref refreshAdmissions);
+            try { DamagePickerRefresh10813(reopened); }
+            finally { owners.AfterAcquire = null; }
+            Require(refreshAdmissions == 1 && backend.Read() == receiptBytes,
+                "A later receipt render reused prior admission or changed the journal.");
+            Require(store.TryClearApplied(applied!, out blocker), "SETUP cleanup: " + blocker);
+        }
+        finally { DamagePickerSetFrame10813(runtime, frame); }
+        Require(owners.ActiveLeases == 0, "Damage presentation leaked an owner lease.");
+        Console.WriteLine("PASS damage presentation: pending intent stays blocked; exact receipt recovers and reopens once without replay.");
+    }
+
+    private static async Task CheckDamageIdleApplyingRead10813Async(string contentRoot)
+    {
+        foreach (string scenario in new[] { "unchanged", "owner-aba", "appearance" })
+        {
+            using var account = new ActualAccountFixture();
+            var owners = new ControlledLinkedOwner();
+            owners.Set(ContactsOwnerA);
+            await using var runtime = new NativeRewardRuntime(contentRoot, linkedOwners: owners,
+                accountService: account.Account, retainedRuleSources: true);
+            await runtime.Coordinator.InitializeAsync();
+            await AccountStartupTask(runtime.Coordinator).WaitAsync(TimeSpan.FromSeconds(10));
+            await SeedJournalAccountRuntimeAsync(runtime, owners, contentRoot);
+            var original = Sr5PlaytimeDamageWizardPage.ProjectForOriginalOwner(runtime.Coordinator,
+                owners.Capture(), runtime.Id, WorkspaceConditionMonitorTrack.Physical)!;
+            var journalBackend = new MemoryBackend();
+            var reservationBackend = new MemoryBackend();
+            var store = new Sr5PlaytimeDamageJournalStore(journalBackend,
+                new Sr5CareerMutationOwnerStore(reservationBackend), ContactsOwnerA, runtime.Id,
+                WorkspaceConditionMonitorTrack.Physical);
+            Require(Sr5PlaytimeDamageIntegrity.TryQuote(original, original.Filled + 1, Guid.NewGuid(), out var quote),
+                "SETUP: idle damage recovery quote unavailable.");
+            Require(store.TryWriteReview(quote, Guid.NewGuid(), out var reviewed, out var blocker), "SETUP: " + blocker);
+            Require(store.TryBeginApplying(reviewed, out var applying, out blocker), "SETUP: " + blocker);
+            string applyingBytes = journalBackend.Read(), reservationBytes = reservationBackend.Read();
+            int journalChanges = 0, reservationChanges = 0;
+            journalBackend.BeforeWrite = journalBackend.BeforeRemove = () => Interlocked.Increment(ref journalChanges);
+            reservationBackend.BeforeWrite = reservationBackend.BeforeRemove = () => Interlocked.Increment(ref reservationChanges);
+            var before = ReadJournalAccountRows(runtime);
+            var saved = new FileWorkspaceStore(runtime.StateDirectory).Get(ContactsOwnerA, runtime.Id).Value!;
+            var page = new Sr5PlaytimeDamageWizardPage(runtime.Coordinator,
+                WorkspaceConditionMonitorTrack.Physical, runtime.Id, store);
+            var client = DispatchProxy.Create<IAfterRunCalendarProjectionClient, AfterRunCalendarProjectionProxy>();
+            var read = (AfterRunCalendarProjectionProxy)(object)client;
+            read.Inner = runtime.Client;
+            var presenter = DispatchProxy.Create<ICorrectionPresenterProbe, CorrectionPresenterProbe>();
+            var writes = (CorrectionPresenterProbe)presenter;
+            writes.Inner = runtime.Presenter;
+            const BindingFlags fields = BindingFlags.Instance | BindingFlags.NonPublic;
+            var clientField = typeof(RunnerSessionCoordinator).GetField("_client", fields)!;
+            var presenterField = typeof(RunnerSessionCoordinator).GetField("_presenter", fields)!;
+            object priorClient = clientField.GetValue(runtime.Coordinator)!;
+            object priorPresenter = presenterField.GetValue(runtime.Coordinator)!;
+            Task? loading = null;
+            try
+            {
+                clientField.SetValue(runtime.Coordinator, client);
+                presenterField.SetValue(runtime.Coordinator, presenter);
+                Require(Sr5CareerMutationOwnerStore.CaptureIdleExecutionGeneration() is not null,
+                    "SETUP: idle recovery must not hold an execution lease.");
+                loading = DamagePickerLoad10813(page);
+                await Task.WhenAny(read.ReadCompleted.Task, loading).WaitAsync(TimeSpan.FromSeconds(10));
+                Require(read.ReadCompleted.Task.IsCompletedSuccessfully && !loading.IsCompleted,
+                    "SETUP: idle Applying load did not await the actual authority response.");
+                var response = await read.ReadCompleted.Task;
+                Require(response.Success && response.Value is { } document && document.Id == runtime.Id
+                    && document.ContentRevision == original.WorkspaceRevision && document.SavedRevision == original.SavedRevision
+                    && document.Document.Content == saved.Document.Content,
+                    "SETUP: delayed authority response did not contain the exact synthetic saved runner.");
+                Require(owners.ActiveLeases == 0 && Sr5CareerMutationOwnerStore.CaptureIdleExecutionGeneration() is not null
+                    && journalBackend.Read() == applyingBytes && reservationBackend.Read() == reservationBytes
+                    && journalChanges == 0 && reservationChanges == 0
+                    && !DamagePickerElements10813(page).OfType<Picker>().Any(),
+                    "Idle authority read held a lease, changed the intent or offered a premature retry.");
+                // Pause after the real local read, before its response reaches
+                // recovery. No presenter successor or completed preparation is injected.
+                if (scenario == "owner-aba")
+                {
+                    owners.Set(ContactsOwnerB);
+                    owners.Set(ContactsOwnerA);
+                }
+                else if (scenario == "appearance")
+                {
+                    var generation = typeof(NativePageBase).GetField("_appearanceGeneration", fields)!;
+                    generation.SetValue(page, (long)generation.GetValue(page)! + 1);
+                }
+                read.Release.TrySetResult();
+                await loading.WaitAsync(TimeSpan.FromSeconds(10));
+                if (scenario == "unchanged")
+                {
+                    Require(reservationBackend.Read().Length == 0 && journalChanges == 1 && reservationChanges == 1
+                        && store.TryRead(out var recovered, out blocker)
+                        && recovered is { Phase: Sr5PlaytimeDamageTransactionPhase.Reviewed, Receipt: null }
+                        && recovered.IsExact() && recovered.Quote == applying.Quote && recovered.Version == applying.Version + 1,
+                        "Unchanged idle authority did not return the exact intent to review once: " + blocker);
+                    Require(DamagePickerControl10813(page, "physical").SelectedIndex == original.Filled
+                        && DamagePickerElements10813(page).Count(element =>
+                            element.AutomationId == "sr5-playtime-damage-physical-resume") == 1,
+                        "Recovered review did not display the original saved count and one resume choice.");
+                    string reviewBytes = journalBackend.Read();
+                    var reopened = new Sr5PlaytimeDamageWizardPage(runtime.Coordinator,
+                        WorkspaceConditionMonitorTrack.Physical, runtime.Id, store);
+                    await DamagePickerLoad10813(reopened);
+                    Require(journalBackend.Read() == reviewBytes && reservationBackend.Read().Length == 0,
+                        "Reopening an idle recovered review rewrote its journal or reservation.");
+                }
+                else
+                {
+                    Require(journalBackend.Read() == applyingBytes && reservationBackend.Read() == reservationBytes
+                        && journalChanges == 0 && reservationChanges == 0,
+                        "A late authority response changed the intent after " + scenario + ".");
+                    Require(JournalAccountField<Sr5PlaytimeDamageSnapshot>(page, "_snapshot") is null
+                        && JournalAccountField<Sr5PlaytimeDamageJournal>(page, "_journal") is null
+                        && !DamagePickerElements10813(page).OfType<Picker>().Any()
+                        && !DamagePickerElements10813(page).Any(element => element.AutomationId is
+                            "sr5-playtime-damage-physical-resume" or "sr5-playtime-damage-physical-receipt"),
+                        "A late authority response exposed stale damage after " + scenario + ".");
+                }
+                string finalJournal = journalBackend.Read(), finalReservation = reservationBackend.Read();
+                DamagePickerRefresh10813(page);
+                DamagePickerRefresh10813(page);
+                var after = ReadJournalAccountRows(runtime);
+                Require(journalBackend.Read() == finalJournal && reservationBackend.Read() == finalReservation
+                    && journalChanges == (scenario == "unchanged" ? 1 : 0)
+                    && reservationChanges == (scenario == "unchanged" ? 1 : 0)
+                    && writes.Applies == 0 && writes.Saves == 0
+                    && before.All(pair => after[pair.Key].Complete == pair.Value.Complete)
+                    && (scenario == "unchanged" || (JournalAccountField<Sr5PlaytimeDamageSnapshot>(page, "_snapshot") is null
+                        && !DamagePickerElements10813(page).OfType<Picker>().Any()))
+                    && owners.ActiveLeases == 0 && !account.Account.Snapshot.IsLinked && account.Requests == 0,
+                    "Idle recovery/repeated rendering replayed damage, changed saved bytes or accessed transport: " + scenario);
+                Console.WriteLine("PASS idle Applying authority response: " + scenario + "; no mutation/save replay.");
+            }
+            finally
+            {
+                read.Release.TrySetResult();
+                try { if (loading is not null) await loading.WaitAsync(TimeSpan.FromSeconds(10)); }
+                finally
+                {
+                    clientField.SetValue(runtime.Coordinator, priorClient);
+                    presenterField.SetValue(runtime.Coordinator, priorPresenter);
+                }
+            }
+        }
+    }
+
+    private static async Task<int> DamagePickerCountAdmissions10813Async(
+        Sr5PlaytimeDamageWizardPage page, ControlledLinkedOwner owners)
+    {
+        int admissions = 0;
+        owners.AfterAcquire = () => Interlocked.Increment(ref admissions);
+        try { await DamagePickerLoad10813(page); }
+        finally { owners.AfterAcquire = null; }
+        return admissions;
+    }
+
+    private static async Task DamagePickerLoadAcrossBoundary10813Async(Sr5PlaytimeDamageWizardPage page, Action beforeRender)
+    {
+        const BindingFlags fields = BindingFlags.Instance | BindingFlags.NonPublic;
+        var generation = typeof(NativePageBase).GetField("_appearanceGeneration", fields)!;
+        var subscribed = typeof(NativePageBase).GetField("_subscribed", fields)!;
+        object priorGeneration = generation.GetValue(page)!;
+        object priorSubscribed = subscribed.GetValue(page)!;
+        generation.SetValue(page, Math.Max(1L, (long)priorGeneration));
+        subscribed.SetValue(page, 1);
+        try
+        {
+            await (Task)typeof(Sr5PlaytimeDamageWizardPage).GetMethod("PrepareForAppearanceRefreshAsync", fields)!
+                .Invoke(page, [CancellationToken.None])!;
+            beforeRender();
+            DamagePickerRefresh10813(page);
+        }
+        finally
+        {
+            generation.SetValue(page, priorGeneration);
+            subscribed.SetValue(page, priorSubscribed);
+        }
     }
 
     private static Task DamagePickerLoad10813(Sr5PlaytimeDamageWizardPage page)

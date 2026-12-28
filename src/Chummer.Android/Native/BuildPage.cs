@@ -957,11 +957,14 @@ public sealed class BuildPage : NativePageBase
     private ToolbarItem? _creationRules;
     private CancellationTokenSource? _pdfShareCancellation;
     private Picker? _workspacePicker;
+    private Button? _emptyRosterCreate;
 
     protected override void OnPageActionAvailabilityChanged()
     {
         if (_workspacePicker is { } picker)
             picker.IsEnabled = !IsPageActionRunning;
+        if (_emptyRosterCreate is { } create)
+            create.IsEnabled = !IsPageActionRunning && !Coordinator.State.IsBusy;
     }
 
     public BuildPage(
@@ -1147,6 +1150,7 @@ public sealed class BuildPage : NativePageBase
         // path may expose old controls while the current quote/receipt loads.
         _dossierRenderGeneration++;
         _workspacePicker = null;
+        RetireEmptyRosterCreate();
         _body.Clear();
         Title = "Runner";
         // Retained toolbar actions belong to the previous rendered runner too.
@@ -1205,6 +1209,7 @@ public sealed class BuildPage : NativePageBase
 
     protected override void OnDisappearing()
     {
+        RetireEmptyRosterCreate();
         StopPartialProjectionFeedback();
         CancelCreationRetry();
         _pdfShareCancellation?.Cancel();
@@ -1233,6 +1238,7 @@ public sealed class BuildPage : NativePageBase
         StopPartialProjectionFeedback();
         _dossierRenderGeneration++;
         _workspacePicker = null;
+        RetireEmptyRosterCreate();
         _body.Clear();
         _save.Text = Coordinator.ToolbarSaveText
             ?? BuildPageUiProjection.SaveToolbarText(Coordinator.HasDurableSaveNotice);
@@ -1296,6 +1302,7 @@ public sealed class BuildPage : NativePageBase
             Button open = NativeTheme.PrimaryButton(PhoneStrings.Get("OpenFile", "Open file"));
             open.Clicked += async (_, _) => await RunAsync(() => Coordinator.OpenLocalAsync());
             _body.Add(open);
+            AddEmptyRosterCreate();
             return;
         }
 
@@ -1509,6 +1516,57 @@ public sealed class BuildPage : NativePageBase
                 NativeAuthoritySemantics.Digest(
                     "phone-workspace-creation-receipt-digest",
                     persistedReceipt.ReceiptDigest)));
+    }
+
+    private void RetireEmptyRosterCreate()
+    {
+        if (_emptyRosterCreate is { } create) create.IsEnabled = false;
+        _emptyRosterCreate = null;
+    }
+
+    private bool TryCaptureEmptyRosterOwner(out OwnerContextStamp owner)
+    {
+        owner = default;
+        var readiness = Coordinator.CaptureInitialPhoneRouteReadiness();
+        var state = Coordinator.State;
+        // A missing profile alone also describes an unread or foreign roster.
+        // Require the completed, owner-bound local read before offering creation.
+        if (readiness.Kind != PhoneInitialRouteReadinessKind.Ready
+            || readiness.Owner is not { IsValid: true } current
+            || readiness.WorkspaceId is not null || readiness.HasProfile
+            || state.Profile is not null || state.WorkspaceId is not null
+            || state.Session.OwnerContext != current
+            || (state.DisplayOwnerContext is { } displayed && displayed != current)
+            || state.Session.ActiveWorkspaceId is not null || state.OpenWorkspaces.Count != 0
+            || state.ActiveDialog is not null || state.IsBusy || Coordinator.IsBusy)
+            return false;
+        owner = current;
+        return true;
+    }
+
+    private void AddEmptyRosterCreate()
+    {
+        if (!TryCaptureEmptyRosterOwner(out var owner)) return;
+        long appearance = CaptureAppearanceGeneration();
+        long render = _dossierRenderGeneration;
+        Button create = NativeTheme.SecondaryButton(PhoneStrings.Get("NewRunner", "New runner"));
+        create.AutomationId = "build-new-runner";
+        create.IsEnabled = !IsPageActionRunning;
+        _emptyRosterCreate = create;
+        bool Current() => ReferenceEquals(_emptyRosterCreate, create)
+            && render == _dossierRenderGeneration && IsCurrentAppearanceGeneration(appearance)
+            && TryCaptureEmptyRosterOwner(out var current) && current == owner;
+        create.Clicked += async (_, _) =>
+        {
+            if (!Current()) return;
+            await RunAsync(async () =>
+            {
+                if (!Current()) return;
+                // Reuse Home's canonical dialog and its owner/edition admission.
+                await Coordinator.CreateRunnerAsync();
+            });
+        };
+        _body.Add(create);
     }
 
     private void ResetScrollForCurrentAppearance()

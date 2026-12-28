@@ -554,6 +554,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         _sr6CareerAttributes = sr6CareerAttributes;
         _sr6CareerAttributePending = sr6CareerAttributePending;
         _runContactWorkspaces = runContactWorkspaces as IWorkspaceWizardMutationCapability;
+        _quickActionWeapons = runContactWorkspaces as IWorkspaceCurrentWeaponsCapability;
         _runContactsJournal = runContactsJournal;
         _drugDoseJournal = drugDoseJournal;
         _drugDoseWorkspaces = runContactWorkspaces;

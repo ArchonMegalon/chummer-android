@@ -27,6 +27,8 @@
     <Compile Include="RestPreviewProgressTests.cs" />
     <Compile Include="OutputCancellationTests.cs" />
     <Compile Include="LocalPlayHotReentryRuntimeTests.cs" />
+    <Compile Include="LocalArmedPlayRuntimeTests.cs" />
+    <Compile Include="ManualArmedPlayRuntimeTests.cs" />
     <Compile Include="CareerAutosoftPurchaseRuntimeTests.cs" />
     <Compile Include="GearRead9605Tests.cs" />
     <Compile Include="IssuedArmConditionPageRuntimeTests.cs" />
@@ -37,6 +39,8 @@
     <Compile Include="CurrentCondition9590Tests.cs" />
     <Compile Include="ConditionReceipt5412RuntimeTests.cs" />
     <Compile Include="Program.cs" />
+    <Compile Include="Sr5AmendReviewTests.cs" />
+    <Compile Include="Sr5RunnerHistoryTests.cs" />
     <Compile Include="DroneAttackPreviewRuntimeTests.cs" />
     <Compile Include="LoadedDroneAttackRuntimeTests.cs" />
     <Compile Include="ProductionApplicationResources.cs" />
@@ -163,6 +167,7 @@
     <Compile Include="CareerQualityChoiceRuntimeTests.cs" />
     <Compile Include="SpecializationReadRetryRuntimeTests.cs" />
     <Compile Include="Sr5AttributeRecoveryPageTests.cs" />
+    <Compile Include="Sr5AmendedAttributeRuntimeTests.cs" />
     <Compile Include="Sr5KnowledgeRecoveryPageTests.cs" />
     <Compile Include="CareerSavedProfileRuntimeTests.cs" />
     <Compile Include="CreationPrerequisiteOwnerRuntimeTests.cs" />

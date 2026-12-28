@@ -53,13 +53,7 @@ public sealed partial class RunnerSessionCoordinator
             || _client is not IOwnerBoundWorkspaceMutationClient client) return null;
         try
         {
-            if (await ReadLocalPlayRecoveryBlockAsync(context, token) is not null || !Current()) return null;
-            var read = await client.GetWorkspaceAsync(context.Owner, new CharacterWorkspaceId(context.CharacterId), token);
-            if (!Current() || !read.Success || read.Value is not { } saved
-                || saved.Id.Value != context.CharacterId || saved.ContentRevision != context.Revision
-                || saved.SavedRevision != context.Revision || saved.Document.RulesetId != "sr5") return null;
-            string source = SessionPlayEncoding.Digest(saved.Document.State);
-            bool Inspect()
+            bool Inspect(string? source)
             {
                 token.ThrowIfCancellationRequested();
                 if (!owners.TryAcquire(context.Owner, out var lease) || lease is null) return false;
@@ -83,13 +77,26 @@ public sealed partial class RunnerSessionCoordinator
                             && binding.Version.VersionId == context.Revision.ToString(System.Globalization.CultureInfo.InvariantCulture)
                             && binding.Version.RulesetId == "sr5"
                             && binding.Version.RuntimeFingerprint == context.RuntimeFingerprint
-                            && binding.SourceDigest == source;
+                            && (source is null || binding.SourceDigest == source);
                     });
                 }
             }
-            bool eligible = _damageJournalOwnerAccessor is AndroidAccountOwnerContextAccessor androidOwner
-                ? await androidOwner.RunReadAsync(context.Owner, Inspect, token)
-                : await Task.Run(Inspect, token);
+            Task<bool> InspectAsync(string? source) =>
+                _damageJournalOwnerAccessor is AndroidAccountOwnerContextAccessor androidOwner
+                    ? androidOwner.RunReadAsync(context.Owner, () => Inspect(source), token)
+                    : Task.Run(() => Inspect(source), token);
+
+            // Reject known stale origins and pending/history before loading the
+            // workspace. This read only rejects; final admission repeats every
+            // journal fence and also compares the exact saved source digest.
+            if (!await InspectAsync(null) || !Current()) return null;
+            if (await ReadLocalPlayRecoveryBlockAsync(context, token) is not null || !Current()) return null;
+            var read = await client.GetWorkspaceAsync(context.Owner, new CharacterWorkspaceId(context.CharacterId), token);
+            if (!Current() || !read.Success || read.Value is not { } saved
+                || saved.Id.Value != context.CharacterId || saved.ContentRevision != context.Revision
+                || saved.SavedRevision != context.Revision || saved.Document.RulesetId != "sr5") return null;
+            string source = SessionPlayEncoding.Digest(saved.Document.State);
+            bool eligible = await InspectAsync(source);
             return eligible && Current()
                 ? new(saved.Id.Value, saved.ContentRevision, saved.SavedRevision,
                     Sha256Hex(saved.Document.Content), ComputeDocumentAuthoritySha256(saved.Document)) : null;
