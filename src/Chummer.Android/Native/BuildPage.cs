@@ -2270,6 +2270,7 @@ public sealed class BuildPage : NativePageBase
     // for this appearance, never across navigation, unlink or an owner switch.
     private NativeAccountAiPreferenceSession? _starterAccount;
     private Task? _starterRead;
+    private long _starterSelection;
     private Task<RunnerSessionCoordinator.CompletionAiCustodyState>? _starterCustody;
 
     private void ForgetStarterAccount()
@@ -2304,15 +2305,19 @@ public sealed class BuildPage : NativePageBase
         var displayed = Coordinator.State;
         var token = lifetime.Token;
         long generation = _dossierRenderGeneration;
-        if (_starterAccount is not { IsCurrent: true })
+        long selection = Coordinator.SaveFeedbackContext.Selection;
+        if (_starterSelection != selection || _starterAccount is not { IsCurrent: true })
         {
             ForgetStarterAccount();
-            _starterAccount = Coordinator.CreateAiPreferenceSession(() => !token.IsCancellationRequested);
+            _starterSelection = selection;
+            _starterAccount = Coordinator.CreateAiPreferenceSession(() => !token.IsCancellationRequested
+                && Coordinator.SaveFeedbackContext.Selection == selection);
         }
         var session = _starterAccount;
         var slot = new VerticalStackLayout { Spacing = 6 };
         _body.Add(slot);
         bool Current() => !token.IsCancellationRequested && generation == _dossierRenderGeneration
+            && Coordinator.SaveFeedbackContext.Selection == selection
             && ReferenceEquals(session, _starterAccount) && Coordinator.Account.IsLinked
             && !Coordinator.TryGetPendingCreationCompletion(out _, out _, out _)
             && Coordinator.State.DisplayOwnerContext == displayed.DisplayOwnerContext

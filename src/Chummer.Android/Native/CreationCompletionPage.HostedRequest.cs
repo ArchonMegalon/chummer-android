@@ -67,7 +67,7 @@ public sealed partial class CreationCompletionPage
             await Task.Yield();
             if (!Current()) return null;
             await Coordinator.WaitForStarterAccountAsync(token);
-            if (!Current() || !WorkerCurrent()) return;
+            if (!Current() || !WorkerCurrent()) return null;
             // Read the existing account preference for this exact owner/appearance.
             // This read sends no character data and never enables AI implicitly.
             var preference = Coordinator.CreateAiPreferenceSession(WorkerCurrent);

@@ -828,8 +828,9 @@ internal static partial class AfterRunAuthorityHarness
                             "A failed account read must not be interpreted as default Yes.");
                         var retry = CompletionPageControl<Button>(root, "creation-completion-check-account");
                         link.AiRead = new("ready", new(true, 0, Guid.Empty));
-                        await ClickCompletionControlAsync(ui, retry);
+                        ((IButtonController)retry).SendClicked();
                         await root.JoinPageWorkAsync();
+                        await ui.DrainDispatchedAsyncVoidAsync();
                         open = CompletionPageControl<Button>(root, "creation-completion-open");
                         Require(link.AiReads == reads + 3 && open.IsEnabled && root.Navigation.NavigationStack.Count == beforeOpen,
                             "A fresh authoritative default must restore a single entry without launching it.");
