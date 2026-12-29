@@ -100,9 +100,31 @@ public sealed partial class CreationCompletionPage : NativePageBase
     internal static bool HasUnresolvedHostedResult(IEnumerable<string> blockers)
         => blockers.Any(code => code is HostedRequestResultUnavailable or "completion-ui-load-failed");
 
+    private void OnAccountAiPreferenceChanged(NativeAccountAiPreferenceSession source)
+    {
+        if (!_visible || _applyStarted || !Coordinator.IsAccountAiDisabled) return;
+        ShowAccountDisabled();
+        Refresh();
+    }
+
+    private void ShowAccountDisabled()
+    {
+        if (OriginalRequestOnly || Coordinator.TryGetPendingCreationCompletion(out _, out _, out _)) return;
+        // WorkerPageCurrent checks this generation before dispatch, including
+        // after asynchronous preparation. Leave the recovery lifetime intact.
+        if (!Suggestions.Recovering) Interlocked.Increment(ref _inputVersion);
+        OriginalRequestOnly = true;
+        _vehiclePreferenceReview = null;
+        Title = Copy("Ai.DisabledTitle", "Account AI is off");
+        if (!HasUnresolvedHostedResult(_blockers)) _blockers = ["completion.ai-disabled"];
+    }
+
     protected override void OnAppearing()
     {
         _visible = true;
+        Coordinator.AccountAiPreferenceChanged -= OnAccountAiPreferenceChanged;
+        Coordinator.AccountAiPreferenceChanged += OnAccountAiPreferenceChanged;
+        if (!_applyStarted && Coordinator.IsAccountAiDisabled) ShowAccountDisabled();
         _leaving = false;
         _reads = new CancellationTokenSource();
         _appearanceNavigation = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -118,6 +140,7 @@ public sealed partial class CreationCompletionPage : NativePageBase
 
     protected override void OnDisappearing()
     {
+        Coordinator.AccountAiPreferenceChanged -= OnAccountAiPreferenceChanged;
         ResetPlayStylePreference();
         Suggestions.ForgetObservation();
         RetireAiRead();
@@ -217,6 +240,7 @@ public sealed partial class CreationCompletionPage : NativePageBase
             _busy = false;
             return;
         }
+        if (Coordinator.IsAccountAiDisabled) ShowAccountDisabled();
         if (OriginalRequestOnly) { _busy = false; return; }
         _busy = true;
         if (!Supports(original)) { _busy = false; return; }
@@ -503,9 +527,16 @@ public sealed partial class CreationCompletionPage : NativePageBase
             AddReturnToCreation(appearance, render, stopWaiting: true);
             return;
         }
-        if (OriginalRequestOnly && _proposal is null) AddReturnToCreation(appearance, render);
+        bool aiDisabled = OriginalRequestOnly && Coordinator.IsAccountAiDisabled;
+        if (OriginalRequestOnly && (_proposal is null || aiDisabled)) AddReturnToCreation(appearance, render);
         else AddCancel(appearance, render);
         if (_busy && _analysis?.IndeterminateStatus is not null) return;
+        if (aiDisabled && !Suggestions.HasOriginal)
+        {
+            if (HasUnresolvedHostedResult(_blockers)) AddBlockers(_blockers);
+            else AddBlockers(["completion.ai-disabled"]);
+            return;
+        }
         RenderSourceRecovery(appearance, render);
         if (_accountLinkDisplay is not null) AddAccountLink(appearance, render);
         if (Suggestions.Pending is not null && !Suggestions.Recovering)
@@ -520,6 +551,17 @@ public sealed partial class CreationCompletionPage : NativePageBase
                     await RecoverAiAsync(cancel: true);
             };
             _footer.Add(stop);
+        }
+        if (aiDisabled && _proposal is not null)
+        {
+            // Status may have recovered a proposal. Keep custody and an exit,
+            // without rendering suggested choices or offering Apply.
+            if (!_busy && AiRecoveryCurrent() && Suggestions.HasOriginal && !Suggestions.Recovering)
+                AddAction(_footer, Copy("Ai.Status", "Check original AI request"), "creation-completion-ai-status",
+                    () => RecoverAiAsync(cancel: false), appearance, render);
+            if (HasUnresolvedHostedResult(_blockers)) AddBlockers(_blockers);
+            else AddBlockers(["completion.ai-disabled"]);
+            return;
         }
         AddAttachedProposalStatus(appearance, render);
         if (!OriginalRequestOnly && AiRecoveryCurrent() && Suggestions.HasOriginal && !_busy && !Suggestions.Recovering
