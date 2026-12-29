@@ -816,6 +816,7 @@ Paquetes: {3}; archivos de fuentes: {4}.</value>
   <data name="CareerLifestyleMaintenanceSaved" xml:space="preserve"><value>Estilo de vida guardado. Los nuyen y los gastos no cambian.</value></data>
   <data name="CareerLifestyleMaintenanceNotApplied" xml:space="preserve"><value>No se guardó ningún cambio de estilo de vida.</value></data>
   <data name="CareerLifestyleMaintenancePending" xml:space="preserve"><value>El cambio original está pendiente. Comprueba su resultado antes de realizar otro cambio.</value></data>
+  <data name="CareerContactsChanged" xml:space="preserve"><value>Ha cambiado el personaje o la cuenta. Cierra esta página y vuelve a abrir Contactos para ver la lista actual.</value></data>
   <data name="CareerLifestyleMaintenanceChanged" xml:space="preserve"><value>Ha cambiado el personaje o la cuenta. Vuelve atrás y abre Estilos de vida para comprobar los cambios guardados.</value></data>
   <data name="CareerLifestyleMaintenanceUnverified" xml:space="preserve"><value>No se pudo comprobar el resultado. Comprueba el cambio original antes de realizar otro cambio.</value></data>
   <data name="RoamingSyncOriginalAccount" xml:space="preserve"><value>Vincula la cuenta original antes de comprobar si se guardó la última carga.</value></data>

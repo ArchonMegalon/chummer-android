@@ -816,6 +816,7 @@ Pakete: {3}; Quelldateien: {4}.</value>
   <data name="CareerLifestyleMaintenanceSaved" xml:space="preserve"><value>Lebensstil gespeichert. Nuyen und Ausgaben bleiben unverändert.</value></data>
   <data name="CareerLifestyleMaintenanceNotApplied" xml:space="preserve"><value>Keine Lebensstiländerung wurde gespeichert.</value></data>
   <data name="CareerLifestyleMaintenancePending" xml:space="preserve"><value>Die ursprüngliche Änderung ist noch offen. Prüfe ihr Ergebnis, bevor du eine weitere Änderung vornimmst.</value></data>
+  <data name="CareerContactsChanged" xml:space="preserve"><value>Der Runner oder das Konto hat sich geändert. Schließe diese Seite und öffne die Kontakte erneut, um die aktuelle Liste zu sehen.</value></data>
   <data name="CareerLifestyleMaintenanceChanged" xml:space="preserve"><value>Der Runner oder das Konto hat sich geändert. Geh zurück und öffne die Lebensstile erneut, um deine gespeicherten Änderungen zu prüfen.</value></data>
   <data name="CareerLifestyleMaintenanceUnverified" xml:space="preserve"><value>Das Ergebnis konnte nicht geprüft werden. Prüfe die ursprüngliche Änderung, bevor du eine weitere Änderung vornimmst.</value></data>
   <data name="RoamingSyncOriginalAccount" xml:space="preserve"><value>Verknüpfe das ursprüngliche Konto, bevor du prüfst, ob der letzte Upload gespeichert wurde.</value></data>

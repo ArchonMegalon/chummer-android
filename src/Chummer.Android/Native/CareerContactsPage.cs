@@ -11,6 +11,8 @@ public sealed partial class CareerContactsPage : NativePageBase
     {
         Padding = new Thickness(20, 18, 20, 40), Spacing = 14
     };
+    private readonly VerticalStackLayout _footer = new() { Padding = new Thickness(20, 0, 20, 20) };
+    private bool _closing;
     private CareerContactsScreen? _screen;
     private long _renderGeneration;
     private readonly long _initialNavigationAppearance;
@@ -24,7 +26,13 @@ public sealed partial class CareerContactsPage : NativePageBase
         _initialNavigationAppearance = CaptureAppearanceGeneration() + 1;
         Title = Sr5CareerFlowStrings.Text("Career · Contacts");
         AutomationId = "sr5-career-contacts-page";
-        Content = new ScrollView { Content = _body };
+        var layout = new Grid
+        {
+            RowDefinitions = { new RowDefinition(GridLength.Star), new RowDefinition(GridLength.Auto) }
+        };
+        layout.Add(new ScrollView { Content = _body }, 0, 0);
+        layout.Add(_footer, 0, 1);
+        Content = layout;
     }
 
     protected override Task PrepareForAppearanceRefreshAsync(CancellationToken cancellationToken)
@@ -115,6 +123,7 @@ public sealed partial class CareerContactsPage : NativePageBase
         _pendingRecovery = null;
         _screen = null;
         _body.Clear();
+        _footer.Clear();
         ++_renderGeneration;
         base.OnDisappearing();
     }
@@ -138,11 +147,25 @@ public sealed partial class CareerContactsPage : NativePageBase
         long appearance = CaptureAppearanceGeneration();
         _body.Clear();
         _body.Add(NativeTheme.Title(Title));
-        if (!Coordinator.IsCareerContactsIdentityCurrent(_entry)
-            || _draft is not null && !Coordinator.IsCareerSocialEntryCurrent(_entry)
-            || _pendingRecovery is not null && !Coordinator.IsCareerSocialEntryCurrent(_entry)
+        RenderClose(render, appearance);
+        bool sameSelection = Coordinator.IsCareerContactsIdentityCurrent(_entry);
+        if (!sameSelection || !Coordinator.IsCareerSocialEntryCurrent(_entry)
             || _screen is { } stale && !Coordinator.IsCareerContactsScreenCurrent(stale))
-        { _screen = null; _actions = null; _pendingRecovery = null; _draft = null; _review = null; _message = null; }
+        {
+            _screen = null;
+            _actions = null;
+            _pendingRecovery = null;
+            _draft = null;
+            _review = null;
+            _message = null;
+        }
+        if (!sameSelection)
+        {
+            AddNotice(PhoneStrings.Get("CareerContactsChanged",
+                "The runner or account changed. Close this page and reopen Contacts to see the current list."),
+                "sr5-career-contacts-runner-changed");
+            return;
+        }
         // A retained draft cannot conceal durable recovery after an uncertain preview.
         if (PendingContactChange is not null) _draft = null;
         if (_message is not null) AddNotice(_message, "sr5-career-contacts-status");
@@ -151,7 +174,6 @@ public sealed partial class CareerContactsPage : NativePageBase
             if (_appearanceRead is { IsCompleted: false })
             {
                 _body.Add(new ActivityIndicator { IsRunning = true, AutomationId = "sr5-career-contacts-loading" });
-                AddClose(render, appearance);
                 return;
             }
             AddNotice(Sr5CareerFlowStrings.Text("Contact changes are unavailable. Viewing contacts does not change your runner."),
@@ -161,8 +183,8 @@ public sealed partial class CareerContactsPage : NativePageBase
                     () => ReloadSavedContactsAsync(appearance)));
         }
 
-        if (_review is not null) { RenderContactReview(render, appearance); AddClose(render, appearance); return; }
-        if (_draft is not null) { RenderContactDraft(render, appearance); AddClose(render, appearance); return; }
+        if (_review is not null) { RenderContactReview(render, appearance); return; }
+        if (_draft is not null) { RenderContactDraft(render, appearance); return; }
         if (PendingContactChange is not null) RenderContactRecovery(render, appearance);
         if (CanDraft)
             _body.Add(ContactAction("Add contact", "sr5-career-contacts-add", true,
@@ -182,20 +204,23 @@ public sealed partial class CareerContactsPage : NativePageBase
             for (int index = 0; index < screen.Section.Contacts.Count; index++)
                 AddContact(screen.Section.Contacts[index], index);
         }
-
-        AddClose(render, appearance);
     }
 
-    private void AddClose(long render, long appearance)
+    private void RenderClose(long render, long appearance)
     {
+        _footer.Clear();
         var close = NativeTheme.SecondaryButton(PhoneStrings.Get("CommonClose", "Close"));
         close.AutomationId = "sr5-career-contacts-close";
         close.Clicked += async (_, _) =>
         {
-            if (render == _renderGeneration && ContactsPageCurrent(appearance))
-                await Navigation.PopAsync();
+            // Leaving the visible page needs no access to the previously selected runner.
+            if (_closing || render != _renderGeneration || !IsCurrentAppearanceGeneration(appearance) || !IsTopPage())
+                return;
+            _closing = true;
+            try { await Navigation.PopAsync(); }
+            finally { _closing = false; }
         };
-        _body.Add(close);
+        _footer.Add(close);
     }
 
     private bool IsTopPage() => Navigation.ModalStack.Count == 0
