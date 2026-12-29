@@ -204,6 +204,7 @@ internal static partial class Program
     {
         public Sr5CareerRunnerBinding Binding { get; set; } = new(true, "SR5", WorkspaceId, 41, 41, false, null);
         public Guid LocalOwnerId { get; set; } = OwnerId;
+        public long RunnerSelectionGeneration { get; set; }
         public OwnerContextStamp? DisplayOwner { get; set; } = SpecOwner;
         public bool Authorized { get; set; } = true;
         public bool TryAcquire(OwnerContextStamp expected, CharacterWorkspaceId workspace, out IDisposable? lease)
@@ -211,7 +212,7 @@ internal static partial class Program
             bool valid = Authorized && DisplayOwner == expected && Binding.WorkspaceId == workspace;
             lease = valid ? new EmptyLease() : null; return valid;
         }
-        public Task RefreshAsync(CharacterWorkspaceId workspace, OwnerContextStamp owner, CancellationToken token) => Task.CompletedTask;
+        public Task RefreshAsync(CharacterWorkspaceId workspace, OwnerContextStamp owner, long selection, CancellationToken token) => Task.CompletedTask;
     }
     private sealed class EmptyLease : IDisposable { public void Dispose() { } }
     private sealed class SpecializationService : ICharacterCareerSpecializationService
@@ -274,6 +275,17 @@ internal static partial class Program
         var host = new SpecializationHost(); var service = new SpecializationService(); var journal = SpecJournal();
         var coordinator = new Sr5CareerSpecializationDurableCoordinator(service, host, journal, SpecOwner, WorkspaceId);
         var preview = SpecializationPreview();
+        if (mode == "blocked")
+        {
+            Require(coordinator.IsCurrent && journal.TryRead(out var before, out _) && before is null,
+                "The saved runner must start with an empty specialization journal.");
+            host.RunnerSelectionGeneration++;
+            await coordinator.ConfirmAndCommitAsync(preview, () => true);
+            Require(!coordinator.IsCurrent && service.Commits == 0 && service.Lookups == 0
+                && journal.TryRead(out var after, out _) && after is null,
+                "A previous selection could still submit the old specialization quote.");
+            coordinator = new Sr5CareerSpecializationDurableCoordinator(service, host, journal, SpecOwner, WorkspaceId);
+        }
         var page = new Sr5CareerSpecializationWizardPage(Session(host.Binding), coordinator);
         if (mode == "reopen")
         {
