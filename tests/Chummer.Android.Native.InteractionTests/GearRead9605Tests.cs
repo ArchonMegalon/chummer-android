@@ -211,7 +211,7 @@ internal static partial class AfterRunAuthorityHarness
             using var gear = new CancelableGearRead9605 { HoldCancelledCleanup = true };
             await using var runtime = new NativeRewardRuntime(contentRoot, beforeRunGearService: gear);
             await runtime.Coordinator.InitializeAsync();
-            await runtime.LoadRunnerAsync();
+            await runtime.LoadRunnerAsync(JournalAccountCareerRunner(contentRoot));
             await runtime.Coordinator.SwitchWorkspaceAsync(runtime.Coordinator.State.OpenWorkspaces.Single(x => x.Id == runtime.Id));
             var entry = typeof(RunnerSessionCoordinator).GetMethod("CaptureBeforeRunEntry", BindingFlags.Instance | BindingFlags.NonPublic)!
                 .Invoke(runtime.Coordinator, null)!;
