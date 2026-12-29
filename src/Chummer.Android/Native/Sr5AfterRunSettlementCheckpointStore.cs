@@ -327,11 +327,23 @@ public sealed class Sr5AfterRunSettlementCheckpointStore
         Sr5AfterRunSettlementCheckpoint checkpoint,
         out Sr5AfterRunSettlementCheckpoint stored,
         out string blocker)
+        => TryCreateForReview(checkpoint, null, out stored, out blocker);
+
+    internal bool TryCreateForReview(
+        Sr5AfterRunSettlementCheckpoint checkpoint,
+        Func<bool>? stillCurrent,
+        out Sr5AfterRunSettlementCheckpoint stored,
+        out string blocker)
     {
         ArgumentNullException.ThrowIfNull(checkpoint);
         stored = null!;
         lock (Gate)
         {
+            if (stillCurrent is not null && !stillCurrent())
+            {
+                blocker = "The selected runner changed. Reopen After Run for the current saved runner.";
+                return false;
+            }
             if (!checkpoint.IsStructurallyValid()
                 || checkpoint.Version != 1
                 || checkpoint.Phase != Sr5CareerCheckpointPhase.Reviewed
@@ -354,6 +366,12 @@ public sealed class Sr5AfterRunSettlementCheckpointStore
             if (!string.IsNullOrWhiteSpace(readBlocker))
             {
                 blocker = readBlocker;
+                return false;
+            }
+            // The read above may block while the user changes runners or leaves the page.
+            if (stillCurrent is not null && (!_authority.OwnsReviewed(checkpoint) || !stillCurrent()))
+            {
+                blocker = "The selected runner changed. Reopen After Run for the current saved runner.";
                 return false;
             }
             return TryWriteAndReadBackLocked(

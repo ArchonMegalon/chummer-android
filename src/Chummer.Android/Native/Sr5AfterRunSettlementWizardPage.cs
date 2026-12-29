@@ -10,6 +10,29 @@ internal sealed record Sr5AfterRunSettlementWizardDependencies(
     ISr5AfterRunSettlementCheckpointAuthority CheckpointAuthority,
     ISr5CareerCheckpointOwnerAuthority Owner);
 
+// A review is tied to one selection in this process. A saved Reviewed
+// checkpoint can still be resumed explicitly after reopening the runner.
+internal sealed record Sr5SettlementReviewOrigin(
+    Sr5AfterRunRewardRunnerBinding Runner,
+    Chummer.Application.Owners.OwnerContextStamp? DisplayOwner)
+{
+    internal static Sr5SettlementReviewOrigin Capture(RunnerSessionCoordinator coordinator, Guid ownerId)
+        => new(coordinator.CaptureAfterRunRewardBinding(ownerId), coordinator.State.DisplayOwnerContext);
+
+    internal bool IsSameSelection(RunnerSessionCoordinator coordinator, Guid ownerId)
+        => coordinator.CaptureAfterRunRewardBinding(ownerId).SameSelection(Runner)
+            && coordinator.State.DisplayOwnerContext == DisplayOwner;
+
+    internal bool CanReview(RunnerSessionCoordinator coordinator, Guid ownerId,
+        Sr5AfterRunSettlementEditorState editor)
+    {
+        var current = coordinator.CaptureAfterRunRewardBinding(ownerId);
+        return current.SameSelection(Runner) && current.IsCleanSavedSr5()
+            && coordinator.State.DisplayOwnerContext == DisplayOwner
+            && current.WorkspaceId == editor.WorkspaceId && current.ContentRevision == editor.WorkspaceRevision;
+    }
+}
+
 /// <summary>Step 1: choose one exact completed-run proposal.</summary>
 public sealed class Sr5AfterRunSettlementWizardPage : NativePageBase
 {
@@ -28,8 +51,7 @@ public sealed class Sr5AfterRunSettlementWizardPage : NativePageBase
     private readonly Button _resume;
     private readonly Button _resolve;
     private readonly ActivityIndicator _checking;
-    private readonly Sr5AfterRunRewardRunnerBinding _runner;
-    private readonly Chummer.Application.Owners.OwnerContextStamp? _ownerContext;
+    private readonly Sr5SettlementReviewOrigin _origin;
     private bool _resolving;
     private readonly Button _abandon;
     private readonly Func<string, string, string, string, Task<bool>> _confirmAbandon;
@@ -56,8 +78,7 @@ public sealed class Sr5AfterRunSettlementWizardPage : NativePageBase
         _authority = dependencies.Coordinator;
         _store = dependencies.Store;
         _checkpointAuthority = dependencies.CheckpointAuthority;
-        _runner = coordinator.CaptureAfterRunRewardBinding(_checkpointAuthority.CurrentOwnerId);
-        _ownerContext = coordinator.State.DisplayOwnerContext;
+        _origin = Sr5SettlementReviewOrigin.Capture(coordinator, _checkpointAuthority.CurrentOwnerId);
         _confirmAbandon = confirmAbandon ?? ((title, message, accept, cancel) =>
             DisplayAlertAsync(title, message, accept, cancel));
         Sr5CareerRunnerGuard.RequireCreated(
@@ -298,6 +319,7 @@ public sealed class Sr5AfterRunSettlementWizardPage : NativePageBase
 
     private void SelectProposal()
     {
+        if (!_origin.CanReview(Coordinator, _checkpointAuthority.CurrentOwnerId, _editor)) return;
         _selected = _proposals.SelectedIndex >= 0
             && _proposals.SelectedIndex < _editor.Candidates.Count
                 ? _editor.Candidates[_proposals.SelectedIndex]
@@ -352,12 +374,10 @@ public sealed class Sr5AfterRunSettlementWizardPage : NativePageBase
         _injuries.Refresh();
         _savedReceipt.Refresh();
         _naturalRecovery.IsEnabled = CanOpenNaturalRecovery();
-        bool exact = Coordinator.State.WorkspaceId == _editor.WorkspaceId
-            && Coordinator.State.ContentRevision == _editor.WorkspaceRevision
-            && Coordinator.State.SavedRevision == _editor.WorkspaceRevision
-            && !Coordinator.State.IsDirty
-            && string.IsNullOrWhiteSpace(Coordinator.State.Error);
-        _details.Text = _selected is null
+        bool exact = _origin.CanReview(Coordinator, _checkpointAuthority.CurrentOwnerId, _editor);
+        _details.Text = !_origin.IsSameSelection(Coordinator, _checkpointAuthority.CurrentOwnerId)
+            ? Text("The selected runner changed. Reopen After Run for the current saved runner.")
+            : _selected is null
             ? Text("No exact completed-run proposal is available.")
             : Format(
                 "{0} · completed {1}\nProposal {2}\nRun {3}\nStatus: {4}",
@@ -376,11 +396,12 @@ public sealed class Sr5AfterRunSettlementWizardPage : NativePageBase
         bool reviewed = _checkpoint?.Phase == Sr5CareerCheckpointPhase.Reviewed
             && _checkpointAuthority.OwnsReviewed(_checkpoint);
         _resume.IsVisible = reviewed;
-        _resume.IsEnabled = reviewed && !_resolving;
+        _resume.IsEnabled = reviewed && !_resolving && exact;
         bool discardable = _checkpoint is not null
             && _store.IsDiscardableReviewForCurrentRunner(_checkpoint);
         _abandon.IsVisible = discardable;
-        _abandon.IsEnabled = discardable && !_resolving && !Coordinator.State.IsBusy;
+        _abandon.IsEnabled = discardable && !_resolving && !Coordinator.State.IsBusy
+            && _origin.IsSameSelection(Coordinator, _checkpointAuthority.CurrentOwnerId);
         bool interrupted = _checkpoint?.Phase is Sr5CareerCheckpointPhase.Applying
             or Sr5CareerCheckpointPhase.Applied;
         _resolve.IsVisible = interrupted || _resolving;
@@ -389,8 +410,15 @@ public sealed class Sr5AfterRunSettlementWizardPage : NativePageBase
             && CanPresentResolution(CaptureAppearanceGeneration(), _checkpoint);
     }
 
+    private bool CanOpenReview()
+        => !_resolving && !_discardPageDeparted && IsCurrentAppearanceGeneration(CaptureAppearanceGeneration())
+            && Navigation.ModalStack.Count == 0 && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this)
+            && _origin.CanReview(Coordinator, _checkpointAuthority.CurrentOwnerId, _editor);
+
     private Task OpenRewardsAsync()
-        => _selected is null
+        => !CanOpenReview() || _checkpoint is not null || _selected is null
+            || _editor.Status != Sr5AfterRunCatalogStatus.Available
+            || !_selected.IsExact(_editor.WorkspaceId, _editor.WorkspaceRevision)
             ? Task.CompletedTask
             : Navigation.PushAsync(new Sr5AfterRunSettlementStagePage(
                 Coordinator,
@@ -400,10 +428,12 @@ public sealed class Sr5AfterRunSettlementWizardPage : NativePageBase
                 new(false, false, false, false, false, false),
                 _authority,
                 _store,
-                _checkpointAuthority));
+                _checkpointAuthority,
+                _origin));
 
     private Task ResumeAsync()
-        => _checkpoint is not null
+        => CanOpenReview() && _checkpoint is { Phase: Sr5CareerCheckpointPhase.Reviewed }
+            && _checkpointAuthority.OwnsReviewed(_checkpoint)
             && _checkpoint.TryResume(_editor, out Sr5AfterRunSettlementDraft draft, out _)
                 ? Navigation.PushAsync(new Sr5AfterRunSettlementReviewPage(
                     Coordinator,
@@ -412,7 +442,8 @@ public sealed class Sr5AfterRunSettlementWizardPage : NativePageBase
                     _checkpoint,
                     _authority,
                     _store,
-                    _checkpointAuthority))
+                    _checkpointAuthority,
+                    _origin))
                 : Task.CompletedTask;
 
     private bool CanPresentResolution(long appearance, Sr5AfterRunSettlementCheckpoint checkpoint)
@@ -420,8 +451,7 @@ public sealed class Sr5AfterRunSettlementWizardPage : NativePageBase
             && !Coordinator.State.IsBusy
             && Navigation.ModalStack.Count == 0
             && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this)
-            && Coordinator.CaptureAfterRunRewardBinding(_checkpointAuthority.CurrentOwnerId).SameSelection(_runner)
-            && Coordinator.State.DisplayOwnerContext == _ownerContext
+            && _origin.IsSameSelection(Coordinator, _checkpointAuthority.CurrentOwnerId)
             && (checkpoint.Phase == Sr5CareerCheckpointPhase.Applied
                 ? _checkpointAuthority.OwnsRecordedReceipt(checkpoint)
                 : _checkpointAuthority.OwnsRecoveryLookup(checkpoint));
@@ -493,6 +523,7 @@ public sealed class Sr5AfterRunSettlementWizardPage : NativePageBase
     private async Task AbandonAsync()
     {
         if (_discardPageDeparted || _checkpoint is null
+            || !_origin.IsSameSelection(Coordinator, _checkpointAuthority.CurrentOwnerId)
             || !_store.IsDiscardableReviewForCurrentRunner(_checkpoint))
         {
             return;
@@ -514,7 +545,8 @@ public sealed class Sr5AfterRunSettlementWizardPage : NativePageBase
             Text("Abandon"),
             Text("Keep"));
         if (appearance != Volatile.Read(ref _discardAppearanceGeneration)
-            || runner != Coordinator.CaptureAfterRunRewardBinding(expected.OwnerId))
+            || runner != Coordinator.CaptureAfterRunRewardBinding(expected.OwnerId)
+            || !_origin.IsSameSelection(Coordinator, _checkpointAuthority.CurrentOwnerId))
             return;
         if (!confirmed)
         {
@@ -569,6 +601,9 @@ internal sealed class Sr5AfterRunSettlementStagePage : NativePageBase
     private readonly Sr5AfterRunSettlementEditorState _editor;
     private readonly Sr5AfterRunSettlementCandidate _candidate;
     private readonly Sr5AfterRunSettlementStage _stage;
+    private readonly Label _runnerChanged;
+    private readonly ActivityIndicator _savingReview;
+    private readonly Sr5SettlementReviewOrigin _origin;
     private readonly Sr5AfterRunReviewAcknowledgements _acknowledgements;
     private readonly Sr5AfterRunSettlementCoordinator _authority;
     private readonly Sr5AfterRunSettlementCheckpointStore _store;
@@ -583,12 +618,14 @@ internal sealed class Sr5AfterRunSettlementStagePage : NativePageBase
         Sr5AfterRunReviewAcknowledgements acknowledgements,
         Sr5AfterRunSettlementCoordinator authority,
         Sr5AfterRunSettlementCheckpointStore store,
-        ISr5AfterRunSettlementCheckpointAuthority checkpointAuthority)
+        ISr5AfterRunSettlementCheckpointAuthority checkpointAuthority,
+        Sr5SettlementReviewOrigin origin)
         : base(coordinator)
     {
         _editor = editor;
         _candidate = candidate;
         _stage = stage;
+        _origin = origin;
         _acknowledgements = acknowledgements;
         _authority = authority;
         _store = store;
@@ -599,6 +636,17 @@ internal sealed class Sr5AfterRunSettlementStagePage : NativePageBase
         body.Add(NativeTheme.Eyebrow(Format("SR5 Career · After Run · {0} of 7", StageNumber(stage))));
         body.Add(NativeTheme.Title(StageTitle(stage)));
         AddStageContent(body);
+        _runnerChanged = NativeTheme.Body(
+            Text("The selected runner changed. Reopen After Run for the current saved runner."), NativeTheme.Danger);
+        _runnerChanged.AutomationId = "sr5-after-run-stage-runner-changed";
+        body.Add(_runnerChanged);
+        _savingReview = NativeTheme.WithColors(new ActivityIndicator
+        {
+            AutomationId = "sr5-after-run-saving-review",
+            Color = NativeTheme.Success,
+            IsVisible = false
+        }, global::Microsoft.Maui.Controls.ActivityIndicator.ColorProperty);
+        body.Add(_savingReview);
         _continue = NativeTheme.PrimaryButton(ContinueLabel(stage));
         _continue.AutomationId = $"sr5-after-run-acknowledge-{StageToken(stage)}";
         _continue.Clicked += async (_, _) => await RunAsync(ContinueAsync);
@@ -704,12 +752,16 @@ internal sealed class Sr5AfterRunSettlementStagePage : NativePageBase
 
     private void RefreshEnabledState()
     {
-        bool exact = Coordinator.State.WorkspaceId == _editor.WorkspaceId
-            && Coordinator.State.ContentRevision == _editor.WorkspaceRevision
-            && Coordinator.State.SavedRevision == _editor.WorkspaceRevision
-            && !Coordinator.State.IsDirty
-            && _candidate.IsExact(_editor.WorkspaceId, _editor.WorkspaceRevision);
-        bool approved = _stage switch
+        _runnerChanged.IsVisible = !_origin.IsSameSelection(Coordinator, _checkpointAuthority.CurrentOwnerId);
+        _continue.IsEnabled = !_savingReview.IsRunning && CanContinue();
+    }
+
+    private bool CanContinue()
+    {
+        if (!_origin.CanReview(Coordinator, _checkpointAuthority.CurrentOwnerId, _editor)
+            || !_candidate.IsExact(_editor.WorkspaceId, _editor.WorkspaceRevision))
+            return false;
+        return _stage switch
         {
             Sr5AfterRunSettlementStage.GameMasterReview =>
                 Approved(CharacterAfterRunSettlementPrerequisite.GmApproved),
@@ -717,11 +769,15 @@ internal sealed class Sr5AfterRunSettlementStagePage : NativePageBase
                 Approved(CharacterAfterRunSettlementPrerequisite.OwnerApproved),
             _ => true
         };
-        _continue.IsEnabled = exact && approved;
     }
 
     private async Task ContinueAsync()
     {
+        long appearance = CaptureAppearanceGeneration();
+        bool Active() => IsCurrentAppearanceGeneration(appearance)
+            && Navigation.ModalStack.Count == 0 && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this);
+        if (!Active() || !CanContinue()) return;
+
         Sr5AfterRunReviewAcknowledgements next = _stage switch
         {
             Sr5AfterRunSettlementStage.Rewards => _acknowledgements with
@@ -757,14 +813,15 @@ internal sealed class Sr5AfterRunSettlementStagePage : NativePageBase
                 next,
                 _authority,
                 _store,
-                _checkpointAuthority));
+                _checkpointAuthority,
+                _origin));
             return;
         }
 
         if (!Sr5AfterRunSettlementDraft.TryCreate(
                 _editor,
                 _candidate,
-                _checkpointAuthority.CurrentOwnerId,
+                _origin.Runner.OwnerId,
                 Guid.NewGuid(),
                 next,
                 out Sr5AfterRunSettlementDraft draft,
@@ -775,22 +832,40 @@ internal sealed class Sr5AfterRunSettlementStagePage : NativePageBase
         }
         Sr5AfterRunSettlementCheckpoint reviewed =
             Sr5AfterRunSettlementCheckpoint.FromDraft(draft);
-        if (!_store.TryCreate(
-                reviewed,
-                out Sr5AfterRunSettlementCheckpoint stored,
-                out blocker))
+        // Only check immutable runner state and the page lifetime on the store thread.
+        bool StillCurrent() => IsCurrentAppearanceGeneration(appearance)
+            && _origin.CanReview(Coordinator, _checkpointAuthority.CurrentOwnerId, _editor);
+        _continue.IsEnabled = false;
+        _savingReview.IsVisible = _savingReview.IsRunning = true;
+        (bool Created, Sr5AfterRunSettlementCheckpoint Stored, string Blocker) save;
+        try
         {
-            await DisplayAlertAsync(Text("Review checkpoint blocked"), blocker, Text("OK"));
+            save = await Task.Run(() =>
+            {
+                bool created = _store.TryCreateForReview(reviewed, StillCurrent, out var stored, out var failure);
+                return (created, stored, failure);
+            });
+        }
+        finally
+        {
+            _savingReview.IsVisible = _savingReview.IsRunning = false;
+            RefreshEnabledState();
+        }
+        if (!Active() || !CanContinue()) return;
+        if (!save.Created)
+        {
+            await DisplayAlertAsync(Text("Review checkpoint blocked"), save.Blocker, Text("OK"));
             return;
         }
         await Navigation.PushAsync(new Sr5AfterRunSettlementReviewPage(
             Coordinator,
             _editor,
             draft,
-            stored,
+            save.Stored,
             _authority,
             _store,
-            _checkpointAuthority));
+            _checkpointAuthority,
+            _origin));
     }
 
     private bool Approved(CharacterAfterRunSettlementPrerequisite prerequisite)
@@ -859,8 +934,7 @@ public sealed class Sr5AfterRunSettlementReviewPage : NativePageBase
     private readonly Button _apply;
     private readonly Button _resolve;
     private readonly ActivityIndicator _saving;
-    private readonly Sr5AfterRunRewardRunnerBinding _runner;
-    private readonly Chummer.Application.Owners.OwnerContextStamp? _ownerContext;
+    private readonly Sr5SettlementReviewOrigin _origin;
     private bool _applying;
     private bool _resolving;
 
@@ -871,7 +945,8 @@ public sealed class Sr5AfterRunSettlementReviewPage : NativePageBase
         Sr5AfterRunSettlementCheckpoint checkpoint,
         Sr5AfterRunSettlementCoordinator authority,
         Sr5AfterRunSettlementCheckpointStore store,
-        ISr5AfterRunSettlementCheckpointAuthority checkpointAuthority)
+        ISr5AfterRunSettlementCheckpointAuthority checkpointAuthority,
+        Sr5SettlementReviewOrigin? origin = null)
         : base(coordinator)
     {
         _editor = editor;
@@ -880,8 +955,7 @@ public sealed class Sr5AfterRunSettlementReviewPage : NativePageBase
         _authority = authority;
         _store = store;
         _checkpointAuthority = checkpointAuthority;
-        _runner = coordinator.CaptureAfterRunRewardBinding(checkpoint.Draft.OwnerId);
-        _ownerContext = coordinator.State.DisplayOwnerContext;
+        _origin = origin ?? Sr5SettlementReviewOrigin.Capture(coordinator, checkpoint.Draft.OwnerId);
         Title = Text("Confirm settlement");
         AutomationId = Sr5CareerWizardRoutes.AfterRunReview;
         VerticalStackLayout body = Sr5AfterRunSettlementWizardPage.Body();
@@ -957,16 +1031,14 @@ public sealed class Sr5AfterRunSettlementReviewPage : NativePageBase
             && !Coordinator.State.IsBusy
             && Navigation.ModalStack.Count == 0
             && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this)
-            && Coordinator.CaptureAfterRunRewardBinding(_checkpointAuthority.CurrentOwnerId).SameSelection(_runner)
-            && Coordinator.State.DisplayOwnerContext == _ownerContext
+            && _origin.IsSameSelection(Coordinator, _checkpointAuthority.CurrentOwnerId)
             && (checkpoint.Phase == Sr5CareerCheckpointPhase.Applied
                 ? _checkpointAuthority.OwnsRecordedReceipt(checkpoint)
                 : _checkpointAuthority.OwnsRecoveryLookup(checkpoint));
 
     private bool IsOriginalRunnerCurrent(Sr5AfterRunSettlementCheckpoint checkpoint)
         => !Coordinator.State.IsBusy
-            && Coordinator.CaptureAfterRunRewardBinding(_checkpointAuthority.CurrentOwnerId).SameSelection(_runner)
-            && Coordinator.State.DisplayOwnerContext == _ownerContext
+            && _origin.IsSameSelection(Coordinator, _checkpointAuthority.CurrentOwnerId)
             && _checkpointAuthority.OwnsCurrentRunner(checkpoint);
 
     private async Task ResolveAsync()
