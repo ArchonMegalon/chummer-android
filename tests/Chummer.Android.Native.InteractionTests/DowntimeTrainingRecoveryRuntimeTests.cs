@@ -233,6 +233,25 @@ internal static partial class AfterRunAuthorityHarness
                 RequireSameRewardDocument(savedRunner, workspaceStore.Get(runtime.Id).Value!);
                 Inputs();
 
+                // Training's authority reload disables Calendar review while replacing its
+                // session. Completion must release that shared UI guard without another refresh.
+                var calendarReview = PageButton(page, "sr5-downtime-calendar-review");
+                Require(MinimalVisible(page).Contains(calendarReview) && calendarReview.IsEnabled
+                    && !Find<ActivityIndicator>("action-progress").IsRunning,
+                    "Successful training authority reload stranded Calendar review disabled.");
+                CalendarField<Entry>(page, "_year").Text = "2078";
+                CalendarField<Entry>(page, "_week").Text = "12";
+                await Click(calendarReview);
+                Require(CalendarField<Sr5DowntimeCalendarJournal?>(page, "_journal")
+                    is { Phase: Sr5DowntimeCalendarJournalPhase.Review },
+                    "Calendar review did not accept the recovered training authority.");
+                await Click(PageButton(page, "sr5-downtime-calendar-edit-review"));
+                Require(CalendarField<Sr5DowntimeCalendarJournal?>(page, "_journal") is null
+                    && calendarReview.IsEnabled && Find<Button>("review").IsEnabled && backend.Writes == 0,
+                    "Review and discard after training reload must leave both workflows usable without training writes.");
+                RequireSameRewardDocument(savedRunner, workspaceStore.Get(runtime.Id).Value!);
+                Inputs();
+
                 // A save during the asynchronous ledger read must also invalidate its result.
                 backend.FailReads = true;
                 await (Task)typeof(Sr5DowntimeCalendarWizardPage).GetMethod("LoadTrainingPlansAsync", flags)!
@@ -292,7 +311,7 @@ internal static partial class AfterRunAuthorityHarness
                     && status.Text == Sr5CareerFlowStrings.Text("A retained calendar action needs recovery. Reopen Downtime to check its status."),
                     "Training reload crossed a retained Calendar fence.");
                 RequireSameRewardDocument(savedRunner, workspaceStore.Get(runtime.Id).Value!);
-                Console.WriteLine("PASS training recovery: transient authority failure, revision changes during authority/ledger reads and save, latest inline reload, preserved inputs, explicit stale review cancellation, retained Calendar fence.");
+                Console.WriteLine("PASS training recovery: transient authority failure, revision changes during authority/ledger reads and save, latest inline reload releases Calendar review, preserved inputs, explicit stale review cancellation, retained Calendar fence.");
             }
             finally
             {
@@ -1386,6 +1405,34 @@ internal static partial class AfterRunAuthorityHarness
                 }
                 RequirePending();
 
+                async Task ReloadAfterReadFailure(Action requireUnchanged)
+                {
+                    var failed = runtime.Coordinator.State;
+                    long activation = runtime.Coordinator.CaptureAfterRunRewardBinding(Guid.Empty).ActivationGeneration;
+                    Require(failed.Error is not null && !failed.IsDirty && !failed.IsBusy,
+                        "The failed proof read must leave a runner error before recovery can resume.");
+                    int failedReadCount = probe.Reads;
+                    probe.AttributeLookupResult = null;
+                    await Click(completion!, Completion<Button>("recover"));
+                    Require(runtime.Coordinator.State.Error is not null && probe.Reads == failedReadCount
+                        && probe.AttributeLookupResult is null,
+                        "An outstanding runner error must refuse purchase recovery before fresh proof or lookup.");
+                    requireUnchanged();
+
+                    // Clearing the injected fault does not clear the presenter's error.
+                    // Reload the actual saved runner before the next independent fault case.
+                    await runtime.Presenter.LoadAsync(runtime.Id, default);
+                    var reloaded = runtime.Coordinator.State;
+                    Require(probe.Reads > failedReadCount && reloaded.Error is null
+                        && !reloaded.IsDirty && !reloaded.IsBusy && reloaded.ConflictState is null
+                        && reloaded.WorkspaceId == runtime.Id && reloaded.DisplayOwnerContext == owner
+                        && reloaded.Session.OwnerContext == owner
+                        && reloaded.ContentRevision == saved.ContentRevision && reloaded.SavedRevision == saved.SavedRevision
+                        && runtime.Coordinator.CaptureAfterRunRewardBinding(Guid.Empty).ActivationGeneration == activation,
+                        "Recovery must resume only after a real read of the same owner, selection and saved runner revisions.");
+                    requireUnchanged();
+                }
+
                 // Prove the saved outcome independently of the completion page and its ledger lookup.
                 var presenter = new RunnerSessionSr5CareerAttributePresenter(runtime.Coordinator);
                 var editor = (await presenter.LoadAttributesAsync(default))!;
@@ -1438,6 +1485,7 @@ internal static partial class AfterRunAuthorityHarness
                 RequirePending();
                 probe.BeforeRead = null;
                 await RetainedClick(Completion<Button>("apply"), RequirePending);
+                await ReloadAfterReadFailure(RequirePending);
 
                 probe.AttributeLookupResult = null;
                 // Commit the receipt link, then interrupt before Applied acknowledgment.
@@ -1548,6 +1596,7 @@ internal static partial class AfterRunAuthorityHarness
                 await Click(completion!, Completion<Button>("recover"));
                 probe.BeforeRead = null;
                 RequireAcknowledgementPending();
+                await ReloadAfterReadFailure(RequireAcknowledgementPending);
 
                 // An in-flight read from an expired appearance cannot authorize acknowledgment.
                 reads = probe.Reads;

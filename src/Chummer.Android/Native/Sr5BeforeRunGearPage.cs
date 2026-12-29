@@ -16,6 +16,7 @@ public sealed class Sr5BeforeRunGearPage : NativePageBase
     private bool _loading;
     private bool _reloadFailed;
     private long _callbackVersion;
+    private long _pickerVersion;
     private string? _message;
     private CancellationTokenSource? _pageLifetime;
     private readonly long _initialNavigationAppearance;
@@ -100,6 +101,7 @@ public sealed class Sr5BeforeRunGearPage : NativePageBase
 
     protected override void Refresh()
     {
+        long pickerVersion = Interlocked.Increment(ref _pickerVersion);
         _body.Clear();
         _body.Add(NativeTheme.Title(_showArmor ? Sr5CareerFlowStrings.Text("Armor") : WizardStrings.Get("RunPrep.Gear.Title", "Owned gear")));
         _body.Add(NativeTheme.Body(_showArmor
@@ -203,14 +205,21 @@ public sealed class Sr5BeforeRunGearPage : NativePageBase
         if (_frame.Catalog is not { Nodes.Count: > 0 } catalog)
         { _body.Add(NativeTheme.Body(Sr5CareerFlowStrings.Text("No gear is available to equip for this runner."))); return; }
         var options = CreateOptions(catalog.Nodes);
-        if (_selected >= options.Length) _selected = -1;
+        if (_selectedIdentity is { } identity)
+            _selected = Array.FindIndex(options, option => CharacterGearEquipmentRules.IdentityEquals(option.Node.Identity, identity));
+        else if (_selected >= 0 && _selected < options.Length)
+            // Once shown, even the default first row belongs to this identity.
+            _selectedIdentity = options[_selected].Node.Identity;
+        else
+            _selected = -1;
         var picker = new Picker { Title = WizardStrings.Get("RunPrep.Gear.Title", "Owned gear"), ItemsSource = options, ItemDisplayBinding = new Binding(nameof(Option.Label)),
             SelectedIndex = _selected, AutomationId = "gear1946-chooser", IsEnabled = !_working && !_loading && !_reloadFailed,
             FontAutoScalingEnabled = true, MinimumHeightRequest = 48 };
-        long pickerVersion = _callbackVersion;
+        long callbackVersion = _callbackVersion;
         picker.SelectedIndexChanged += (_, _) =>
         {
-            if (_working || _loading || _reloadFailed || pickerVersion != _callbackVersion || picker.SelectedIndex < 0
+            if (_working || _loading || _reloadFailed || pickerVersion != _pickerVersion || callbackVersion != _callbackVersion
+                || picker.SelectedIndex < 0 || picker.SelectedIndex >= options.Length
                 || !CanUsePage() || !Coordinator.IsBeforeRunGearCurrent(_frame)) return;
             _selected = picker.SelectedIndex;
             _selectedIdentity = options[_selected].Node.Identity;

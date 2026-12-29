@@ -290,9 +290,10 @@ public partial class Sr5DowntimeCalendarWizardPage
         {
             _trainingReading = false;
             _loadGate.Release();
-            // Release read availability even if a successor appearance is already visible.
+            // Release the shared Calendar review guard as well as training read availability,
+            // even if a successor appearance is already visible.
             // Results above still require the original appearance, entry and binding.
-            RefreshTrainingState();
+            RefreshEnabledState();
         }
     }
 
