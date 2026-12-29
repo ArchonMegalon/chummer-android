@@ -368,6 +368,8 @@ internal static partial class AfterRunAuthorityHarness
                 long beforeBusyVersion = LoadoutField10819<long>(page, "_version");
                 string? beforeBusyMessage = LoadoutField10819<string?>(page, "_message");
                 Button beforeBusySave = LoadoutButton10819(page, "save");
+                var beforeBusyName = IssuedElements(page).OfType<Entry>().Single(x => x.AutomationId == "loadouts2510-name");
+                var beforeBusyPicker = IssuedElements(page).OfType<Picker>().Single(x => x.AutomationId == "loadouts2510-presets");
                 int beforeBusyReads = gear.Reads;
                 SetLoadoutState10819(runtime, beforeBusy with { IsBusy = true });
                 LoadoutRefresh10819(page);
@@ -380,6 +382,21 @@ internal static partial class AfterRunAuthorityHarness
                     "A callback issued before presenter loading performed a read or write while busy.");
                 SetLoadoutState10819(runtime, beforeBusy);
                 LoadoutRefresh10819(page);
+                // The editor has returned on the same saved revision. Detached controls cannot act again.
+                var liveName = IssuedElements(page).OfType<Entry>().Single(x => x.AutomationId == "loadouts2510-name");
+                liveName.Text = "Current draft";
+                int previewsBeforeDetached = gear.Previews;
+                beforeBusyName.Text = "Detached draft";
+                Require(LoadoutField10819<string>(page, "_name") == "Current draft",
+                    "A detached text event replaced the displayed preset draft.");
+                beforeBusyPicker.SelectedIndex = 0;
+                Require(LoadoutField10819<Guid?>(page, "_selected") is null
+                    && LoadoutField10819<string>(page, "_name") == "Current draft",
+                    "A detached selection replaced the current preset or draft.");
+                await ClickLoadout10819(ui, beforeBusySave);
+                Require(gear.Previews == previewsBeforeDetached && gear.Reads == beforeBusyReads
+                    && gear.Commits == 1 && LoadoutVisible10819(page, "save") && !LoadoutVisible10819(page, "confirm"),
+                    "A detached action opened a preview after the presenter became ready.");
                 await ReviewLoadout10819(page, ui, "Explicit successful preset");
                 object secondReview = LoadoutField10819<object>(page, "_review");
                 var secondCommand = (CharacterCareerGearEquipmentCommand)secondReview.GetType().GetProperty("Command")!.GetValue(secondReview)!;

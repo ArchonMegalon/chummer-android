@@ -14,6 +14,8 @@ public sealed class Sr5BeforeRunLoadoutsPage : NativePageBase
     private bool _working;
     private int _offset;
     private long _version;
+    // Presenter refreshes can rebuild controls without changing the draft or its review.
+    private long _renderVersion;
     private CancellationTokenSource? _pageLifetime;
     private readonly long _initialNavigationAppearance;
     private long _readAppearance;
@@ -80,6 +82,7 @@ public sealed class Sr5BeforeRunLoadoutsPage : NativePageBase
 
     protected override void Refresh()
     {
+        long render = ++_renderVersion;
         _body.Clear();
         var title = NativeTheme.Title(WizardStrings.Get("RunPrep.Loadouts.Title", "Loadout presets"));
         SemanticProperties.SetHeadingLevel(title, SemanticHeadingLevel.Level1);
@@ -143,8 +146,10 @@ public sealed class Sr5BeforeRunLoadoutsPage : NativePageBase
             recovery.Add(NativeTheme.Body(Sr5CareerFlowStrings.Text("This check only reads the result of that earlier change. It cannot submit the change again. You can close this page and check later.")));
             AddButton(checkAction, "loadouts2510-check-original", async () =>
             {
+                long version = _version;
                 var result = await Coordinator.ResolveBeforeRunGearAsync(_frame, PageToken);
-                if (!Current() || !Coordinator.IsBeforeRunGearCurrent(_frame, requireRevision: false)) return;
+                if (!Current() || version != _version
+                    || !Coordinator.IsBeforeRunGearCurrent(_frame, requireRevision: false)) return;
                 _message = string.Join("\n", new[] { question, presetDescription, newNameDescription,
                     Sr5BeforeRunGearRecoveryText.RecoveryResult(result.Resolved, result.Applied, result.Message) }
                     .Where(line => line is not null));
@@ -221,7 +226,8 @@ public sealed class Sr5BeforeRunLoadoutsPage : NativePageBase
             SemanticProperties.SetHint(picker, "Selecting a preset fills its name. Review an action before confirming any change.");
             picker.SelectedIndexChanged += (_, _) =>
             {
-                if (_working || controlVersion != _version || !Current() || !Coordinator.IsBeforeRunGearCurrent(_frame)) return;
+                if (_working || render != _renderVersion || controlVersion != _version
+                    || !Current() || !Coordinator.IsBeforeRunGearCurrent(_frame)) return;
                 _selected = picker.SelectedIndex >= 0 ? options[picker.SelectedIndex].Preset.Id : null;
                 _name = picker.SelectedIndex >= 0 ? options[picker.SelectedIndex].Preset.Name : "";
                 _offset = 0; Interlocked.Increment(ref _version); Refresh();
@@ -241,7 +247,8 @@ public sealed class Sr5BeforeRunLoadoutsPage : NativePageBase
         SemanticProperties.SetHint(name, "1 to 80 characters. Used when saving current equipment or renaming the selected preset.");
         name.TextChanged += (_, e) =>
         {
-            if (!_working && controlVersion == _version && Current() && Coordinator.IsBeforeRunGearCurrent(_frame))
+            if (!_working && render == _renderVersion && controlVersion == _version
+                && Current() && Coordinator.IsBeforeRunGearCurrent(_frame))
                 _name = e.NewTextValue ?? "";
         };
         nameField.Add(name);
@@ -458,9 +465,10 @@ public sealed class Sr5BeforeRunLoadoutsPage : NativePageBase
         button.MinimumWidthRequest = 48;
         SemanticProperties.SetDescription(button, title);
         long version = _version;
+        long render = _renderVersion;
         button.Clicked += async (_, _) =>
         {
-            if (_working || version != _version || !Current()) return;
+            if (!enabled || _working || render != _renderVersion || version != _version || !Current()) return;
             if (!Coordinator.IsBeforeRunGearCurrent(_frame, requireRevision))
             {
                 InvalidateReview();
