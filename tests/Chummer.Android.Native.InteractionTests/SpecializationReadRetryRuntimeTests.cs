@@ -215,7 +215,26 @@ internal static partial class AfterRunAuthorityHarness
                             await VerifySpecializationDepartedDialogAsync(ui, page, window, service, store);
                         }
                         else
+                        {
+                            int lookups = service.Lookups;
+                            host.AfterAcquire = () => ReselectCareerRunner(coordinator);
+                            try
+                            {
+                                Require(!authority.IsCurrent, "Reselection during lease acquisition kept an old page current.");
+                            }
+                            finally { host.AfterAcquire = null; }
+                            notify.Invoke(coordinator, null);
+                            Require(string.IsNullOrEmpty(review.Text) && !done.IsVisible
+                                && !await authority.AcknowledgeAsync(() => true) && service.Lookups == lookups
+                                && store.Read() == retained && service.OtherCalls == 0,
+                                "An old selection could still display or acknowledge the saved purchase.");
                             IssuedPageLifecycle(page, "OnDisappearing");
+                            var fresh = new Sr5CareerSpecializationDurableCoordinator(service, host, journal, owner, runtime.Id);
+                            var recovered = await fresh.ResolveAsync();
+                            Require(recovered.CanAcknowledge && service.Lookups == lookups + 1
+                                && store.Read() == retained && service.OtherCalls == 0,
+                                "The new selection could not verify the retained receipt without repeating the purchase.");
+                        }
                         Require(string.IsNullOrEmpty(review.Text) && !done.IsVisible && store.Read() == retained,
                             "Leaving the page retained private receipt details or changed the saved operation.");
                         host.Recovering = false;
@@ -847,6 +866,8 @@ internal static partial class AfterRunAuthorityHarness
 
     private sealed class SpecializationReadHost(RunnerSessionCoordinator coordinator) : ISpecializationNativeHost
     {
+        public long RunnerSelectionGeneration => coordinator.RunnerSelectionGeneration;
+        internal Action? AfterAcquire;
         internal Sr5CareerRunnerBinding? BindingOverride;
         public Sr5CareerRunnerBinding Binding => BindingOverride ?? (new RunnerSessionSr5CareerSpecializationPresenter(coordinator).Binding with
             { WorkspaceId = OtherRunner ? new CharacterWorkspaceId("different-specialist") : coordinator.State.WorkspaceId });
@@ -860,10 +881,12 @@ internal static partial class AfterRunAuthorityHarness
         {
             bool current = coordinator.TryAcquireDamageJournalOwner(expected, workspace, out var acquired);
             lease = acquired;
+            if (current) AfterAcquire?.Invoke();
             return current;
         }
-        public Task RefreshAsync(CharacterWorkspaceId workspace, OwnerContextStamp owner, CancellationToken token)
-            => owner == DisplayOwner && workspace == Binding.WorkspaceId && RefreshSaved is { } refresh ? refresh(token)
+        public Task RefreshAsync(CharacterWorkspaceId workspace, OwnerContextStamp owner, long selection, CancellationToken token)
+            => selection != RunnerSelectionGeneration ? throw new InvalidOperationException("Stale specialization refresh.")
+                : owner == DisplayOwner && workspace == Binding.WorkspaceId && RefreshSaved is { } refresh ? refresh(token)
                 : Recovering && owner == DisplayOwner && workspace == Binding.WorkspaceId ? Task.CompletedTask
                 : throw new InvalidOperationException("Reading choices cannot refresh a committed purchase.");
     }

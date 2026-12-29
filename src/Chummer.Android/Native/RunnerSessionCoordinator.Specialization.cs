@@ -48,6 +48,7 @@ public sealed partial class RunnerSessionCoordinator
     private sealed class SpecializationNativeHost(RunnerSessionCoordinator coordinator) : ISpecializationNativeHost
     {
         public Sr5CareerRunnerBinding Binding => new RunnerSessionSr5CareerSpecializationPresenter(coordinator).Binding;
+        public long RunnerSelectionGeneration => coordinator.RunnerSelectionGeneration;
         public Guid LocalOwnerId => new PreferencesSr5CareerCheckpointOwnerAuthority().CurrentOwnerId;
         public OwnerContextStamp? DisplayOwner => coordinator.State.DisplayOwnerContext;
         public bool TryAcquire(OwnerContextStamp expected, CharacterWorkspaceId workspace, out IDisposable? lease)
@@ -55,16 +56,19 @@ public sealed partial class RunnerSessionCoordinator
             bool acquired = coordinator.TryAcquireDamageJournalOwner(expected, workspace, out var ownerLease);
             lease = ownerLease; return acquired;
         }
-        public Task RefreshAsync(CharacterWorkspaceId workspace, OwnerContextStamp owner, CancellationToken token)
+        public Task RefreshAsync(CharacterWorkspaceId workspace, OwnerContextStamp owner, long selection, CancellationToken token)
             => MainThread.InvokeOnMainThreadAsync(async () =>
             {
-                if (!coordinator.IsCareerQualityOwnerCurrent(owner, workspace))
+                if (RunnerSelectionGeneration != selection || !coordinator.IsCareerQualityOwnerCurrent(owner, workspace))
                     throw new InvalidOperationException("Reopen the original runner to view this result.");
                 await coordinator._presenter.LoadAsync(workspace, token);
-                if (!coordinator.IsCareerNavigationOwnerCurrent(owner) || coordinator.State.WorkspaceId != workspace)
+                if (RunnerSelectionGeneration != selection || !coordinator.IsCareerNavigationOwnerCurrent(owner)
+                    || coordinator.State.WorkspaceId != workspace)
                     throw new InvalidOperationException("The runner changed while loading the saved result.");
                 await coordinator.SyncShellAsync(token);
-                coordinator.NotifyChanged();
+                if (RunnerSelectionGeneration == selection && coordinator.IsCareerNavigationOwnerCurrent(owner)
+                    && coordinator.State.WorkspaceId == workspace)
+                    coordinator.NotifyChanged();
             });
     }
 }

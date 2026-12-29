@@ -9,9 +9,10 @@ internal interface ISpecializationNativeHost
 {
     Sr5CareerRunnerBinding Binding { get; }
     Guid LocalOwnerId { get; }
+    long RunnerSelectionGeneration { get; }
     OwnerContextStamp? DisplayOwner { get; }
     bool TryAcquire(OwnerContextStamp expected, CharacterWorkspaceId workspace, out IDisposable? lease);
-    Task RefreshAsync(CharacterWorkspaceId workspace, OwnerContextStamp owner, CancellationToken token);
+    Task RefreshAsync(CharacterWorkspaceId workspace, OwnerContextStamp owner, long selection, CancellationToken token);
 }
 
 internal sealed record SpecializationNativeOutcome(SpecializationJournalEntry? Journal,
@@ -21,6 +22,9 @@ internal sealed class Sr5CareerSpecializationDurableCoordinator(ICharacterCareer
     ISpecializationNativeHost host, Sr5CareerSpecializationJournal journal,
     OwnerContextStamp displayedOwner, CharacterWorkspaceId workspace)
 {
+    // A selected runner can be left and reselected without changing the saved
+    // revision. Expire this page but keep its journal usable on a fresh page.
+    private readonly long _issuedSelection = host.RunnerSelectionGeneration;
     private int _dispatchActive;
     internal Sr5CareerSpecializationJournal Journal => journal;
     internal bool IsCurrent
@@ -35,13 +39,27 @@ internal sealed class Sr5CareerSpecializationDurableCoordinator(ICharacterCareer
     private bool TryAcquire(out IDisposable? lease)
     {
         lease = null;
+        if (host.RunnerSelectionGeneration != _issuedSelection || host.DisplayOwner != displayedOwner
+            || host.LocalOwnerId == Guid.Empty) return false;
         var b = host.Binding;
-        return host.DisplayOwner == displayedOwner && host.LocalOwnerId != Guid.Empty
-            && b.WorkspaceId == workspace && !b.IsDirty && string.IsNullOrEmpty(b.Error)
-            && b.ContentRevision > 0 && b.ContentRevision == b.SavedRevision
-            && Sr5CareerWizardCatalog.IsSr5CareerRunner(b.Created, b.GameEdition)
-            && host.TryAcquire(displayedOwner, workspace, out lease) && lease is not null;
+        if (b.WorkspaceId != workspace || b.IsDirty || !string.IsNullOrEmpty(b.Error)
+            || b.ContentRevision <= 0 || b.ContentRevision != b.SavedRevision
+            || !Sr5CareerWizardCatalog.IsSr5CareerRunner(b.Created, b.GameEdition)) return false;
+
+        bool current = host.TryAcquire(displayedOwner, workspace, out var acquired);
+        try
+        {
+            if (!current || acquired is null || host.RunnerSelectionGeneration != _issuedSelection)
+                return false;
+            lease = acquired;
+            return true;
+        }
+        finally
+        {
+            if (lease is null) acquired?.Dispose();
+        }
     }
+
     private void RequireCurrent()
     {
         if (!TryAcquire(out var lease)) throw new InvalidOperationException("Reopen this runner before continuing.");
@@ -216,7 +234,7 @@ internal sealed class Sr5CareerSpecializationDurableCoordinator(ICharacterCareer
             if (!journal.TryResolve(entry, result, out entry, out blocker)) return Unknown(entry, blocker);
         // A later unrelated save does not invalidate an original receipt. Refresh only after
         // Core authority, and never write character XML from a page/receipt callback.
-        try { await host.RefreshAsync(workspace, displayedOwner, token).ConfigureAwait(false); }
+        try { await host.RefreshAsync(workspace, displayedOwner, _issuedSelection, token).ConfigureAwait(false); }
         catch (Exception e) when (e is not OutOfMemoryException)
         { return Unknown(entry, "The purchase result is saved. Reopen the runner to acknowledge it."); }
         return new(entry, result, IsCurrent, result.Outcome == CharacterCareerSpecializationOutcome.NeverApplied
