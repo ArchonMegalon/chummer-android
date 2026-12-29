@@ -2296,13 +2296,16 @@ public sealed class BuildPage : NativePageBase
 
     private void AddCreationCompletionEntry()
     {
-        if (!Coordinator.Account.IsLinked || _creationDashboardRouteReadyLifetime is not { } lifetime)
+        // Linking can finish before the selected runner belongs to that account.
+        // Match the completion page's recovery scope before reading preferences.
+        var displayed = Coordinator.State;
+        if (!Coordinator.Account.IsLinked || _creationDashboardRouteReadyLifetime is not { } lifetime
+            || !Coordinator.IsCreationCompletionRecoveryOwnerCurrent(displayed))
         {
             ForgetStarterAccount();
             return;
         }
         if (Coordinator.TryGetPendingCreationCompletion(out _, out _, out _)) return;
-        var displayed = Coordinator.State;
         var token = lifetime.Token;
         long generation = _dossierRenderGeneration;
         long selection = Coordinator.SaveFeedbackContext.Selection;
@@ -2320,8 +2323,7 @@ public sealed class BuildPage : NativePageBase
             && Coordinator.SaveFeedbackContext.Selection == selection
             && ReferenceEquals(session, _starterAccount) && Coordinator.Account.IsLinked
             && !Coordinator.TryGetPendingCreationCompletion(out _, out _, out _)
-            && Coordinator.State.DisplayOwnerContext == displayed.DisplayOwnerContext
-            && Coordinator.State.WorkspaceId == displayed.WorkspaceId;
+            && Coordinator.IsCreationCompletionRecoveryOwnerCurrent(displayed);
         bool CanOpen() => Current() && IsCurrentCreationDashboardPage()
             && Coordinator.IsCreationFinalizationDisplayCurrent(displayed);
 

@@ -651,13 +651,13 @@ internal static partial class AfterRunAuthorityHarness
             try
             {
                 foreach (string scenario in scenarioFilter is null
-                    ? new[] { "coverage-guidance", "progress-guards", "prerequisite", "cash-read-throws", "busy-cancel", "cancel", "unlink-before-open", "magic-choice-cancel", "talent-style-mystic-adept", "talent-style-adept", "talent-style-technomancer", "loss-decline", "loss-owner-aba", "loss-departure", "discard-owner-aba", "apply-double-tap", "apply", "lost-reply", "unknown", "career-fallback", "career-fallback-retry", "career-fallback-owner", "career-fallback-owner-during", "optional-karma", "manual-weapon", "manual-armor", "manual-both", "manual-lost-reply", "manual-refresh-fault", "manual-cancel", ExactPartialManualScenario }
+                    ? new[] { "coverage-guidance", "progress-guards", "prerequisite", "cash-read-throws", "busy-cancel", "starter-local-owner", "starter-visibility", "cancel", "unlink-before-open", "magic-choice-cancel", "talent-style-mystic-adept", "talent-style-adept", "talent-style-technomancer", "loss-decline", "loss-owner-aba", "loss-departure", "discard-owner-aba", "apply-double-tap", "apply", "lost-reply", "unknown", "career-fallback", "career-fallback-retry", "career-fallback-owner", "career-fallback-owner-during", "optional-karma", "manual-weapon", "manual-armor", "manual-both", "manual-lost-reply", "manual-refresh-fault", "manual-cancel", ExactPartialManualScenario }
                     : new[] { scenarioFilter })
                 {
                     CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(scenario switch
                     {
                         "apply" => "de-AT",
-                        "cancel" => "es-ES",
+                        "cancel" or "starter-visibility" => "es-ES",
                         _ => "en-GB"
                     });
                     var owners = new ControlledLinkedOwner();
@@ -723,8 +723,9 @@ internal static partial class AfterRunAuthorityHarness
                             ? PrepareActualFinalizationReadyContext(runtime, stopBeforeAttributes: true,
                                 attributeTalent: distinctTalent == CharacterCreationMagicResonanceKinds.MysticAdept
                                     ? "Mystic Adept" : distinctTalent, attributeTalentRank: "C")
-                        : PrepareActualFinalizationReadyContext(runtime, stopBeforeAttributes: scenario != "cancel");
-                    if (scenario is "progress-guards" or "prerequisite" || IsInitialCompletionRefreshScenario(scenario))
+                        : PrepareActualFinalizationReadyContext(runtime, stopBeforeAttributes: scenario is not ("cancel" or "starter-visibility" or "starter-local-owner"));
+                    if (scenario is "progress-guards" or "prerequisite" or "starter-visibility" or "cancel" or "unlink-before-open"
+                        || IsInitialCompletionRefreshScenario(scenario))
                     {
                         // A linked account needs a matching non-local persistence owner
                         // before the first appearance can read completion custody.
@@ -743,6 +744,7 @@ internal static partial class AfterRunAuthorityHarness
                             "SETUP: fresh Priority must have genuine unconfirmed prerequisite authority.");
                     }
                     var files = CompletionFiles(runtime);
+                    int readsBeforeDashboard = completionReader!.Calls;
                     var coordinator = runtime.Coordinator;
                     var root = !scenario.StartsWith("manual-", StringComparison.Ordinal) ? new BuildPage(coordinator) : new BuildPage(coordinator,
                         new CharacterCreationResourcesInteractionPresenter(
@@ -785,9 +787,34 @@ internal static partial class AfterRunAuthorityHarness
                         button.AutomationId?.StartsWith("creation-next-", StringComparison.Ordinal) == true
                         || button.AutomationId == "creation-finalization-open-review";
 
+                    if (scenario == "starter-local-owner")
+                    {
+                        await root.JoinPageWorkAsync();
+                        await ui.DrainDispatchedAsyncVoidAsync();
+                        var visible = MinimalVisible(root).ToList();
+                        Require(coordinator.Account.IsLinked && owners.Current.IsLocalSingleUser
+                            && !coordinator.IsCreationCompletionRecoveryOwnerCurrent(coordinator.State),
+                            "SETUP: linked account must still have a local-only runner.");
+                        Require(!visible.Any(x => x.AutomationId is "creation-completion-open"
+                                or "creation-completion-check-account" or "creation-completion-checking-account"
+                                or "creation-completion-original-open"),
+                            "A local-only runner exposed an account-specific suggestion control.");
+                        Require(visible.OfType<Button>().Any(button => button.IsEnabled
+                                && (IsManualAction(button) || button.AutomationId?.StartsWith("creation-stage-", StringComparison.Ordinal) == true)),
+                            "Waiting for the runner owner hid manual creation. Controls: "
+                                + string.Join(",", visible.OfType<Button>().Select(button => button.AutomationId)));
+                        Require(((CreationPageAccount)(object)account).AiReads == 0,
+                            "The dashboard read account preferences before runner ownership resolved.");
+                        Require(completionReader.Calls == readsBeforeDashboard && service!.ReviewCalls == 0 && service.ApplyCalls == 0,
+                            "The dashboard started completion work for a local-only runner.");
+                        AssertCompletionFilesUnchanged(runtime, files);
+                        ui.AssertHealthy();
+                        Console.WriteLine("PASS actual Core/MAUI completion page: starter-local-owner");
+                        continue;
+                    }
                     Button open = CompletionPageControl<Button>(root, "creation-completion-open");
                     Require(open.IsEnabled, "SETUP: the unfinished Priority runner has no completion entry.");
-                    if (scenario == "cancel")
+                    if (scenario is "cancel" or "starter-visibility")
                     {
                         var link = (CreationPageAccount)(object)account;
                         int beforeOpen = root.Navigation.NavigationStack.Count;
@@ -837,7 +864,7 @@ internal static partial class AfterRunAuthorityHarness
                     }
                     var dashboardControls = MinimalVisible(root).ToList();
                     var manualActions = dashboardControls.OfType<Button>().Where(IsManualAction).ToList();
-                    if (scenario == "cancel")
+                    if (scenario is "cancel" or "starter-visibility")
                         Require(manualActions.Count > 0, "Restoring suggestions lost the manual creation route.");
                     foreach (var manual in manualActions)
                         Require(dashboardControls.IndexOf(manual) < dashboardControls.IndexOf(open),
@@ -936,6 +963,20 @@ internal static partial class AfterRunAuthorityHarness
                         .GetField("_inputs", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page)
                         ?? throw new InvalidOperationException("SETUP: the actual completion input read is missing.");
                     string inputsDigest = CharacterCreationCompletionReviewRules.ComputeInputsDigest(inputs);
+                    if (scenario == "starter-visibility")
+                    {
+                        Require(CompletionPageControl<Button>(page, "creation-completion-ai-request").IsEnabled,
+                            "The confirmed default must open the hosted Preview without sending.");
+                        await ClickCompletionControlAsync(ui, CompletionPageControl<Button>(page, "creation-completion-cancel"));
+                        Require(ReferenceEquals(Shell.Current?.CurrentPage, root)
+                            && alerts.Titles.Count == 0 && service!.ReviewCalls == 0 && service.ApplyCalls == 0
+                            && owners.ActiveLeases == 0, "Leaving before Preview must return without prompting or mutating.");
+                        AssertCompletionFilesUnchanged(runtime, files);
+                        IssuedPageLifecycle(page, "OnDisappearing");
+                        ui.AssertHealthy();
+                        Console.WriteLine("PASS actual Core/MAUI completion page: starter-visibility");
+                        continue;
+                    }
                     if (scenario == "progress-guards")
                     {
                         AssertCompletionPreflightBlockerGuidance(coordinator);
