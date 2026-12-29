@@ -366,12 +366,17 @@ internal static partial class AfterRunAuthorityHarness
                 long departed = IssuedPageField<long>(root, "_appearanceGeneration");
                 CharacterOverviewState? approvedPreviewDisplay = null;
                 bool acceptRiggerConsent = false;
+                var roster = (SemaphoreSlim)typeof(RunnerSessionCoordinator)
+                    .GetField("_linkedAccountReadGate", BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .GetValue(coordinator)!;
                 using var alerts = new IssuedPageAlerts(page, window, confirmation =>
                 {
                     Require(confirmation.Title == CreationCompletionPage.Copy("Ai.ConsentTitle", "Send this Finish request?"),
                         "The hosted draft regression received an unexpected confirmation.");
                     if (checkPreviewCustodyRecovery && stopCleanupCase is null)
                         approvedPreviewDisplay = coordinator.State;
+                    if (checkRiggerPreferences)
+                        Require(roster.CurrentCount == 1, "The roster must be free while consent is on screen.");
                     confirmation.SetResult(!checkRiggerPreferences || acceptRiggerConsent);
                 });
                 await alerts.PreflightAsync();
@@ -433,9 +438,6 @@ internal static partial class AfterRunAuthorityHarness
                         checking.TrySetResult();
                         return release.Task;
                     };
-                    var roster = (SemaphoreSlim)typeof(RunnerSessionCoordinator)
-                        .GetField("_linkedDataRefreshGate", BindingFlags.Instance | BindingFlags.NonPublic)!
-                        .GetValue(coordinator)!;
                     Require(await roster.WaitAsync(TimeSpan.FromSeconds(10)), "SETUP: the roster gate is busy.");
                     Task tap;
                     try
@@ -451,6 +453,18 @@ internal static partial class AfterRunAuthorityHarness
                     try
                     {
                         await checking.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                        Require(roster.CurrentCount == 0,
+                            "A roster refresh starting during the signed preference read must wait.");
+                        using (var rosterCancellation = new CancellationTokenSource())
+                        {
+                            var refresh = coordinator.RefreshOnlineRunnersAsync(rosterCancellation.Token);
+                            Require(!refresh.IsCompleted, "A later roster refresh must queue without rejecting the action.");
+                            rosterCancellation.Cancel();
+                            try { await refresh; }
+                            catch (OperationCanceledException) when (rosterCancellation.IsCancellationRequested) { }
+                            Require(refresh.IsCanceled && roster.CurrentCount == 0,
+                                "Cancelling the waiting roster must not release the active preference check.");
+                        }
                         Require(!tap.IsCompleted && alerts.Titles.Count == 0 && peer.OpenCalls == 0
                             && CompletionPageControl<ActivityIndicator>(page, "creation-completion-read-progress").IsRunning
                             && CompletionPageControl<Label>(page, "creation-completion-read-status").Text ==
@@ -466,6 +480,7 @@ internal static partial class AfterRunAuthorityHarness
                         release.TrySetResult();
                         await tap;
                     }
+                    Require(roster.CurrentCount == 1, "The signed read must release its slot even when consent is declined.");
                     Require(fixture.StarterAiPreferenceReads == reads + 1 && alerts.Titles.Count == 1
                         && alerts.Messages.Count == beforeReview + 1
                         && alerts.Messages[beforeReview].Contains("Minimum seats: 3", StringComparison.Ordinal)

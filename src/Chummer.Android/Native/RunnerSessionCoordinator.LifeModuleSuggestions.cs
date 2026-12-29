@@ -61,17 +61,6 @@ public sealed partial class RunnerSessionCoordinator
         return new(transport, owner, Current, Observe);
     }
 
-    // Give an already running signed roster load a chance to finish. Do not
-    // hold the roster gate across the account read or the disclosure prompt.
-    internal async Task WaitForStarterAccountAsync(CancellationToken cancellationToken)
-    {
-        if (_linkedDataRefreshGate.CurrentCount != 0) return;
-        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token, cancellationToken);
-        if (!await _linkedDataRefreshGate.WaitAsync(TimeSpan.FromSeconds(30), lifetime.Token).ConfigureAwait(false))
-            throw new TimeoutException();
-        _linkedDataRefreshGate.Release();
-    }
-
     internal OriginLifeModuleSuggestionSession? CreateLifeModuleSuggestionSession(OwnerContextStamp expectedOwner)
     {
         if (!expectedOwner.IsValid || _account is not IAndroidLifeModuleSuggestionTransport transport
