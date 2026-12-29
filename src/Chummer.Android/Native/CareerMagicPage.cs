@@ -39,7 +39,7 @@ public sealed partial class CareerMagicPage : NativePageBase
     {
         long appearance = CaptureAppearanceGeneration();
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(token);
-        _work = lifetime; _busy = true; _cancelableRead = true; Refresh();
+        _work = lifetime; _busy = true; _cancelableRead = true; _message = null; Refresh();
         try { await ReloadAsync(lifetime.Token); }
         catch (OperationCanceledException) { if (Here(appearance)) _message = S("Loading canceled. Retry when you are ready."); }
         catch (Exception error) when (error is not OutOfMemoryException)
@@ -61,10 +61,14 @@ public sealed partial class CareerMagicPage : NativePageBase
     private async Task ReloadAsync(CancellationToken token = default)
     {
         long appearance = CaptureAppearanceGeneration();
+        // The latest read must check the private journal before any choices can be offered.
+        // A canceled return visit cannot reuse a catalog from before the page went away.
+        _screen = null;
         _review = null; _initiation = null; _power = null; _target = null;
         _initiationSelection = new(Guid.Empty); _initiationOpen = false;
         var loaded = await Coordinator.LoadCareerMagicAsync(() => Here(appearance), token);
-        if (Here(appearance) && !token.IsCancellationRequested) _screen = loaded;
+        token.ThrowIfCancellationRequested();
+        if (Here(appearance)) _screen = loaded;
     }
 
     private Task ActAsync(Func<Func<bool>, CancellationToken, Task> action, bool read = false)
@@ -151,8 +155,14 @@ public sealed partial class CareerMagicPage : NativePageBase
         }, read: true), CurrentSelection);
     }
 
-    private void AddReload() => AddButton("Retry", "career-magic-reload",
-        () => ActAsync(async (current, token) => { await ReloadAsync(token); if (current()) _resolution = null; }, read: true));
+    private void AddReload()
+    {
+        long appearance = CaptureAppearanceGeneration();
+        long render = _render;
+        AddButton("Retry", "career-magic-reload",
+            () => ActAsync(async (current, token) => { await ReloadAsync(token); if (current()) _resolution = null; }, read: true),
+            () => !_busy && Here(appearance) && render == _render);
+    }
 
     private void AddButton(string text, string id, Func<Task> action, Func<bool>? valid = null)
     {

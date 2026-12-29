@@ -88,7 +88,7 @@ public sealed partial class RunnerSessionCoordinator
         Func<bool> currentPage, CancellationToken token) => WithWorkspaceActivationGateAsync(async () =>
     {
         var display = State;
-        if (!_careerMagicScreens.TryGetValue(screen, out _) || !currentPage() || !MagicOwnerCurrent(screen.Display)
+        if (!IsIssuedMagicScreen(screen) || !currentPage() || !MagicOwnerCurrent(screen.Display)
             || !MagicRevisionCurrent(display, allowError: true) || token.IsCancellationRequested
             || !await _careerMagicGate.WaitAsync(0, token)) return false;
         try

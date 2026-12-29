@@ -23,7 +23,7 @@ internal static partial class AfterRunAuthorityHarness
         {
             foreach (string scenario in new[] { "power", "way-discount", "initiation", "initiation-reentry", "insufficient-pp", "insufficient-karma",
                 "initiation-cancel", "submersion-cancel", "initiation-owner", "initiation-owner-aba", "initiation-revision", "initiation-double-tap",
-                "owner", "owner-aba", "revision", "unknown", "unknown-way-discount", "unknown-initiation", "unknown-metamagic", "not-written", "double-tap", "cancel", "campaign", "mundane", "read-fault",
+                "owner", "owner-aba", "runner-return", "revision", "unknown", "unknown-way-discount", "unknown-initiation", "unknown-metamagic", "not-written", "double-tap", "cancel", "campaign", "mundane", "read-fault",
                 "refresh-fault", "unknown-refresh-fault", "error-without-pending",
                 "missing-binding", "stale-binding", "denied", "receipt-mismatch", "lookup-conflict", "lookup-corrupt", "lookup-missing", "pending-corrupt" })
             {
@@ -318,6 +318,21 @@ internal static partial class AfterRunAuthorityHarness
                             && !Has("career-magic-confirm") && MinimalVisibleText(page).Contains("Canceled. Nothing was submitted."),
                             "Cancel did not dismiss the unsubmitted review without retaining a purchase.");
                         IssuedPageLifecycle(page, "OnDisappearing"); continue;
+                    }
+                    if (scenario == "runner-return")
+                    {
+                        var confirm = Button("career-magic-confirm");
+                        var issued = Review();
+                        ObserveMagicRunnerReturn(runtime);
+                        Require(!runtime.Coordinator.IsCareerMagicScreenCurrent(issued.Screen),
+                            "An earlier confirmation remained current after reopening the runner.");
+                        await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)confirm).SendClicked()));
+                        Require(tx.Commits == 0 && tx.Lookups.Count == 0
+                            && journal.Read(owners.Capture(), runtime.Id) is null && owners.ActiveLeases == 0,
+                            "A stale Magic confirmation dispatched, recovered or retained an operation.");
+                        IssuedPageLifecycle(page, "OnDisappearing");
+                        Console.WriteLine("PASS career-magic/runner-return: stale confirmation ignored (UI double)");
+                        continue;
                     }
                     if (scenario is "owner" or "owner-aba" or "revision" or "initiation-owner" or "initiation-owner-aba" or "initiation-revision")
                     {
@@ -987,19 +1002,52 @@ internal static partial class AfterRunAuthorityHarness
         }
     }
 
+    private static void ObserveMagicRunnerReturn(NativeRewardRuntime runtime)
+    {
+        // Keep the final display identical, including object identity and both revisions.
+        var original = runtime.Presenter.State;
+        var state = runtime.Presenter.GetType().GetProperty("State")!;
+        var before = runtime.Coordinator.CaptureAfterRunRewardBinding(Guid.Empty);
+        try
+        {
+            state.SetValue(runtime.Presenter, original with { WorkspaceId = null });
+            _ = runtime.Coordinator.CaptureAfterRunRewardBinding(Guid.Empty);
+        }
+        finally { state.SetValue(runtime.Presenter, original); }
+        var after = runtime.Coordinator.CaptureAfterRunRewardBinding(Guid.Empty);
+        Require(before.WorkspaceId == runtime.Id && after.WorkspaceId == before.WorkspaceId
+            && after.ActivationGeneration > before.ActivationGeneration
+            && ReferenceEquals(original, runtime.Coordinator.State), "SETUP: runner return was not observed.");
+    }
+
     private static async Task RunMagicStaleReadAsync(string contentRoot, IssuedPageUiContext ui)
     {
-        foreach (string scenario in new[] { "owner", "owner-aba", "revision", "error", "departed", "reappeared", "covered", "modal", "cancel" })
+        foreach (string scenario in new[] { "owner", "owner-aba", "revision", "error", "departed", "reappeared", "covered", "modal", "cancel", "runner-return",
+            "cancel-return", "cancel-return-resonance" })
         {
             var owners = new ControlledLinkedOwner();
             await using var runtime = new NativeRewardRuntime(contentRoot, linkedOwners: owners);
             await runtime.Coordinator.InitializeAsync();
             await AccountStartupTask(runtime.Coordinator).WaitAsync(TimeSpan.FromSeconds(10));
             await runtime.LoadRunnerAsync();
-            var tx = new MagicInteractionTransactions(runtime, owners, "power");
+            bool returning = scenario is "cancel-return" or "cancel-return-resonance";
+            bool resonance = scenario == "cancel-return-resonance";
+            var tx = new MagicInteractionTransactions(runtime, owners, resonance ? "submersion-cancel" : "power");
             var journal = new CareerMagicPendingStore(Path.Combine(runtime.StateDirectory, "magic-stale"));
             SetMagicDependency(runtime.Coordinator, "_careerMagicTransactions", tx);
             SetMagicDependency(runtime.Coordinator, "_careerMagicPendingStore", journal);
+            var page = new CareerMagicPage(runtime.Coordinator);
+            var navigation = new NavigationPage(new ContentPage());
+            await navigation.PushAsync(page, animated: false);
+            bool OffersChoices() => MinimalVisible(page).OfType<Button>().Any(x => x.AutomationId == "career-magic-initiation")
+                && (resonance || MinimalVisible(page).OfType<Picker>().Any(x => x.AutomationId == "career-magic-power"));
+            if (returning)
+            {
+                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+                Require(tx.Reads == 1 && OffersChoices(), "SETUP: first visit did not offer current choices.");
+                IssuedPageLifecycle(page, "OnDisappearing");
+            }
+            int expectedReads = returning ? 2 : 1;
             using var release = new ManualResetEventSlim();
             var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             // Hold a completed read so owner/revision changes cannot silently turn the
@@ -1010,14 +1058,11 @@ internal static partial class AfterRunAuthorityHarness
                 entered.TrySetResult();
                 Require(release.Wait(TimeSpan.FromSeconds(10)), "Read release missing.");
             };
-            var page = new CareerMagicPage(runtime.Coordinator);
-            var navigation = new NavigationPage(new ContentPage());
-            await navigation.PushAsync(page, animated: false);
             var appearance = ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing"));
             try
             {
                 await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
-                Require(MinimalVisible(page).OfType<ActivityIndicator>().Any() && tx.Reads == 1
+                Require(MinimalVisible(page).OfType<ActivityIndicator>().Any() && tx.Reads == expectedReads
                     && tx.LastRead!.Binding.WorkspaceRevision == runtime.Coordinator.State.ContentRevision,
                     "SETUP: destination has no loading feedback or completed current read to hold.");
                 if (scenario is "owner" or "owner-aba")
@@ -1025,6 +1070,7 @@ internal static partial class AfterRunAuthorityHarness
                     owners.Set(new OwnerScope("magic-stale-other"));
                     if (scenario == "owner-aba") owners.Set(OwnerScope.LocalSingleUser);
                 }
+                else if (scenario == "runner-return") ObserveMagicRunnerReturn(runtime);
                 else if (scenario == "revision")
                 {
                     tx.AdvanceFixtureRevision();
@@ -1051,10 +1097,20 @@ internal static partial class AfterRunAuthorityHarness
             await JoinIssuedPageAsync(appearance);
             Require(!MinimalVisible(page).OfType<Picker>().Any()
                 && !MinimalVisible(page).OfType<Button>().Any(x => x.AutomationId is "career-magic-initiation" or "career-magic-confirm")
-                && tx.Reads == 1 && tx.Reviews == 0 && tx.Commits == 0 && tx.InitiationSelections.Count == 0
+                && tx.Reads == expectedReads && tx.Reviews == 0 && tx.Commits == 0 && tx.InitiationSelections.Count == 0
                 && journal.Read(owners.Capture(), runtime.Id) is null && owners.ActiveLeases == 0,
                 scenario + ": stale in-flight destination read rendered choices or retained transaction authority.");
             tx.AfterRead = null;
+            if (returning)
+            {
+                var retry = MinimalVisible(page).OfType<Button>().Single(x => x.AutomationId == "career-magic-reload");
+                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)retry).SendClicked()));
+                Require(tx.Reads == 3 && OffersChoices(), "Retry did not load fresh choices after a canceled return.");
+                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)retry).SendClicked()));
+                Require(tx.Reads == 3 && OffersChoices() && tx.Reviews == 0 && tx.Commits == 0
+                    && tx.InitiationSelections.Count == 0 && journal.Read(owners.Capture(), runtime.Id) is null
+                    && owners.ActiveLeases == 0, "A removed Retry control reloaded or acted on a newer screen.");
+            }
             if (scenario == "reappeared")
             {
                 await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));

@@ -21,9 +21,14 @@ public sealed partial class RunnerSessionCoordinator
     private readonly ICareerMagicTransactions? _careerMagicTransactions;
     private readonly CareerMagicPendingStore? _careerMagicPendingStore;
     private readonly SemaphoreSlim _careerMagicGate = new(1, 1);
-    private readonly ConditionalWeakTable<CareerMagicScreen, MagicIssue> _careerMagicScreens = new();
+    private readonly ConditionalWeakTable<CareerMagicScreen, MagicScreenIssue> _careerMagicScreens = new();
     private readonly ConditionalWeakTable<CareerMagicReview, MagicIssue> _careerMagicReviews = new();
     private sealed record MagicIssue(string Digest);
+    private sealed record MagicScreenIssue(string Digest, long Activation);
+
+    // Reopening the same runner can leave both the saved revision and owner unchanged.
+    // Use the same selection counter that fences the other playtime wizards.
+    private long MagicActivation => CaptureAfterRunRewardBinding(Guid.Empty).ActivationGeneration;
 
     private bool MagicOwnerCurrent(CharacterOverviewState display) => !_disposed
         && State.WorkspaceId == display.WorkspaceId && display.WorkspaceId is not null
@@ -38,8 +43,11 @@ public sealed partial class RunnerSessionCoordinator
         && State.ContentRevision == State.SavedRevision && !State.IsDirty && !State.IsBusy
         && (allowError || State.Error is null) && State.ConflictState is null;
 
-    internal bool IsCareerMagicScreenCurrent(CareerMagicScreen screen) => _careerMagicScreens.TryGetValue(screen, out var issue)
-        && CharacterCareerInitiationRules.Digest(new { screen.Catalog, screen.Pending }) == issue.Digest
+    private bool IsIssuedMagicScreen(CareerMagicScreen screen) => _careerMagicScreens.TryGetValue(screen, out var issue)
+        && issue.Activation == MagicActivation
+        && CharacterCareerInitiationRules.Digest(new { screen.Catalog, screen.Pending }) == issue.Digest;
+
+    internal bool IsCareerMagicScreenCurrent(CareerMagicScreen screen) => IsIssuedMagicScreen(screen)
         && (screen.Pending is null ? MagicRevisionCurrent(screen.Display) : MagicOwnerCurrent(screen.Display));
 
     private static bool MagicCatalogMatches(CharacterCareerMagicRead catalog, CharacterOverviewState display)
@@ -52,6 +60,7 @@ public sealed partial class RunnerSessionCoordinator
     internal async Task<CareerMagicScreen?> LoadCareerMagicAsync(Func<bool> currentPage, CancellationToken token)
     {
         if (_careerMagicTransactions is null || _careerMagicPendingStore is null) return null;
+        long activation = MagicActivation;
         var display = State;
         if (!MagicRevisionCurrent(display, allowError: true) || !currentPage() || token.IsCancellationRequested) return null;
         if (!await _careerMagicGate.WaitAsync(0, token)) throw new InvalidOperationException("Magic action busy.");
@@ -62,15 +71,16 @@ public sealed partial class RunnerSessionCoordinator
             var pending = await Task.Run(() => _careerMagicPendingStore.Read(owner, id), token);
             // A failed refresh may leave an error on an otherwise clean display. Only
             // its retained operation can be checked; fresh choices still require no error.
-            if (!currentPage() || token.IsCancellationRequested
+            if (!currentPage() || token.IsCancellationRequested || activation != MagicActivation
                 || !MagicRevisionCurrent(display, allowError: pending is not null)) return null;
             // Recovery does not require the old source catalog to remain available.
             var catalog = pending is null ? await Task.Run(() => _careerMagicTransactions.Read(owner, id), token) : null;
-            if (!currentPage() || token.IsCancellationRequested || !MagicRevisionCurrent(display, allowError: pending is not null)
+            if (!currentPage() || token.IsCancellationRequested || activation != MagicActivation
+                || !MagicRevisionCurrent(display, allowError: pending is not null)
                 || catalog is not null && !MagicCatalogMatches(catalog, display)) return null;
             if (pending is null && (catalog is null || !catalog.Applicable)) return null;
             var screen = new CareerMagicScreen(display, catalog, pending);
-            _careerMagicScreens.Add(screen, new(CharacterCareerInitiationRules.Digest(new { screen.Catalog, screen.Pending })));
+            _careerMagicScreens.Add(screen, new(CharacterCareerInitiationRules.Digest(new { screen.Catalog, screen.Pending }), activation));
             return screen;
         }
         finally { _careerMagicGate.Release(); }
