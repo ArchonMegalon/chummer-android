@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Reflection;
 using System.Resources;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Chummer.Android.Native;
 using Chummer.Android.Platform;
 using Chummer.Application.Characters;
@@ -9,9 +10,11 @@ using Chummer.Application.Owners;
 using Chummer.Application.Workspaces;
 using Chummer.Contracts.Characters;
 using Chummer.Contracts.Workspaces;
+using Chummer.Desktop.Runtime;
 using Chummer.Infrastructure.Workspaces;
 using Chummer.Presentation.Creation;
 using Chummer.Presentation.Overview;
+using Chummer.Run.Contracts.Completion;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Maui.Controls;
 
@@ -382,7 +385,8 @@ internal static partial class AfterRunAuthorityHarness
                     && !text.Contains("Character change", StringComparison.Ordinal),
                     "Review copy must not expose identities or generic change rows in any covered language.");
 
-                var assignment = inputs.Skills.PrerequisiteDraft.Assignments.First();
+                var assignment = inputs.Skills.PrerequisiteDraft.Assignments.FirstOrDefault()
+                    ?? throw new InvalidOperationException("SETUP: final display needs a saved priority assignment.");
                 var priority = new CharacterCreationFinalizationDelta(1, "priority:" + assignment.CategoryId,
                     CharacterCreationFinalizationDeltaKinds.Build, assignment.CategoryId, null,
                     string.Create(CultureInfo.InvariantCulture, $"{assignment.Rank},{assignment.SumToTenValue}"), 0, 0, []);
@@ -402,7 +406,8 @@ internal static partial class AfterRunAuthorityHarness
                             "An unsupported method must not be described as Priority.");
                 }
 
-                var attribute = inputs.Skills.Attributes.Attributes.First();
+                var attribute = inputs.Skills.Attributes.Attributes.FirstOrDefault()
+                    ?? throw new InvalidOperationException("SETUP: final display needs an actual baseline attribute.");
                 var rating = new CharacterCreationFinalizationDelta(1, "attribute:" + attribute.AttributeId,
                     CharacterCreationFinalizationDeltaKinds.Attribute, attribute.AttributeId, null,
                     attribute.Current.ToString(CultureInfo.InvariantCulture), 0, 0, []);
@@ -415,11 +420,12 @@ internal static partial class AfterRunAuthorityHarness
                     attribute.Current.ToString(CultureInfo.CurrentCulture), (attribute.Current + 1).ToString(CultureInfo.CurrentCulture)),
                     "Attribute changes must keep actual original and proposed ratings.");
 
-                var tradition = inputs.Magic.Authority.Traditions.First() with
-                {
-                    Identity = new(CharacterCreationMagicResonanceKinds.Tradition, "c0405095-5304-4fbd-b955-203a11f88b73"),
-                    Name = "Dr. Singer School"
-                };
+                // This display-only example must also run for mundane runners whose
+                // actual authority has no traditions. Never add it to the real review.
+                var tradition = new CharacterCreationMagicResonanceCatalogOption(
+                    CharacterCreationMagicResonanceSchemas.CatalogOptionV1,
+                    new(CharacterCreationMagicResonanceKinds.Tradition, "c0405095-5304-4fbd-b955-203a11f88b73"),
+                    "Dr. Singer School", string.Empty, 0m, 1, string.Empty, string.Empty, string.Empty, [], [], true);
                 var traditionInputs = inputs with { Magic = inputs.Magic with
                 {
                     Authority = inputs.Magic.Authority with { Traditions = [tradition] },
@@ -435,8 +441,13 @@ internal static partial class AfterRunAuthorityHarness
                     "The real localized tradition name must survive punctuation filtering and retain its admitted status.");
 
                 var purchases = plan.Review.Lifestyles ?? throw new InvalidOperationException("SETUP: no reviewed lifestyles.");
-                var firstHome = purchases.Lifestyles.First() with { Configuration = purchases.Lifestyles.First().Configuration with
-                    { LifestyleId = Guid.Parse("b27966ed-3bb4-4d92-a447-85f1ac25e031"), Name = "Dr.-Singer-Haus", Increments = 2 } };
+                // Core also admits starting cash without a purchased home. Give the
+                // two-home formatting example its own rows on a copy of the plan.
+                var firstHome = new CharacterCreationLifestyleProjection(
+                    new(Guid.Parse("b27966ed-3bb4-4d92-a447-85f1ac25e031"), "low", "Dr.-Singer-Haus",
+                        "standard", "month", 2, 100m, 0, false, false, 0, 0, 0, 0, "", "", "", []),
+                    Guid.Parse("b27966ed-3bb4-4d92-a447-85f1ac25e030"), "Low", "", "",
+                    new(18.5m, 37m, 0, 0, false, false, []), [], "");
                 var secondHome = firstHome with { Configuration = firstHome.Configuration with
                     { LifestyleId = Guid.Parse("b27966ed-3bb4-4d92-a447-85f1ac25e032"), Name = "St.-Pauli-Haus" } };
                 var homePlan = plan with { Review = plan.Review with { Lifestyles = purchases with { Lifestyles = [firstHome, secondHome] } } };
@@ -619,6 +630,34 @@ internal static partial class AfterRunAuthorityHarness
     // Explicit filter only; keep the ordinary unfiltered scenario set unchanged.
     private const string InitialCompletionRefreshScenario = "initial-load-refresh-preview239";
     private const string InitialCompletionDepartureScenario = "initial-load-refresh-departure";
+    private static void AssertMissingSkillPermissions(CharacterCreationCompletionReviewInputs inputs,
+        IReadOnlyList<CharacterCreationSkillCompletionTarget> targets)
+    {
+        var skills = inputs.Skills;
+        var locked = skills.Allocations.Select(row => new CharacterCreationSkillCompletionTarget(row.Kind, row.SourceSkillId))
+            .Concat((skills.CompositeBaseline?.Selections.SkillKarmaPurchases ?? [])
+                .Select(row => new CharacterCreationSkillCompletionTarget(row.Kind, row.SourceSkillId))).ToHashSet();
+        var savedGroups = skills.GroupAllocations.Select(row => row.GroupId).ToHashSet(StringComparer.Ordinal);
+        if (skills.PrerequisiteDraft.TalentSelection?.GrantPlan is { } grants)
+        {
+            foreach (var grant in grants.ActiveSkills)
+                locked.Add(new(CharacterCreationSkillKinds.Active, grant.SourceId));
+            foreach (var member in grants.SkillGroups.SelectMany(group => group.MemberSkillSourceIds))
+                locked.Add(new(CharacterCreationSkillKinds.Active, member));
+        }
+        foreach (var group in skills.Authority.SkillGroups.Where(row => savedGroups.Contains(row.GroupId)))
+            foreach (var member in group.MemberSkillSourceIds)
+                locked.Add(new(CharacterCreationSkillKinds.Active, member));
+        Require(!targets.Any(locked.Contains), "Hosted suggestions unlocked an existing skill or native language.");
+        foreach (var group in targets.Where(row => row.Kind == CharacterCreationSkillCompletionKinds.Group))
+        {
+            var members = skills.Authority.SkillGroups.Single(row => row.GroupId == group.SourceId).MemberSkillSourceIds;
+            Require(!savedGroups.Contains(group.SourceId)
+                && members.All(id => targets.Contains(new CharacterCreationSkillCompletionTarget(CharacterCreationSkillKinds.Active, id))),
+                "Hosted suggestions unlocked a saved group or a group with a locked member.");
+        }
+    }
+
     private const string InitialCompletionCancelScenario = "initial-load-refresh-cancel";
     private const string InitialCompletionOwnerAbaScenario = "initial-load-refresh-owner-aba";
     private const string InitialCompletionRetryBoundScenario = "initial-load-refresh-retry-bound";
@@ -675,7 +714,7 @@ internal static partial class AfterRunAuthorityHarness
                     ThrowingCompletionCashService? throwingCash = null;
                     ManualLoadoutServiceProbe? loadoutService = null;
                     var account = CreationPageAccount.For(AndroidAccountLinkStatus.Linked);
-                    await using var runtime = new NativeRewardRuntime(contentRoot, linkedOwners: owners, accountService: account,
+                    await using var dashboardRuntime = new NativeRewardRuntime(contentRoot, linkedOwners: owners, accountService: account,
                         creationCompletion: true, creationFinalization: true, creationPrerequisite: true,
                         productionCreationOverview: true,
                         completionReaderDecorator: actual => completionReader = new(actual, ui),
@@ -693,6 +732,7 @@ internal static partial class AfterRunAuthorityHarness
                             if (scenario == "cash-read-throws") return throwingCash = new(service);
                             return reviewPause is null ? service : new PausedCompletionReviewService(service, reviewPause);
                         });
+                    var runtime = dashboardRuntime;
                     if (scenario == CapturedPartialManualScenario)
                     {
                         await RunCapturedPartialManualCompletionAsync(ui, runtime, owners, window, service!, loadoutService!);
@@ -939,14 +979,110 @@ internal static partial class AfterRunAuthorityHarness
                     foreach (var manual in manualActions)
                         Require(dashboardControls.IndexOf(manual) < dashboardControls.IndexOf(open),
                             "Optional starter suggestions displaced the legal manual continuation or final review.");
+
+                    // Keep the controllable dashboard-account checks above. Hosted Send
+                    // requires the real linked account, synchronized sources and signed
+                    // in-process campaign transport, isolated to the Cancel journey.
+                    ContinuationAccountFixture? cancelAccountReference = null;
+                    int cancelCampaignReads = 0;
+                    using var cancelAccount = scenario == "cancel" ? new ContinuationAccountFixture(() =>
+                        new AndroidNativeCampaignHttpTransport(new Native1154SignedHandler(cancelAccountReference!, (request, _) =>
+                        {
+                            Require(CompletionNativeCampaignProtocol.ValidResultRequest(request),
+                                "Unexpected Cancel campaign protocol.");
+                            cancelCampaignReads++;
+                            return Native564Json(Native551Response(request) with { Schema = CompletionNativeCampaignProtocol.ResultSchema });
+                        })), productionDeadlines: true) { EnableStarterAi = true } : null;
+                    cancelAccountReference = cancelAccount;
+                    if (cancelAccount is not null) await cancelAccount.LinkAsync("subject", "completion-page-cancel");
+                    var cancelOwners = cancelAccount?.Owner;
+                    bool CancelOwnerReleased() => cancelOwners is null
+                        || typeof(AndroidAccountOwnerContextAccessor).GetField("_activeLease", BindingFlags.Instance | BindingFlags.NonPublic)!
+                            .GetValue(cancelOwners) is null;
+                    WorkspaceRuleEnvironmentClient? cancelRuleEnvironments = null;
+                    await using var cancelRuntime = cancelAccount is null ? null : new NativeRewardRuntime(contentRoot,
+                        linkedOwners: cancelOwners, accountService: cancelAccount.Account, retainedRuleSources: true,
+                        creationCompletion: true, creationFinalization: true, creationPrerequisite: true,
+                        productionCreationOverview: true,
+                        completionReaderDecorator: actual => completionReader = new(actual, ui),
+                        completionServiceDecorator: actual => service = new HostedCampaignServiceProbe(actual, ui),
+                        ruleEnvironmentsFactory: services => cancelRuleEnvironments = new WorkspaceRuleEnvironmentClient(
+                            services.GetRequiredService<IWorkspaceStore>(), services.GetRequiredService<IOwnerContextAccessor>(),
+                            services.GetRequiredService<ICharacterSourceDataResolver>(), services.GetRequiredService<ICharacterFileQueries>()));
+                    if (cancelRuntime is not null)
+                    {
+                        await root.JoinPageWorkAsync();
+                        AssertCompletionFilesUnchanged(runtime, files);
+                        IssuedPageLifecycle(root, "OnDisappearing");
+                        runtime = cancelRuntime;
+                        coordinator = runtime.Coordinator;
+                        await coordinator.InitializeAsync();
+                        await AccountStartupTask(coordinator).WaitAsync(TimeSpan.FromSeconds(10));
+                        before = PrepareActualFinalizationReadyContext(runtime, stopBeforeAttributes: false);
+                        var owner = cancelOwners!.Capture();
+                        CloneFinalizationRecordFixture(runtime, owner.Owner, before);
+                        await runtime.Shell.InitializeAsync(default);
+                        await runtime.Presenter.InitializeAsync(default);
+                        await runtime.Presenter.LoadAsync(runtime.Id, default);
+                        var state = coordinator.State;
+                        Require(state.WorkspaceId == before.Id && state.Session.ActiveWorkspaceId == before.Id
+                            && state.Profile?.Created == false && state.Error is null && !state.IsBusy
+                            && state.DisplayOwnerContext == owner && state.Session.OwnerContext == owner
+                            && runtime.Shell.State.OwnerContext == owner && cancelOwners.Capture() == owner
+                            && state.ContentRevision == before.ContentRevision && state.SavedRevision == before.SavedRevision,
+                            "SETUP: hosted Cancel must hydrate the exact saved runner and linked owner.");
+                        using (var bundle = await cancelRuleEnvironments!.ExportAsync(owner, runtime.Id, default))
+                        {
+                            var exported = new WorkspaceContinuationExportService(
+                                runtime.Services.GetRequiredService<IWorkspaceStore>(), cancelOwners).Export(owner, runtime.Id);
+                            Require(exported.Success && exported.Value?.SnapshotDigest == bundle.Continuation.SnapshotDigest,
+                                "SETUP: Cancel synchronized sources must match the linked runner.");
+                            var row = JsonSerializer.SerializeToNode(
+                                WorkspaceRoamingRuleEnvironmentSnapshot.From(bundle.Continuation, bundle.Transfer), RoundTestJson)!.AsObject();
+                            row["remoteRevision"] = 1;
+                            row["serverToken"] = new string('b', 64);
+                            cancelAccount!.ListRows = new JsonArray(row);
+                        }
+                        files = CompletionFiles(runtime);
+                        root = new BuildPage(coordinator);
+                        var cancelScroll = (IScrollViewController)(ScrollView)root.Content!;
+                        cancelScroll.ScrollToRequested += (_, _) => cancelScroll.SendScrollFinished();
+                        shell = new Shell();
+                        shell.Items.Add(new ShellContent { Content = root });
+                        window.Page = shell;
+                        await ui.DrainDispatchedAsyncVoidAsync();
+                        IssuedPageLifecycle(root, "OnDisappearing");
+                        await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(root, "OnAppearing")));
+                        await root.JoinPageWorkAsync();
+                        await ui.DrainDispatchedAsyncVoidAsync();
+                        navigation = root.Navigation;
+                        open = CompletionPageControl<Button>(root, "creation-completion-open");
+                        Require(open.IsEnabled && ReferenceEquals(Shell.Current?.CurrentPage, root),
+                            "SETUP: the linked Cancel runner must expose the actual Build entry.");
+                    }
                     await ClickCompletionControlAsync(ui, open);
                     Require(navigation.NavigationStack.Last() is CreationCompletionPage,
                         "The real Build entry did not open the completion assistant.");
                     var page = (CreationCompletionPage)navigation.NavigationStack.Last();
                     IssuedPageLifecycle(root, "OnDisappearing");
                     int lossConfirmations = 0;
+                    int sendConsents = 0;
+                    var consentAccepted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    var hostedOpened = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                     using var alerts = new IssuedPageAlerts(page, window, confirmation =>
                     {
+                        if (cancelAccount is not null)
+                        {
+                            Require(confirmation.Title == CreationCompletionPage.Copy("Ai.ConsentTitle", "Send this Finish request?")
+                                && confirmation.Accept == CreationCompletionPage.Copy("Ai.ConsentSend", "Send this request")
+                                && confirmation.Cancel == CreationCompletionPage.Copy("Ai.ConsentCancel", "Cancel")
+                                && sendConsents == 0 && service!.ApplyCalls == 0 && service.DraftApplyCalls == 0,
+                                "Cancel must accept exactly one hosted Send consent and no loss confirmation.");
+                            sendConsents++;
+                            confirmation.SetResult(true); // Explicit synthetic Send consent only.
+                            consentAccepted.SetResult();
+                            return;
+                        }
                         var reviewed = (CharacterCreationCompletionApplyReview?)typeof(CreationCompletionPage)
                             .GetField("_review", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page)
                             ?? throw new InvalidOperationException("A loss confirmation has no actual Core review.");
@@ -1033,6 +1169,34 @@ internal static partial class AfterRunAuthorityHarness
                         .GetField("_inputs", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page)
                         ?? throw new InvalidOperationException("SETUP: the actual completion input read is missing.");
                     string inputsDigest = CharacterCreationCompletionReviewRules.ComputeInputsDigest(inputs);
+                    NativeQualityPeerCounters? cancelPeer = null;
+                    CharacterCreationSkillCompletionTarget[]? preparedSkills = null;
+                    if (cancelAccount is not null)
+                    {
+                        var policyRead = await coordinator.LoadCreationCompletionPolicyInputsAsync();
+                        inputs = policyRead.Value ?? throw new InvalidOperationException(
+                            "SETUP: hosted Cancel policy inputs unavailable: " + string.Join(",", policyRead.Blockers));
+                        inputsDigest = CharacterCreationCompletionReviewRules.ComputeInputsDigest(inputs);
+                        Require(inputs is { RuleSourceExecutionSchema: CharacterCreationCompletionReviewSchemas.RuleSourceExecutionV4,
+                                SourcebookSelection: not null }, "SETUP: hosted Cancel requires retained rule inputs.");
+                        cancelPeer = InstallNativeQualityPeer(cancelAccount, runtime, inputs,
+                            suggestNewQuality: false, equipCandidate: true,
+                            onPrepared: prepared =>
+                            {
+                                Require(prepared.Inputs.SnapshotDigest == inputs.SnapshotDigest
+                                    && prepared.Intent.Permissions.AttributeIds.Count == 0
+                                    && prepared.AuthorizedBaseline.Attributes.PermittedAttributeOrder.Count == 0,
+                                    "Hosted preparation detached the runner or unlocked saved attributes.");
+                                var targets = prepared.AuthorizedBaseline.Skills.PermittedTargetOrder;
+                                Require(preparedSkills is null && targets.Count > 0
+                                    && prepared.Intent.Permissions.SkillTargets.SequenceEqual(targets)
+                                    && CharacterCreationSkillCompletionPermissionRules.TrySnapshot(
+                                        inputs.Skills.Authority, targets, out _),
+                                    "Expected one prepared, unique inventory of available skill choices.");
+                                preparedSkills = targets.ToArray();
+                            },
+                            onRoute: (route, _) => { if (route == "open") hostedOpened.TrySetResult(); });
+                    }
                     if (scenario == "starter-live-no")
                     {
                         var detachedPreview = CompletionPageControl<Button>(page, "creation-completion-ai-request");
@@ -1143,19 +1307,73 @@ internal static partial class AfterRunAuthorityHarness
                         Require(originalCashSource is not null && throwingCash!.CashReads == 0,
                             "SETUP: the page must retain real original cash terms before its proposed-home read fails.");
                     }
-                    Button preview = CompletionPageControl<Button>(page, "creation-completion-preview");
-                    var previousAnalysis = await ClickCompletionPreviewWithProgressAsync(ui, runtime, page, preview,
-                        expectFailure: scenario == "cash-read-throws");
+                    Button preview = CompletionPageControl<Button>(page, cancelAccount is null
+                        ? "creation-completion-preview" : "creation-completion-ai-request");
+                    Button? cancelQualityConfirm = null;
+                    Action<CompletionAnalysisProgress>? previousAnalysis = null;
+                    if (cancelAccount is not null)
+                    {
+                        // Consent is a local interaction. The synthetic peer then performs real Core quotes.
+                        Task send = ui.BeginAsyncVoid(() => ((IButtonController)preview).SendClicked());
+                        bool sawProgress = false;
+                        try
+                        {
+                            await JoinIssuedPageAsync(Task.WhenAny(consentAccepted.Task, send));
+                            if (consentAccepted.Task.IsCompletedSuccessfully)
+                            {
+                                await JoinHostedCancelActionAsync(Task.WhenAny(hostedOpened.Task, send));
+                                sawProgress = hostedOpened.Task.IsCompletedSuccessfully && !send.IsCompleted
+                                    && MinimalVisible(page).Any(x => x.AutomationId == "creation-completion-read-busy");
+                            }
+                        }
+                        finally { await JoinHostedCancelActionAsync(send); }
+                        Require(sawProgress, "The page did not show progress during the signed request.");
+                        cancelQualityConfirm = CompletionPageControl<Button>(page, "completion-quality-confirm");
+                        Require(cancelQualityConfirm.IsEnabled && sendConsents == 1 && alerts.Titles.Count == 1
+                            && cancelPeer!.OpenCalls == 1 && cancelPeer.RoundCalls == 2 && cancelPeer.QualityConfirmCalls == 0
+                            && service!.ApplyCalls == 0 && service.DraftApplyCalls == 0
+                            && typeof(CreationCompletionPage).GetField("_proposal", BindingFlags.Instance | BindingFlags.NonPublic)!
+                                .GetValue(page) is null,
+                            "Hosted Send must stop at quality review before producing a proposal or saving.");
+                        AssertCompletionFilesUnchanged(runtime, files);
+                        await JoinHostedCancelActionAsync(ui.BeginAsyncVoid(
+                            () => ((IButtonController)cancelQualityConfirm).SendClicked()));
+                        Require(cancelPeer.QualityConfirmCalls == 1 && service.ApplyCalls == 0 && service.DraftApplyCalls == 0
+                            && !MinimalVisible(page).Any(element => element.AutomationId == "creation-completion-read-busy"),
+                            "Confirming the quality review must finish read-only without saving the runner.");
+                    }
+                    else
+                        previousAnalysis = await ClickCompletionPreviewWithProgressAsync(ui, runtime, page, preview,
+                            expectFailure: scenario == "cash-read-throws");
                     AssertCompletionHasNoAllocationSettings(page);
                     var proposal = (CompletionAssistantProposal?)typeof(CreationCompletionPage)
                         .GetField("_proposal", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page)
                         ?? throw new InvalidOperationException("The real Preview handler did not produce a proposal.");
-                    Require(proposal.AllocationPolicy == CompletionAllocationPolicy.MissingOnly
-                        && proposal.Intent.Permissions.AttributeIds.Count == 0
-                        && proposal.Intent.Permissions.SkillTargets.Count == 0
-                        && proposal.Intent.InputsSnapshotDigest == inputs.SnapshotDigest
-                        && CharacterCreationCompletionReviewRules.ComputeInputsDigest(inputs) == inputsDigest,
-                        "The default UI must request missing-only suggestions without additive permissions or changed original inputs.");
+                    if (cancelAccount is null)
+                        Require(proposal.AllocationPolicy == CompletionAllocationPolicy.MissingOnly
+                            && proposal.Intent.Permissions.SkillTargets.Count == 0,
+                            "Local suggestions lost the missing-only policy or granted skill edits.");
+                    else
+                    {
+                        // The hosted missing-only preparation expands unchosen skills into
+                        // eligible catalog identities. Never unlock a saved or granted skill.
+                        Require(preparedSkills is not null
+                            && proposal.Intent.Permissions.SkillTargets.SequenceEqual(preparedSkills)
+                            && proposal.Request.Skills.PermittedTargetOrder.SequenceEqual(preparedSkills),
+                            "Quality confirmation changed the prepared skill permissions.");
+                        AssertMissingSkillPermissions(inputs, proposal.Intent.Permissions.SkillTargets);
+                        Require(proposal.AllocationPolicy == CompletionAllocationPolicy.ExplicitAdditive
+                            && proposal.RemoteQualityAdvice is { RetainedCandidateRound: 1, SelectionRound: 2 }
+                            && proposal.ProposalDigest == CompletionAssistantRules.ComputeProposalDigest(proposal),
+                            "The hosted proposal lost its confirmed Quality selection or digest.");
+                    }
+                    Require(proposal.Intent.Permissions.AttributeIds.Count == 0,
+                        "Suggestions must not unlock saved attributes.");
+                    Require(proposal.Intent.InputsSnapshotDigest == inputs.SnapshotDigest
+                        && proposal.Request.InputsSnapshotDigest == inputs.SnapshotDigest,
+                        "Suggestions no longer refer to the prepared runner.");
+                    Require(CharacterCreationCompletionReviewRules.ComputeInputsDigest(inputs) == inputsDigest,
+                        "Suggestions changed the original inputs.");
                     if (manualLoadout is not null) AssertManualLoadoutProposal(inputs, proposal, manualLoadout);
                     if (scenario == "cash-read-throws")
                     {
@@ -1287,7 +1505,8 @@ internal static partial class AfterRunAuthorityHarness
                                 == inputs.Skills.Allocations.Count(row => row.IsNativeLanguage),
                             "Missing-only suggestions changed saved attribute/skill choices or replaced the native language.");
                         string guidance = CreationCompletionPage.Copy("AttributeChoiceIntent", "missing-attribute-choice-intent");
-                        Require(proposal.RemainingTasks.Contains(CompletionAssistantRules.AttributeChoiceIntentRequired)
+                        Require(savedAttributes.PlayerChosenAttributeIds is null
+                            && proposal.Request.Attributes.PermittedAttributeOrder.Count == 0
                             && guidance != "missing-attribute-choice-intent"
                             && MinimalVisible(page).OfType<Label>().Any(label => label.Text == guidance),
                             "Saved under-target attributes must remain unchanged with visible localized choice-intent guidance.");
@@ -1338,7 +1557,7 @@ internal static partial class AfterRunAuthorityHarness
                             var activeBar = CompletionPageControl<ProgressBar>(page, "creation-completion-stage-progress");
                             var activeStatus = CompletionPageControl<Label>(page, "creation-completion-read-status");
                             string activeText = activeStatus.Text;
-                            await DispatchCompletionProgressAsync(ui, previousAnalysis,
+                            await DispatchCompletionProgressAsync(ui, previousAnalysis!,
                                 new(CompletionAnalysisStage.FinalReview, 1, 1));
                             Require(activeBar.Progress == 0 && activeStatus.Text == activeText
                                 && ReferenceEquals(activeStatus, CompletionPageControl<Label>(page, "creation-completion-read-status")),
@@ -1376,7 +1595,10 @@ internal static partial class AfterRunAuthorityHarness
                         continue;
                     }
                     if (scenario == "optional-karma") CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo("de-AT");
-                    await ClickCompletionControlAsync(ui, check);
+                    if (cancelAccount is not null)
+                        await JoinHostedCancelActionAsync(ui.BeginAsyncVoid(() => ((IButtonController)check).SendClicked()));
+                    else
+                        await ClickCompletionControlAsync(ui, check);
                     Button apply = CompletionPageControl<Button>(page, "creation-completion-apply");
                     Require(apply.IsEnabled && service!.ReviewCalls == 1 && service.ApplyCalls == 0,
                         "The explicit final review was not produced read-only by Core.");
@@ -1392,6 +1614,10 @@ internal static partial class AfterRunAuthorityHarness
                         "Read-only progress remained visible after review completed.");
                     var reviewed = (CharacterCreationCompletionApplyReview)typeof(CreationCompletionPage)
                         .GetField("_review", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page)!;
+                    Require(service.LastReviewProposal is { } sent
+                        && CharacterCreationFinalizationDigest.Compute(sent)
+                            == CharacterCreationFinalizationDigest.Compute(reviewed.Proposal),
+                        "The displayed review must bind the full request sent to Core.");
                     AssertCompletionLossDisclosure(page, reviewed.Projection);
                     AssertCompletionAvailableActionLabels(page);
                     AssertCompletionFinalReviewDisplay(inputs, proposal.Evaluation.Value!, reviewed.Projection);
@@ -1435,11 +1661,25 @@ internal static partial class AfterRunAuthorityHarness
                         Require(navigation.NavigationStack.Count == 1
                             && ReferenceEquals(Shell.Current?.CurrentPage, root),
                             "Cancel did not return to the original creation page.");
+                        if (cancelPeer is not null)
+                            Require(cancelPeer.OpenCalls == 1 && cancelPeer.RoundCalls == 2 && cancelPeer.QualityConfirmCalls == 1
+                                && service!.ApplyCalls == 0 && service.DraftApplyCalls == 0 && CancelOwnerReleased(),
+                                "Cancel replayed hosted suggestions, saved a draft/Career runner or retained an owner lease.");
+                        var cancelTraffic = cancelAccount is null ? default : (cancelAccount.CompletionRequests, cancelCampaignReads,
+                            cancelPeer!.OpenCalls, cancelPeer.RoundCalls, cancelPeer.QualityReads, cancelPeer.Reviews,
+                            cancelPeer.QualityConfirmCalls, cancelPeer.ConfirmedQualityReads);
+                        var cancelReads = (completionReader.Calls, service!.CashCalls, service.ReviewCalls, service.DraftReviewCalls);
                         await ClickCompletionDisclosureAsync(ui, retained);
                         Require(!retainedDetails.IsVisible
                             && retained.Text == CreationCompletionPage.Copy("Review.ShowRetained", "Show retained choices and Career setup")
                             && completionReader.Calls == disclosureReads && service.ReviewCalls == 1,
                             "A retained disclosure control reacted after leaving the completion page.");
+                        if (cancelQualityConfirm is not null)
+                        {
+                            ((IButtonController)preview).SendClicked();
+                            ((IButtonController)cancelQualityConfirm).SendClicked();
+                            ((IButtonController)check).SendClicked();
+                        }
                         ((IButtonController)apply).SendClicked();
                         await ui.DrainDispatchedAsyncVoidAsync();
                         Require(!coordinator.IsCreationCompletionProposalCurrent(proposal)
@@ -1455,6 +1695,14 @@ internal static partial class AfterRunAuthorityHarness
                         AssertCompletionFilesUnchanged(runtime, files);
                         Require(service!.ApplyCalls == 0 && coordinator.State.Profile?.Created == false,
                             "A retained Apply control saved after cancellation.");
+                        if (cancelAccount is not null)
+                            Require(service.DraftApplyCalls == 0 && CancelOwnerReleased() && sendConsents == 1
+                                && alerts.Titles.Count == 1
+                                && cancelReads == (completionReader.Calls, service.CashCalls, service.ReviewCalls, service.DraftReviewCalls)
+                                && cancelTraffic == (cancelAccount.CompletionRequests, cancelCampaignReads,
+                                    cancelPeer!.OpenCalls, cancelPeer.RoundCalls, cancelPeer.QualityReads, cancelPeer.Reviews,
+                                    cancelPeer.QualityConfirmCalls, cancelPeer.ConfirmedQualityReads),
+                                "Stale Send, quality confirmation, Review, Apply or coordinator calls replayed work after Cancel.");
                     }
                     else if (scenario.StartsWith("loss-", StringComparison.Ordinal))
                     {
@@ -1592,7 +1840,8 @@ internal static partial class AfterRunAuthorityHarness
                             IssuedPageLifecycle(root, "OnDisappearing");
                         }
                     }
-                    Require(owners.ActiveLeases == 0 && alerts.Titles.Count == lossConfirmations
+                    Require(owners.ActiveLeases == 0 && CancelOwnerReleased()
+                        && alerts.Titles.Count == lossConfirmations + sendConsents
                         && lossConfirmations == (scenario is "cancel" or "manual-cancel" or "discard-owner-aba" ? 0 : expectedLossConfirmations),
                         "Completion leaked an owner lease or hid a callback error in an alert.");
                     IssuedPageLifecycle(page, "OnDisappearing");
@@ -2610,6 +2859,15 @@ internal static partial class AfterRunAuthorityHarness
     private static T CompletionPageControl<T>(NativePageBase page, string id) where T : VisualElement
         => MinimalVisible(page).OfType<T>().SingleOrDefault(x => x.AutomationId == id)
            ?? throw new InvalidOperationException("Missing completion control: " + id + "\n" + MinimalVisibleText(page));
+
+    private static async Task JoinHostedCancelActionAsync(Task callback)
+    {
+        try { await callback.WaitAsync(TimeSpan.FromSeconds(CompletionRoundLimits.MaximumCompleteSeconds)); }
+        catch (TimeoutException error)
+        {
+            throw new IssuedPageUnjoinedException("The hosted Cancel scenario did not finish in the allowed time.", error);
+        }
+    }
 
     private static Task ClickCompletionControlAsync(IssuedPageUiContext ui, Button button)
         => JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)button).SendClicked()));

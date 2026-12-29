@@ -820,6 +820,17 @@ internal static partial class AfterRunAuthorityHarness
             return actual.LoadCompletionInputs(owner, request, cancellationToken);
         }
 
+        public CharacterCreationFoundationResult<CharacterCreationRuleSourcePreparation> LoadCompletionInputsWithInitiativeSourceExecution(
+            OwnerContextStamp owner, CharacterCreationSkillsLoadRequest request,
+            bool includeLoadout = false, bool includeSourcebooks = false, CancellationToken cancellationToken = default)
+        {
+            Require(!ReferenceEquals(SynchronizationContext.Current, ui),
+                "Completion initiative inputs were read on the caller's UI context.");
+            Calls++;
+            return actual.LoadCompletionInputsWithInitiativeSourceExecution(
+                owner, request, includeLoadout, includeSourcebooks, cancellationToken);
+        }
+
         public CharacterCreationFoundationResult<CharacterCreationCompletionReviewInputs> LoadCompletionInputsWithLoadout(
             OwnerContextStamp owner, CharacterCreationSkillsLoadRequest request, CancellationToken cancellationToken = default)
         {

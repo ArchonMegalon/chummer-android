@@ -1481,7 +1481,7 @@ public sealed partial class CreationCompletionPage : NativePageBase
             return;
         }
         _body.Add(NativeTheme.Eyebrow(Copy("Remaining", "Still needs attention")));
-        foreach (var task in _proposal.RemainingTasks.Where(key => key != "completion.remaining.finalization-review").Distinct())
+        foreach (var task in VisibleRemainingTasks(_proposal))
             _body.Add(NativeTheme.Body(RemainingTask(task), NativeTheme.Muted));
         if (_proposal.Evaluation.Value?.Review.Balances is { } balance)
         {
@@ -1911,7 +1911,7 @@ public sealed partial class CreationCompletionPage : NativePageBase
             _body.Add(toggle);
             _body.Add(details);
         }
-        var remaining = _proposal.RemainingTasks.Where(key => key != "completion.remaining.finalization-review")
+        var remaining = VisibleRemainingTasks(_proposal)
             .Select(RemainingTask).Distinct().ToArray();
         if (remaining.Length > 0)
         {
@@ -2740,6 +2740,22 @@ public sealed partial class CreationCompletionPage : NativePageBase
             ? SkillCatalogStrings.GroupName(group.Name) : Copy("SkillGroup", "Skill group"),
         _ => Copy("SkillGroup", "Skill group")
     };
+
+    private IEnumerable<string> VisibleRemainingTasks(CompletionAssistantProposal proposal)
+    {
+        // A confirmed hosted plan carries its own digest. Explain locked legacy
+        // allocations in the view without rewriting the signed proposal.
+        var keys = proposal.RemainingTasks.Where(key => key != "completion.remaining.finalization-review");
+        if (proposal.RemoteQualityAdvice is not null
+            && _inputs is { Skills.Attributes.PendingDraft: { PlayerChosenAttributeIds: null } } inputs
+            && inputs.SnapshotDigest == proposal.Intent.InputsSnapshotDigest
+            && proposal.Request.Attributes.PermittedAttributeOrder.Count == 0
+            && proposal.Evaluation.Value?.Attributes?.Preview is { } preview
+            && (preview.NormalPointBudget.Remaining > proposal.Intent.Reserves.NormalAttributePoints
+                || preview.SpecialPointBudget.Remaining > proposal.Intent.Reserves.SpecialAttributePoints))
+            keys = keys.Append(CompletionAssistantRules.AttributeChoiceIntentRequired);
+        return keys.Distinct(StringComparer.Ordinal);
+    }
 
     private static string RemainingTask(string key) => key switch
     {
