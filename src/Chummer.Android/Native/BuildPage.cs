@@ -2345,7 +2345,7 @@ public sealed class BuildPage : NativePageBase
             if (session is not null)
             {
                 _starterRead ??= ReadStarterAccountAsync(session, token);
-                if (!_starterRead.IsCompleted)
+                if (!_starterRead.IsCompleted && !Coordinator.IsAccountAiDisabled)
                 {
                     var loading = NativeTheme.Body(CreationCompletionPage.Copy("Ai.Checking", "Checking whether AI is enabled…"), NativeTheme.Muted);
                     loading.AutomationId = "creation-completion-checking-account";
@@ -2368,9 +2368,9 @@ public sealed class BuildPage : NativePageBase
                 return;
             }
 
-            // A saved No hides the feature completely. An unread preference
-            // offers only another account read. Neither path can start AI.
-            if (session?.Preference is null)
+            // Keep a known opt-out quiet during refresh and after a failed read.
+            // Still check for an existing request that might need recovery.
+            if (session?.Preference is null && !Coordinator.IsAccountAiDisabled)
             {
                 var retry = NativeTheme.SecondaryButton(CreationCompletionPage.Copy("Ai.CheckAgain", "AI unavailable · Check account again"));
                 retry.AutomationId = "creation-completion-check-account";

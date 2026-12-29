@@ -833,7 +833,7 @@ internal static partial class AfterRunAuthorityHarness
                             Require(unlinkedDashboard.OfType<Button>().Any(IsManualAction),
                                 "Hiding Starter suggestions must preserve manual creation or final review.");
                         }
-                        link.AiRead = new("ready", new(false, 1, Guid.NewGuid()));
+                        link.AiRead = new("unavailable");
                         link.Status = AndroidAccountLinkStatus.Linked;
                         int reads = link.AiReads;
                         var roster = (SemaphoreSlim)typeof(RunnerSessionCoordinator)
@@ -855,6 +855,14 @@ internal static partial class AfterRunAuthorityHarness
                         finally { roster.Release(); }
                         await root.JoinPageWorkAsync();
                         Require(link.AiReads == reads + 1
+                            && !MinimalVisible(root).Any(x => x.AutomationId == "creation-completion-open"),
+                            "A failed account read must not be interpreted as default Yes.");
+                        var retry = CompletionPageControl<Button>(root, "creation-completion-check-account");
+                        link.AiRead = new("ready", new(false, 1, Guid.NewGuid()));
+                        ((IButtonController)retry).SendClicked();
+                        await root.JoinPageWorkAsync();
+                        await ui.DrainDispatchedAsyncVoidAsync();
+                        Require(link.AiReads == reads + 2
                             && !MinimalVisible(root).Any(x => x.AutomationId is "creation-completion-open"
                                 or "creation-completion-check-account" or "creation-completion-original-open")
                             && MinimalVisible(root).OfType<Button>().Any(IsManualAction),
@@ -866,15 +874,18 @@ internal static partial class AfterRunAuthorityHarness
                         IssuedPageLifecycle(root, "OnDisappearing");
                         await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(root, "OnAppearing")));
                         await root.JoinPageWorkAsync();
-                        Require(!MinimalVisible(root).Any(x => x.AutomationId == "creation-completion-open"),
-                            "A failed account read must not be interpreted as default Yes.");
-                        var retry = CompletionPageControl<Button>(root, "creation-completion-check-account");
+                        Require(link.AiReads == reads + 3 && coordinator.IsAccountAiDisabled
+                            && !MinimalVisible(root).Any(x => x.AutomationId is "creation-completion-open"
+                                or "creation-completion-checking-account" or "creation-completion-check-account")
+                            && MinimalVisible(root).OfType<Button>().Any(IsManualAction),
+                            "A failed refresh after opting out must keep the Starter row and retry hidden.");
                         link.AiRead = new("ready", new(true, 2, Guid.NewGuid()));
-                        ((IButtonController)retry).SendClicked();
+                        IssuedPageLifecycle(root, "OnDisappearing");
+                        await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(root, "OnAppearing")));
                         await root.JoinPageWorkAsync();
                         await ui.DrainDispatchedAsyncVoidAsync();
                         open = CompletionPageControl<Button>(root, "creation-completion-open");
-                        Require(link.AiReads == reads + 3 && open.IsEnabled && root.Navigation.NavigationStack.Count == beforeOpen,
+                        Require(link.AiReads == reads + 4 && open.IsEnabled && root.Navigation.NavigationStack.Count == beforeOpen,
                             "A fresh affirmative revision must restore a single entry without launching it.");
                         if (scenario == "starter-live-no")
                         {
@@ -882,7 +893,17 @@ internal static partial class AfterRunAuthorityHarness
                             var earlier = coordinator.CreateAiPreferenceSession(() => true)!;
                             var oldYes = link.AiRead;
                             link.AiRead = new("ready", new(false, 3, Guid.NewGuid()));
-                            await privacy.ReadAsync();
+                            Require(roster.Wait(0), "SETUP: linked read gate busy before live opt-out.");
+                            try
+                            {
+                                await privacy.ReadAsync();
+                                Require(coordinator.IsAccountAiDisabled
+                                    && !MinimalVisible(root).Any(x => x.AutomationId is "creation-completion-open"
+                                        or "creation-completion-checking-account" or "creation-completion-check-account")
+                                    && MinimalVisible(root).OfType<Button>().Any(IsManualAction),
+                                    "Live opt-out must hide Starter even while the next account read is queued.");
+                            }
+                            finally { roster.Release(); }
                             await root.JoinPageWorkAsync();
                             Require(privacy.Preference is { Enabled: false }
                                 && !MinimalVisible(root).Any(x => x.AutomationId == "creation-completion-open")
