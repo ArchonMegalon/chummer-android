@@ -192,6 +192,18 @@ internal static partial class AfterRunAuthorityHarness
     private static async Task AttributeDiscardGuardsAsync()
     {
         using var f = new AttributeRecoveryFixture(edge: true);
+        string beforeReselect = f.Journal.Payload;
+        Require(beforeReselect.Length > 0 && f.Authority.OwnsReviewed(f.Checkpoint),
+            "The original selection must own the reviewed checkpoint.");
+        ReselectCareerRunner(f.Coordinator);
+        Require(!f.Authority.OwnsReviewed(f.Checkpoint)
+            && !f.Store.TryDeleteReviewed(Sr5CareerAttributeCheckpointCas.From(f.Checkpoint), out _)
+            && f.Journal.Payload == beforeReselect && f.Accounts.ActiveLeases == 0,
+            "An old selection could delete a review at the same saved revision.");
+        f.Reopen();
+        Require(f.Authority.OwnsReviewed(f.Checkpoint) && f.Journal.Payload == beforeReselect,
+            "A new selection must still be able to resume the same review.");
+
         f.LaterSave();
         var review = f.Checkpoint;
         string original = f.Journal.Payload;
@@ -266,6 +278,7 @@ internal static partial class AfterRunAuthorityHarness
     private static async Task AttributeDiscardConfirmationAsync()
     {
         foreach (string change in new[] { "owner", "runner", "account", "aba", "revision", "dirty", "error",
+            "reselect", "reselect-on-lease",
             "departed", "returned", "covered", "checkpoint", "binding", "reload", "lease", "mutation", "delete" })
         {
             using var f = new AttributeRecoveryFixture(edge: true);
@@ -288,6 +301,8 @@ internal static partial class AfterRunAuthorityHarness
             {
                 case "checkpoint": f.Journal.Payload = JsonSerializer.Serialize(f.Checkpoint with { Version = 3 }); break;
                 case "binding": f.Journal.Payload = JsonSerializer.Serialize(f.Checkpoint with { StandaloneReviewOwner = null }); break;
+                case "reselect": ReselectCareerRunner(f.Coordinator); break;
+                case "reselect-on-lease": f.BeforeLease = () => ReselectCareerRunner(f.Coordinator); break;
                 case "reload": await f.LoadAsync(); break;
                 case "lease": f.DenyLease = true; break;
                 case "mutation": f.SetMutationOwner(true); break;
@@ -301,6 +316,17 @@ internal static partial class AfterRunAuthorityHarness
             Require(f.Journal.Payload == journal && f.CharacterState == runner
                 && f.Presenter.Dispatches == 0 && f.Presenter.Lookups == 0 && f.Accounts.ActiveLeases == 0,
                 $"Confirmation after {change} deleted a changed review or mutated the runner.");
+            if (change is "reselect" or "reselect-on-lease")
+            {
+                f.BeforeLease = null;
+                Require(!f.Store.TryDiscardSuperseded(f.Checkpoint, out _) && f.Journal.Payload == journal,
+                    "The obsolete chooser could still discard the original review.");
+                f.Reopen();
+                await f.LoadAsync();
+                Require(f.Store.TryDiscardSuperseded(f.Checkpoint, out _) && f.Journal.Payload.Length == 0
+                    && f.Accounts.ActiveLeases == 0 && f.CharacterState == runner,
+                    "The current chooser could not discard just the original review after reselection.");
+            }
         }
     }
 
@@ -496,6 +522,7 @@ internal static partial class AfterRunAuthorityHarness
         public Sr5CareerAttributeWizardPage Page { get; private set; } = null!;
         public ResultCheckNavigation Navigation { get; private set; } = null!;
         public RunnerSessionCoordinator Coordinator => _host.Coordinator;
+        public Action? BeforeLease { get; set; }
         public string CharacterState => JsonSerializer.Serialize(_host.State);
 
         public AttributeRecoveryFixture(bool edge = false, Sr5CareerCheckpointPhase phase = Sr5CareerCheckpointPhase.Reviewed,
@@ -534,8 +561,13 @@ internal static partial class AfterRunAuthorityHarness
         {
             OwnerContextStamp? account = missingAccount ? null : Accounts.Capture();
             return new(_owner, editor, Binding, account: account,
-                acquireOwner: () => !DenyLease && account is { } stamp && Accounts.TryAcquire(stamp, out var lease) ? lease : null,
-                isAccountCurrent: () => account is not null && Accounts.Capture() == account, standaloneReview: standalone);
+                acquireOwner: () =>
+                {
+                    BeforeLease?.Invoke();
+                    return !DenyLease && account is { } stamp && Accounts.TryAcquire(stamp, out var lease) ? lease : null;
+                },
+                isAccountCurrent: () => account is not null && Accounts.Capture() == account, standaloneReview: standalone,
+                selectionGeneration: () => Coordinator.RunnerSelectionGeneration);
         }
 
         private void OpenPage(bool missingAccount = false)

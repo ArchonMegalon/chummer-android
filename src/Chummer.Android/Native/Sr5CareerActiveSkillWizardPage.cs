@@ -233,10 +233,10 @@ public sealed class Sr5CareerActiveSkillWizardPage : NativePageBase
         PreferencesSr5CareerCheckpointOwnerAuthority ownerAuthority = new();
         var account = coordinator.State.DisplayOwnerContext;
         // An ordinary save can advance the revision. Reselecting the same runner ends this review.
-        long activation = coordinator.CaptureAfterRunRewardBinding(Guid.Empty).ActivationGeneration;
+        long activation = coordinator.RunnerSelectionGeneration;
         bool IsCurrent() => account is not null && coordinator.IsCareerNavigationOwnerCurrent(account)
             && coordinator.State.ConflictState is null
-            && coordinator.CaptureAfterRunRewardBinding(Guid.Empty).ActivationGeneration == activation;
+            && coordinator.RunnerSelectionGeneration == activation;
         Sr5CareerLiveReviewedCheckpointAuthority reviewedAuthority = new(
             ownerAuthority,
             editor,

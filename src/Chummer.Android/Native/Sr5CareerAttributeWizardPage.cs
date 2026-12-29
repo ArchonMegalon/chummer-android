@@ -78,7 +78,8 @@ public sealed class Sr5CareerAttributeWizardPage : NativePageBase
             editor,
             () => new RunnerSessionSr5CareerAttributePresenter(coordinator).Binding, coordinator,
             account, () => coordinator.TryAcquireDamageJournalOwner(account, editor.WorkspaceId, out var lease) ? lease : null,
-            standaloneReview: true);
+            standaloneReview: true,
+            selectionGeneration: () => coordinator.RunnerSelectionGeneration);
         return new(
             Sr5CareerAttributeCheckpointStore.CreateDefault(checkpointAuthority),
             checkpointAuthority);

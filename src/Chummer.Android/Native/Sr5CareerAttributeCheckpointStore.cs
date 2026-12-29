@@ -28,7 +28,8 @@ internal sealed class Sr5CareerAttributeLiveCheckpointAuthority(
     OwnerContextStamp? account = null,
     Func<IDisposable?>? acquireOwner = null,
     Func<bool>? isAccountCurrent = null,
-    bool standaloneReview = false) :
+    bool standaloneReview = false,
+    Func<long>? selectionGeneration = null) :
     ISr5CareerAttributeCheckpointAuthority
 {
     private readonly ISr5CareerCheckpointOwnerAuthority _ownerAuthority =
@@ -40,6 +41,7 @@ internal sealed class Sr5CareerAttributeLiveCheckpointAuthority(
 
     private readonly Guid _boundOwner = ownerAuthority.CurrentOwnerId;
     private readonly string _boundWorkspace = editor.WorkspaceId.Value;
+    private readonly long? _issuedSelection = selectionGeneration?.Invoke();
     private readonly OwnerContextStamp? _account = account ?? coordinator?.State.DisplayOwnerContext;
     private readonly Func<bool>? _accountIsCurrent = CaptureAccount(coordinator) ?? isAccountCurrent;
 
@@ -100,6 +102,7 @@ internal sealed class Sr5CareerAttributeLiveCheckpointAuthority(
             && (!standaloneReview || _account is { IsValid: true })
             && (!standaloneReview || coordinator is null || coordinator.IsCareerNavigationOwnerCurrent(_account))
             && (_accountIsCurrent?.Invoke() ?? !standaloneReview)
+            && selectionGeneration?.Invoke() == _issuedSelection
             && _currentBinding().WorkspaceId?.Value == _boundWorkspace;
 
     public Guid CurrentOwnerId => IsBoundCurrent() ? _boundOwner : Guid.Empty;

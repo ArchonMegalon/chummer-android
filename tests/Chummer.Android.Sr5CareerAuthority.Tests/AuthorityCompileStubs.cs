@@ -147,6 +147,7 @@ namespace Chummer.Android.Native
     public sealed partial class RunnerSessionCoordinator
     {
         internal CharacterOverviewState State { get; } = new();
+        internal long RunnerSelectionGeneration { get; set; } = 1;
 
         // Explicit managed host seams, denied until a fixture supplies both.
         // They do not model Android credential custody or Core persistence.
