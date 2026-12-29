@@ -718,8 +718,91 @@ internal static partial class AfterRunAuthorityHarness
         });
     }
 
+    private static async Task SettlementReviewKeepsOriginalSelectionAsync()
+    {
+        using var ui = new IssuedPageUiContext();
+        await ui.RunAsync(async () =>
+        {
+            foreach (string change in new[] { "current", "entry", "stage", "approval", "read", "write", "resume" })
+            {
+                using var fixture = new PageFixture(staleCatalog: false);
+                int switches = 0;
+                void SwitchAwayAndBack()
+                {
+                    switches++;
+                    var original = fixture.State;
+                    fixture.State = original with { WorkspaceId = new("another-runner") };
+                    _ = fixture.Coordinator.CaptureAfterRunRewardBinding(OwnerId);
+                    fixture.State = original;
+                    _ = fixture.Coordinator.CaptureAfterRunRewardBinding(OwnerId);
+                }
+
+                Sr5AfterRunSettlementWizardPage Open() => new(fixture.Coordinator, fixture.EditorState, fixture.Dependencies);
+
+                async Task<NativePageBase?> ClickAsync(NativePageBase source, string action, Action? before = null)
+                {
+                    var navigation = new SettlementEntryNavigation(source);
+                    ((NavigationProxy)source.Navigation).Inner = navigation;
+                    AdmitSettlementEntryAppearance(source);
+                    var button = IssuedElements(source).OfType<Button>().Single(item =>
+                        item.AutomationId?.StartsWith("sr5-after-run-" + action, StringComparison.Ordinal) == true);
+                    Require(button.IsVisible && button.IsEnabled, "SETUP: review action unavailable " + action);
+                    before?.Invoke();
+                    await ui.BeginAsyncVoid(() => ((IButtonController)button).SendClicked())
+                        .WaitAsync(TimeSpan.FromSeconds(10));
+                    Require(fixture.ServiceCalls == 0 && navigation.Pushes <= 1,
+                        "A review step dispatched settlement or opened multiple pages.");
+                    if (navigation.Pushes == 1) return (NativePageBase)navigation.Stack.Last();
+                    DepartSettlementEntry(source);
+                    return null;
+                }
+
+                string owner = fixture.OwnerBackend.Payload;
+                if (change == "resume")
+                {
+                    string retained = fixture.Backend.Payload;
+                    Require(await ClickAsync(fixture.Page, "resume", SwitchAwayAndBack) is null
+                        && fixture.Backend.Payload == retained && fixture.OwnerBackend.Payload == owner,
+                        "Stale Resume opened or changed the retained review.");
+                    Require(await ClickAsync(Open(), "resume") is Sr5AfterRunSettlementReviewPage
+                        && fixture.Backend.Payload == retained && fixture.OwnerBackend.Payload == owner,
+                        "Fresh Resume could not recover the original review unchanged.");
+                    continue;
+                }
+
+                fixture.Backend.Payload = string.Empty;
+                NativePageBase? page = await ClickAsync(Open(), "open-rewards", change == "entry" ? SwitchAwayAndBack : null);
+                for (int step = 1; step <= 5 && page is not null; step++)
+                {
+                    Require(page is Sr5AfterRunSettlementStagePage, "SETUP: skipped an After Run stage.");
+                    if (step == 5 && change == "read") fixture.Backend.BeforeRead = SwitchAwayAndBack;
+                    if (step == 5 && change == "write") fixture.Backend.BeforeWrite = SwitchAwayAndBack;
+                    bool switchNow = step == 2 && change == "stage" || step == 5 && change == "approval";
+                    page = await ClickAsync(page, "acknowledge-", switchNow ? SwitchAwayAndBack : null);
+                }
+                fixture.Backend.BeforeRead = fixture.Backend.BeforeWrite = null;
+                Require(switches == (change == "current" ? 0 : 1), "Did not exercise selection change at " + change);
+                Require(change == "current" ? page is Sr5AfterRunSettlementReviewPage : page is null,
+                    "Unexpected review navigation after " + change);
+                Require(fixture.OwnerBackend.Payload == owner, "Review acquired mutation ownership.");
+                if (change is "current" or "write")
+                {
+                    Require(fixture.Store.TryReadOwnedRecovery(out var saved, out _)
+                        && saved.Phase == Sr5CareerCheckpointPhase.Reviewed,
+                        "The stored review could not be recovered after " + change);
+                    if (change == "write")
+                        Require(await ClickAsync(Open(), "resume") is Sr5AfterRunSettlementReviewPage,
+                            "Changing runners during write prevented later explicit recovery.");
+                }
+                else
+                    Require(fixture.Backend.Payload.Length == 0, "A stale review was persisted after " + change);
+            }
+        });
+    }
+
     public static async Task RunNativePageCasesAsync()
     {
+        await SettlementReviewKeepsOriginalSelectionAsync();
         await NativeSettlementEntriesKeepOriginalAppearanceAsync();
         await RunSavedSettlementExpensesAsync();
         await RunManualProposalProgressAsync();
