@@ -137,6 +137,12 @@ public sealed class Sr5QuickDiceRollView : ContentPage
         Label outcome = NativeTheme.Body(Outcome(result));
         outcome.AutomationId = id + "-outcome";
         body.Add(outcome);
+        if (result.Summary.Ones > 0)
+        {
+            Label explanation = NativeTheme.Body(ExplainGlitch(result));
+            explanation.AutomationId = id + "-glitch-explanation";
+            body.Add(explanation);
+        }
         return summary;
     }
 

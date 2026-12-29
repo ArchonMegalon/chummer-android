@@ -146,6 +146,21 @@ Check("SR5 roll results count dice and hits independently in each language", () 
             Require(Heading(6) == one && Heading(4) == miss, language + " single die");
             Require(Heading(3, 2, 1, 4, 1, 3, 6) == perception, language + " Perception");
             Require(Heading(5, 6) == several, language + " multiple hits");
+            string Explanation(params int[] faces) =>
+                DiceTestNavigation.Find<Label>(Show(faces), "roll-glitch-explanation").Text;
+            var (half, ordinary, critical) = language switch
+            {
+                "de" => ("2 von 4", "Ein Erfolg verhindert", "keinen Erfolg"),
+                "es" => ("2 de 4", "Un éxito evita", "no hubo éxitos"),
+                _ => ("2 of 4", "A hit keeps", "no hits")
+            };
+            Require(Explanation(1, 1, 2, 4).Contains(half), language + " half is no glitch");
+            string withHit = Explanation(1, 1, 1, 5);
+            Require(withHit.Contains("3/4") && withHit.Contains(ordinary), language + " hit prevents critical glitch");
+            string noHits = Explanation(1, 1, 1, 4);
+            Require(noHits.Contains("3/4") && noHits.Contains(critical), language + " critical glitch");
+            Require(!DiceTestNavigation.Descendants(Show([5, 6])).OfType<Label>().Any(
+                label => label.AutomationId == "roll-glitch-explanation"), language + " no ones, no extra detail");
             var grouped = Show(Enumerable.Repeat(4, 26).ToArray());
             Require(DiceTestNavigation.Find<Label>(grouped, "roll-faces-26").Text == face, language + " final die");
         }

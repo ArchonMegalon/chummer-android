@@ -21,6 +21,15 @@ internal static class Sr5QuickDiceRollText
             "No glitch" => ("Kein Patzer", "Sin fallo"),
             "Glitch" => ("Patzer", "Fallo"),
             "Critical glitch" => ("Kritischer Patzer", "Fallo crítico"),
+            "{0} of {1} dice showed 1. A glitch requires more than half." =>
+                ("Für einen Patzer müssen mehr als die Hälfte der Würfel eine 1 zeigen. Hier waren es {0} von {1}.",
+                 "Para que haya un fallo, más de la mitad de los dados deben mostrar un 1. Aquí fueron {0} de {1}."),
+            "More than half showed 1 ({0}/{1}). A hit keeps the glitch from being critical." =>
+                ("Mehr als die Hälfte zeigte eine 1 ({0}/{1}). Ein Erfolg verhindert einen kritischen Patzer.",
+                 "Más de la mitad mostraron un 1 ({0}/{1}). Un éxito evita que el fallo sea crítico."),
+            "More than half showed 1 ({0}/{1}) and there were no hits." =>
+                ("Mehr als die Hälfte zeigte eine 1 ({0}/{1}) und es gab keinen Erfolg.",
+                 "Más de la mitad mostraron un 1 ({0}/{1}) y no hubo éxitos."),
             "Individual faces" => ("Einzelne Würfel", "Caras individuales"),
             "Die {0}: {1}" => ("Würfel {0}: {1}", "Dado {0}: {1}"),
             "Dice {0}–{1}: {2}" => ("Würfel {0}–{1}: {2}", "Dados {0}–{1}: {2}"),
@@ -48,4 +57,15 @@ internal static class Sr5QuickDiceRollText
 
     internal static string Outcome(Sr5QuickDiceRollResult result)
         => Text(result.Summary.CriticalGlitch ? "Critical glitch" : result.Summary.Glitch ? "Glitch" : "No glitch");
+
+    internal static string ExplainGlitch(Sr5QuickDiceRollResult result)
+    {
+        var summary = result.Summary;
+        var format = summary.CriticalGlitch
+            ? "More than half showed 1 ({0}/{1}) and there were no hits."
+            : summary.Glitch
+                ? "More than half showed 1 ({0}/{1}). A hit keeps the glitch from being critical."
+                : "{0} of {1} dice showed 1. A glitch requires more than half.";
+        return string.Format(CultureInfo.CurrentUICulture, Text(format), summary.Ones, summary.DicePool);
+    }
 }
