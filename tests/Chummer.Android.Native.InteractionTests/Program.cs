@@ -964,14 +964,14 @@ if (args.Length == 3 && args[0] == "--before-run-contacts-cloned-local")
             await AfterRunAuthorityHarness.RunCareerSkillDiscardAsync(args[1], args[2]);
             return;
         }
-        if (args.Length == 3 && args[0] == "--career-group-discard-content-root")
+        if ((args.Length is 2 or 3) && args[0] == "--career-group-discard-content-root")
         {
-            await AfterRunAuthorityHarness.RunCareerSkillGroupDiscardAsync(args[1], args[2]);
+            await AfterRunAuthorityHarness.RunCareerSkillGroupDiscardAsync(args[1], args.Length == 3 ? args[2] : null);
             return;
         }
-        if (args.Length == 3 && args[0] == "--career-saved-profile-content-root")
+        if ((args.Length is 2 or 3) && args[0] == "--career-saved-profile-content-root")
         {
-            await AfterRunAuthorityHarness.RunCareerSavedProfileAsync(args[1], args[2]);
+            await AfterRunAuthorityHarness.RunCareerSavedProfileAsync(args[1], args.Length == 3 ? args[2] : null);
             return;
         }
         if (args.Length == 2 && args[0] == "--mystic-readable-content-root")

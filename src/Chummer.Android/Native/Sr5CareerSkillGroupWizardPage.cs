@@ -67,14 +67,20 @@ public sealed class Sr5CareerSkillGroupWizardPage : NativePageBase
         ArgumentNullException.ThrowIfNull(coordinator);
         ArgumentNullException.ThrowIfNull(editor);
         ISr5CareerCheckpointOwnerAuthority ownerAuthority = coordinator.CreateSkillGroupCheckpointOwnerAuthority();
+        // An explicit reselection can return to the same owner, workspace and revision.
+        // Keep the durable checkpoint available to the next wizard only.
+        long activation = coordinator.CaptureAfterRunRewardBinding(Guid.Empty).ActivationGeneration;
         var account = coordinator.State.DisplayOwnerContext;
+        bool IsCurrent() => account is not null && coordinator.IsCareerNavigationOwnerCurrent(account)
+            && coordinator.State.ConflictState is null
+            && coordinator.CaptureAfterRunRewardBinding(Guid.Empty).ActivationGeneration == activation;
         Sr5CareerSkillGroupLiveCheckpointAuthority checkpointAuthority = new(
             ownerAuthority,
             editor,
             () => new RunnerSessionSr5CareerSkillGroupPresenter(coordinator).Binding,
-            () => account is not null && coordinator.IsCareerNavigationOwnerCurrent(account)
-                && coordinator.State.ConflictState is null,
-            () => coordinator.TryAcquireDamageJournalOwner(account, editor.WorkspaceId, out var lease) ? lease : null);
+            IsCurrent,
+            () => IsCurrent() && coordinator.TryAcquireDamageJournalOwner(account, editor.WorkspaceId, out var lease)
+                ? lease : null);
         return new(
             Sr5CareerSkillGroupCheckpointStore.CreateDefault(checkpointAuthority),
             checkpointAuthority);
@@ -865,6 +871,7 @@ public sealed class Sr5CareerSkillGroupReceiptPage : NativePageBase
     private readonly Sr5CareerSkillGroupCheckpointStore _store;
     private readonly ISr5CareerSkillGroupCheckpointAuthority _checkpointAuthority;
     private readonly Label _durability;
+    private readonly Button _acknowledge;
 
     internal Sr5CareerSkillGroupReceiptPage(
         RunnerSessionCoordinator coordinator,
@@ -905,10 +912,15 @@ public sealed class Sr5CareerSkillGroupReceiptPage : NativePageBase
         body.Add(NativeTheme.Card(details));
         _durability = NativeTheme.Body(string.Empty, NativeTheme.Muted);
         body.Add(_durability);
-        Button acknowledge = NativeTheme.PrimaryButton(Text("Continue"));
-        acknowledge.AutomationId = "sr5-career-skill-group-receipt-acknowledge";
-        acknowledge.Clicked += async (_, _) => await RunAsync(async () =>
+        _acknowledge = NativeTheme.PrimaryButton(Text("Continue"));
+        _acknowledge.AutomationId = "sr5-career-skill-group-receipt-acknowledge";
+        _acknowledge.Clicked += async (_, _) => await RunAsync(async () =>
         {
+            if (!_checkpointAuthority.OwnsCurrentRunner(_checkpoint))
+            {
+                Refresh();
+                return;
+            }
             long appearance = CaptureAppearanceGeneration();
             var removed = await Task.Run(() =>
             {
@@ -916,7 +928,8 @@ public sealed class Sr5CareerSkillGroupReceiptPage : NativePageBase
                     Sr5CareerSkillGroupCheckpointCas.From(_checkpoint), _receipt, out var failure);
                 return (Success: success, Blocker: failure);
             });
-            if (!IsCurrentAppearanceGeneration(appearance)) return;
+            if (!IsCurrentAppearanceGeneration(appearance) || !_checkpointAuthority.OwnsCurrentRunner(_checkpoint))
+                return;
             string blocker = removed.Blocker;
             if (!removed.Success)
             {
@@ -925,7 +938,7 @@ public sealed class Sr5CareerSkillGroupReceiptPage : NativePageBase
             }
             await Navigation.PopToRootAsync();
         });
-        body.Add(acknowledge);
+        body.Add(_acknowledge);
         if (NativeTheme.TechnicalDetailsEnabled)
         {
             AddTechnicalDetails();
@@ -1013,6 +1026,13 @@ public sealed class Sr5CareerSkillGroupReceiptPage : NativePageBase
 
     protected override void Refresh()
     {
+        _acknowledge.IsEnabled = _checkpointAuthority.OwnsCurrentRunner(_checkpoint);
+        if (!_acknowledge.IsEnabled)
+        {
+            _durability.Text = Text("Reopen the skill-group wizard for the saved runner to check this receipt.");
+            NativeTheme.BindColor(_durability, global::Microsoft.Maui.Controls.Label.TextColorProperty, NativeTheme.Danger);
+            return;
+        }
         long savedRevision = checked(_checkpoint.Draft.ExpectedContentRevision + 1);
         bool stillExact = Coordinator.State.WorkspaceId == _checkpoint.Draft.WorkspaceId
             && Coordinator.State.ContentRevision == savedRevision

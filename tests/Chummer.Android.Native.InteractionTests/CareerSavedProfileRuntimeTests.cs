@@ -14,10 +14,18 @@ internal static partial class AfterRunAuthorityHarness
     // A retained synthetic, app-finalized runner exercises the same Core source
     // resolver as MauiProgram. Never seed the legacy UI settings catalog: doing
     // so would hide the exact-profile regression this route is meant to detect.
-    internal static async Task RunCareerSavedProfileAsync(string contentRoot, string fixture)
+    internal static async Task RunCareerSavedProfileAsync(string contentRoot, string? fixture)
     {
-        using var json = JsonDocument.Parse(await File.ReadAllTextAsync(fixture));
-        string xml = json.RootElement.GetProperty("Envelope").GetProperty("Payload").GetString()!;
+        string xml;
+        if (fixture is null)
+        {
+            xml = await RunLifeModuleCompletionScenariosAsync(contentRoot, ["save-career-reopen"]);
+        }
+        else
+        {
+            using var json = JsonDocument.Parse(await File.ReadAllTextAsync(fixture));
+            xml = json.RootElement.GetProperty("Envelope").GetProperty("Payload").GetString()!;
+        }
         Require(bool.TryParse(XDocument.Parse(xml).Root!.Element("created")!.Value, out var created) && created,
             "This route requires an app-finalized synthetic Career fixture.");
         using var ui = new IssuedPageUiContext();
@@ -213,8 +221,11 @@ internal static partial class AfterRunAuthorityHarness
         });
     }
 
-    internal static async Task RunCareerSkillGroupDiscardAsync(string contentRoot, string fixture)
+    internal static async Task RunCareerSkillGroupDiscardAsync(string contentRoot, string? fixture)
     {
+        string xml = fixture is null
+            ? await RunLifeModuleCompletionScenariosAsync(contentRoot, ["save-career-reopen"])
+            : await File.ReadAllTextAsync(fixture);
         using var ui = new IssuedPageUiContext();
         await ui.RunAsync(async () =>
         {
@@ -240,7 +251,7 @@ internal static partial class AfterRunAuthorityHarness
             var c = runtime.Coordinator;
             await c.InitializeAsync();
             await AccountStartupTask(c).WaitAsync(TimeSpan.FromSeconds(10));
-            await runtime.LoadRunnerAsync(await File.ReadAllTextAsync(fixture));
+            await runtime.LoadRunnerAsync(xml);
             // Establish a saved baseline and fund the synthetic review without changing group ratings.
             await AwardAsync(100);
             var documents = new FileWorkspaceStore(runtime.StateDirectory);
@@ -292,6 +303,32 @@ internal static partial class AfterRunAuthorityHarness
             Require(fresh.ContentRevision > editor.ContentRevision && freshGroup.GroupRating == group.GroupRating,
                 "An unrelated award submitted the group review.");
             CheckSkillGroupDiscardGuards(editor, fresh, group);
+
+            // The account and saved document stay identical while the user leaves
+            // and returns during the confirmation. Only a new chooser may discard.
+            var departed = new Sr5CareerSkillGroupWizardPage(c, fresh);
+            await navigation.PushAsync(departed, false);
+            using (var alerts = new IssuedPageAlerts(departed, window, confirm: args =>
+            {
+                Require(credentials.CurrentCount == 1, "The original chooser held a lease during confirmation.");
+                ReselectSkillGroupRunner(c);
+                args.SetResult(true);
+            }))
+            {
+                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(departed, "OnAppearing")));
+                var discard = RequireDiscardOnly(departed);
+                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)discard).SendClicked()));
+                Require(alerts.Titles.Count == 2 && alerts.Titles[1] == Sr5CareerFlowStrings.Text("Checkpoint not deleted")
+                    && backend.Read() == reviewed, "Reselecting the same runner discarded its unsubmitted review.");
+                await MinimalPrepareAsync(departed);
+                Require(!discard.IsEnabled, "An old discard button revived on the same saved revision.");
+                await DeliverStaleClickAsync(discard);
+                Require(alerts.Titles.Count == 3 && alerts.Titles[2] == Sr5CareerFlowStrings.Text("Cannot abandon")
+                    && backend.Read() == reviewed, "A stale discard callback removed the retained review.");
+                RequireSameRewardDocument(saved, documents.Get(runtime.Id).Value!);
+            }
+            IssuedPageLifecycle(departed, "OnDisappearing");
+            await navigation.PopAsync(false);
 
             foreach (bool abaDuringConfirmation in new[] { false, true })
             {
@@ -429,6 +466,16 @@ internal static partial class AfterRunAuthorityHarness
             }
             string Number(int value) => value.ToString(System.Globalization.CultureInfo.InvariantCulture);
         });
+    }
+
+    private static void ReselectSkillGroupRunner(RunnerSessionCoordinator coordinator)
+    {
+        var state = coordinator.State;
+        var selection = coordinator.CaptureAfterRunRewardBinding(Guid.Empty);
+        typeof(RunnerSessionCoordinator).GetMethod("AdvanceAfterRunRewardSelection",
+            BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(coordinator, null);
+        Require(coordinator.CaptureAfterRunRewardBinding(Guid.Empty).ActivationGeneration > selection.ActivationGeneration
+            && ReferenceEquals(state, coordinator.State), "Reselection must change only the activation in this control.");
     }
 
     private static void CheckSkillGroupDiscardGuards(CareerSkillGroupAdvanceEditorState editor,
@@ -1014,12 +1061,37 @@ internal static partial class AfterRunAuthorityHarness
             && XNode.DeepEquals(before.Element("improvements"), savedXml.Element("improvements"))
             && XNode.DeepEquals(skillXml.Element("newskills")!.Element("skills"), savedXml.Element("newskills")!.Element("skills")),
             "Atomic group save must retain grants and individual allocations with the exact budget.");
+        // A receipt can outlive a runner selection without any change to the owner
+        // or saved bytes. Reuse the real receipt with an isolated checkpoint.
+        var receiptBackend = new MemoryBackend();
+        string appliedBytes = JsonSerializer.Serialize(groupReceipt);
+        receiptBackend.Write(appliedBytes);
+        var mutationGate = new Sr5CareerMutationOwnerStore(new MemoryBackend());
+        var appliedStore = new Sr5CareerSkillGroupCheckpointStore(receiptBackend, groupCheckpointAuthority, mutationGate);
+        var issuedReceipt = new Sr5CareerSkillGroupReceiptPage(c, result!.Receipt!, groupReceipt,
+            groupAuthority, appliedStore, groupCheckpointAuthority);
+        var acknowledge = MinimalVisible(issuedReceipt).OfType<Button>().Single(
+            x => x.AutomationId == "sr5-career-skill-group-receipt-acknowledge");
+        var appliedCas = Sr5CareerSkillGroupCheckpointCas.From(groupReceipt);
+        Require(acknowledge.IsEnabled && appliedStore.TryRead(out var pendingGroup, out _) && appliedCas.Matches(pendingGroup),
+            "The saved group receipt must start as a current, readable Applied checkpoint.");
+        ReselectSkillGroupRunner(c);
+        typeof(Sr5CareerSkillGroupReceiptPage).GetMethod("Refresh",
+            BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(issuedReceipt, null);
+        Require(!acknowledge.IsEnabled && !appliedStore.TryDeleteApplied(appliedCas, result.Receipt!, out _)
+            && receiptBackend.Read() == appliedBytes, "A stale group receipt acknowledged a later activation.");
         var replay = await c.AdvanceCareerSkillGroupAsync(command);
         Require(replay?.Outcome == CharacterCareerSkillGroupAdvanceServiceOutcome.Replayed
             && replay.Receipt == result!.Receipt, "Group recovery must return its exact original receipt.");
         await runtime.Presenter.LoadAsync(runtime.Id, default);
         var finalSkill = (await c.PrepareCareerActiveSkillAdvanceAsync())!.Skills.Single(row => row.Name == "Computer");
-        var finalGroup = (await c.PrepareCareerSkillGroupAdvanceAsync())!.SkillGroups.Single(row => row.Name == "Close Combat");
+        var reopenedGroups = (await c.PrepareCareerSkillGroupAdvanceAsync())!;
+        var finalGroup = reopenedGroups.SkillGroups.Single(row => row.Name == "Close Combat");
+        var reopenedPage = new Sr5CareerSkillGroupWizardPage(c, reopenedGroups);
+        var reopenedOwner = CareerPageField<ISr5CareerSkillGroupCheckpointAuthority>(reopenedPage, "_checkpointAuthority");
+        var reopenedStore = new Sr5CareerSkillGroupCheckpointStore(receiptBackend, reopenedOwner, mutationGate);
+        Require(reopenedStore.TryDeleteApplied(appliedCas, result.Receipt!, out _) && receiptBackend.Read() == "",
+            "A fresh group wizard could not acknowledge the original receipt.");
         Require(finalSkill.TotalBaseRating == 6 && finalSkill.KarmaPoints == 1
             && finalGroup.GroupRating == 2 && finalGroup.KarmaPoints == 1
             && finalSkill.AvailableKarma == 0 && finalGroup.AvailableKarma == 0,

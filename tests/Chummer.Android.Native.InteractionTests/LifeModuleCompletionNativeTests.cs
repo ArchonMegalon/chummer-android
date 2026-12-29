@@ -2409,11 +2409,21 @@ internal static partial class AfterRunAuthorityHarness
 
     internal static async Task RunLifeModuleCompletionAsync(string contentRoot)
     {
+        await RunLifeModuleCompletionScenariosAsync(contentRoot,
+            ["save-career-reopen", "owner-aba-during-open", "cancel-after-commit",
+             "shell-sync-failure", "owner-aba-during-shell-sync", "cancel-during-shell-sync"]);
+    }
+
+    private static async Task<string> RunLifeModuleCompletionScenariosAsync(
+        string contentRoot, IReadOnlyList<string> scenarios)
+    {
+        // The Career tests can start with the actual saved XML after the producer
+        // has disposed its runtime. No private runner file is required.
+        string? savedXml = null;
         using var ui = new IssuedPageUiContext();
         await ui.RunAsync(async () =>
         {
-            foreach (string scenario in new[] { "save-career-reopen", "owner-aba-during-open", "cancel-after-commit",
-                         "shell-sync-failure", "owner-aba-during-shell-sync", "cancel-during-shell-sync" })
+            foreach (string scenario in scenarios)
             {
                 var owners = new ControlledLinkedOwner();
                 using var cancel = new CancellationTokenSource();
@@ -2527,10 +2537,12 @@ internal static partial class AfterRunAuthorityHarness
                     "Known saved Life Modules runner did not reopen in Career with the current owner-bound shell.");
                 else Require(applied.Blockers.Contains(CharacterCreationFinalizationBlockers.PostCommitReopenRequired),
                     "Cancellation after commit did not preserve the known result/reopen instruction.");
+                if (scenario == "save-career-reopen") savedXml = cold.Document.Content;
                 ui.AssertHealthy();
                 Console.WriteLine("PASS Life Modules native completion: " + scenario);
             }
         });
+        return savedXml ?? throw new InvalidOperationException("Life Modules did not save a Career runner.");
     }
 
     // Observe only the real shell's roster reads. All other calls, including
