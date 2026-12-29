@@ -726,6 +726,7 @@ internal static partial class AfterRunAuthorityHarness
                 navigation, probe, journal, contactId);
             page = throwingReturn.Page;
             var beforeAba = (CareerSocialEntry)Field("_entry")!;
+            var previousClose = Find("sr5-career-contacts-close");
             var guardedEdit = Find("sr5-career-contact-edit-" + index.ToString(CultureInfo.InvariantCulture));
             IssuedPageLifecycle(page, "OnDisappearing");
             await navigation.PushAsync(new ContentPage());
@@ -764,6 +765,23 @@ internal static partial class AfterRunAuthorityHarness
                     || item.AutomationId?.StartsWith("sr5-career-contact-", StringComparison.Ordinal) == true)
                 && !IssuedElements(page).OfType<Label>().Any(label => label.Text == savedNotes || label.Text == lateNotes),
                 "Owner/selection ABA must keep the old page blocked without reads, stale controls or contact disclosure.");
+            await Click(previousClose);
+            Require(ReferenceEquals(navigation.CurrentPage, page)
+                && IssuedElements(page).Any(item => item.AutomationId == "sr5-career-contacts-runner-changed"),
+                "Only the new appearance may close the unavailable Contacts page.");
+            var close = Find("sr5-career-contacts-close");
+            Require(close.IsEnabled && page.Content is Grid layout
+                && layout.Children.OfType<ScrollView>().SingleOrDefault() is { } scroll
+                && !IssuedElements(scroll).Contains(close),
+                "Close must remain reachable outside the scrolling contact list.");
+            var priorStack = page.Navigation.NavigationStack.ToArray();
+            Require(priorStack.Length >= 2 && ReferenceEquals(priorStack[^1], page),
+                "SETUP: stale Contacts must be the current page.");
+            await Click(close);
+            await Click(close);
+            Require(probe.Calls == calls && ReferenceEquals(navigation.CurrentPage, priorStack[^2])
+                && priorStack[^2].Navigation.NavigationStack.SequenceEqual(priorStack.SkipLast(1)),
+                "Close must leave the changed Contacts page exactly once without reading or mutating either runner.");
             Console.WriteLine($"PASS saved Career contact return: linked={account is not null}, one commit per edit, explicit lookup, stale controls and selection changes blocked.");
         }
         finally
