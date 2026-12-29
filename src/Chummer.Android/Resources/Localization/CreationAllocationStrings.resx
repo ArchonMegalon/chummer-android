@@ -1079,7 +1079,7 @@ Karma remaining: {1}</value></data>
   <data name="Completion.VehiclePreference.Pilot" xml:space="preserve"><value>Minimum drone Pilot</value></data>
   <data name="Completion.VehiclePreference.PermitPurchases" xml:space="preserve"><value>Allow vehicle and drone purchase suggestions</value></data>
   <data name="Completion.VehiclePreference.PurchaseHelp" xml:space="preserve"><value>Off by default. Suggested purchases must fit the remaining budget and rules. Nothing changes until Apply.</value></data>
-  <data name="Completion.Progress.CheckingPreference" xml:space="preserve"><value>Checking your AI settings… No suggestion request has been sent.</value></data>
+  <data name="Completion.Progress.CheckingPreference" xml:space="preserve"><value>Checking whether AI is on for this account… No suggestion request has been sent.</value></data>
   <data name="Completion.VehiclePreference.NeedTransport" xml:space="preserve"><value>Choose a transport option.</value></data>
   <data name="Completion.VehiclePreference.NeedDrone" xml:space="preserve"><value>Choose a drone role.</value></data>
   <data name="Completion.VehiclePreference.InvalidSeats" xml:space="preserve"><value>Enter a whole number from 1 to 100 for minimum seats.</value></data>

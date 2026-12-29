@@ -184,6 +184,7 @@ internal static partial class AfterRunAuthorityHarness
             if (IssuedPageField<long>(page, "_appearanceGeneration") == previous)
                 await JoinHostedReviewAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
             await JoinHostedReviewAsync(ui.DrainDispatchedAsyncVoidAsync());
+            if (page is BuildPage) await JoinHostedReviewAsync(page.JoinPageWorkAsync());
             Require(ReferenceEquals(Shell.Current?.CurrentPage, page)
                 && IssuedPageField<long>(page, "_appearanceGeneration") == previous + 1
                 && IssuedPageField<int>(page, "_subscribed") == 1
@@ -432,7 +433,21 @@ internal static partial class AfterRunAuthorityHarness
                         checking.TrySetResult();
                         return release.Task;
                     };
-                    Task tap = ClickHostedAsync(accept);
+                    var roster = (SemaphoreSlim)typeof(RunnerSessionCoordinator)
+                        .GetField("_linkedDataRefreshGate", BindingFlags.Instance | BindingFlags.NonPublic)!
+                        .GetValue(coordinator)!;
+                    Require(await roster.WaitAsync(TimeSpan.FromSeconds(10)), "SETUP: the roster gate is busy.");
+                    Task tap;
+                    try
+                    {
+                        tap = ClickHostedAsync(accept);
+                        await Task.Yield();
+                        Require(!tap.IsCompleted && fixture.StarterAiPreferenceReads == reads && peer.OpenCalls == 0
+                            && alerts.Titles.Count == 0
+                            && CompletionPageControl<ActivityIndicator>(page, "creation-completion-read-progress").IsRunning,
+                            "Rigger preflight must wait visibly for the online roster without a competing account call.");
+                    }
+                    finally { roster.Release(); }
                     try
                     {
                         await checking.Task.WaitAsync(TimeSpan.FromSeconds(10));

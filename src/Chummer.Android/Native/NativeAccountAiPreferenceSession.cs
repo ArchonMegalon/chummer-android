@@ -22,11 +22,11 @@ internal sealed class NativeAccountAiPreferenceSession(IAndroidAccountAiPreferen
         }
     }
 
-    internal async Task<AndroidAccountAiPreferenceResult> ReadAsync()
+    internal async Task<AndroidAccountAiPreferenceResult> ReadAsync(CancellationToken cancellationToken = default)
     {
         if (_busy || !IsCurrent) return new("stale");
         _busy = true; _preference = null;
-        try { return await ReloadAsync(); }
+        try { return await ReloadAsync(cancellationToken); }
         finally { _busy = false; }
     }
 
@@ -51,10 +51,11 @@ internal sealed class NativeAccountAiPreferenceSession(IAndroidAccountAiPreferen
         finally { _busy = false; }
     }
 
-    private async Task<AndroidAccountAiPreferenceResult> ReloadAsync()
+    private async Task<AndroidAccountAiPreferenceResult> ReloadAsync(CancellationToken cancellationToken = default)
     {
-        var result = await transport.ReadAiPreferenceAsync(owner, () => IsCurrent);
-        if (!IsCurrent) return new("stale");
+        if (cancellationToken.IsCancellationRequested) return new("stale");
+        var result = await transport.ReadAiPreferenceAsync(owner, () => IsCurrent, cancellationToken);
+        if (cancellationToken.IsCancellationRequested || !IsCurrent) return new("stale");
         _preference = result.Status == "ready" ? result.Preference : null;
         return result;
     }

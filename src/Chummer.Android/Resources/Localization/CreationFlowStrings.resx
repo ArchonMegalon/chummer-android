@@ -3777,7 +3777,11 @@
   <data name="Completion.Ai.Disabled" xml:space="preserve"><value>Account AI is off or consent is missing. Check your account AI setting before requesting suggestions.</value></data>
   <data name="Completion.Ai.HistoryUnavailable" xml:space="preserve"><value>The service replied, but this device cannot verify the original request's history. Continue editing manually; the request remains on record.</value></data>
   <data name="Completion.Ai.IntentUnavailable" xml:space="preserve"><value>This AI connection cannot send your unsaved preferences or permissions. Keep them, finish those choices in creation, and review again.</value></data>
-  <data name="Completion.Ai.PreferenceUnavailable" xml:space="preserve"><value>The app couldn’t check your account’s AI setting. Check your connection or continue editing manually. No suggestion request was sent.</value></data>
+  <data name="Completion.Ai.Checking" xml:space="preserve"><value>Checking whether AI is enabled…</value></data>
+  <data name="Completion.Ai.CheckAgain" xml:space="preserve"><value>AI unavailable · Check account again</value></data>
+  <data name="Completion.Ai.DisabledTitle" xml:space="preserve"><value>Account AI is off</value></data>
+  <data name="Completion.Ai.NoOriginal" xml:space="preserve"><value>There is no earlier request to check.</value></data>
+  <data name="Completion.Ai.PreferenceUnavailable" xml:space="preserve"><value>We couldn’t confirm whether AI is on for this account. Check your connection and try again. No suggestion request was sent.</value></data>
   <data name="Completion.Ai.PreferenceAccess" xml:space="preserve"><value>The app couldn’t access your account’s AI setting. Check your account link or continue editing manually. No suggestion request was sent.</value></data>
   <data name="Completion.Ai.LinkRequired" xml:space="preserve"><value>Link your account before asking AI to finish this runner.</value></data>
   <data name="Completion.Ai.Missing" xml:space="preserve"><value>The service could not find the original request. Its record is kept; no replacement will be sent.</value></data>

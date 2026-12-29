@@ -1141,6 +1141,7 @@ public sealed class BuildPage : NativePageBase
         CancelCreationRetry();
         Interlocked.Exchange(ref _creationNavigationTraceCount, 0);
         _resetScrollOnNextRefresh = true;
+        ForgetStarterAccount();
         _creationDashboardRouteReadyLifetime?.Cancel();
         _creationDashboardRouteReadyLifetime?.Dispose();
         _creationDashboardRouteReadyLifetime = new CancellationTokenSource();
@@ -1218,6 +1219,7 @@ public sealed class BuildPage : NativePageBase
         _persistedCreationReceipt = null;
         _karmaDashboardSession = null;
         _creationNavigationRefreshLease.DiscardForDeparture();
+        ForgetStarterAccount();
         _creationDashboardRouteReadyLifetime?.Cancel();
         _creationDashboardRouteReadyLifetime?.Dispose();
         _creationDashboardRouteReadyLifetime = null;
@@ -2264,20 +2266,125 @@ public sealed class BuildPage : NativePageBase
         return new(title, detail, canOpen, selected, canOpen ? [] : [blocker]);
     }
 
+    // Typed dashboard projections redraw independently. Share one signed read
+    // for this appearance, never across navigation, unlink or an owner switch.
+    private NativeAccountAiPreferenceSession? _starterAccount;
+    private Task? _starterRead;
+    private Task<RunnerSessionCoordinator.CompletionAiCustodyState>? _starterCustody;
+
+    private void ForgetStarterAccount()
+    {
+        _starterAccount = null;
+        _starterRead = null;
+        _starterCustody = null;
+    }
+
+    private async Task ReadStarterAccountAsync(
+        NativeAccountAiPreferenceSession session, CancellationToken token)
+    {
+        try
+        {
+            await Coordinator.WaitForStarterAccountAsync(token);
+            await session.ReadAsync(token);
+        }
+        // A newly created session has no preference until a signed read succeeds.
+        catch (OperationCanceledException) { }
+        catch (Exception error) when (error is IOException or HttpRequestException or UnauthorizedAccessException
+            or InvalidOperationException or TimeoutException) { }
+    }
+
     private void AddCreationCompletionEntry()
     {
+        if (!Coordinator.Account.IsLinked || _creationDashboardRouteReadyLifetime is not { } lifetime)
+        {
+            ForgetStarterAccount();
+            return;
+        }
+        if (Coordinator.TryGetPendingCreationCompletion(out _, out _, out _)) return;
         var displayed = Coordinator.State;
-        if (!Coordinator.Account.IsLinked || Coordinator.TryGetPendingCreationCompletion(out _, out _, out _)) return;
+        var token = lifetime.Token;
         long generation = _dossierRenderGeneration;
-        bool supported = CreationCompletionPage.Supports(displayed);
-        _body.Add(CreationNavigationRow(
-            CreationCompletionPage.Copy("Title", "Starter suggestions"),
-            supported ? CreationCompletionPage.Copy("Entry", "Optional help with unused points and starter choices. Review before applying, or continue manually.")
-                : CreationCompletionPage.Copy("Unsupported", "Starter suggestions currently support SR5 Priority and Sum-to-Ten. Continue with this build method’s normal creation steps."),
-            () => supported && generation == _dossierRenderGeneration && IsCurrentCreationDashboardPage()
-                && Coordinator.Account.IsLinked && Coordinator.IsCreationFinalizationDisplayCurrent(displayed)
-                    ? Navigation.PushAsync(new CreationCompletionPage(Coordinator)) : Task.CompletedTask,
-            enabled: supported, automationId: "creation-completion-open"));
+        if (_starterAccount is not { IsCurrent: true })
+        {
+            ForgetStarterAccount();
+            _starterAccount = Coordinator.CreateAiPreferenceSession(() => !token.IsCancellationRequested);
+        }
+        var session = _starterAccount;
+        var slot = new VerticalStackLayout { Spacing = 6 };
+        _body.Add(slot);
+        bool Current() => !token.IsCancellationRequested && generation == _dossierRenderGeneration
+            && ReferenceEquals(session, _starterAccount) && Coordinator.Account.IsLinked
+            && !Coordinator.TryGetPendingCreationCompletion(out _, out _, out _)
+            && Coordinator.State.DisplayOwnerContext == displayed.DisplayOwnerContext
+            && Coordinator.State.WorkspaceId == displayed.WorkspaceId;
+        bool CanOpen() => Current() && IsCurrentCreationDashboardPage()
+            && Coordinator.IsCreationFinalizationDisplayCurrent(displayed);
+
+        TrackPageWork(RenderEntryAsync());
+
+        async Task RenderEntryAsync()
+        {
+            if (session is not null)
+            {
+                _starterRead ??= ReadStarterAccountAsync(session, token);
+                if (!_starterRead.IsCompleted)
+                {
+                    var loading = NativeTheme.Body(CreationCompletionPage.Copy("Ai.Checking", "Checking whether AI is enabled…"), NativeTheme.Muted);
+                    loading.AutomationId = "creation-completion-checking-account";
+                    slot.Add(loading);
+                }
+                await _starterRead;
+            }
+            if (!Current()) return;
+            slot.Clear();
+            if (session?.Preference is { Enabled: true })
+            {
+                bool supported = CreationCompletionPage.Supports(displayed);
+                slot.Add(CreationNavigationRow(
+                    CreationCompletionPage.Copy("Title", "Starter suggestions"),
+                    supported ? CreationCompletionPage.Copy("Entry", "Optional help with unused points and starter choices. Review before applying, or continue manually.")
+                        : CreationCompletionPage.Copy("Unsupported", "Starter suggestions currently support SR5 Priority and Sum-to-Ten. Continue with this build method’s normal creation steps."),
+                    () => supported && CanOpen() && session.Preference is { Enabled: true }
+                        ? Navigation.PushAsync(new CreationCompletionPage(Coordinator)) : Task.CompletedTask,
+                    enabled: supported, automationId: "creation-completion-open"));
+                return;
+            }
+
+            // A saved No hides the feature completely. An unread preference
+            // offers only another account read. Neither path can start AI.
+            if (session?.Preference is null)
+            {
+                var retry = NativeTheme.SecondaryButton(CreationCompletionPage.Copy("Ai.CheckAgain", "AI unavailable · Check account again"));
+                retry.AutomationId = "creation-completion-check-account";
+                retry.Clicked += (_, _) =>
+                {
+                    if (!CanOpen()) return;
+                    ForgetStarterAccount();
+                    Refresh();
+                };
+                slot.Add(retry);
+            }
+            if (CreationCompletionPage.Supports(displayed))
+            {
+                RunnerSessionCoordinator.CompletionAiCustodyState custody;
+                try
+                {
+                    _starterCustody ??= Coordinator.ReadCreationCompletionAiCustodyAsync(token);
+                    custody = await _starterCustody;
+                }
+                catch (OperationCanceledException) { return; }
+                if (!Current()) return;
+                if (custody == RunnerSessionCoordinator.CompletionAiCustodyState.Retained)
+                {
+                    string title = CreationCompletionPage.Copy("Ai.Status", "Check original AI request");
+                    slot.Add(CreationNavigationRow(title, null,
+                        () => CanOpen() ? Navigation.PushAsync(new CreationCompletionPage(Coordinator)
+                            { OriginalRequestOnly = true, Title = title }) : Task.CompletedTask,
+                        enabled: true, automationId: "creation-completion-original-open"));
+                }
+            }
+            slot.IsVisible = slot.Children.Count != 0;
+        }
     }
 
     private Border CreationNavigationRow(

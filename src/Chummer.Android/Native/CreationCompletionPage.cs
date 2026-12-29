@@ -75,6 +75,10 @@ public sealed partial class CreationCompletionPage : NativePageBase
     internal sealed record PreviewObservation(string Stage, long ElapsedMilliseconds, string? Outcome);
     internal IReadOnlyList<PreviewObservation> PreviewObservations { get; private set; } = [];
 
+    // A prior operation remains inspectable after opt-out. Removing or
+    // settling its journal must never turn this route into a new request.
+    internal bool OriginalRequestOnly { get; set; }
+
     public CreationCompletionPage(RunnerSessionCoordinator coordinator) : base(coordinator)
     {
         Title = Copy("Title", "Finish this character");
@@ -213,6 +217,7 @@ public sealed partial class CreationCompletionPage : NativePageBase
             _busy = false;
             return;
         }
+        if (OriginalRequestOnly) { _busy = false; return; }
         _busy = true;
         if (!Supports(original)) { _busy = false; return; }
         long inputGeneration = _inputVersion;
@@ -498,7 +503,8 @@ public sealed partial class CreationCompletionPage : NativePageBase
             AddReturnToCreation(appearance, render, stopWaiting: true);
             return;
         }
-        AddCancel(appearance, render);
+        if (OriginalRequestOnly && _proposal is null) AddReturnToCreation(appearance, render);
+        else AddCancel(appearance, render);
         if (_busy && _analysis?.IndeterminateStatus is not null) return;
         RenderSourceRecovery(appearance, render);
         if (_accountLinkDisplay is not null) AddAccountLink(appearance, render);
@@ -516,12 +522,12 @@ public sealed partial class CreationCompletionPage : NativePageBase
             _footer.Add(stop);
         }
         AddAttachedProposalStatus(appearance, render);
-        if (AiRecoveryCurrent() && Suggestions.HasOriginal && !_busy && !Suggestions.Recovering
+        if (!OriginalRequestOnly && AiRecoveryCurrent() && Suggestions.HasOriginal && !_busy && !Suggestions.Recovering
             && _proposal is null && !HasInvalidConfirmedQualityResponse()
             && Coordinator.CanResumeCreationCompletionAi())
             AddAction(_footer, Copy("Ai.ResumeOriginal", "Continue original request"), "creation-completion-ai-resume",
                 () => RecoverAiAsync(cancel: false, resumeInterrupted: true), appearance, render);
-        if (AiRecoveryCurrent() && Suggestions.HasOriginal && _proposal is null && !Coordinator.CanDiscardRecoveredCreationCompletionAi()
+        if (!OriginalRequestOnly && AiRecoveryCurrent() && Suggestions.HasOriginal && _proposal is null && !Coordinator.CanDiscardRecoveredCreationCompletionAi()
             && RenderQualityChoices(appearance, render)) return;
         if (Suggestions.HasOriginal && !_busy && _proposal is null)
         {
@@ -530,7 +536,8 @@ public sealed partial class CreationCompletionPage : NativePageBase
                 ? Copy("Ai.SettledRetained", "The earlier request has finished. Its suggestions cannot be restored here. Discard them explicitly before planning again.")
                 : Copy("Ai.Retained", "An earlier AI request is retained. Check its status; a new request will not be sent."), NativeTheme.Muted));
             if (settled)
-                AddAction(_footer, Copy("Ai.DiscardSettled", "Discard old suggestions and plan again"),
+                AddAction(_footer, OriginalRequestOnly ? Copy("Discard", "Discard suggestions")
+                    : Copy("Ai.DiscardSettled", "Discard old suggestions and plan again"),
                     "creation-completion-ai-discard-settled", DiscardRecoveredAiAsync, appearance, render);
             AddAction(_footer, Copy("Ai.Status", "Check original AI request"), "creation-completion-ai-status",
                 () => RecoverAiAsync(cancel: false), appearance, render);
@@ -545,6 +552,12 @@ public sealed partial class CreationCompletionPage : NativePageBase
             // Empty custody does not resolve missing feedback. Keep the guidance
             // visible without offering new choices or a pending Rigger review.
             AddBlockers(_blockers);
+            return;
+        }
+        if (OriginalRequestOnly && _proposal is null)
+        {
+            if (_blockers.Count != 0) AddBlockers(_blockers);
+            else _body.Add(NativeTheme.Body(Copy("Ai.NoOriginal", "There is no earlier request to check."), NativeTheme.Muted));
             return;
         }
         if (_display is null || !Supports(_display))
@@ -2620,7 +2633,7 @@ public sealed partial class CreationCompletionPage : NativePageBase
             "completion.round.time-budget-unsupported" => Copy("Ai.TimeBudgetUnsupported", "This server cannot accept the requested Finish Character time budget. No new AI round was started. Update the server before starting a new Finish request."),
             "completion.round.complete-capability-unavailable" => Copy("Ai.CompleteUnavailable", "Core cannot yet verify all source, settings, active-effect and campaign requirements for Finish Character. Continue editing manually; no AI completion was accepted."),
             "completion.ai-disabled" => Copy("Ai.Disabled", "Account AI is off or consent was not given. Review your account AI setting before requesting suggestions."),
-            "completion.android.preference-unavailable" => Copy("Ai.PreferenceUnavailable", "The app couldn’t check your account’s AI setting. Check your connection or continue editing manually. No suggestion request was sent."),
+            "completion.android.preference-unavailable" => Copy("Ai.PreferenceUnavailable", "We couldn’t confirm whether AI is on for this account. Check your connection and try again. No suggestion request was sent."),
             "completion.android.preference-access" => Copy("Ai.PreferenceAccess", "The app couldn’t access your account’s AI setting. Check your account link or continue editing manually. No suggestion request was sent."),
             "completion.android.campaign-expired"
                 => Copy("Ai.CampaignExpired", "The campaign check timed out before it finished. Your saved choices are unchanged."),

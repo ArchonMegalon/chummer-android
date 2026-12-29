@@ -123,7 +123,7 @@ internal static partial class AfterRunAuthorityHarness
                 "Canceled quality recovery lost choices/history, promoted approval or blocked a new request.");
         });
         Console.WriteLine("PASS canceled pending quality review preserves unapproved choices/history across cold reopen; new request allowed");
-        using var account = new ContinuationAccountFixture();
+        using var account = new ContinuationAccountFixture() { EnableStarterAi = true };
         await account.LinkAsync("subject", "source-recovery-offline-fixture");
         {
             var owner = account.Owner.Capture();
@@ -227,6 +227,7 @@ internal static partial class AfterRunAuthorityHarness
                 // Retire Shell's completed automatic appearance before observing one lifecycle.
                 IssuedPageLifecycle(root, "OnDisappearing");
                 await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(root, "OnAppearing")));
+                await root.JoinPageWorkAsync();
                 Console.WriteLine("TRACE source recovery: normal Build entry ready");
                 await ClickSourceControlAsync(CompletionPageControl<Button>(root, "creation-completion-open"));
                 var page = (CreationCompletionPage)root.Navigation.NavigationStack.Last();
