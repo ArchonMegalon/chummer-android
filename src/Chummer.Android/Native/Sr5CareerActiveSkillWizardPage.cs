@@ -232,14 +232,19 @@ public sealed class Sr5CareerActiveSkillWizardPage : NativePageBase
         ArgumentNullException.ThrowIfNull(editor);
         PreferencesSr5CareerCheckpointOwnerAuthority ownerAuthority = new();
         var account = coordinator.State.DisplayOwnerContext;
+        // An ordinary save can advance the revision. Reselecting the same runner ends this review.
+        long activation = coordinator.CaptureAfterRunRewardBinding(Guid.Empty).ActivationGeneration;
+        bool IsCurrent() => account is not null && coordinator.IsCareerNavigationOwnerCurrent(account)
+            && coordinator.State.ConflictState is null
+            && coordinator.CaptureAfterRunRewardBinding(Guid.Empty).ActivationGeneration == activation;
         Sr5CareerLiveReviewedCheckpointAuthority reviewedAuthority = new(
             ownerAuthority,
             editor,
             () => new RunnerSessionSr5CareerActiveSkillPresenter(coordinator).Binding,
-            () => account is not null && coordinator.IsCareerNavigationOwnerCurrent(account)
-                && coordinator.State.ConflictState is null,
+            IsCurrent,
             account,
-            () => coordinator.TryAcquireDamageJournalOwner(account, editor.WorkspaceId, out var lease) ? lease : null);
+            () => IsCurrent() && coordinator.TryAcquireDamageJournalOwner(account, editor.WorkspaceId, out var lease)
+                ? lease : null);
         return new(
             Sr5CareerDraftCheckpointStore.CreateDefault(reviewedAuthority),
             reviewedAuthority);
@@ -671,7 +676,8 @@ public sealed class Sr5CareerActiveSkillWizardPage : NativePageBase
             Text("This removes only the durable review checkpoint and does not change the runner."),
             Text("Abandon"),
             Text("Keep"));
-        if (!confirmed || !IsCurrentAppearanceGeneration(appearance) || _checkpoint != review)
+        if (!confirmed || !IsCurrentAppearanceGeneration(appearance) || _checkpoint != review
+            || _reviewedAuthority.CurrentOwnerId != review.OwnerId)
         {
             return;
         }
@@ -683,7 +689,7 @@ public sealed class Sr5CareerActiveSkillWizardPage : NativePageBase
                 : _store.TryDeleteReviewed(expected, out failure);
             return (Success: success, Blocker: failure);
         });
-        if (!IsCurrentAppearanceGeneration(appearance)) return;
+        if (!IsCurrentAppearanceGeneration(appearance) || _reviewedAuthority.CurrentOwnerId != review.OwnerId) return;
         string blocker = removed.Blocker;
         if (!removed.Success)
         {
