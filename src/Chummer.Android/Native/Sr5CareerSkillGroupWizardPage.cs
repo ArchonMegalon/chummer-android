@@ -69,11 +69,11 @@ public sealed class Sr5CareerSkillGroupWizardPage : NativePageBase
         ISr5CareerCheckpointOwnerAuthority ownerAuthority = coordinator.CreateSkillGroupCheckpointOwnerAuthority();
         // An explicit reselection can return to the same owner, workspace and revision.
         // Keep the durable checkpoint available to the next wizard only.
-        long activation = coordinator.CaptureAfterRunRewardBinding(Guid.Empty).ActivationGeneration;
+        long activation = coordinator.RunnerSelectionGeneration;
         var account = coordinator.State.DisplayOwnerContext;
         bool IsCurrent() => account is not null && coordinator.IsCareerNavigationOwnerCurrent(account)
             && coordinator.State.ConflictState is null
-            && coordinator.CaptureAfterRunRewardBinding(Guid.Empty).ActivationGeneration == activation;
+            && coordinator.RunnerSelectionGeneration == activation;
         Sr5CareerSkillGroupLiveCheckpointAuthority checkpointAuthority = new(
             ownerAuthority,
             editor,

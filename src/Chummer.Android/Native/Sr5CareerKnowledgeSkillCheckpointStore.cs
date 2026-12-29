@@ -43,7 +43,8 @@ internal sealed class Sr5CareerKnowledgeSkillLiveCheckpointAuthority(
     RunnerSessionCoordinator? coordinator = null,
     OwnerContextStamp? account = null,
     Func<IDisposable?>? acquireOwner = null,
-    Func<bool>? isAccountCurrent = null) :
+    Func<bool>? isAccountCurrent = null,
+    Func<long>? selectionGeneration = null) :
     ISr5CareerKnowledgeSkillCheckpointAuthority
 {
     private readonly ISr5CareerCheckpointOwnerAuthority _ownerAuthority =
@@ -55,6 +56,7 @@ internal sealed class Sr5CareerKnowledgeSkillLiveCheckpointAuthority(
 
     private readonly Guid _boundOwner = ownerAuthority.CurrentOwnerId;
     private readonly string _boundWorkspace = editor.WorkspaceId.Value;
+    private readonly long? _issuedSelection = selectionGeneration?.Invoke();
     private readonly OwnerContextStamp? _account = account ?? coordinator?.State.DisplayOwnerContext;
     private readonly Func<bool>? _accountIsCurrent = CaptureAccount(coordinator) ?? isAccountCurrent;
 
@@ -107,6 +109,7 @@ internal sealed class Sr5CareerKnowledgeSkillLiveCheckpointAuthority(
     private bool IsBoundCurrent()
         => _boundOwner != Guid.Empty && _ownerAuthority.CurrentOwnerId == _boundOwner
             && (_accountIsCurrent?.Invoke() ?? true)
+            && selectionGeneration?.Invoke() == _issuedSelection
             && _currentBinding().WorkspaceId?.Value == _boundWorkspace;
 
     public Guid CurrentOwnerId => IsBoundCurrent() ? _boundOwner : Guid.Empty;

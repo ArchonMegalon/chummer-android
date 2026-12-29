@@ -83,7 +83,8 @@ public sealed class Sr5CareerKnowledgeSkillWizardPage : NativePageBase
             ownerAuthority,
             editor,
             () => new RunnerSessionSr5CareerKnowledgeSkillPresenter(coordinator).Binding, coordinator,
-            account, () => coordinator.TryAcquireDamageJournalOwner(account, editor.WorkspaceId, out var lease) ? lease : null);
+            account, () => coordinator.TryAcquireDamageJournalOwner(account, editor.WorkspaceId, out var lease) ? lease : null,
+            selectionGeneration: () => coordinator.RunnerSelectionGeneration);
         return new(
             Sr5CareerKnowledgeSkillCheckpointStore.CreateDefault(checkpointAuthority),
             checkpointAuthority);

@@ -84,6 +84,20 @@ public sealed partial class RunnerSessionCoordinator
         return allowNewReward || model.HasRetainedIntent ? model : null;
     }
 
+    // Explicit selection expires an open review even if account, workspace
+    // and saved revision all match. Ordinary same-runner saves keep it live.
+    internal long RunnerSelectionGeneration
+    {
+        get
+        {
+            lock (_afterRunRewardSelectionGate)
+            {
+                ObserveAfterRunRewardWorkspaceLocked(State.WorkspaceId);
+                return _afterRunRewardSelectionGeneration;
+            }
+        }
+    }
+
     // These reads contain no Preferences, controls, XML parsing or file I/O.
     // One immutable presenter state and one selection generation form the frame.
     internal Sr5AfterRunRewardRunnerBinding CaptureAfterRunRewardBinding(Guid ownerId)
