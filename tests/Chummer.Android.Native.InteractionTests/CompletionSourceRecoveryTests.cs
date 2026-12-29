@@ -300,20 +300,21 @@ internal static partial class AfterRunAuthorityHarness
                 await ClickSourceControlAsync(CompletionPageControl<Button>(recovery, "completion-source-return"));
                 IssuedPageLifecycle(recovery, "OnDisappearing");
                 await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
-                var fresh = Field<CharacterCreationCompletionReviewInputs?>("_inputs");
-                Require(fresh is not null, "Fresh Core inputs were not loaded: " + string.Join(",", Field<IReadOnlyList<string>>("_blockers")));
-                Require(!ReferenceEquals(initialInputs, fresh) && runtime.Coordinator.IsCreationCompletionInputsCurrent(fresh!),
-                    "Finish reused stale inputs after the saved fixture revision changed.");
-                // Confirmed gameplay data must change both saved revision and input digest.
-                Require(fresh!.SnapshotDigest != initialInputs!.SnapshotDigest
-                    && runtime.Coordinator.State.ContentRevision > display.ContentRevision
-                    && runtime.Coordinator.State.SavedRevision == runtime.Coordinator.State.ContentRevision,
+                // Retained original custody deliberately defers new proposal inputs.
+                // Explicitly discard the settled cancellation before requiring fresh inputs.
+                Require(Field<CharacterCreationCompletionReviewInputs?>("_inputs") is null
+                    && await runtime.Coordinator.HasCreationCompletionAiCustodyAsync()
+                    && !MinimalVisible(page).Any(x => x.AutomationId == "creation-completion-ai-request"),
+                    "Source return bypassed original-request recovery or offered a new AI request.");
+                var changedDisplay = runtime.Coordinator.State;
+                Require(changedDisplay.ContentRevision > display.ContentRevision
+                    && changedDisplay.SavedRevision == changedDisplay.ContentRevision,
                     "The fixture did not persist a genuinely new revision.");
                 Require(Field<string>("_archetypeId") == choice, "Source recovery lost the selected archetype.");
                 Require(Field<object?>("_proposal") is null && Field<object?>("_review") is null
                     && Field<object?>("_draftReview") is null, "Fresh data inherited old review/approval.");
                 Require(account.CompletionRequests == requests, "Source recovery automatically requested AI.");
-                Console.WriteLine("PASS fresh Core-confirmed contact: new saved revision and gameplay digest, reloaded inputs, preserved preference, no old approval or automatic AI");
+                Console.WriteLine("PASS fresh Core-confirmed contact: new saved revision, inputs deferred for original recovery, preserved preference, no old approval or automatic AI");
                 account.CompletionResponse = (path, _) =>
                 {
                     Require(path.EndsWith("/cancel", StringComparison.Ordinal), "Recovery dispatched a paid route.");
@@ -342,6 +343,18 @@ internal static partial class AfterRunAuthorityHarness
                 requests += 3;
                 Require(account.CompletionRequests == requests && runtime.CompletionCustody.ReadRounds().Single().Retirement?.Canceled == true
                     && !await runtime.Coordinator.HasCreationCompletionAiCustodyAsync(), "Explicit discard lost original history or repeated a paid call.");
+                var fresh = Field<CharacterCreationCompletionReviewInputs?>("_inputs");
+                Require(fresh is not null, "Fresh Core inputs were not loaded after explicit discard: " + string.Join(",", Field<IReadOnlyList<string>>("_blockers")));
+                Require(!ReferenceEquals(initialInputs, fresh) && runtime.Coordinator.IsCreationCompletionInputsCurrent(fresh!),
+                    "Finish reused stale inputs after the saved fixture revision changed.");
+                // Fresh inputs must reflect the confirmed gameplay change without another save.
+                Require(fresh!.SnapshotDigest != initialInputs!.SnapshotDigest
+                    && runtime.Coordinator.State.ContentRevision == changedDisplay.ContentRevision
+                    && runtime.Coordinator.State.SavedRevision == changedDisplay.SavedRevision,
+                    "Fresh inputs lost the changed gameplay digest or recovery changed the saved revision.");
+                Require(Field<string>("_archetypeId") == choice, "Explicit discard lost the selected archetype.");
+                Require(Field<object?>("_proposal") is null && Field<object?>("_review") is null
+                    && Field<object?>("_draftReview") is null, "Fresh data inherited old review/approval after explicit discard.");
                 Require(CompletionPageControl<Button>(page, "creation-completion-ai-request").IsEnabled
                     && !MinimalVisible(page).Any(x => x.AutomationId == "creation-completion-preview"),
                     "A separate new Finish request is unavailable after fresh authoritative inputs.");

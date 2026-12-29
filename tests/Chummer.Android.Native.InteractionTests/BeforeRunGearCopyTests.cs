@@ -90,6 +90,8 @@ internal static partial class AfterRunAuthorityHarness
                 Require(Options().Select(Label).SequenceEqual(new[] { firstCopy, secondCopy, "Flashlight" }),
                     culture + ": show the exact stack count and number only identical labels.");
                 Require(Picker().FontAutoScalingEnabled && Picker().MinimumHeightRequest >= 48, "Copy picker must support large text and touch targets.");
+                var firstIdentity = Node(Options()[0]).Identity;
+                await AssertBeforeRunGearInitialSelectionAsync(page, runtime, service);
                 var located = Options().Take(2).Select((option, index) => Node(option) with
                 { DisplayPath = (index == 0 ? "Go bag > " : "Locker > ") + Node(option).DisplayPath }).ToArray();
                 var described = ((System.Collections.IEnumerable)typeof(Sr5BeforeRunGearPage)
@@ -147,8 +149,10 @@ internal static partial class AfterRunAuthorityHarness
                 if (reconstruct)
                 {
                     // A fresh route has no previous picker or catalog; the
-                    // retained original command still identifies the saved copy.
-                    page = new Sr5BeforeRunGearPage(runtime.Coordinator, await runtime.Coordinator.PrepareBeforeRunGearAsync());
+                    // retained original command still identifies the saved copy,
+                    // ahead of a conflicting earlier saved-identity hint.
+                    var pending = await runtime.Coordinator.PrepareBeforeRunGearAsync();
+                    page = new Sr5BeforeRunGearPage(runtime.Coordinator, pending with { LastSavedEquipment = firstIdentity });
                     navigation = new NavigationPage(page);
                 }
                 await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
@@ -238,5 +242,68 @@ internal static partial class AfterRunAuthorityHarness
                 GC.KeepAlive(parent);
             }
         });
+    }
+
+    private static async Task AssertBeforeRunGearInitialSelectionAsync(
+        NativePageBase page, NativeRewardRuntime runtime, LoadoutGear10819 service)
+    {
+        var frameField = typeof(Sr5BeforeRunGearPage).GetField("_frame", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var refresh = typeof(Sr5BeforeRunGearPage).GetMethod("Refresh", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var frame = (Sr5BeforeRunGearFrame)frameField.GetValue(page)!;
+        var catalog = frame.Catalog!;
+        Picker PickerOn(NativePageBase target) => IssuedElements(target).OfType<Picker>().Single(p => p.AutomationId == "gear1946-chooser");
+        CharacterGearEquipmentState Selected(NativePageBase target)
+        {
+            var picker = PickerOn(target);
+            object option = picker.ItemsSource!.Cast<object>().ElementAt(picker.SelectedIndex);
+            return (CharacterGearEquipmentState)option.GetType().GetProperty("Node")!.GetValue(option)!;
+        }
+        void Render(CharacterCareerGearEquipmentCatalog next)
+        {
+            frameField.SetValue(page, frame with { Catalog = next });
+            refresh.Invoke(page, null);
+        }
+
+        var firstPicker = PickerOn(page);
+        var first = Selected(page).Identity;
+        Require(CharacterGearEquipmentRules.IdentityEquals(first, catalog.Nodes[0].Identity),
+            "SETUP: the first owned item must be displayed before any picker event or review.");
+        var reordered = catalog with { Nodes = catalog.Nodes.Reverse().ToArray() };
+        Render(reordered);
+        Require(CharacterGearEquipmentRules.IdentityEquals(first, Selected(page).Identity),
+            "An initially displayed item must follow its identity when a rebuilt catalog changes order before manual selection.");
+        firstPicker.SelectedIndex = 1;
+        Require(CharacterGearEquipmentRules.IdentityEquals(first, Selected(page).Identity),
+            "A detached picker event must not replace the identity displayed by the rebuilt picker.");
+
+        var beforeRemoval = PickerOn(page);
+        Render(reordered with { Nodes = reordered.Nodes.Where(node => !CharacterGearEquipmentRules.IdentityEquals(first, node.Identity)).ToArray() });
+        Require(PickerOn(page).SelectedIndex == -1
+            && !IssuedElements(page).Any(e => e.AutomationId is "gear1946-review-yes" or "gear1946-review-no"),
+            "Removing the initially displayed item must require a new selection instead of reviewing slot zero.");
+        beforeRemoval.SelectedIndex = 0;
+        Require(PickerOn(page).SelectedIndex == -1,
+            "A stale rebuilt picker must not select a replacement after the displayed item is removed.");
+        Render(reordered);
+        Require(CharacterGearEquipmentRules.IdentityEquals(first, Selected(page).Identity),
+            "The displayed identity must survive a missing catalog entry and be restored when that item returns.");
+
+        Render(catalog);
+        service.ReverseNodes = true;
+        try
+        {
+            await (Task)typeof(Sr5BeforeRunGearPage).GetMethod("ReloadSameSelectionAsync", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(page, null)!;
+            Require(CharacterGearEquipmentRules.IdentityEquals(first, Selected(page).Identity),
+                "A service refresh must retain the initially displayed identity without a picker event or review.");
+        }
+        finally { service.ReverseNodes = false; }
+        Render(catalog);
+
+        var savedPage = new Sr5BeforeRunGearPage(runtime.Coordinator, frame with { LastSavedEquipment = catalog.Nodes[1].Identity });
+        refresh.Invoke(savedPage, null);
+        Require(CharacterGearEquipmentRules.IdentityEquals(catalog.Nodes[1].Identity, Selected(savedPage).Identity),
+            "A saved identity must take precedence over the default first row on its initial render.");
+        Require(service.Commits == 0 && service.Previews == 0,
+            "Initial selection, stale picker events and reordered refresh must not review or save equipment.");
     }
 }
