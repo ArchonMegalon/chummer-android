@@ -902,7 +902,7 @@ internal static partial class AfterRunAuthorityHarness
                     && Find<Entry>(page, "sr5-downtime-calendar-iso-week").Text == "15",
                     "Returning from completion changed same-workspace training or Calendar input.");
             }
-            async Task OpenCompletion(Guid id)
+            async Task OpenCompletion(Guid id, bool checkLoading = false)
             {
                 calendarCompletion = Training<Button>("complete-" + id.ToString("D"));
                 await Click(page, calendarCompletion);
@@ -910,8 +910,34 @@ internal static partial class AfterRunAuthorityHarness
                 completion = navigation.CurrentPage as Sr5DowntimeTrainingCompletionPage;
                 Require(completion is not null, "The saved plan did not open its supported completion page.");
                 await RequireLateCalendarCompletionIgnored();
-                await ui.BeginAsyncVoid(() => IssuedPageLifecycle(completion!, "OnAppearing"));
-                await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(TimeSpan.FromSeconds(45));
+                async Task Appear()
+                {
+                    await ui.BeginAsyncVoid(() => IssuedPageLifecycle(completion!, "OnAppearing"));
+                    await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(TimeSpan.FromSeconds(45));
+                }
+                if (!checkLoading) { await Appear(); return; }
+
+                await backend.RequireOffUiAsync(async () =>
+                {
+                    backend.PauseNextRead();
+                    int before = backend.Reads;
+                    Task pending = ui.BeginAsyncVoid(() => IssuedPageLifecycle(completion!, "OnAppearing"));
+                    int reads;
+                    try
+                    {
+                        await backend.ReadStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                        reads = probe.Reads;
+                        Require(!pending.IsCompleted && Completion<ActivityIndicator>("progress").IsRunning,
+                            "The completion page must show progress while its plan is locked.");
+                        IssuedPageLifecycle(completion!, "OnDisappearing");
+                    }
+                    finally { backend.ReleaseRead(); }
+                    await pending.WaitAsync(TimeSpan.FromSeconds(15));
+                    await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(TimeSpan.FromSeconds(15));
+                    Require(backend.Reads == before + 1 && reads == probe.Reads,
+                        "A retired completion read started another lookup or advancement.");
+                }, "Leave training during plan read", 1, 0);
+                await backend.RequireOffUiAsync(Appear, "Reload planned training", 1, 0);
             }
             async Task ReviewCompletion(Sr5TrainingSubject subject)
             {
@@ -1015,7 +1041,7 @@ internal static partial class AfterRunAuthorityHarness
                         && !Training<Label>("saved").Text.Contains("Status: Advancement saved"),
                         "A plan without a purchase must remain planned.");
                     KeepInputs();
-                    await OpenCompletion(plan.OperationId);
+                    await OpenCompletion(plan.OperationId, checkLoading: true);
                     await ReviewCompletion(subject);
                     var linked = Read(plan.OperationId);
                     Require(linked.AttributeAdvancement is { Receipt: null }
@@ -1091,6 +1117,69 @@ internal static partial class AfterRunAuthorityHarness
                 IssuedPageLifecycle(completion!, "OnDisappearing");
                 await navigation.PopAsync();
                 completion = null;
+                // The purchases reader must remain usable while another training
+                // action owns the journal lock. It must not replay Calendar or Apply.
+                var historyPage = new Sr5TrainingPurchasesPage(runtime.Coordinator, plans);
+                await navigation.PushAsync(historyPage);
+                async Task ShowHistory()
+                {
+                    await ui.BeginAsyncVoid(() => IssuedPageLifecycle(historyPage, "OnAppearing"));
+                    await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(TimeSpan.FromSeconds(45));
+                }
+                string purchaseId = "sr5-training-purchase-" + attributePlan.OperationId.ToString("D");
+                int purchaseWrites = backend.Writes, purchasesApplied = probe.AttributeApplies, saves = probe.Saves;
+                await backend.RequireOffUiAsync(ShowHistory, "Read history", 1, 0);
+                var formerPurchase = Find<Button>(historyPage, purchaseId);
+                var formerReload = Find<Button>(historyPage, "sr5-training-purchases-reload");
+                await backend.RequireOffUiAsync(async () =>
+                {
+                    backend.PauseNextRead();
+                    int beforeTap = backend.Reads;
+                    Task pending = ui.BeginAsyncVoid(() => ((IButtonController)formerPurchase).SendClicked());
+                    try
+                    {
+                        await backend.ReadStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                        Require(!pending.IsCompleted && navigation.CurrentPage == historyPage
+                            && Find<ActivityIndicator>(historyPage, "sr5-training-purchases-progress").IsRunning,
+                            "A held purchase read must show progress before navigation.");
+                        ((IButtonController)formerPurchase).SendClicked();
+                        ((IButtonController)formerReload).SendClicked();
+                        IssuedPageLifecycle(historyPage, "OnDisappearing");
+                    }
+                    finally { backend.ReleaseRead(); }
+                    await pending.WaitAsync(TimeSpan.FromSeconds(15));
+                    await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(TimeSpan.FromSeconds(15));
+                    Require(backend.Reads == beforeTap + 1 && navigation.CurrentPage == historyPage,
+                        "A retired purchase result navigated or a second tap repeated the read.");
+                }, "Review departing purchase", 1, 0);
+                await backend.RequireOffUiAsync(ShowHistory, "Reopen history", 1, 0);
+                int historyReads = backend.Reads;
+                ((IButtonController)formerReload).SendClicked();
+                ((IButtonController)formerPurchase).SendClicked();
+                await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(TimeSpan.FromSeconds(15));
+                Require(historyReads == backend.Reads && navigation.CurrentPage == historyPage,
+                    "Retired purchase controls performed I/O on the new appearance.");
+                await backend.RequireOffUiAsync(async () =>
+                {
+                    await Click(historyPage, Find<Button>(historyPage, purchaseId));
+                    IssuedPageLifecycle(historyPage, "OnDisappearing");
+                    completion = navigation.CurrentPage as Sr5DowntimeTrainingCompletionPage;
+                    Require(completion is not null && typeof(Sr5DowntimeTrainingCompletionPage).GetField("_receiptOnly", flags)!.GetValue(completion) is true,
+                        "Training history must navigate to the read-only purchase.");
+                    await ui.BeginAsyncVoid(() => IssuedPageLifecycle(completion!, "OnAppearing"));
+                    await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(TimeSpan.FromSeconds(45));
+                }, "Open and revalidate the saved purchase", 3, 0);
+                string historyStatus = Completion<Label>("status").Text ?? "";
+                Require((historyStatus.Contains(Sr5CareerFlowStrings.Text("Original purchase saved. Checking has changed nothing."))
+                        || historyStatus.Contains(Sr5CareerFlowStrings.Text("This training plan matches a past purchase.")))
+                    && backend.Writes == purchaseWrites && probe.AttributeApplies == purchasesApplied && probe.Saves == saves,
+                    "Inspecting the retained purchase lost the receipt or changed saved state.");
+                RequireSameRewardDocument(saved, workspaceStore.Get(runtime.Id).Value!);
+                IssuedPageLifecycle(completion!, "OnDisappearing");
+                await navigation.PopAsync();
+                completion = null;
+                await navigation.PopAsync();
+
                 backend.PauseNextRead();
                 int departingReads = backend.Reads;
                 Task departing = ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing"));
@@ -1525,6 +1614,30 @@ internal static partial class AfterRunAuthorityHarness
                     && Read(plan.OperationId).Digest == recovered.Digest && backend.Writes == writes
                     && probe.AttributeApplies == 1 && probe.Saves == saves + 1,
                     "Calendar return did not show the recovered original purchase without redispatch.");
+                RequireSameRewardDocument(saved, workspaceStore.Get(runtime.Id).Value!);
+
+                // Exercise a new selection of the same runner. The presenter and both
+                // revisions stay identical, so comparing only the display would pass.
+                await OpenCompletion(plan.OperationId);
+                var staleRecovery = Completion<Button>("recover");
+                Require(staleRecovery.IsVisible && staleRecovery.IsEnabled,
+                    "The saved purchase must offer an original-result check before reselection.");
+                int readsBeforeReselection = backend.Reads;
+                reads = probe.Reads;
+                var displayed = runtime.Coordinator.State;
+                var priorSelection = runtime.Coordinator.CaptureAfterRunRewardBinding(Guid.Empty);
+                typeof(RunnerSessionCoordinator).GetMethod("AdvanceAfterRunRewardSelection", flags)!
+                    .Invoke(runtime.Coordinator, null);
+                Require(runtime.Coordinator.CaptureAfterRunRewardBinding(Guid.Empty).ActivationGeneration
+                        > priorSelection.ActivationGeneration && ReferenceEquals(displayed, runtime.Coordinator.State),
+                    "The same runner must have a new activation and an unchanged display.");
+                await ui.BeginAsyncVoid(() => ((IButtonController)staleRecovery).SendClicked())
+                    .WaitAsync(TimeSpan.FromSeconds(15));
+                await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(TimeSpan.FromSeconds(15));
+                Require(completion!.Content?.AutomationId == "sr5-training-completion-expired"
+                    && backend.Reads == readsBeforeReselection && probe.Reads == reads
+                    && backend.Writes == writes && probe.AttributeApplies == 1 && probe.Saves == saves + 1,
+                    "A previous training page survived reselection or accessed the purchase after it expired.");
                 RequireSameRewardDocument(saved, workspaceStore.Get(runtime.Id).Value!);
                 Console.WriteLine("PASS Legacy attribute training lost save and link replies: cold Calendar returns, independent saved proof, missing/mismatched evidence and stale appearance refusal, second-proof departure and fresh appearance, explicit original receipt linkage and resumed Applied acknowledgment, one expense and no replay.");
             }

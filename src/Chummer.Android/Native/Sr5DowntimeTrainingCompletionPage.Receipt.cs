@@ -30,9 +30,20 @@ public sealed partial class Sr5DowntimeTrainingCompletionPage
         _status.Text = Text("Checking the saved advancement…");
         try
         {
-            var plan = _plans.Read(_plan.OwnerId, _plan.Binding.WorkspaceId)
-                .Single(p => p.OperationId == _plan.OperationId);
-            if (plan.AttributeAdvancement is not { } link) throw new InvalidOperationException();
+            // Capture the immutable row before yielding. Recovery and page changes
+            // can replace _plan while the journal is locked by another writer.
+            var issued = _plan;
+            var captured = Coordinator.State;
+            long activation = Coordinator.CaptureAfterRunRewardBinding(Guid.Empty).ActivationGeneration;
+            bool SameSelection() => Coordinator.IsWizardRecoveryContextCurrent(captured)
+                && Coordinator.CaptureAfterRunRewardBinding(Guid.Empty).ActivationGeneration == activation;
+            var plan = await Task.Run(() => _plans.Read(issued.OwnerId, issued.Binding.WorkspaceId)
+                .Single(p => p.OperationId == issued.OperationId), token);
+            token.ThrowIfCancellationRequested();
+            if (!IsCurrentAppearanceGeneration(appearance)) return;
+            RequireEntry();
+            if (!SameSelection() || (_receiptOnly && issued.Digest != plan.Digest)
+                || plan.AttributeAdvancement is not { } link) throw new InvalidOperationException();
             var draft = link.Checkpoint.Draft;
             var original = draft.ToRequest();
             var action = new WorkspaceAttributeAdvance(original.ExpectedAttribute, original.ExpectedLogicalRevision,
@@ -40,8 +51,6 @@ public sealed partial class Sr5DowntimeTrainingCompletionPage
                 original.ExpenseId, original.ExpenseDateLocal);
             var request = new WorkspaceWizardRequest(original.WorkspaceId, original.ExpectedContentRevision,
                 WorkspaceWizardTransaction.OperationIdentity(original.WorkspaceId, original.ExpectedContentRevision, action), action);
-            var captured = Coordinator.State;
-            long activation = Coordinator.CaptureAfterRunRewardBinding(Guid.Empty).ActivationGeneration;
             var presenter = new GuardedAttributePresenter(new RunnerSessionSr5CareerAttributePresenter(Coordinator), RequireEntry);
             CareerAttributeAdvanceEditorState? editor = null;
             WorkspaceWizardResult? lookup = null;
@@ -52,13 +61,17 @@ public sealed partial class Sr5DowntimeTrainingCompletionPage
                 return true;
             }, token);
             token.ThrowIfCancellationRequested();
-            RequireEntry();
             if (!IsCurrentAppearanceGeneration(appearance)) return;
-            if (!Coordinator.IsWizardRecoveryContextCurrent(captured)
-                || editor is null || editor.WorkspaceId != original.WorkspaceId
-                || editor.ContentRevision != captured.ContentRevision
-                || _plans.Read(plan.OwnerId, plan.Binding.WorkspaceId).Single(p => p.OperationId == plan.OperationId).Digest != plan.Digest)
+            RequireEntry();
+            if (!SameSelection() || editor is null || editor.WorkspaceId != original.WorkspaceId
+                || editor.ContentRevision != captured.ContentRevision)
                 throw new InvalidOperationException();
+            var digest = await Task.Run(() => _plans.Read(plan.OwnerId, plan.Binding.WorkspaceId)
+                .Single(p => p.OperationId == plan.OperationId).Digest, token);
+            token.ThrowIfCancellationRequested();
+            if (!IsCurrentAppearanceGeneration(appearance)) return;
+            RequireEntry();
+            if (digest != plan.Digest || !SameSelection()) throw new InvalidOperationException();
 
             var attributes = editor.Attributes.Where(q => q.Identity == draft.Quote.Identity).Take(2).ToArray();
             if (attributes.Length != 1) throw new InvalidOperationException();
@@ -166,7 +179,7 @@ public sealed partial class Sr5DowntimeTrainingCompletionPage
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
-            if (EntryCurrent() && IsCurrentAppearanceGeneration(appearance))
+            if (IsCurrentAppearanceGeneration(appearance) && EntryCurrent())
                 _status.Text = Text("Purchase check unavailable. Keep the original plan and check again; do not repeat the purchase.");
         }
         finally

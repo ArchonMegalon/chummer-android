@@ -11,11 +11,15 @@ public sealed class Sr5TrainingPurchasesPage : NativePageBase
     private readonly VerticalStackLayout _body = new() { Padding = new Thickness(20), Spacing = 12 };
     private IReadOnlyList<Sr5DowntimeTrainingPlan> _purchases = [];
     private bool _loading, _unavailable, _expired, _opening;
+    private readonly long _entryActivation;
+    private long _render;
+    private CancellationTokenSource? _openLifetime;
 
     internal Sr5TrainingPurchasesPage(RunnerSessionCoordinator coordinator,
         Sr5DowntimeTrainingStore? plans = null) : base(coordinator)
     {
         _entry = coordinator.State;
+        _entryActivation = coordinator.CaptureAfterRunRewardBinding(Guid.Empty).ActivationGeneration;
         _plans = plans;
         Title = Text("Training purchases");
         AutomationId = "sr5-training-purchases-page";
@@ -29,11 +33,21 @@ public sealed class Sr5TrainingPurchasesPage : NativePageBase
     protected override Task InitializeForAppearanceAsync(CancellationToken token) => Task.CompletedTask;
     protected override Task PrepareForAppearanceRefreshAsync(CancellationToken token) => LoadAsync(token);
 
+    protected override void OnDisappearing()
+    {
+        _openLifetime?.Cancel();
+        _opening = false;
+        _purchases = [];
+        _loading = true;
+        base.OnDisappearing();
+    }
+
     private bool Current()
     {
         var state = Coordinator.State;
         if (_entry.DisplayOwnerContext is not { IsValid: true } || _entry.WorkspaceId is null
             || state.DisplayOwnerContext != _entry.DisplayOwnerContext || state.WorkspaceId != _entry.WorkspaceId
+            || Coordinator.CaptureAfterRunRewardBinding(Guid.Empty).ActivationGeneration != _entryActivation
             || state.ContentRevision != _entry.ContentRevision || state.SavedRevision != _entry.SavedRevision)
             _expired = true;
         return !_expired;
@@ -70,7 +84,7 @@ public sealed class Sr5TrainingPurchasesPage : NativePageBase
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
-            _unavailable = true;
+            if (IsCurrentAppearanceGeneration(appearance)) _unavailable = true;
         }
         finally
         {
@@ -78,30 +92,50 @@ public sealed class Sr5TrainingPurchasesPage : NativePageBase
         }
     }
 
-    private async Task OpenAsync(Sr5DowntimeTrainingPlan plan, long appearance)
+    private bool CanSelect(long appearance, long render) =>
+        !_loading && !_opening && _render == render && IsCurrentAppearanceGeneration(appearance)
+        && Navigation.ModalStack.Count == 0 && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this);
+
+    private async Task OpenAsync(Sr5DowntimeTrainingPlan plan, long appearance, long render)
     {
-        if (_loading || _opening || !Readable() || !IsCurrentAppearanceGeneration(appearance)
-            || !ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this)) return;
+        if (!CanSelect(appearance, render) || !Readable()) return;
+        using var lifetime = new CancellationTokenSource();
+        _openLifetime = lifetime;
         _opening = true;
+        Refresh();
         try
         {
-            var current = _plans!.Read(plan.OwnerId, plan.Binding.WorkspaceId)
-                .Single(p => p.OperationId == plan.OperationId);
+            // The journal lock can be held by a pending save. Never wait for it on the UI thread.
+            var store = _plans!;
+            var current = await Task.Run(() => store.Read(plan.OwnerId, plan.Binding.WorkspaceId)
+                .Single(p => p.OperationId == plan.OperationId), lifetime.Token);
+            if (lifetime.IsCancellationRequested || !IsCurrentAppearanceGeneration(appearance)
+                || Navigation.ModalStack.Count != 0 || !ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this)) return;
             if (current.Digest != plan.Digest || !Readable()) throw new InvalidOperationException();
-            await Navigation.PushAsync(new Sr5DowntimeTrainingCompletionPage(Coordinator, _plans, current,
+            await Navigation.PushAsync(new Sr5DowntimeTrainingCompletionPage(Coordinator, store, current,
                 receiptOnly: true));
         }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
+            if (lifetime.IsCancellationRequested || !IsCurrentAppearanceGeneration(appearance)) return;
             _purchases = [];
             _unavailable = true;
-            Refresh();
         }
-        finally { _opening = false; }
+        finally
+        {
+            if (ReferenceEquals(_openLifetime, lifetime)) _openLifetime = null;
+            if (IsCurrentAppearanceGeneration(appearance))
+            {
+                _opening = false;
+                Refresh();
+            }
+        }
     }
 
     protected override void Refresh()
     {
+        long render = ++_render;
+        long appearance = CaptureAppearanceGeneration();
         _body.Clear();
         _body.Add(NativeTheme.Title(Title));
         if (!Current())
@@ -110,10 +144,10 @@ public sealed class Sr5TrainingPurchasesPage : NativePageBase
             return;
         }
         _body.Add(NativeTheme.Body(Text("View past attribute training purchases without changing your runner."), NativeTheme.Muted));
-        if (_loading)
+        if (_loading || _opening)
         {
             _body.Add(new ActivityIndicator { IsRunning = true, AutomationId = "sr5-training-purchases-progress" });
-            AddStatus("Loading training purchases…", "loading");
+            AddStatus(_opening ? "Checking the saved advancement…" : "Loading training purchases…", "loading");
             return;
         }
         if (_unavailable || !Readable())
@@ -122,19 +156,18 @@ public sealed class Sr5TrainingPurchasesPage : NativePageBase
             AddStatus("No linked attribute training purchases for this runner.", "empty");
         else
         {
-            long appearance = CaptureAppearanceGeneration();
             foreach (var plan in _purchases)
             {
                 var quote = plan.AttributeAdvancement!.Checkpoint.Draft.Quote;
                 _body.Add(NativeTheme.NavigationRow(plan.Goal,
                     Format("{0}: {1} → {2} · {3} Karma", quote.DisplayName,
                         quote.EffectiveValue, quote.TargetValue, quote.KarmaCost),
-                    () => OpenAsync(plan, appearance), automationId: "sr5-training-purchase-" + plan.OperationId.ToString("D")));
+                    () => OpenAsync(plan, appearance, render), automationId: "sr5-training-purchase-" + plan.OperationId.ToString("D")));
             }
         }
         var reload = NativeTheme.SecondaryButton(Text("Reload training purchases"));
         reload.AutomationId = "sr5-training-purchases-reload";
-        reload.Clicked += async (_, _) => { if (!_loading && !_opening) await LoadAsync(); };
+        reload.Clicked += async (_, _) => { if (CanSelect(appearance, render)) await LoadAsync(); };
         _body.Add(reload);
     }
 

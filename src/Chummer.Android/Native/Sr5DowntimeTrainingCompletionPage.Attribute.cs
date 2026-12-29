@@ -19,8 +19,7 @@ public sealed partial class Sr5DowntimeTrainingCompletionPage
 
     private async Task LoadAttributeAsync(CancellationToken token)
     {
-        RequireEntry();
-        _plan = _plans.Read(_plan.OwnerId, _plan.Binding.WorkspaceId).Single(p => p.OperationId == _plan.OperationId);
+        if (!await ReadTrainingPlanAsync(token)) return;
         var presenter = new GuardedAttributePresenter(new RunnerSessionSr5CareerAttributePresenter(Coordinator), RequireEntry);
         CareerAttributeAdvanceEditorState? editor = null;
         Sr5DowntimeCalendarPhoneLoadResult load = new(null, null, null);
@@ -202,8 +201,7 @@ public sealed partial class Sr5DowntimeTrainingCompletionPage
 
     private async Task RecoverAttributeAsync()
     {
-        RequireEntry();
-        _plan = _plans.Read(_plan.OwnerId, _plan.Binding.WorkspaceId).Single(p => p.OperationId == _plan.OperationId);
+        if (!await ReadTrainingPlanAsync(completingApply: true)) return;
         if (_plan.AttributeAdvancement is not { } link || _attributeCareer is null) return;
         if (link.Receipt is not null)
         {

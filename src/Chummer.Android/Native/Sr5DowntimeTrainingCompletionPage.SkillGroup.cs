@@ -15,8 +15,7 @@ public sealed partial class Sr5DowntimeTrainingCompletionPage
 
     private async Task LoadSkillGroupAsync(CancellationToken token)
     {
-        RequireEntry();
-        _plan = _plans.Read(_plan.OwnerId, _plan.Binding.WorkspaceId).Single(p => p.OperationId == _plan.OperationId);
+        if (!await ReadTrainingPlanAsync(token)) return;
         var presenter = new GuardedSkillGroupPresenter(new RunnerSessionSr5CareerSkillGroupPresenter(Coordinator), RequireEntry);
         try { _groupEditor = await presenter.LoadSkillGroupsAsync(token); }
         catch (InvalidOperationException error) when (error.Message == "skill_group_owner_lease_unavailable")
@@ -129,13 +128,12 @@ public sealed partial class Sr5DowntimeTrainingCompletionPage
         { _status.Text = Text(result.Message); return; }
         if (!_groupCheckpoints.TryRecordAuthoritativeResolution(Sr5CareerSkillGroupCheckpointCas.From(applying), result.Resolution, out _, out blocker))
             throw new InvalidOperationException(blocker);
-        await RecoverSkillGroupAsync();
+        await RecoverSkillGroupAsync(completingApply: true);
     }
 
-    private async Task RecoverSkillGroupAsync()
+    private async Task RecoverSkillGroupAsync(bool completingApply)
     {
-        RequireEntry();
-        _plan = _plans.Read(_plan.OwnerId, _plan.Binding.WorkspaceId).Single(p => p.OperationId == _plan.OperationId);
+        if (!await ReadTrainingPlanAsync(completingApply: completingApply)) return;
         if (_plan.SkillGroupAdvancement is not { } link || _groupCareer is null) return;
         if (link.Receipt is not null)
         {
