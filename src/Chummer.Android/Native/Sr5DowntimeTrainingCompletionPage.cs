@@ -14,6 +14,7 @@ public sealed partial class Sr5DowntimeTrainingCompletionPage : NativePageBase
     private readonly long _receiptRevision, _receiptSavedRevision;
     private Sr5DowntimeTrainingPlan _plan;
     private readonly OwnerContextStamp? _entryOwner;
+    private readonly long _entryActivation;
     private readonly ISr5CareerCheckpointOwnerAuthority _localOwner = new PreferencesSr5CareerCheckpointOwnerAuthority();
     private readonly Picker _skills;
     private readonly Entry _date, _gm;
@@ -42,6 +43,7 @@ public sealed partial class Sr5DowntimeTrainingCompletionPage : NativePageBase
         _plans = plans;
         _plan = plan;
         _entryOwner = coordinator.State.DisplayOwnerContext;
+        _entryActivation = coordinator.CaptureAfterRunRewardBinding(Guid.Empty).ActivationGeneration;
         RequireEntry();
         if (plan.Subject is not (Sr5TrainingSubject.ActiveSkill or Sr5TrainingSubject.Attribute
             or Sr5TrainingSubject.SkillGroup or Sr5TrainingSubject.KnowledgeOrLanguage)
@@ -153,6 +155,7 @@ public sealed partial class Sr5DowntimeTrainingCompletionPage : NativePageBase
     {
         var state = Coordinator.State;
         return _entryOwner is { IsValid: true } owner && state.DisplayOwnerContext == owner
+            && Coordinator.CaptureAfterRunRewardBinding(Guid.Empty).ActivationGeneration == _entryActivation
             && owner.Owner.NormalizedValue == _plan.OwnerId && state.WorkspaceId?.Value == _plan.Binding.WorkspaceId
             && (!_receiptOnly || (state.ContentRevision == _receiptRevision && state.SavedRevision == _receiptSavedRevision
                 && !state.IsDirty));
@@ -221,13 +224,43 @@ public sealed partial class Sr5DowntimeTrainingCompletionPage : NativePageBase
         }
     }
 
+    // All four subjects share one journal lock. Keep waits off the UI thread.
+    // Once Apply has durably recorded a resolution it may still link its receipt
+    // after Back. An ordinary load or recovery tap belongs to just one appearance.
+    private async Task<bool> ReadTrainingPlanAsync(CancellationToken token = default, bool completingApply = false)
+    {
+        RequireEntry();
+        long appearance = CaptureAppearanceGeneration();
+        if (!completingApply && !IsCurrentAppearanceGeneration(appearance)) return false;
+        var issued = _plan;
+        var selection = Coordinator.CaptureAfterRunRewardBinding(Guid.Empty);
+        var plan = await Task.Run(() => _plans.Read(issued.OwnerId, issued.Binding.WorkspaceId)
+            .Single(p => p.OperationId == issued.OperationId), token);
+        token.ThrowIfCancellationRequested();
+        if (!completingApply && !IsCurrentAppearanceGeneration(appearance)) return false;
+        RequireEntry();
+        var current = Coordinator.CaptureAfterRunRewardBinding(Guid.Empty);
+        if (!ReferenceEquals(_plan, issued)) return false;
+        if (selection.ActivationGeneration != current.ActivationGeneration
+            || selection.ContentRevision != current.ContentRevision || selection.SavedRevision != current.SavedRevision
+            || plan.Subject != issued.Subject || plan.Phase != issued.Phase || plan.Binding != issued.Binding
+            || plan.StartsOn != issued.StartsOn || plan.EndsBefore != issued.EndsBefore
+            || plan.Goal != issued.Goal || plan.SchedulingAuthority != issued.SchedulingAuthority)
+        {
+            _expired = true;
+            Refresh();
+            return false;
+        }
+        _plan = plan;
+        return true;
+    }
+
     private async Task LoadAsync(CancellationToken cancellationToken = default)
     {
         if (IsAttribute) { await LoadAttributeAsync(cancellationToken); return; }
         if (IsSkillGroup) { await LoadSkillGroupAsync(cancellationToken); return; }
         if (IsKnowledge) { await LoadKnowledgeSkillAsync(cancellationToken); return; }
-        RequireEntry();
-        _plan = _plans.Read(_plan.OwnerId, _plan.Binding.WorkspaceId).Single(p => p.OperationId == _plan.OperationId);
+        if (!await ReadTrainingPlanAsync(cancellationToken)) return;
         var presenter = new GuardedPresenter(new RunnerSessionSr5CareerActiveSkillPresenter(Coordinator), RequireEntry);
         _editor = await presenter.LoadActiveSkillsAsync(cancellationToken);
         var load = await new RunnerSessionSr5DowntimeCalendarAuthority(Coordinator).LoadAsync(cancellationToken);
@@ -344,16 +377,17 @@ public sealed partial class Sr5DowntimeTrainingCompletionPage : NativePageBase
         { _status.Text = Text(result.Message); return; }
         if (!_checkpoints.TryRecordAuthoritativeResolution(Sr5CareerCheckpointCas.From(applying), result.Resolution, out _, out blocker))
             throw new InvalidOperationException(blocker);
-        await RecoverAsync();
+        await ReadOriginalOutcomeAsync(completingApply: true);
     }
 
-    private async Task RecoverAsync()
+    private Task RecoverAsync() => ReadOriginalOutcomeAsync(completingApply: false);
+
+    private async Task ReadOriginalOutcomeAsync(bool completingApply)
     {
         if (IsAttribute) { await CheckAttributeOutcomeAsync(recover: true); return; }
-        if (IsSkillGroup) { await RecoverSkillGroupAsync(); return; }
-        if (IsKnowledge) { await RecoverKnowledgeSkillAsync(); return; }
-        RequireEntry();
-        _plan = _plans.Read(_plan.OwnerId, _plan.Binding.WorkspaceId).Single(p => p.OperationId == _plan.OperationId);
+        if (IsSkillGroup) { await RecoverSkillGroupAsync(completingApply); return; }
+        if (IsKnowledge) { await RecoverKnowledgeSkillAsync(completingApply); return; }
+        if (!await ReadTrainingPlanAsync(completingApply: completingApply)) return;
         if (_plan.Advancement is not { } link || _career is null || _skillAuthority is not { } live) return;
         live.Remember(null);
         bool retained = ReadMatching(out var checkpoint, out var original);

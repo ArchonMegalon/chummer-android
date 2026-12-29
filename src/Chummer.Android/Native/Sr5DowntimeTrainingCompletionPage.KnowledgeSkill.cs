@@ -14,8 +14,7 @@ public sealed partial class Sr5DowntimeTrainingCompletionPage
 
     private async Task LoadKnowledgeSkillAsync(CancellationToken token)
     {
-        RequireEntry();
-        _plan = _plans.Read(_plan.OwnerId, _plan.Binding.WorkspaceId).Single(p => p.OperationId == _plan.OperationId);
+        if (!await ReadTrainingPlanAsync(token)) return;
         var presenter = new GuardedKnowledgeSkillPresenter(new RunnerSessionSr5CareerKnowledgeSkillPresenter(Coordinator), RequireEntry);
         _knowledgeEditor = await presenter.LoadKnowledgeSkillsAsync(token);
         if (_knowledgeEditor is null)
@@ -94,13 +93,12 @@ public sealed partial class Sr5DowntimeTrainingCompletionPage
         { _status.Text = Text(result.Message); return; }
         if (!_knowledgeCheckpoints.TryRecordAuthoritativeResolution(Sr5CareerKnowledgeSkillCheckpointCas.From(applying), result.Resolution, out _, out blocker))
             throw new InvalidOperationException(blocker);
-        await RecoverKnowledgeSkillAsync();
+        await RecoverKnowledgeSkillAsync(completingApply: true);
     }
 
-    private async Task RecoverKnowledgeSkillAsync()
+    private async Task RecoverKnowledgeSkillAsync(bool completingApply)
     {
-        RequireEntry();
-        _plan = _plans.Read(_plan.OwnerId, _plan.Binding.WorkspaceId).Single(p => p.OperationId == _plan.OperationId);
+        if (!await ReadTrainingPlanAsync(completingApply: completingApply)) return;
         if (_plan.KnowledgeAdvancement is not { } link || _knowledgeCareer is null) return;
         if (link.Receipt is not null)
         {
