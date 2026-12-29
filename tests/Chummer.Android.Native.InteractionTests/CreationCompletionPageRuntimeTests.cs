@@ -787,6 +787,13 @@ internal static partial class AfterRunAuthorityHarness
                         button.AutomationId?.StartsWith("creation-next-", StringComparison.Ordinal) == true
                         || button.AutomationId == "creation-finalization-open-review";
 
+                    // On re-entry a partial projection can offer the editors directly while
+                    // the legal next-step shortcut and final review have no current authority.
+                    static bool IsManualRoute(Button button) =>
+                        button.IsEnabled && (IsManualAction(button)
+                            || button.AutomationId is "creation-stage-qualities"
+                                or "creation-stage-magic-resonance" or "creation-stage-lifestyles");
+
                     if (scenario == "starter-local-owner")
                     {
                         await root.JoinPageWorkAsync();
@@ -876,9 +883,10 @@ internal static partial class AfterRunAuthorityHarness
                         await root.JoinPageWorkAsync();
                         Require(link.AiReads == reads + 3 && coordinator.IsAccountAiDisabled
                             && !MinimalVisible(root).Any(x => x.AutomationId is "creation-completion-open"
-                                or "creation-completion-checking-account" or "creation-completion-check-account")
-                            && MinimalVisible(root).OfType<Button>().Any(IsManualAction),
+                                or "creation-completion-checking-account" or "creation-completion-check-account"),
                             "A failed refresh after opting out must keep the Starter row and retry hidden.");
+                        Require(MinimalVisible(root).OfType<Button>().Any(IsManualRoute),
+                            "A failed account refresh after opt-out also hid manual creation.");
                         link.AiRead = new("ready", new(true, 2, Guid.NewGuid()));
                         IssuedPageLifecycle(root, "OnDisappearing");
                         await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(root, "OnAppearing")));
@@ -900,14 +908,14 @@ internal static partial class AfterRunAuthorityHarness
                                 Require(coordinator.IsAccountAiDisabled
                                     && !MinimalVisible(root).Any(x => x.AutomationId is "creation-completion-open"
                                         or "creation-completion-checking-account" or "creation-completion-check-account")
-                                    && MinimalVisible(root).OfType<Button>().Any(IsManualAction),
+                                    && MinimalVisible(root).OfType<Button>().Any(IsManualRoute),
                                     "Live opt-out must hide Starter even while the next account read is queued.");
                             }
                             finally { roster.Release(); }
                             await root.JoinPageWorkAsync();
                             Require(privacy.Preference is { Enabled: false }
                                 && !MinimalVisible(root).Any(x => x.AutomationId == "creation-completion-open")
-                                && MinimalVisible(root).OfType<Button>().Any(IsManualAction),
+                                && MinimalVisible(root).OfType<Button>().Any(IsManualRoute),
                                 "Another view's signed No must hide a previously visible Yes without navigating away.");
                             link.AiRead = oldYes;
                             Require((await earlier.ReadAsync()).Status == "stale" && earlier.Preference is null,
@@ -925,9 +933,9 @@ internal static partial class AfterRunAuthorityHarness
                         }
                     }
                     var dashboardControls = MinimalVisible(root).ToList();
-                    var manualActions = dashboardControls.OfType<Button>().Where(IsManualAction).ToList();
+                    var manualActions = dashboardControls.OfType<Button>().Where(button => IsManualAction(button) || IsManualRoute(button)).ToList();
                     if (scenario is "cancel" or "starter-visibility" or "starter-live-no")
-                        Require(manualActions.Count > 0, "Restoring suggestions lost the manual creation route.");
+                        Require(manualActions.Any(IsManualRoute), "Restoring suggestions lost the manual creation route.");
                     foreach (var manual in manualActions)
                         Require(dashboardControls.IndexOf(manual) < dashboardControls.IndexOf(open),
                             "Optional starter suggestions displaced the legal manual continuation or final review.");
