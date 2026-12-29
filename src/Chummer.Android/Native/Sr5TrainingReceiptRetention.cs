@@ -10,8 +10,12 @@ namespace Chummer.Android.Native;
 internal static class Sr5TrainingReceiptRetention
 {
     internal static Func<bool> Capture(RunnerSessionCoordinator coordinator,
-        Func<Sr5DowntimeTrainingStore, string?, Func<bool>, bool> retain)
+        Func<Sr5DowntimeTrainingStore, string?, Func<bool>, bool> retain,
+        Sr5DowntimeTrainingStore? trainingStore = null)
     {
+        // The same account can return to exactly the same saved revision while
+        // a receipt is open or the journal read is waiting behind another writer.
+        long activation = coordinator.CaptureAfterRunRewardBinding(Guid.Empty).ActivationGeneration;
         var issued = coordinator.State;
         var displayOwner = issued.DisplayOwnerContext;
         var session = issued.Session.OwnerContext;
@@ -20,7 +24,8 @@ internal static class Sr5TrainingReceiptRetention
         bool Current()
         {
             var state = coordinator.State;
-            return state.DisplayOwnerContext == displayOwner
+            return coordinator.CaptureAfterRunRewardBinding(Guid.Empty).ActivationGeneration == activation
+                && state.DisplayOwnerContext == displayOwner
                 && state.Session.OwnerContext == session
                 && workspace is not null && state.WorkspaceId == workspace
                 && state.ConflictState is null && !state.IsDirty && string.IsNullOrWhiteSpace(state.Error)
@@ -32,10 +37,10 @@ internal static class Sr5TrainingReceiptRetention
             if (!Current()) return false;
             try
             {
-                var store = Sr5DowntimeTrainingStore.CreateDefault(FileSystem.Current.AppDataDirectory);
+                var store = trainingStore ?? Sr5DowntimeTrainingStore.CreateDefault(FileSystem.Current.AppDataDirectory);
                 string? owner = displayOwner is { IsValid: true } stamp
                     ? stamp.Owner.NormalizedValue : null;
-                return retain(store, owner, Current);
+                return retain(store, owner, Current) && Current();
             }
             catch (Exception error) when (error is not OutOfMemoryException)
             {

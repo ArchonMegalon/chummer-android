@@ -1506,6 +1506,35 @@ internal static partial class AfterRunAuthorityHarness
                     RequireAcknowledgementPending();
                 }
 
+                void ReselectSameRunner() =>
+                    typeof(RunnerSessionCoordinator).GetMethod("AdvanceAfterRunRewardSelection", flags)!
+                        .Invoke(runtime.Coordinator, null);
+
+                // An ordinary Career receipt can acknowledge the same Applied
+                // checkpoint. Returning to the identical saved runner must leave it
+                // intact, even if the linked receipt was verified before the return.
+                int retentionCalls = 0;
+                bool verifiedLink = false;
+                bool currentAfterReturn = true;
+                var staleAcknowledgement = Sr5TrainingReceiptRetention.Capture(runtime.Coordinator,
+                    (store, retainedOwner, current) =>
+                    {
+                        retentionCalls++;
+                        verifiedLink = current() && retainedOwner == recovered.OwnerId && store.HasLinkedReceipt(recovered);
+                        ReselectSameRunner();
+                        currentAfterReturn = current();
+                        return verifiedLink;
+                    }, plans);
+                var appliedCas = Sr5CareerAttributeCheckpointCas.From(interrupted);
+                Require(!acknowledgementCheckpoints.TryDeleteApplied(appliedCas, receipt, out _, staleAcknowledgement)
+                    && retentionCalls == 1 && verifiedLink && !currentAfterReturn,
+                    "Runner reselection during receipt retention released the original checkpoint.");
+                RequireAcknowledgementPending();
+                Require(!acknowledgementCheckpoints.TryDeleteApplied(appliedCas, receipt, out _, staleAcknowledgement)
+                    && retentionCalls == 1,
+                    "The expired receipt accessed training again after runner reselection.");
+                RequireAcknowledgementPending();
+
                 // Recreate over retained synthetic training data, without claiming native process death.
                 await ReopenRecoveredPurchase();
                 reads = probe.Reads;
@@ -1626,8 +1655,7 @@ internal static partial class AfterRunAuthorityHarness
                 reads = probe.Reads;
                 var displayed = runtime.Coordinator.State;
                 var priorSelection = runtime.Coordinator.CaptureAfterRunRewardBinding(Guid.Empty);
-                typeof(RunnerSessionCoordinator).GetMethod("AdvanceAfterRunRewardSelection", flags)!
-                    .Invoke(runtime.Coordinator, null);
+                ReselectSameRunner();
                 Require(runtime.Coordinator.CaptureAfterRunRewardBinding(Guid.Empty).ActivationGeneration
                         > priorSelection.ActivationGeneration && ReferenceEquals(displayed, runtime.Coordinator.State),
                     "The same runner must have a new activation and an unchanged display.");
