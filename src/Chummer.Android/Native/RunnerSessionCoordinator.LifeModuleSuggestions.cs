@@ -3,6 +3,7 @@ using Chummer.Application.LifeModules;
 using Chummer.Application.Owners;
 using Chummer.Contracts.LifeModules;
 using Chummer.Contracts.Characters;
+using Chummer.Run.Contracts.Community;
 
 namespace Chummer.Android.Native;
 
@@ -19,6 +20,17 @@ public sealed partial class RunnerSessionCoordinator
 
     internal ILifeModulesCatalogService? LifeModuleSuggestionCatalog => _lifeModuleSuggestionCatalog;
 
+    // A privacy change can arrive while a different page still holds a
+    // signed Yes. Keep only the revision fence for this owner in memory.
+    // This observation never grants permission to send a request.
+    private sealed record ObservedAccountAi(OwnerContextStamp Owner, AccountAiPreferenceDto Preference);
+    private ObservedAccountAi? _observedAccountAi;
+    internal event Action<NativeAccountAiPreferenceSession>? AccountAiPreferenceChanged;
+
+    internal bool IsAccountAiDisabled => Volatile.Read(ref _observedAccountAi) is { Preference.Enabled: false } seen
+        && _account.Snapshot.IsLinked && _shellPresenter.State.OwnerContext == seen.Owner
+        && State.Session.OwnerContext == seen.Owner && IsNativePersistenceOwnerCurrent(seen.Owner);
+
     internal NativeAccountAiPreferenceSession? CreateAiPreferenceSession(Func<bool> viewCurrent)
     {
         if (!_account.Snapshot.IsLinked || _account is not IAndroidAccountAiPreferenceTransport transport
@@ -26,7 +38,27 @@ public sealed partial class RunnerSessionCoordinator
         bool Current() => !_disposed && viewCurrent() && _account.Snapshot.IsLinked
             && _shellPresenter.State.OwnerContext == owner && State.Session.OwnerContext == owner
             && IsNativePersistenceOwnerCurrent(owner);
-        return new(transport, owner, Current);
+        bool Observe(NativeAccountAiPreferenceSession source, AccountAiPreferenceDto next)
+        {
+            ObservedAccountAi? prior;
+            do
+            {
+                prior = Volatile.Read(ref _observedAccountAi);
+                if (!Current()) return false;
+                if (prior is not null && prior.Owner == owner)
+                {
+                    if (next.Revision < prior.Preference.Revision) return false;
+                    if (next.Revision == prior.Preference.Revision)
+                        return next.RevisionId == prior.Preference.RevisionId && next.Enabled == prior.Preference.Enabled;
+                }
+            } while (!ReferenceEquals(Interlocked.CompareExchange(ref _observedAccountAi,
+                         new ObservedAccountAi(owner, next), prior), prior));
+            if (!next.Enabled || prior is not null && prior.Owner == owner && !prior.Preference.Enabled)
+                AccountAiPreferenceChanged?.Invoke(source);
+            return true;
+        }
+
+        return new(transport, owner, Current, Observe);
     }
 
     // Give an already running signed roster load a chance to finish. Do not

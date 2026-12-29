@@ -1053,6 +1053,8 @@ public sealed class BuildPage : NativePageBase
     protected override void OnAppearing()
     {
         BeginRunnerLoad();
+        Coordinator.AccountAiPreferenceChanged -= OnAccountAiPreferenceChanged;
+        Coordinator.AccountAiPreferenceChanged += OnAccountAiPreferenceChanged;
         base.OnAppearing();
     }
 
@@ -1210,6 +1212,7 @@ public sealed class BuildPage : NativePageBase
 
     protected override void OnDisappearing()
     {
+        Coordinator.AccountAiPreferenceChanged -= OnAccountAiPreferenceChanged;
         RetireEmptyRosterCreate();
         StopPartialProjectionFeedback();
         CancelCreationRetry();
@@ -2273,6 +2276,14 @@ public sealed class BuildPage : NativePageBase
     private long _starterSelection;
     private Task<RunnerSessionCoordinator.CompletionAiCustodyState>? _starterCustody;
 
+    private void OnAccountAiPreferenceChanged(NativeAccountAiPreferenceSession source)
+    {
+        if (_starterAccount is null || ReferenceEquals(source, _starterAccount)) return;
+        // Revoke the old click delegate before rebuilding the dashboard.
+        ForgetStarterAccount();
+        Refresh();
+    }
+
     private void ForgetStarterAccount()
     {
         _starterAccount = null;
@@ -2344,14 +2355,14 @@ public sealed class BuildPage : NativePageBase
             }
             if (!Current()) return;
             slot.Clear();
-            if (session?.Preference is { Enabled: true })
+            if (session?.Preference is { Enabled: true } && !Coordinator.IsAccountAiDisabled)
             {
                 bool supported = CreationCompletionPage.Supports(displayed);
                 slot.Add(CreationNavigationRow(
                     CreationCompletionPage.Copy("Title", "Starter suggestions"),
                     supported ? CreationCompletionPage.Copy("Entry", "Optional help with unused points and starter choices. Review before applying, or continue manually.")
                         : CreationCompletionPage.Copy("Unsupported", "Starter suggestions currently support SR5 Priority and Sum-to-Ten. Continue with this build method’s normal creation steps."),
-                    () => supported && CanOpen() && session.Preference is { Enabled: true }
+                    () => supported && CanOpen() && !Coordinator.IsAccountAiDisabled && session.Preference is { Enabled: true }
                         ? Navigation.PushAsync(new CreationCompletionPage(Coordinator)) : Task.CompletedTask,
                     enabled: supported, automationId: "creation-completion-open"));
                 return;

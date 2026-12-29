@@ -7,7 +7,8 @@ namespace Chummer.Android.Native;
 // The account preference is separate from per-question disclosure/AI consent.
 // No constructor/read/recovery writes, no default-enabling client assumption.
 internal sealed class NativeAccountAiPreferenceSession(IAndroidAccountAiPreferenceTransport transport,
-    OwnerContextStamp owner, Func<bool> current)
+    OwnerContextStamp owner, Func<bool> current,
+    Func<NativeAccountAiPreferenceSession, AccountAiPreferenceDto, bool>? observe = null)
 {
     private AccountAiPreferenceDto? _preference;
     private bool _busy;
@@ -45,8 +46,7 @@ internal sealed class NativeAccountAiPreferenceSession(IAndroidAccountAiPreferen
                 var reloaded = await ReloadAsync();
                 return reloaded.Status == "ready" ? reloaded with { Status = result.Status } : reloaded;
             }
-            _preference = result.Status == "ready" ? result.Preference : null;
-            return result;
+            return Accept(result);
         }
         finally { _busy = false; }
     }
@@ -56,7 +56,16 @@ internal sealed class NativeAccountAiPreferenceSession(IAndroidAccountAiPreferen
         if (cancellationToken.IsCancellationRequested) return new("stale");
         var result = await transport.ReadAiPreferenceAsync(owner, () => IsCurrent, cancellationToken);
         if (cancellationToken.IsCancellationRequested || !IsCurrent) return new("stale");
-        _preference = result.Status == "ready" ? result.Preference : null;
+        return Accept(result);
+    }
+
+    private AndroidAccountAiPreferenceResult Accept(AndroidAccountAiPreferenceResult result)
+    {
+        if (result.Status == "ready" && result.Preference is { } value)
+        {
+            if (observe?.Invoke(this, value) == false) return new("stale");
+            _preference = value;
+        }
         return result;
     }
 }

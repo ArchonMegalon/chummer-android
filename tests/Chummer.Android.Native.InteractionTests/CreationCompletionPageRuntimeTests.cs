@@ -651,13 +651,13 @@ internal static partial class AfterRunAuthorityHarness
             try
             {
                 foreach (string scenario in scenarioFilter is null
-                    ? new[] { "coverage-guidance", "progress-guards", "prerequisite", "cash-read-throws", "busy-cancel", "starter-local-owner", "starter-visibility", "cancel", "unlink-before-open", "magic-choice-cancel", "talent-style-mystic-adept", "talent-style-adept", "talent-style-technomancer", "loss-decline", "loss-owner-aba", "loss-departure", "discard-owner-aba", "apply-double-tap", "apply", "lost-reply", "unknown", "career-fallback", "career-fallback-retry", "career-fallback-owner", "career-fallback-owner-during", "optional-karma", "manual-weapon", "manual-armor", "manual-both", "manual-lost-reply", "manual-refresh-fault", "manual-cancel", ExactPartialManualScenario }
+                    ? new[] { "coverage-guidance", "progress-guards", "prerequisite", "cash-read-throws", "busy-cancel", "starter-local-owner", "starter-visibility", "starter-live-no", "cancel", "unlink-before-open", "magic-choice-cancel", "talent-style-mystic-adept", "talent-style-adept", "talent-style-technomancer", "loss-decline", "loss-owner-aba", "loss-departure", "discard-owner-aba", "apply-double-tap", "apply", "lost-reply", "unknown", "career-fallback", "career-fallback-retry", "career-fallback-owner", "career-fallback-owner-during", "optional-karma", "manual-weapon", "manual-armor", "manual-both", "manual-lost-reply", "manual-refresh-fault", "manual-cancel", ExactPartialManualScenario }
                     : new[] { scenarioFilter })
                 {
                     CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(scenario switch
                     {
                         "apply" => "de-AT",
-                        "cancel" or "starter-visibility" => "es-ES",
+                        "cancel" or "starter-visibility" or "starter-live-no" => "es-ES",
                         _ => "en-GB"
                     });
                     var owners = new ControlledLinkedOwner();
@@ -723,8 +723,8 @@ internal static partial class AfterRunAuthorityHarness
                             ? PrepareActualFinalizationReadyContext(runtime, stopBeforeAttributes: true,
                                 attributeTalent: distinctTalent == CharacterCreationMagicResonanceKinds.MysticAdept
                                     ? "Mystic Adept" : distinctTalent, attributeTalentRank: "C")
-                        : PrepareActualFinalizationReadyContext(runtime, stopBeforeAttributes: scenario is not ("cancel" or "starter-visibility" or "starter-local-owner"));
-                    if (scenario is "progress-guards" or "prerequisite" or "starter-visibility" or "cancel" or "unlink-before-open"
+                        : PrepareActualFinalizationReadyContext(runtime, stopBeforeAttributes: scenario is not ("cancel" or "starter-visibility" or "starter-live-no" or "starter-local-owner"));
+                    if (scenario is "progress-guards" or "prerequisite" or "starter-visibility" or "starter-live-no" or "cancel" or "unlink-before-open"
                         || IsInitialCompletionRefreshScenario(scenario))
                     {
                         // A linked account needs a matching non-local persistence owner
@@ -814,7 +814,7 @@ internal static partial class AfterRunAuthorityHarness
                     }
                     Button open = CompletionPageControl<Button>(root, "creation-completion-open");
                     Require(open.IsEnabled, "SETUP: the unfinished Priority runner has no completion entry.");
-                    if (scenario is "cancel" or "starter-visibility")
+                    if (scenario is "cancel" or "starter-visibility" or "starter-live-no")
                     {
                         var link = (CreationPageAccount)(object)account;
                         int beforeOpen = root.Navigation.NavigationStack.Count;
@@ -836,8 +836,23 @@ internal static partial class AfterRunAuthorityHarness
                         link.AiRead = new("ready", new(false, 1, Guid.NewGuid()));
                         link.Status = AndroidAccountLinkStatus.Linked;
                         int reads = link.AiReads;
-                        IssuedPageLifecycle(root, "Refresh");
-                        IssuedPageLifecycle(root, "Refresh");
+                        var roster = (SemaphoreSlim)typeof(RunnerSessionCoordinator)
+                            .GetField("_linkedDataRefreshGate", BindingFlags.Instance | BindingFlags.NonPublic)!
+                            .GetValue(runtime.Coordinator)!;
+                        Require(roster.Wait(0), "SETUP: linked roster gate is already busy.");
+                        try
+                        {
+                            IssuedPageLifecycle(root, "Refresh");
+                            IssuedPageLifecycle(root, "Refresh");
+                            var waiting = MinimalVisible(root).ToList();
+                            Require(link.AiReads == reads
+                                && waiting.Any(x => x.AutomationId == "creation-completion-checking-account")
+                                && !waiting.Any(x => x.AutomationId is "creation-completion-open"
+                                    or "creation-completion-check-account" or "creation-completion-original-open")
+                                && waiting.OfType<Button>().Any(button => button.IsEnabled && IsManualAction(button)),
+                                "Roster loading must defer the AI preference check and leave manual creation available.");
+                        }
+                        finally { roster.Release(); }
                         await root.JoinPageWorkAsync();
                         Require(link.AiReads == reads + 1
                             && !MinimalVisible(root).Any(x => x.AutomationId is "creation-completion-open"
@@ -854,17 +869,43 @@ internal static partial class AfterRunAuthorityHarness
                         Require(!MinimalVisible(root).Any(x => x.AutomationId == "creation-completion-open"),
                             "A failed account read must not be interpreted as default Yes.");
                         var retry = CompletionPageControl<Button>(root, "creation-completion-check-account");
-                        link.AiRead = new("ready", new(true, 0, Guid.Empty));
+                        link.AiRead = new("ready", new(true, 2, Guid.NewGuid()));
                         ((IButtonController)retry).SendClicked();
                         await root.JoinPageWorkAsync();
                         await ui.DrainDispatchedAsyncVoidAsync();
                         open = CompletionPageControl<Button>(root, "creation-completion-open");
                         Require(link.AiReads == reads + 3 && open.IsEnabled && root.Navigation.NavigationStack.Count == beforeOpen,
-                            "A fresh authoritative default must restore a single entry without launching it.");
+                            "A fresh affirmative revision must restore a single entry without launching it.");
+                        if (scenario == "starter-live-no")
+                        {
+                            var privacy = coordinator.CreateAiPreferenceSession(() => true)!;
+                            var earlier = coordinator.CreateAiPreferenceSession(() => true)!;
+                            var oldYes = link.AiRead;
+                            link.AiRead = new("ready", new(false, 3, Guid.NewGuid()));
+                            await privacy.ReadAsync();
+                            await root.JoinPageWorkAsync();
+                            Require(privacy.Preference is { Enabled: false }
+                                && !MinimalVisible(root).Any(x => x.AutomationId == "creation-completion-open")
+                                && MinimalVisible(root).OfType<Button>().Any(IsManualAction),
+                                "Another view's signed No must hide a previously visible Yes without navigating away.");
+                            link.AiRead = oldYes;
+                            Require((await earlier.ReadAsync()).Status == "stale" && earlier.Preference is null,
+                                "An older affirmative response must not supersede a signed No.");
+                            await ClickCompletionControlAsync(ui, open);
+                            Require(root.Navigation.NavigationStack.Count == beforeOpen && coordinator.IsAccountAiDisabled,
+                                "An old row remained usable after a privacy change.");
+                            link.AiRead = new("ready", new(true, 4, Guid.NewGuid()));
+                            await privacy.ReadAsync();
+                            await root.JoinPageWorkAsync();
+                            Require(privacy.Preference is { Enabled: true } && !coordinator.IsAccountAiDisabled
+                                && root.Navigation.NavigationStack.Count == beforeOpen,
+                                "A fresh signed Yes should restore the entry in place without opening it.");
+                            open = CompletionPageControl<Button>(root, "creation-completion-open");
+                        }
                     }
                     var dashboardControls = MinimalVisible(root).ToList();
                     var manualActions = dashboardControls.OfType<Button>().Where(IsManualAction).ToList();
-                    if (scenario is "cancel" or "starter-visibility")
+                    if (scenario is "cancel" or "starter-visibility" or "starter-live-no")
                         Require(manualActions.Count > 0, "Restoring suggestions lost the manual creation route.");
                     foreach (var manual in manualActions)
                         Require(dashboardControls.IndexOf(manual) < dashboardControls.IndexOf(open),
@@ -963,6 +1004,37 @@ internal static partial class AfterRunAuthorityHarness
                         .GetField("_inputs", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page)
                         ?? throw new InvalidOperationException("SETUP: the actual completion input read is missing.");
                     string inputsDigest = CharacterCreationCompletionReviewRules.ComputeInputsDigest(inputs);
+                    if (scenario == "starter-live-no")
+                    {
+                        var detachedPreview = CompletionPageControl<Button>(page, "creation-completion-ai-request");
+                        var link = (CreationPageAccount)(object)account;
+                        var inputVersion = typeof(CreationCompletionPage)
+                            .GetField("_inputVersion", BindingFlags.Instance | BindingFlags.NonPublic)!;
+                        long beforeOptOut = (long)inputVersion.GetValue(page)!;
+                        // Simulate missing feedback without issuing any provider request.
+                        typeof(CreationCompletionPage).GetField("_blockers", BindingFlags.Instance | BindingFlags.NonPublic)!
+                            .SetValue(page, new[] { "completion-ui-request-result-unavailable" });
+                        link.AiRead = new("ready", new(false, 5, Guid.NewGuid()));
+                        await coordinator.CreateAiPreferenceSession(() => true)!.ReadAsync();
+                        Require(page.OriginalRequestOnly && (long)inputVersion.GetValue(page)! != beforeOptOut
+                            && page.Title == CreationCompletionPage.Copy("Ai.DisabledTitle", "Account AI is off")
+                            && !MinimalVisible(page).Any(x => x.AutomationId is "creation-completion-ai-request"
+                                or "creation-completion-archetype" or "creation-completion-apply"),
+                            "A live opt-out left suggestions visible on the open page.");
+                        Require(MinimalVisible(page).OfType<Label>().Any(label => label.Text ==
+                            CreationCompletionPage.Copy("Ai.RequestResultUnavailable", "missing")),
+                            "Opt-out hid unresolved original-request feedback.");
+                        await ClickCompletionControlAsync(ui, detachedPreview);
+                        await ClickCompletionControlAsync(ui, CompletionPageControl<Button>(page, "creation-completion-return"));
+                        Require(ReferenceEquals(Shell.Current?.CurrentPage, root)
+                            && alerts.Titles.Count == 0 && service!.ReviewCalls == 0 && service.ApplyCalls == 0
+                            && owners.ActiveLeases == 0, "A stale Preview prompted, dispatched or mutated after opt-out.");
+                        AssertCompletionFilesUnchanged(runtime, files);
+                        IssuedPageLifecycle(page, "OnDisappearing");
+                        ui.AssertHealthy();
+                        Console.WriteLine("PASS actual Core/MAUI completion page: starter-live-no");
+                        continue;
+                    }
                     if (scenario == "starter-visibility")
                     {
                         Require(CompletionPageControl<Button>(page, "creation-completion-ai-request").IsEnabled,
