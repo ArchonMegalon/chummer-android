@@ -44,7 +44,7 @@ public sealed partial class RunnerSessionCoordinator
                     return _naturalRecoveryJournal?.ReadTransfer(context.Owner, new(context.CharacterId)) is not null
                         ? ConditionSavePendingPlayBlock : null;
                 }
-                catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException or System.Text.Json.JsonException)
+                catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or InvalidOperationException or System.Text.Json.JsonException)
                 { return LocalPlayRecoveryUnknownBlock; }
             }
         }
@@ -99,17 +99,24 @@ public sealed partial class RunnerSessionCoordinator
     // Non-authoritative, already-published view state only. Loading feedback
     // must keep repainting while Core holds an owner lease. All action/review
     // paths still use CaptureLocalPlayContext and their existing authority gates.
+    internal readonly record struct LocalPlayOpeningView(
+        OwnerContextStamp Owner, string CharacterId, long Revision, long SelectionGeneration);
+
+    internal LocalPlayOpeningView? CaptureLocalPlayOpeningView(AndroidAccountLinkSnapshot account)
+    {
+        long selection = Volatile.Read(ref _afterRunRewardSelectionGeneration);
+        var state = _presenter.State;
+        if (_disposed || _account.Snapshot != account || state.WorkspaceId is not { } workspace
+            || state.DisplayOwnerContext is not { IsValid: true } owner || state.Session.OwnerContext != owner
+            || _shellPresenter.State.OwnerContext != owner
+            || selection != Volatile.Read(ref _afterRunRewardSelectionGeneration)) return null;
+        return new(owner, workspace.Value, state.ContentRevision, selection);
+    }
+
     internal bool IsLocalPlayOpeningViewCurrent(Sr5LocalPlayContext context,
         AndroidAccountLinkSnapshot account)
-    {
-        var state = _presenter.State;
-        if (_disposed || _account.Snapshot != account
-            || state.DisplayOwnerContext != context.Owner || state.Session.OwnerContext != context.Owner
-            || _shellPresenter.State.OwnerContext != context.Owner
-            || state.WorkspaceId?.Value != context.CharacterId || state.ContentRevision != context.Revision)
-            return false;
-        return Volatile.Read(ref _afterRunRewardSelectionGeneration) == context.SelectionGeneration;
-    }
+        => CaptureLocalPlayOpeningView(account) == new LocalPlayOpeningView(
+            context.Owner, context.CharacterId, context.Revision, context.SelectionGeneration);
 
     internal async Task<Chummer.Application.Characters.CharacterArmorResistanceDisplay?> ReadLocalPlayArmorResistanceDisplayAsync(
         Sr5LocalPlayContext context, CancellationToken cancellationToken)

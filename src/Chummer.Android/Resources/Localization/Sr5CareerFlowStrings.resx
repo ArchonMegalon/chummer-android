@@ -2319,6 +2319,7 @@ Source: {4}</value>
   <data name="Cancel ammunition review" xml:space="preserve"><value>Cancel ammunition review</value></data>
   <data name="Confirm reviewed ammunition action" xml:space="preserve"><value>Confirm reviewed ammunition action</value></data>
   <data name="Durable local play is unavailable in this build." xml:space="preserve"><value>Durable local play is unavailable in this build.</value></data>
+  <data name="Checking ammunition… Nothing has been applied." xml:space="preserve"><value>Checking ammunition… Nothing has been applied.</value></data>
   <data name="Loading, reviewing or applying local play… Saved requests remain available for recovery." xml:space="preserve"><value>Loading, reviewing or applying local play… Saved requests remain available for recovery.</value></data>
   <data name="Mounted ammunition is unavailable for this saved loadout. Reload and check the ammunition diagnostics; the attack test does not spend rounds." xml:space="preserve"><value>Mounted ammunition is unavailable for this saved loadout. Reload and check the ammunition diagnostics; the attack test does not spend rounds.</value></data>
   <data name="Other actions remain locked until the original request is resolved. No automatic retry or remote acknowledgement is implied." xml:space="preserve"><value>Other actions remain locked until the original request is resolved. No automatic retry or remote acknowledgement is implied.</value></data>

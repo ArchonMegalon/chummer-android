@@ -213,6 +213,30 @@ internal static partial class AfterRunAuthorityHarness
             int Operations() => ledger.Inspect(owner.Owner, runtime.Id.Value, reader => reader?.ReadOperations().Count ?? 0);
             int Transfers() => ledger.Inspect(owner.Owner, runtime.Id.Value, reader => reader?.ReadConditionTransfers().Count ?? 0);
             string Saved() => JsonSerializer.Serialize(store.Get(runtime.Id).Value);
+            async Task LoadEquipment(Element page, Sr5LocalPlayPanel currentPanel,
+                Sr5LocalPlayPresenter presenter, Sr5LocalPlayFrame frame)
+            {
+                Check(Field<CharacterWeaponsSection?>(currentPanel, "_quickWeapons") is null
+                    && Field<object?>(currentPanel, "_quickWeaponsContext") is null
+                    && Field<CancellationTokenSource?>(currentPanel, "_equipmentLifetime") is null
+                    && Field<Task>(currentPanel, "_equipmentRead").IsCompleted,
+                    "equipment-loaded-without-request");
+                var overview = Control<Element>(page, "sr5-local-play-overview");
+                Check(Control<Label>(overview, "sr5-local-play-overview-ammo-unavailable").IsVisible
+                    && !IssuedElements(overview).Any(e => e.AutomationId == "sr5-local-play-overview-no-ammo"
+                        || e.AutomationId?.StartsWith("sr5-local-play-overview-ammo-", StringComparison.Ordinal) == true
+                            && e.AutomationId != "sr5-local-play-overview-ammo-unavailable"),
+                    "unrequested-equipment-displayed-ammunition");
+                string before = ArmedPlayPersistence(runtime, owner);
+                var files = CompletionFiles(runtime);
+                await Click(page, "sr5-local-play-equipment-load");
+                Check(ReferenceEquals(presenter.Screen.Frame, frame) && presenter.IsCurrent(frame)
+                    && Field<Task>(currentPanel, "_equipmentRead").IsCompleted
+                    && Field<CancellationTokenSource?>(currentPanel, "_equipmentLifetime") is null
+                    && ArmedPlayPersistence(runtime, owner) == before,
+                    "equipment-observation-changed-state-or-did-not-join");
+                AssertCompletionFilesUnchanged(runtime, files);
+            }
             Sr5LocalPlayPanel? panel = null;
             Guid weaponId = Guid.Empty;
             int rounds = 0;
@@ -234,6 +258,7 @@ internal static partial class AfterRunAuthorityHarness
                 Check(frame is not null && presenter.IsCurrent(frame) && frame.Context.Owner == owner
                     && frame.Context.CleanSaved && frame.Snapshot.BaseCharacterVersion.RulesetId == "sr5"
                     && presenter.Screen.Pending is null, "current-sr5-play-unavailable");
+                await LoadEquipment(page, panel, presenter, frame!);
                 var ammunition = frame!.Snapshot.Play?.Ammunition;
                 var equipment = Field<CharacterWeaponsSection>(panel, "_quickWeapons");
                 Check(ammunition is { Weapons.Count: 1, Inventory.Count: 1 } && equipment is { Weapons.Count: 1 },
@@ -338,6 +363,11 @@ internal static partial class AfterRunAuthorityHarness
                 Check(frame is not null && presenter.IsCurrent(frame) && frame.Context.Owner == owner
                     && frame.Context.CleanSaved && frame.Snapshot.BaseCharacterVersion.RulesetId == "sr5",
                     "saved-play-context-mismatch");
+                var unprovedFire = frame!.Actions.Where(action => action.EventType == SessionPlayEventTypes.WeaponFire)
+                    .Select(action => "sr5-local-play-" + action.Id).ToHashSet();
+                Check(!IssuedElements(page).OfType<Button>().Any(button => button.AutomationId is not null
+                    && unprovedFire.Contains(button.AutomationId)), "unrequested-equipment-exposed-compact-fire");
+                await LoadEquipment(page, panel, presenter, frame);
                 var equipment = Field<CharacterWeaponsSection>(panel, "_quickWeapons");
                 var weapon = frame!.Snapshot.Play!.Weapons.Single();
                 Check(equipment is { Weapons.Count: 1 } && equipment.Weapons.Single().Equipped

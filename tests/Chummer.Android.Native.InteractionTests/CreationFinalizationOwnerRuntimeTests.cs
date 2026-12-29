@@ -10,6 +10,7 @@ using Chummer.Contracts.Characters;
 using Chummer.Contracts.Owners;
 using Chummer.Contracts.Workspaces;
 using Chummer.Infrastructure.Workspaces;
+using Chummer.Presentation.Creation;
 using Chummer.Presentation.Overview;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Maui.Controls;
@@ -4455,6 +4456,421 @@ internal static partial class AfterRunAuthorityHarness
         Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
         { stored.Id, stored.Document, stored.ContentRevision, stored.SavedRevision }))).ToLowerInvariant();
 
+    private sealed record NativeCompletionMagicFoundation(string Talent, string TalentSelectionId,
+        string PrioritiesDigest, string AuthorityDigest,
+        IReadOnlyList<CharacterCreationTalentActiveSkillGrantPlanEntry> Grants);
+
+    private sealed record NativeSpecialistChoices(string NativeLanguageSourceId,
+        CharacterCreationMagicResonanceOptionIdentity? Stream,
+        IReadOnlyList<CharacterCreationMagicResonanceOptionIdentity> ComplexForms,
+        IReadOnlyList<CharacterCreationAdeptPowerAllocation> AdeptPowers);
+
+    // Controller may call this from an existing test identity; no new runner or
+    // Quality-provider registration is needed for these local fixture cases.
+    internal static async Task RunCompletionMagicFoundationCasesAsync(string contentRoot)
+    {
+        foreach (string talent in new[] { "Magician", "Technomancer", "Adept" })
+        {
+            var owners = new ControlledLinkedOwner();
+            await using var runtime = new NativeRewardRuntime(contentRoot, linkedOwners: owners,
+                creationCompletion: true, creationFinalization: true, productionCreationOverview: true);
+            NativeCompletionMagicFoundation foundation;
+            WorkspaceStoredDocument saved;
+            if (talent == "Magician")
+            {
+                PrepareActualFinalizationReadyContext(runtime, stopBeforeAttributes: true,
+                    attributeTalent: talent, attributeTalentRank: "B", completionMagic: true);
+                ConfirmActualFinalizationResources(runtime);
+                foundation = ReadNativeCompletionMagicFoundation(runtime, talent);
+                saved = new FileWorkspaceStore(runtime.StateDirectory).Get(runtime.Id).Value!;
+            }
+            else
+                saved = PrepareNativeSpecialistContext(runtime, talent, out foundation);
+            await HydrateFinalizationOwnerAsync(runtime, owners, saved);
+            var loaded = await runtime.Coordinator.LoadCreationCompletionPolicyInputsAsync();
+            Require(loaded.Value is not null, "SETUP completion Magic regression inputs unavailable: " + string.Join(",", loaded.Blockers));
+            var inputs = loaded.Value!;
+            if (talent == "Magician")
+                Require(inputs.Magic.SelectedTalent is { Kind: CharacterCreationMagicResonanceKinds.Magician, Magic: 4, SpellBudget: 7 }
+                    && inputs.Skills.Allocations.Count == 2 && inputs.Skills.GroupAllocations.Count == 0
+                    && inputs.Skills.SavedSkillsState is null && inputs.Skills.SelectedActiveSkillPoints == 28 && inputs.Skills.SelectedSkillGroupPoints == 2,
+                    "Existing Mage B foundation must retain its two free skills, seven spells and unspent Skills C budgets.");
+            else
+            {
+                var choices = NativeSpecialistChoicesFromSources(inputs, foundation);
+                Require(!string.IsNullOrWhiteSpace(choices.NativeLanguageSourceId)
+                    && (talent == "Technomancer"
+                        ? choices.Stream is not null && choices.ComplexForms.Count == 3 && choices.AdeptPowers.Count == 0
+                        : choices.Stream is null && choices.ComplexForms.Count == 0 && choices.AdeptPowers.Count == 4),
+                    "Specialist fixture must provide distinct required choices without filling another talent's Magic family.");
+                foreach (var bad in new[]
+                {
+                    inputs with { Skills = inputs.Skills with { Allocations = [] } },
+                    inputs with { Skills = inputs.Skills with { Allocations = [.. inputs.Skills.Allocations, inputs.Skills.Allocations[0]] } },
+                    inputs with { Skills = inputs.Skills with { Allocations = [inputs.Skills.Allocations[0] with { SourceSkillId = "invented-skill" }, .. inputs.Skills.Allocations.Skip(1)] } },
+                    inputs with { Skills = inputs.Skills with { Allocations = [.. inputs.Skills.Allocations,
+                        new(choices.NativeLanguageSourceId, CharacterCreationSkillKinds.Knowledge, null, null, true)] } },
+                    inputs with { Skills = inputs.Skills with { GroupAllocations = [new(inputs.Skills.Authority.SkillGroups.First(item => CharacterCreationSkillsAccessRules.IsGroupAvailable(inputs.Skills.Authority, item.GroupId)).GroupId, 1)] } }
+                })
+                {
+                    bool rejected = false;
+                    try { NativeSpecialistChoicesFromSources(bad, foundation); }
+                    catch (InvalidOperationException) { rejected = true; }
+                    Require(rejected, "Specialist fixture accepted a lost/duplicated/substituted free skill, preselected language or purchased group.");
+                }
+            }
+
+            var id = runtime.Id;
+            string digest = FinalizationDocumentDigest(new FileWorkspaceStore(runtime.StateDirectory).Get(id).Value!);
+            Require(digest == FinalizationDocumentDigest(saved), "Completion Magic fixture reads or proposed source choices wrote the saved workspace.");
+            foreach (var invalid in new[]
+            {
+                (Talent: "Magician", Rank: "C", Metatype: "Human", Method: CharacterCreationBuildMethods.Priority, Stop: true),
+                (Talent: "Technomancer", Rank: "B", Metatype: "Human", Method: CharacterCreationBuildMethods.Priority, Stop: true),
+                (Talent: "Mystic Adept", Rank: "C", Metatype: "Human", Method: CharacterCreationBuildMethods.Priority, Stop: true),
+                (Talent: "Adept", Rank: "C", Metatype: "Elf", Method: CharacterCreationBuildMethods.Priority, Stop: true),
+                (Talent: "Adept", Rank: "C", Metatype: "Human", Method: CharacterCreationBuildMethods.SumToTen, Stop: true),
+                (Talent: "Adept", Rank: "C", Metatype: "Human", Method: CharacterCreationBuildMethods.Priority, Stop: false)
+            })
+            {
+                bool rejected = false;
+                try
+                {
+                    PrepareActualFinalizationReadyContext(runtime, stopBeforeAttributes: invalid.Stop,
+                        attributeTalent: invalid.Talent, attributeTalentRank: invalid.Rank,
+                        metatypeName: invalid.Metatype, buildMethod: invalid.Method, completionMagic: true);
+                }
+                catch (InvalidOperationException) { rejected = true; }
+                Require(rejected && runtime.Id == id
+                    && FinalizationDocumentDigest(new FileWorkspaceStore(runtime.StateDirectory).Get(id).Value!) == digest,
+                    "Unsupported completion Magic fixture must fail before bootstrap or any workspace mutation.");
+            }
+        }
+    }
+
+    // Quality journey entry point: only Priority and zero-Karma Resources are
+    // confirmed. Attributes, Skills, language and Magic remain for the proposal.
+    private static WorkspaceStoredDocument PrepareNativeSpecialistContext(NativeRewardRuntime runtime,
+        string talent, out NativeCompletionMagicFoundation foundation)
+    {
+        Require(talent is "Technomancer" or "Adept", "SETUP specialist must be Technomancer or pure Adept.");
+        var before = PrepareActualFinalizationReadyContext(runtime, stopBeforeAttributes: true,
+            attributeTalent: talent, attributeTalentRank: "C", completionMagic: true);
+        ConfirmActualFinalizationResources(runtime);
+        foundation = ReadNativeCompletionMagicFoundation(runtime, talent);
+        var stored = new FileWorkspaceStore(runtime.StateDirectory).Get(runtime.Id);
+        Require(stored.Success && stored.Value is not null
+            && stored.Value.Document.Content == before.Document.Content
+            && stored.Value.ContentRevision > before.ContentRevision
+            && stored.Value.SavedRevision == stored.Value.ContentRevision,
+            "SETUP specialist Resources checkpoint must persist drafts without applying character effects.");
+        return stored.Value!;
+    }
+
+    private static NativeCompletionMagicFoundation ReadNativeCompletionMagicFoundation(
+        NativeRewardRuntime runtime, string talentName)
+    {
+        var loaded = runtime.Services.GetRequiredService<ICharacterCreationPrerequisiteService>().Load(new(runtime.Id));
+        Require(loaded.Value?.PendingDraft is not null,
+            "SETUP completion Magic requires a confirmed Priority draft: " + string.Join(",", loaded.Blockers));
+        var state = loaded.Value!;
+        var draft = state.PendingDraft!;
+        bool mage = talentName == "Magician";
+        bool technomancer = talentName == "Technomancer";
+        Require(mage || technomancer || talentName == "Adept", "SETUP unsupported completion Magic talent.");
+        var expectedRanks = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            [CharacterCreationPriorityCategoryIds.Heritage] = "E",
+            [CharacterCreationPriorityCategoryIds.Talent] = mage ? "B" : "C",
+            [CharacterCreationPriorityCategoryIds.Attributes] = "A",
+            [CharacterCreationPriorityCategoryIds.Skills] = mage ? "C" : "B",
+            [CharacterCreationPriorityCategoryIds.Resources] = "D"
+        };
+        Require(draft.BuildMethod == CharacterCreationBuildMethods.Priority
+            && draft.Assignments.Count == 5
+            && expectedRanks.All(rank => draft.Assignments.Count(row => row.CategoryId == rank.Key && row.Rank == rank.Value) == 1)
+            && draft.HeritageSelection is { MetatypeName: "Human", MetavariantSourceId: null }
+            && draft.AuthorityDigest == state.Authority.AuthorityDigest
+            && CharacterCreationPrerequisiteAuthorityDigest.IsCanonical(state.Authority.RawPrioritiesXmlDigest),
+            "SETUP completion Magic lost the distinct Human E / Talent B-or-C / Attributes A / Skills C-or-B / Resources D sources.");
+        var rankOption = state.Authority.Options.Single(row => row.CategoryId == CharacterCreationPriorityCategoryIds.Talent
+            && row.Rank == expectedRanks[CharacterCreationPriorityCategoryIds.Talent]);
+        var selection = draft.TalentSelection;
+        Require(selection is not null, "SETUP completion Magic must retain the confirmed talent identity.");
+        var source = rankOption.TalentOptions.Single(row => row.SelectionId == selection!.SelectionId);
+        int expectedCount = mage ? 2 : technomancer ? 3 : 1;
+        int expectedRating = mage ? 4 : 2;
+        Require(source.IsEnabled && source.Value == talentName
+            && (technomancer ? source.Resonance == 3 && source.Magic is null : source.Magic == 4 && source.Resonance is null)
+            && source.Depth is null && source.SkillGroupGrant is null
+            && source.ActiveSkillGrant is { } grant && grant.Quantity == expectedCount && grant.BaseRating == expectedRating
+            && selection!.GrantPlan is { } plan && plan.ActiveSkills.Count == expectedCount && plan.SkillGroups.Count == 0
+            && plan.ActiveSkills.Select(row => row.SourceId).Distinct(StringComparer.Ordinal).Count() == expectedCount
+            && plan.ActiveSkills.All(row => row.BaseRating == expectedRating && !string.IsNullOrWhiteSpace(row.CanonicalName))
+            && (!technomancer || plan.ActiveSkills.Any(row => row.Category == "Resonance Active")
+                && plan.ActiveSkills.All(row => row.Category == "Resonance Active" || row.SkillGroup is "Cracking" or "Electronics"))
+            && CreationPrerequisitePhoneAuthority.TalentSelectionMatchesOption(selection, source, rankOption.SourceId),
+            "SETUP completion Magic requires the exact source talent and confirmed free skill identities/ratings, without free groups.");
+        return new(talentName, selection!.SelectionId, state.Authority.RawPrioritiesXmlDigest,
+            state.Authority.AuthorityDigest, selection.GrantPlan!.ActiveSkills.ToArray());
+    }
+
+    // Call after the real owner-bound completion inputs have loaded. These are
+    // explicit source choices for synthetic advice, not preconfirmed Magic.
+    private static NativeSpecialistChoices NativeSpecialistChoicesFromSources(
+        CharacterCreationCompletionReviewInputs inputs, NativeCompletionMagicFoundation foundation)
+    {
+        Require(foundation.Talent is "Technomancer" or "Adept", "SETUP specialist choices require a specialist foundation.");
+        bool technomancer = foundation.Talent == "Technomancer";
+        var magic = inputs.Magic;
+        var selected = magic.SelectedTalent;
+        Require(magic.Authority.PrerequisiteAuthorityDigest == foundation.AuthorityDigest
+            && magic.PrerequisiteDraft?.TalentSelection?.SelectionId == foundation.TalentSelectionId
+            && selected is { IsEnabled: true, SpellBudget: 0 }
+            && (technomancer
+                ? selected.Kind == CharacterCreationMagicResonanceKinds.Technomancer && selected.Resonance == 3
+                    && selected.ComplexFormBudget == 3 && selected.AdeptPowerPointBudget == 0
+                : selected.Kind == CharacterCreationMagicResonanceKinds.Adept && selected.Magic == 4
+                    && selected.ComplexFormBudget == 0 && selected.AdeptPowerPointBudget == 4)
+            && magic.Selections.Tradition is null && magic.Selections.Stream is null
+            && magic.Selections.Spells.Count == 0 && magic.Selections.ComplexForms.Count == 0
+            && magic.Selections.AdeptPowers.Count == 0 && magic.Selections.MysticAdeptPowerPoints == 0,
+            "SETUP specialist requires unfinished source RES 3 / three forms or pure MAG 4 / four PP, with no preseeded choices.");
+        Require(foundation.Grants.Count == (technomancer ? 3 : 1) && inputs.Skills.Allocations.Count == foundation.Grants.Count
+            && foundation.Grants.All(grant => inputs.Skills.Allocations.Count(row => row.Kind == CharacterCreationSkillKinds.Active
+                && row.SourceSkillId == grant.SourceId && row.Rating == grant.BaseRating
+                && !row.IsNativeLanguage && row.SpecializationOptionId is null) == 1)
+            && inputs.Skills.GroupAllocations.Count == 0
+            && inputs.Skills.SavedSkillsState is null && inputs.Skills.SelectedActiveSkillPoints == 36
+            && inputs.Skills.SelectedSkillGroupPoints == 5,
+            "SETUP specialist must retain its free skill identity without spending Skills B's 36 active / five group points or choosing a language.");
+        var available = inputs.Skills.Authority.ActiveSkills.Where(item =>
+            CharacterCreationSkillsAccessRules.IsSkillAvailable(inputs.Skills.Authority, item.SourceSkillId)).ToArray();
+        var groups = inputs.Skills.Authority.SkillGroups.Where(item =>
+            CharacterCreationSkillsAccessRules.IsGroupAvailable(inputs.Skills.Authority, item.GroupId)).ToArray();
+        Require(foundation.Grants.All(grant => available.Count(row => row.SourceSkillId == grant.SourceId
+                && row.Name == grant.CanonicalName && row.Category == grant.Category) == 1)
+            && groups.Length > 0 && groups.Select(row => row.GroupId).Distinct(StringComparer.Ordinal).Count() == groups.Length
+            && groups.All(group => inputs.Skills.Authority.SkillGroups.Count(row => row.GroupId == group.GroupId) == 1)
+            && !available.Any(row => row.Category == (technomancer ? "Magical Active" : "Resonance Active"))
+            && !groups.Any(row => row.Name == (technomancer ? "Sorcery" : "Tasking")),
+            "SETUP specialist skills and group identities must retain actual talent access, including forbidden-family exclusion.");
+        var native = inputs.Skills.Authority.KnowledgeSkills.Where(row => row.CanBeNativeLanguage)
+            .OrderBy(row => row.SourceSkillId, StringComparer.Ordinal).FirstOrDefault();
+        Require(native is not null && inputs.Skills.Authority.KnowledgeSkills.Count(row => row.SourceSkillId == native.SourceSkillId) == 1,
+            "SETUP specialist requires one unambiguous source identity for the still-missing native language.");
+        Require(inputs.OriginalCharacter is not null, "SETUP specialist requires original character XML.");
+        var original = XElement.Parse(inputs.OriginalCharacter!.RawCharacterXml);
+        Require(!original.Elements("spells").Elements("spell").Any()
+            && !original.Elements("complexforms").Elements("complexform").Any()
+            && !original.Elements("powers").Elements("power").Any()
+            && !original.Elements("tradition").Elements("sourceid").Any(row => !string.IsNullOrWhiteSpace(row.Value)),
+            "SETUP specialist original XML must not contain the proposed Magic effects.");
+
+        if (technomancer)
+        {
+            var choices = CompletionRecommendationBuilder.GetMagicIdentityChoices(inputs, CharacterCreationMagicResonanceKinds.Stream)
+                .Select(row => row.Identity).ToHashSet();
+            var stream = magic.Authority.Streams.Single(row => row.Name == "Default" && choices.Contains(row.Identity)
+                && CharacterCreationMagicResonanceFinalizationRules.HasValidOptionPayload(row));
+            var forms = magic.Authority.ComplexForms.Where(row => row.IsEnabled && row.Blockers.Count == 0
+                    && row.Identity.Kind == CharacterCreationMagicResonanceKinds.ComplexForm && row.SourceAnchorIds.Count > 0
+                    && CharacterCreationMagicResonanceFinalizationRules.HasValidOptionPayload(row))
+                .GroupBy(row => row.Identity).Where(group => group.Count() == 1).Select(group => group.Single())
+                .OrderBy(row => row.Identity.SourceId, StringComparer.Ordinal).Take(selected.ComplexFormBudget).Select(row => row.Identity).ToArray();
+            Require(forms.Length == selected.ComplexFormBudget && forms.Distinct().Count() == 3, "SETUP Technomancer C requires an admitted stream and one distinct source-backed Complex Form.");
+            return new(native!.SourceSkillId, stream.Identity, forms, []);
+        }
+
+        // The MAG 4 counterpart of the existing raised-MAG Adept fixture:
+        // four actual source choices costing 1 + 1 + 1 + 1 PP, no Karma purchase.
+        (string Name, int Levels)[] wanted = [("Light Body", 4), ("Adrenaline Boost", 4), ("Missile Parry", 4), ("Traceless Walk", 1)];
+        var powers = wanted.Select(choice => (Source: magic.Authority.AdeptPowers.Single(row => row.Name == choice.Name
+                && row.Identity.Kind == CharacterCreationMagicResonanceKinds.AdeptPower
+                && row.IsEnabled && row.Blockers.Count == 0 && row.SourceAnchorIds.Count > 0
+                && CharacterCreationMagicResonanceFinalizationRules.HasValidOptionPayload(row)), choice.Levels)).ToArray();
+        Require(powers.Select(row => row.Source.Identity).Distinct().Count() == 4
+            && powers.All(row => row.Source.PointCost > 0 && row.Levels <= row.Source.MaximumLevels && row.Levels <= 4)
+            && powers.Sum(row => row.Source.PointCost * row.Levels) == 4m,
+            "SETUP pure Adept C requires four distinct legal powers spending exactly its source MAG 4 budget.");
+        return new(native!.SourceSkillId, null, [],
+            powers.Select(row => new CharacterCreationAdeptPowerAllocation(row.Source.Identity, row.Levels)).ToArray());
+    }
+
+    private static void AssertNativeSpecialistXml(string xml, CharacterCreationCompletionReviewInputs inputs,
+        NativeCompletionMagicFoundation foundation, NativeSpecialistChoices choices)
+    {
+        var expected = NativeSpecialistChoicesFromSources(inputs, foundation);
+        bool technomancer = foundation.Talent == "Technomancer";
+        Require(CharacterCreationPrerequisiteAuthorityDigest.IsCanonical(foundation.PrioritiesDigest)
+            && choices.NativeLanguageSourceId == expected.NativeLanguageSourceId && choices.Stream == expected.Stream
+            && choices.ComplexForms.Count == expected.ComplexForms.Count
+            && choices.ComplexForms.ToHashSet().SetEquals(expected.ComplexForms)
+            && choices.AdeptPowers.Count == expected.AdeptPowers.Count
+            && choices.AdeptPowers.ToHashSet().SetEquals(expected.AdeptPowers),
+            "Specialist XML assertions require the exact proposed source-backed specialist choices.");
+        var root = XElement.Parse(xml);
+        var savedForms = root.Elements("complexforms").Elements("complexform").ToArray();
+        var savedPowers = root.Elements("powers").Elements("power").ToArray();
+        Require(root.Name == "character"
+            && new[] { "spells", "complexforms", "powers", "attributes", "newskills", "improvements" }
+                .All(name => root.Elements(name).Count() == 1)
+            && !root.Elements("spells").Elements("spell").Any()
+            && savedForms.Length == choices.ComplexForms.Count && savedPowers.Length == choices.AdeptPowers.Count
+            && root.Elements("tradition").Count() == (technomancer ? 1 : 0)
+            && root.Elements("magsplitadept").Count() <= 1 && ((int?)root.Element("magsplitadept") is null or 0),
+            "Specialist XML changed ability membership/quantity or gained spells, a tradition or split adept Magic.");
+        foreach (string flag in new[] { "magenabled", "resenabled", "depenabled", "adept", "magician", "technomancer", "ai" })
+        {
+            bool enabled = technomancer ? flag is "resenabled" or "technomancer" : flag is "magenabled" or "adept";
+            Require(root.Elements(flag).Count() == 1 && bool.TryParse(root.Element(flag)?.Value, out bool actual)
+                && actual == enabled, "Specialist XML changed its talent flags or enabled an incompatible family.");
+        }
+        var attributes = root.Elements("attributes").Elements("attribute").ToArray();
+        Require(attributes.Select(row => row.Element("name")?.Value).Distinct(StringComparer.Ordinal).Count() == attributes.Length
+            && attributes.Count(row => row.Element("name")?.Value == (technomancer ? "RES" : "MAG")
+                && (int?)row.Element("totalvalue") == (technomancer ? 3 : 4)) == 1
+            && !attributes.Any(row => row.Element("name")?.Value is "MAGAdept" or "DEP"
+                && (int?)row.Element("totalvalue") is > 0)
+            && !attributes.Any(row => row.Element("name")?.Value == (technomancer ? "MAG" : "RES")
+                && (int?)row.Element("totalvalue") is > 0),
+            "Specialist XML lost source RES 3 / MAG 4 or gained an incompatible or duplicate attribute.");
+
+        var forms = choices.ComplexForms.Select(identity => inputs.Magic.Authority.ComplexForms.Single(row => row.Identity == identity)).ToArray();
+        var powers = choices.AdeptPowers.Select(choice => (Option: inputs.Magic.Authority.AdeptPowers.Single(row => row.Identity == choice.Identity), choice.Levels)).ToArray();
+        var stream = choices.Stream is null ? null : inputs.Magic.Authority.Streams.Single(row => row.Identity == choices.Stream);
+        Require(technomancer ? stream is { Name: "Default" } && forms.Length == 3 && powers.Length == 0
+            : stream is null && forms.Length == 0 && powers.Length == 4
+                && powers.Sum(row => row.Option.PointCost * row.Levels) == 4m,
+            "Specialist XML requires Default stream and three forms, or four powers spending exactly four PP.");
+        var options = forms.Concat(powers.Select(row => row.Option))
+            .Concat(stream is null ? Array.Empty<CharacterCreationMagicResonanceCatalogOption>() : [stream]).ToArray();
+        var savedAbilities = savedForms.Concat(savedPowers).Concat(root.Elements("tradition")).ToArray();
+        Require(savedAbilities.Select(row => row.Element("guid")?.Value).Distinct(StringComparer.OrdinalIgnoreCase).Count() == savedAbilities.Length,
+            "Specialist XML reused an ability instance identity.");
+        var expectedPowerEffects = new List<(string SourceName, CharacterCreationAdeptPowerEffect Effect)>();
+        foreach (var option in options)
+        {
+            Require(option.IsEnabled && option.Blockers.Count == 0 && option.SourceAnchorIds.Count > 0
+                && CharacterCreationMagicResonanceFinalizationRules.HasValidOptionPayload(option),
+                "Specialist XML assertions require an admitted ability source payload.");
+            var source = XElement.Parse(option.CanonicalSourceXml);
+            IEnumerable<XElement> nodes = option.Identity.Kind switch
+            {
+                CharacterCreationMagicResonanceKinds.Stream => root.Elements("tradition"),
+                CharacterCreationMagicResonanceKinds.ComplexForm => savedForms,
+                CharacterCreationMagicResonanceKinds.AdeptPower => savedPowers,
+                _ => Array.Empty<XElement>()
+            };
+            var matches = nodes.Where(row => row.Element("sourceid")?.Value == option.Identity.SourceId).ToArray();
+            Require(matches.Length == 1, "Specialist XML lost or duplicated a proposed ability source identity.");
+            var saved = matches[0];
+            bool validInstanceId = Guid.TryParseExact(saved.Element("guid")?.Value, "D", out Guid instanceId);
+            Require(saved.Elements().GroupBy(row => row.Name).All(group => group.Count() == 1)
+                && string.Equals(source.Element("id")?.Value, option.Identity.SourceId, StringComparison.OrdinalIgnoreCase)
+                && source.Element("name")?.Value == option.Name && saved.Element("name")?.Value == option.Name
+                && saved.Element("source")?.Value == option.SourceBook && saved.Element("page")?.Value == option.Page
+                && saved.Element("extra")?.Value == string.Empty
+                && validInstanceId && instanceId != Guid.Empty,
+                "Specialist XML changed a canonical ability name, source, instance identity or added duplicate fields.");
+            if (option.Identity.Kind == CharacterCreationMagicResonanceKinds.Stream)
+            {
+                Require(saved.Element("traditiontype")?.Value == "RES"
+                    && saved.Element("drain")?.Value == source.Element("drain")?.Value,
+                    "Technomancer XML changed the proposed stream type or source drain.");
+            }
+            else if (option.Identity.Kind == CharacterCreationMagicResonanceKinds.ComplexForm)
+            {
+                Require((int?)saved.Element("grade") == 0 && !saved.Elements("rating").Any()
+                    && new[] { "useskill", "target", "duration", "fv" }.All(field =>
+                        saved.Element(field)?.Value == (source.Element(field)?.Value ?? string.Empty)),
+                    "Technomancer XML changed a proposed Complex Form payload or level.");
+            }
+            else
+            {
+                int levels = powers.Single(row => row.Option.Identity == option.Identity).Levels;
+                Require(levels > 0 && levels <= Math.Min(4, option.MaximumLevels)
+                    && (int?)saved.Element("rating") == levels && (decimal?)saved.Element("pointsperlevel") == option.PointCost
+                    && (decimal?)source.Element("points") == option.PointCost
+                    && bool.TryParse(saved.Element("levels")?.Value, out bool savedLevels)
+                    && bool.TryParse(source.Element("levels")?.Value ?? "False", out bool sourceLevels) && savedLevels == sourceLevels
+                    && CharacterCreationAdeptPowerSourceRules.TryReadMaximumLevels(source, out _, out int maximum)
+                    && (int?)saved.Element("maxlevels") == maximum
+                    && (decimal?)saved.Element("extrapointcost") == 0m && (decimal?)saved.Element("freepoints") == 0m
+                    && saved.Element("discounted")?.Value == "False" && saved.Element("discountedgeas")?.Value == "False"
+                    && saved.Element("bonussource")?.Value == string.Empty && saved.Element("enhancements") is { HasElements: false, Value: "" }
+                    && XNode.DeepEquals(saved.Element("bonus"), source.Element("bonus") ?? new XElement("bonus")),
+                    "Adept XML changed proposed levels, PP cost, limits or source effects, or gained free/discounted effects.");
+                Require(CharacterCreationAdeptPowerSourceRules.TryCompileUndiscountedEffects(source, levels,
+                    out var effects, option.AdeptSkillSourceXml), "Adept XML requires fully understood source effects.");
+                expectedPowerEffects.AddRange(effects.Select(effect => (instanceId.ToString("D"), effect)));
+            }
+        }
+
+        var improvements = root.Elements("improvements").Elements("improvement").ToArray();
+        var powerEffects = improvements.Where(row => row.Element("improvementsource")?.Value == "Power").ToArray();
+        Require(powerEffects.Length == expectedPowerEffects.Count
+            && powerEffects.All(row => row.Elements().GroupBy(field => field.Name).All(group => group.Count() == 1))
+            && expectedPowerEffects.All(expectedEffect =>
+            powerEffects.Count(row => row.Element("sourcename")?.Value == expectedEffect.SourceName
+                && row.Element("improvementttype")?.Value == expectedEffect.Effect.Type
+                && row.Element("improvedname")?.Value == expectedEffect.Effect.Target
+                && (int?)row.Element("val") == expectedEffect.Effect.Value && (int?)row.Element("rating") == 1
+                && (int?)row.Element("enabled") == 1) == 1),
+            "Specialist XML lost, duplicated or invented a source power effect.");
+        var skills = root.Elements("newskills").Elements("skills").Elements("skill").ToArray();
+        Require(foundation.Grants.Count == (technomancer ? 3 : 1)
+            && foundation.Grants.Select(grant => grant.SourceId).Distinct(StringComparer.Ordinal).Count() == foundation.Grants.Count
+            && foundation.Grants.All(grant => grant.BaseRating == 2)
+            && (!technomancer || foundation.Grants.Select(grant => grant.CanonicalName).ToHashSet(StringComparer.Ordinal)
+                .SetEquals(["Compiling", "Computer", "Cybercombat"]))
+            && new[] { "skills", "knoskills", "groups" }.All(name => root.Element("newskills")!.Elements(name).Count() == 1)
+            && skills.Select(row => row.Element("suid")?.Value).Distinct(StringComparer.Ordinal).Count() == skills.Length
+            && skills.All(row => row.Elements().GroupBy(field => field.Name).All(group => group.Count() == 1))
+            && !skills.Any(row => row.Element("skillcategory")?.Value == (technomancer ? "Magical Active" : "Resonance Active"))
+            && !root.Element("newskills")!.Elements("groups").Elements("group")
+                .Any(row => row.Element("name")?.Value == (technomancer ? "Sorcery" : "Tasking"))
+            && !improvements.Any(row => row.Element("improvementttype")?.Value == "SkillGroupBase"
+                && row.Element("improvementsource")?.Value == "Heritage")
+            && improvements.Count(row => row.Element("improvementttype")?.Value == "SkillBase"
+                && row.Element("improvementsource")?.Value == "Heritage") == foundation.Grants.Count,
+            "Specialist XML changed actual free skill membership, enabled forbidden skills or gained extra priority grants.");
+        foreach (var grant in foundation.Grants)
+        {
+            var source = inputs.Skills.Authority.ActiveSkills.Single(row => row.SourceSkillId == grant.SourceId);
+            var grantRows = improvements.Where(row => row.Element("improvementttype")?.Value == "SkillBase"
+                && row.Element("improvedname")?.Value == grant.CanonicalName).ToArray();
+            var savedSkills = skills.Where(row => row.Element("suid")?.Value == grant.SourceId).ToArray();
+            // Priority grants are separate effects, never personal base or Karma levels.
+            Require(source.Name == grant.CanonicalName && source.Category == grant.Category && source.SkillGroup == grant.SkillGroup
+                && source.Kind == CharacterCreationSkillKinds.Active && grant.TargetKind == "active-skill"
+                && grant.ImprovementKind == CharacterCreationTalentGrantImprovementKinds.SkillBase
+                && grantRows.Length == 1 && grantRows[0].Element("improvementsource")?.Value == "Heritage"
+                && grantRows[0].Elements().GroupBy(field => field.Name).All(group => group.Count() == 1)
+                && grantRows[0].Element("sourcename")?.Value == string.Empty
+                && (int?)grantRows[0].Element("val") == grant.BaseRating && (int?)grantRows[0].Element("enabled") == 1
+                && (int?)grantRows[0].Element("rating") == 1
+                && savedSkills.Length == 1 && savedSkills[0].Element("skillcategory")?.Value == grant.Category
+                && bool.TryParse(savedSkills[0].Element("isknowledge")?.Value, out bool knowledge) && !knowledge
+                && (int?)savedSkills[0].Element("base") == 0 && (int?)savedSkills[0].Element("karma") == 0
+                && !savedSkills[0].Elements("isnativelanguage").Any() && !savedSkills[0].Elements("specs").Elements("spec").Any(),
+                "Specialist XML lost or double-counted an actual priority skill grant.");
+        }
+        var nativeSource = inputs.Skills.Authority.KnowledgeSkills.Single(row => row.SourceSkillId == choices.NativeLanguageSourceId);
+        var knowledgeSkills = root.Elements("newskills").Elements("knoskills").Elements("skill").ToArray();
+        var nativeRows = knowledgeSkills.Where(row => row.Elements("isnativelanguage").Any()).ToArray();
+        Require(nativeSource.CanBeNativeLanguage && nativeRows.Length == 1
+            && knowledgeSkills.Count(row => row.Element("suid")?.Value == nativeSource.SourceSkillId) == 1
+            && nativeRows[0].Elements().GroupBy(field => field.Name).All(group => group.Count() == 1)
+            && nativeRows[0].Element("suid")?.Value == nativeSource.SourceSkillId
+            && nativeRows[0].Element("name")?.Value == nativeSource.Name
+            && nativeRows[0].Element("skillcategory")?.Value == nativeSource.Category
+            && bool.TryParse(nativeRows[0].Element("isknowledge")?.Value, out bool isKnowledge) && isKnowledge
+            && nativeRows[0].Element("isnativelanguage")?.Value == "True"
+            && (int?)nativeRows[0].Element("base") == 0 && (int?)nativeRows[0].Element("karma") == 0,
+            "Specialist XML lost, duplicated or changed the proposed native language.");
+    }
+
     private static WorkspaceStoredDocument PrepareActualFinalizationReadyContext(NativeRewardRuntime runtime,
         bool stopBeforeQualities = false, string buildMethod = CharacterCreationBuildMethods.Priority,
         bool stopBeforeAttributes = false, string fixtureAlias = "Finalizer",
@@ -4472,8 +4888,10 @@ internal static partial class AfterRunAuthorityHarness
         Require(!omitSkillsBeforeGear || stopBeforeGear,
             "An out-of-order Gear fixture is not a finalization-ready character.");
         Require(!completionMagic || stopBeforeAttributes && buildMethod == CharacterCreationBuildMethods.Priority
-            && attributeTalent == "Magician" && attributeTalentRank == "B" && metatypeName == "Human",
-            "The completion magic fixture must use actual Human Priority Magician B prerequisites.");
+            && metatypeName == "Human"
+            && (attributeTalent == "Magician" && attributeTalentRank == "B"
+                || (attributeTalent is "Technomancer" or "Adept") && attributeTalentRank == "C"),
+            "The completion magic fixture requires unallocated Human Priority Magician B, Technomancer C or pure Adept C.");
         // Test fixture adapted from Core f750 CharacterCreationFinalizationServiceTests.ReadyContext:
         // canonical Priority or Sum-to-Ten; repeated ranks for Human, distinct ranks for Elf/Ork;
         // actual services issue every draft and receipt.
@@ -4519,7 +4937,7 @@ internal static partial class AfterRunAuthorityHarness
         if (completionMagic)
         {
             ranks[CharacterCreationPriorityCategoryIds.Heritage] = "E";
-            ranks[CharacterCreationPriorityCategoryIds.Skills] = "C";
+            ranks[CharacterCreationPriorityCategoryIds.Skills] = attributeTalentRank == "B" ? "C" : "B";
             ranks[CharacterCreationPriorityCategoryIds.Resources] = "D";
         }
         if (exactPartialManual)
@@ -4545,11 +4963,17 @@ internal static partial class AfterRunAuthorityHarness
         var heritage = initial.Authority.Options.Single(item => item.CategoryId == CharacterCreationPriorityCategoryIds.Heritage
                 && item.Rank == ranks[CharacterCreationPriorityCategoryIds.Heritage]).HeritageOptions.First(item => item.IsEnabled
                 && item.MetavariantSourceId is null && item.MetavariantName is null && item.MetatypeName == metatypeName);
-        var talentOption = initial.Authority.Options.Single(item => item.CategoryId == CharacterCreationPriorityCategoryIds.Talent
-                && item.Rank == ranks[CharacterCreationPriorityCategoryIds.Talent]).TalentOptions.First(item => item.IsEnabled
+        var talentOptions = initial.Authority.Options.Single(item => item.CategoryId == CharacterCreationPriorityCategoryIds.Talent
+                && item.Rank == ranks[CharacterCreationPriorityCategoryIds.Talent]).TalentOptions.Where(item => item.IsEnabled
                 && item.Value.Equals(attributeTalent ?? CharacterCreationMagicResonanceKinds.Mundane, StringComparison.OrdinalIgnoreCase)
                 && (attributeTalent is not null || item.Magic is null && item.Resonance is null && item.Depth is null
                     && item.ActiveSkillGrant is null && item.SkillGroupGrant is null));
+        // Keep the established selection order for Mage and every older caller.
+        // Specialist C choices must resolve exactly; a Mystic Adept or another
+        // source variant must never stand in for the pure MAG 4 Adept.
+        var talentOption = completionMagic && (attributeTalent is "Technomancer" or "Adept")
+            ? talentOptions.Single(item => attributeTalent == "Adept" ? item.Magic == 4 : item.Resonance == 3)
+            : talentOptions.First();
         var talentSkills = talentOption.ActiveSkillGrant?.Options.Where(item => item.IsEnabled)
             .Take(talentOption.ActiveSkillGrant.Quantity).Select(item => item.SelectionId).ToArray() ?? [];
         var talentGroups = talentOption.SkillGroupGrant?.Options
@@ -4558,8 +4982,8 @@ internal static partial class AfterRunAuthorityHarness
             { HeritageSelectionId = heritage.SelectionId, TalentSelectionId = talentOption.SelectionId,
                 TalentActiveSkillSelectionIds = talentSkills, TalentSkillGroupSelectionIds = talentGroups });
         var prerequisitePreview = prerequisiteReview.Value!;
-        Require(!mundaneEdge496 || prerequisitePreview is { CanConfirm: true },
-            "496 stage=prerequisite-preview; outcome=" + prerequisiteReview.Outcome
+        Require(!(mundaneEdge496 || completionMagic) || prerequisitePreview is { CanConfirm: true },
+            (mundaneEdge496 ? "496" : "completion-magic") + " stage=prerequisite-preview; outcome=" + prerequisiteReview.Outcome
                 + "; blockers=" + string.Join(",", prerequisiteReview.Blockers));
         var prerequisiteReceipt = prerequisites.Confirm(new(prerequisitePreview.Binding, ranks,
             prerequisitePreview.PreviewDigest, ExplicitlyConfirmed: true)
@@ -4569,6 +4993,8 @@ internal static partial class AfterRunAuthorityHarness
             exactPartialManual || mundaneEdge496 ? "stage=prerequisite-confirm; outcome=" + prerequisiteReceipt.Outcome
                 + "; blockers=" + string.Join(",", prerequisiteReceipt.Blockers)
             : "Actual prerequisite failed: " + JsonSerializer.Serialize(prerequisiteReceipt));
+        if (completionMagic)
+            ReadNativeCompletionMagicFoundation(runtime, attributeTalent!);
         if (stopBeforeAttributes)
         {
             if (exactPartialManual) ConfirmActualFinalizationResources(runtime);

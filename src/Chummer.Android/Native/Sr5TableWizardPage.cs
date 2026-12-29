@@ -275,6 +275,13 @@ public sealed class Sr5TableWizardPage : NativePageBase, ISr5QuickDiceHost
 
     protected override void Refresh()
     {
+        if (_durablePlay is not null && _openingProgress.IsRunning && _durablePlay.IsOpeningViewCurrent())
+        {
+            // A delayed notification must not retire elapsed feedback while
+            // the panel is still draining or reading its opening projection.
+            _durablePlay.Render();
+            return;
+        }
         StopOpeningFeedback();
         _openingStatus = null;
         _openingProgress.IsRunning = false;

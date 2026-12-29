@@ -21,19 +21,35 @@ internal sealed partial class Sr5LocalPlayPanel(RunnerSessionCoordinator coordin
     private Label? _armorResistanceLabel;
     private CancellationTokenSource? _armorResistanceLifetime;
     private CancellationTokenSource? _appearanceLifetime;
+    private TaskCompletionSource? _appearanceFinished;
+    private TaskCompletionSource? _armorReadFinished;
+    private CancellationTokenSource? _panelReadLifetime;
+    private bool _renderAfterRead;
     private AndroidAccountLinkSnapshot? _openingAccount;
+    private RunnerSessionCoordinator.LocalPlayOpeningView? _waitingView;
     private long _appearance;
     private long _renderGeneration;
     private string? _notice;
     private long _noticeAppearance;
     private string? _recoveryBlock;
+    private bool _recoveryReady;
     private bool _visible;
     private bool _working;
     private bool _openingPlay;
+    private Label? _openingStatusLabel;
+    private ActivityIndicator? _openingProgressIndicator;
+    private long _openingProgressVersion;
+    private Task _openingEarlyEdgeReview = Task.CompletedTask;
+    private Task _equipmentRead = Task.CompletedTask;
+    private CancellationTokenSource? _equipmentLifetime;
+    private CancellationTokenSource? _ammunitionPreviewLifetime;
+    private string? _actionProgress;
+    private TaskCompletionSource? _panelActionFinished;
     private Sr5LocalPlayContext? _openingSavedDamageContext;
     private CancellationTokenSource? _nextActionsLifetime;
     private SessionOverlaySnapshot? _acceptedAction;
     private Sr5LocalPlayContext? _acceptedActionContext;
+    private AndroidAccountLinkSnapshot? _acceptedActionAccount;
     private Sr5LocalPlayContext? _admission;
     private Sr5LocalPlayPresenter? _presenter;
     private string _note = "";
@@ -49,7 +65,9 @@ internal sealed partial class Sr5LocalPlayPanel(RunnerSessionCoordinator coordin
     // changing the page lifetime or the saved character revision.
     internal long AdmissionGeneration => _appearance;
 
-    internal bool CanRefreshSavedDamage => _visible && !_openingPlay && !_working && !_initialEdgeOpening
+    private bool HasAuxiliaryRead => _armorReadFinished is not null || _quickReadFinished is not null;
+
+    internal bool CanRefreshSavedDamage => _visible && !_openingPlay && !_working && !_initialEdgeOpening && !HasAuxiliaryRead
         && _nextActionsLifetime is null && _presenter is not { IsBusy: true };
 
     // Display only: never capture a live owner while the full projection owns
@@ -79,18 +97,26 @@ internal sealed partial class Sr5LocalPlayPanel(RunnerSessionCoordinator coordin
     // here: live owner capture can wait behind the in-flight Core rules read.
     internal bool IsOpeningViewCurrent()
         => _visible && _appearanceLifetime is { IsCancellationRequested: false }
-            && _admission is { } admitted && _openingAccount is { } account
-            && coordinator.IsLocalPlayOpeningViewCurrent(admitted, account);
+            && _openingAccount is { } account
+            // Before the drain joins, this is only progress ownership. A fresh
+            // exact owner capture is still required before admitting any work.
+            && (_admission is { } admitted
+                ? coordinator.IsLocalPlayOpeningViewCurrent(admitted, account)
+                : _waitingView is { } waiting && coordinator.CaptureLocalPlayOpeningView(account) == waiting);
     public async Task<bool> AppearAsync(CancellationToken ct, Action<Sr5LocalPlayLoadStage>? stageChanged = null, bool openAllActions = false, bool reviewInitialEdge = false, bool offerEarlyEdgeReview = true)
     {
         CancelNextActionsRead();
         _showAllPlayActions = openAllActions;
-        _acceptedAction = null; _acceptedActionContext = null;
+        _acceptedAction = null; _acceptedActionContext = null; _acceptedActionAccount = null;
         CancelAppearance();
         _openingSavedDamageContext = null;
         invalidateSavedDamage?.Invoke();
         ClearEarlyEdgeReview();
         CancelArmorResistanceRead();
+        ClearOpeningEquipment();
+        Chummer.Presentation.IPlayEquipmentDisplay? openingEquipment = null;
+        var previousOpening = _appearanceFinished?.Task ?? Task.CompletedTask;
+        var finished = _appearanceFinished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
         try
         {
@@ -99,6 +125,9 @@ internal sealed partial class Sr5LocalPlayPanel(RunnerSessionCoordinator coordin
             _appearanceLifetime = lifetime;
             _openingPlay = true;
             _openingAccount = coordinator.Account;
+            // Bind the initiating selection before awaiting an older reader. Even
+            // under the same account a later selection needs its own opening.
+            _waitingView = coordinator.CaptureLocalPlayOpeningView(_openingAccount);
             ct = lifetime.Token;
             _armorResistanceDisplay = null; _armorResistanceContext = null;
             _armorResistanceLoadingContext = null; _armorResistanceLabel = null;
@@ -106,13 +135,95 @@ internal sealed partial class Sr5LocalPlayPanel(RunnerSessionCoordinator coordin
             ClearDroneAttack();
             var previous = _admission;
             _appearance = checked(_appearance + 1);
-            _quickWeapons = null; _quickWeaponsContext = null; _quickNotice = null;
-            _quickFreshSource = null; _quickFreshForFrame = null;
+            ClearQuickObservation();
+            _quickNotice = null;
+            _manageQuickFavorites = false;
             _castingResultForm = null;
             _conditionReceiptForm5412 = null;
             _visible = true;
-            _admission = coordinator.CaptureLocalPlayContext(_appearance);
-            if (previous?.Owner != _admission?.Owner || previous?.CharacterId != _admission?.CharacterId)
+            _admission = null;
+            _renderAfterRead = false;
+            _presenter = null;
+            _recoveryReady = false;
+            _renderGeneration = checked(_renderGeneration + 1);
+            // Retain the page's elapsed-feedback objects, when supplied. A direct
+            // panel appearance still replaces retired controls before any await.
+            _openingStatusLabel = body.Children.OfType<Label>()
+                .FirstOrDefault(x => x.AutomationId == "sr5-table-opening-status")
+                ?? NativeTheme.Body(Text("Checking saved actions…"), NativeTheme.Muted);
+            _openingStatusLabel.AutomationId ??= "sr5-local-play-progress";
+            _openingProgressIndicator = body.Children.OfType<ActivityIndicator>()
+                .FirstOrDefault(x => x.AutomationId == "sr5-table-opening-progress")
+                ?? new ActivityIndicator { IsRunning = true };
+            _initialEdgeReview = null;
+            _initialEdgeContext = null;
+            Sr5LocalPlayPresenter? presenter = null;
+            long appearance = _appearance;
+            long renderGeneration = _renderGeneration;
+            bool OwnsOpening() => !ct.IsCancellationRequested && _visible && _openingPlay
+                && _appearance == appearance && _renderGeneration == renderGeneration
+                && ReferenceEquals(_appearanceLifetime, lifetime)
+                && ReferenceEquals(_presenter, presenter) && IsOpeningViewCurrent();
+            void ReportStage(Sr5LocalPlayLoadStage stage)
+            {
+                long version = Interlocked.Increment(ref _openingProgressVersion);
+                void Publish()
+                {
+                    // View-only: never Capture or Screen while Core owns its lease.
+                    if (version != Volatile.Read(ref _openingProgressVersion) || !OwnsOpening()) return;
+                    if (_openingStatusLabel is { } status) status.Text = Text(stage switch
+                    {
+                        Sr5LocalPlayLoadStage.PendingRequests => "Checking saved actions…",
+                        Sr5LocalPlayLoadStage.RuntimeRefresh => "Loading saved runner…",
+                        Sr5LocalPlayLoadStage.Projection => "Reading runner rules…",
+                        Sr5LocalPlayLoadStage.RuntimeValidation => "Checking runner readiness…",
+                        _ => "Preparing runner actions…"
+                    });
+                    stageChanged?.Invoke(stage);
+                }
+                if (body.Dispatcher.IsDispatchRequired) body.Dispatcher.Dispatch(Publish);
+                else Publish();
+            }
+            Render();
+            ReportStage(Sr5LocalPlayLoadStage.PendingRequests);
+            // The dispatched opening callback can still own recovery or a nested
+            // saved-damage read after cancellation. Join it before reentry drains
+            // those reads or returns for a changed owner.
+            try { await _openingEarlyEdgeReview; }
+            catch (OperationCanceledException) { }
+            if (_panelActionFinished is { } previousAction) await previousAction.Task;
+            ct.ThrowIfCancellationRequested();
+            if (!OwnsOpening()) return false;
+            // Cancellation is not a join. An older appearance's optional read
+            // must release its lease before this presenter can load or mutate.
+            try { await _equipmentRead; }
+            catch (OperationCanceledException) { }
+            if (_armorReadFinished is { } armorRead) await armorRead.Task;
+            if (_quickReadFinished is { } quickRead) await quickRead.Task;
+            ct.ThrowIfCancellationRequested();
+            if (!OwnsOpening()) return false;
+            // The previous appearance's canceled injury observation may still
+            // own the credential lease. Keep auxiliary refresh suspended while
+            // it drains; await only that read, never retry a command or relax
+            // owner admission. The current appearance still owns cancellation.
+            if (waitForSavedDamageRead is not null)
+                await waitForSavedDamageRead(ct);
+            // A canceled opening may still be inside a noncooperative projection.
+            // Joining its callback alone does not join that producer.
+            await previousOpening;
+            ct.ThrowIfCancellationRequested();
+            if (!OwnsOpening()) return false;
+            // Even the first live capture can wait on an owner writer. Publish
+            // progress first and keep that wait off the UI thread.
+            var admission = await Task.Run(() => coordinator.CaptureLocalPlayContext(appearance), ct);
+            ct.ThrowIfCancellationRequested();
+            if (!OwnsOpening() || admission is null) return false;
+            if (_waitingView != new RunnerSessionCoordinator.LocalPlayOpeningView(
+                admission.Owner, admission.CharacterId, admission.Revision, admission.SelectionGeneration)) return false;
+            _admission = admission;
+            _waitingView = null;
+            if (!OwnsOpening()) return false;
+            if (previous?.Owner != admission.Owner || previous?.CharacterId != admission.CharacterId)
             {
                 ClearElementalForm5369();
                 _note = _annotation = "";
@@ -120,17 +231,6 @@ internal sealed partial class Sr5LocalPlayPanel(RunnerSessionCoordinator coordin
                 _sustainingChoice = null; _sustainingForce = _sustainingHits = "";
                 _castingChoice = null; _castingForce = "";
             }
-            _initialEdgeReview = null;
-            _initialEdgeContext = null;
-            // The previous appearance's canceled injury observation may still
-            // own the credential lease. Keep auxiliary refresh suspended while
-            // it drains; await only that read, never retry a command or relax
-            // owner admission. The current appearance still owns cancellation.
-            var admission = _admission;
-            if (waitForSavedDamageRead is not null)
-                await waitForSavedDamageRead(ct);
-            ct.ThrowIfCancellationRequested();
-            if (Capture() != admission) return false;
             if (!openAllActions && _recoveryBlock is null
                 && _admission is { CleanSaved: true } initialContext
                 && _quickFavorites.CanOpenWithInitialEdge(initialContext))
@@ -138,20 +238,18 @@ internal sealed partial class Sr5LocalPlayPanel(RunnerSessionCoordinator coordin
                 _presenter = null;
                 // Keep the page's elapsed-time feedback alive during the read
                 // and any fallback to full Play admission.
-                if (stageChanged is not null)
-                    stageChanged(Sr5LocalPlayLoadStage.RuntimeRefresh);
-                else
-                {
-                    body.Clear();
-                    body.Add(NativeTheme.Title(Text("Local play")));
-                    RenderDrugDoseEntry();
-                    body.Add(new ActivityIndicator { IsRunning = true });
-                    body.Add(NativeTheme.Body(Text("Loading saved runner…"), NativeTheme.Muted));
-                }
+                ReportStage(Sr5LocalPlayLoadStage.RuntimeRefresh);
                 var initialEdge = await coordinator.ReadInitialPlayEdgeAsync(initialContext, ct);
                 ct.ThrowIfCancellationRequested();
                 if (Capture() != initialContext) return false;
                 if (initialEdge is not null)
+                {
+                    ReportStage(Sr5LocalPlayLoadStage.RuntimeValidation);
+                    if (!await RefreshRecoveryBlockAsync(ct)) return false;
+                    ct.ThrowIfCancellationRequested();
+                    if (!OwnsOpening() || Capture() != initialContext) return false;
+                }
+                if (initialEdge is not null && _recoveryBlock is null)
                 {
                     _presenter = null;
                     _initialEdgeReview = initialEdge;
@@ -162,135 +260,158 @@ internal sealed partial class Sr5LocalPlayPanel(RunnerSessionCoordinator coordin
                 }
             }
 
-            var presenter = _presenter = coordinator.CreateLocalPlayPresenter(Capture);
-            long appearance = _appearance;
-            long renderGeneration = _renderGeneration;
-            void ReportStage(Sr5LocalPlayLoadStage stage)
-            {
-                if (stageChanged is null) return;
-                body.Dispatcher.Dispatch(() =>
-                {
-                    // Recheck inside the dispatcher: queued work may outlive this
-                    // runner, account, appearance or the opening visual tree.
-                    if (!ct.IsCancellationRequested && _visible && _appearance == appearance
-                        && _renderGeneration == renderGeneration
-                        && ReferenceEquals(_appearanceLifetime, lifetime)
-                        && ReferenceEquals(_presenter, presenter) && IsOpeningViewCurrent())
-                    {
-                        stageChanged(stage);
-                    }
-                });
-            }
+            presenter = _presenter = coordinator.CreateLocalPlayPresenter(Capture);
             async Task OfferEarlyEdgeReview(Sr5LocalPlayContext context)
             {
                 var shown = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-                if (!body.Dispatcher.Dispatch(async () =>
+                _openingEarlyEdgeReview = shown.Task;
+                try
                 {
-                    try
+                    if (!body.Dispatcher.Dispatch(async () =>
                     {
-                        if (!ct.IsCancellationRequested && _visible && _appearance == appearance
-                            && _renderGeneration == renderGeneration && ReferenceEquals(_appearanceLifetime, lifetime)
-                            && ReferenceEquals(_presenter, presenter) && Capture() == context)
+                        try
                         {
-                            ShowEarlyEdgeReview(presenter!, context, reviewInitialEdge);
-                            // This awaited pre-projection slot already permits a
-                            // live owner capture. Keep all three reads serial here,
-                            // after runtime refresh, never alongside projection
-                            // or ahead of the compact quick-Edge route.
-                            if (!openAllActions && !_initialEdgeOpening && !_working && _recoveryBlock is null
-                                && readOpeningSavedDamage is not null && context.CleanSaved
-                                && presenter!.Screen.Pending is null && HasPinnedOpeningFavorites(context))
+                            if (!ct.IsCancellationRequested && _visible && _appearance == appearance
+                                && _renderGeneration == renderGeneration && ReferenceEquals(_appearanceLifetime, lifetime)
+                                && ReferenceEquals(_presenter, presenter) && Capture() == context)
                             {
-                                // Inspect same-owner history without creating an
-                                // origin or using an initial-Edge quote as authority.
-                                bool OpeningCurrent() => !ct.IsCancellationRequested && _visible
-                                    && _appearance == appearance && _renderGeneration == renderGeneration
-                                    && ReferenceEquals(_appearanceLifetime, lifetime)
-                                    && ReferenceEquals(_presenter, presenter) && Capture() == context;
-                                Task<bool> ReadOpeningAsync(CancellationToken token)
+                                ReportStage(Sr5LocalPlayLoadStage.RuntimeValidation);
+                                if (!await RefreshRecoveryBlockAsync(ct) || !OwnsOpening() || Capture() != context)
                                 {
-                                    // An observation may invoke its callback off the UI
-                                    // thread. Carry its invocation-local execution context
-                                    // back to the dispatcher: posting without it would
-                                    // detach the nested condition read from the observation.
-                                    if (!body.Dispatcher.IsDispatchRequired) return ReadAsync();
-                                    var observationContext = ExecutionContext.Capture();
-                                    if (observationContext is null) return Task.FromResult(false);
-                                    var completed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-                                    if (!body.Dispatcher.Dispatch(() =>
+                                    shown.TrySetResult();
+                                    return;
+                                }
+                                if (_recoveryBlock is null && presenter!.Screen.Pending is null)
+                                    ShowEarlyEdgeReview(presenter, context, reviewInitialEdge);
+                                // This awaited pre-projection slot already permits a
+                                // live owner capture. Keep all three reads serial here,
+                                // after runtime refresh, never alongside projection
+                                // or ahead of the compact quick-Edge route.
+                                if (!openAllActions && !_initialEdgeOpening && !_working && _recoveryBlock is null
+                                    && readOpeningSavedDamage is not null && context.CleanSaved
+                                    && presenter!.Screen.Pending is null && HasPinnedOpeningFavorites(context))
+                                {
+                                    // Inspect same-owner history without creating an
+                                    // origin or using an initial-Edge quote as authority.
+                                    bool OpeningCurrent() => !ct.IsCancellationRequested && _visible
+                                        && _appearance == appearance && _renderGeneration == renderGeneration
+                                        && ReferenceEquals(_appearanceLifetime, lifetime)
+                                        && ReferenceEquals(_presenter, presenter) && Capture() == context;
+                                    Task<bool> ReadOpeningAsync(CancellationToken token)
                                     {
-                                        try { ExecutionContext.Run(observationContext, state => { _ = CompleteAsync(); }, null); }
-                                        catch (Exception error) { completed.TrySetException(error); }
-                                    })) completed.TrySetCanceled();
-                                    // Join the actual callback, even after cancellation.
-                                    // The coordinator's drain must cover all nested reads.
-                                    return completed.Task;
+                                        // An observation may invoke its callback off the UI
+                                        // thread. Carry its invocation-local execution context
+                                        // back to the dispatcher: posting without it would
+                                        // detach the nested condition read from the observation.
+                                        if (!body.Dispatcher.IsDispatchRequired) return ReadAsync();
+                                        var observationContext = ExecutionContext.Capture();
+                                        if (observationContext is null) return Task.FromResult(false);
+                                        var completed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                                        if (!body.Dispatcher.Dispatch(() =>
+                                        {
+                                            try { ExecutionContext.Run(observationContext, state => { _ = CompleteAsync(); }, null); }
+                                            catch (Exception error) { completed.TrySetException(error); }
+                                        })) completed.TrySetCanceled();
+                                        // Join the actual callback, even after cancellation.
+                                        // The coordinator's drain must cover all nested reads.
+                                        return completed.Task;
 
-                                    async Task CompleteAsync()
-                                    {
-                                        try { completed.TrySetResult(await ReadAsync()); }
-                                        catch (OperationCanceledException error) { completed.TrySetCanceled(error.CancellationToken); }
-                                        catch (Exception error) { completed.TrySetException(error); }
-                                    }
+                                        async Task CompleteAsync()
+                                        {
+                                            try { completed.TrySetResult(await ReadAsync()); }
+                                            catch (OperationCanceledException error) { completed.TrySetCanceled(error.CancellationToken); }
+                                            catch (Exception error) { completed.TrySetException(error); }
+                                        }
 
-                                    async Task<bool> ReadAsync()
-                                    {
-                                        token.ThrowIfCancellationRequested();
-                                        if (!OpeningCurrent()) return false;
-                                        var safeOpening = await coordinator.ReadOpeningSavedDamageEligibilityAsync(context, token);
-                                        token.ThrowIfCancellationRequested();
-                                        if (!OpeningCurrent() || safeOpening is null) return false;
-                                        _openingSavedDamageContext = context;
-                                        bool observed = await readOpeningSavedDamage();
-                                        token.ThrowIfCancellationRequested();
-                                        // Keep the original source and journal fences
-                                        // across the one ordinary saved-condition read.
-                                        var after = observed && OpeningCurrent()
-                                            ? await coordinator.ReadOpeningSavedDamageEligibilityAsync(context, token) : null;
-                                        token.ThrowIfCancellationRequested();
-                                        return observed && after == safeOpening && OpeningCurrent();
+                                        async Task<bool> ReadAsync()
+                                        {
+                                            token.ThrowIfCancellationRequested();
+                                            if (!OpeningCurrent()) return false;
+                                            var safeOpening = await coordinator.ReadOpeningSavedDamageEligibilityAsync(context, token);
+                                            token.ThrowIfCancellationRequested();
+                                            if (!OpeningCurrent() || safeOpening is null) return false;
+                                            _openingSavedDamageContext = context;
+                                            bool observed = await readOpeningSavedDamage();
+                                            token.ThrowIfCancellationRequested();
+                                            // Keep the original source and journal fences
+                                            // across the one ordinary saved-condition read.
+                                            var after = observed && OpeningCurrent()
+                                                ? await coordinator.ReadOpeningSavedDamageEligibilityAsync(context, token) : null;
+                                            token.ThrowIfCancellationRequested();
+                                            return observed && after == safeOpening && OpeningCurrent();
+                                        }
                                     }
-                                }
-                                bool acceptedOpening = false;
-                                try
-                                {
-                                    bool observedOpening = await coordinator.ObserveOpeningSavedDamageAsync(context, ReadOpeningAsync, ct);
-                                    ct.ThrowIfCancellationRequested();
-                                    acceptedOpening = observedOpening && OpeningCurrent();
-                                }
-                                catch (Exception error) when (error is IOException or InvalidOperationException
-                                    or UnauthorizedAccessException or System.Text.Json.JsonException)
-                                {
-                                    // An optional preview failure keeps the ordinary
-                                    // full admission/recovery path, without retrying.
-                                    acceptedOpening = false;
-                                }
-                                finally
-                                {
-                                    // The callback can publish tracks before an outer
-                                    // observation declines, fails or returns late.
-                                    // Only this appearance may retire those values.
-                                    if (!acceptedOpening && ReferenceEquals(_appearanceLifetime, lifetime)
-                                        && ReferenceEquals(_presenter, presenter))
+                                    bool acceptedOpening = false;
+                                    try
                                     {
-                                        _openingSavedDamageContext = null;
-                                        invalidateSavedDamage?.Invoke();
+                                        bool observedOpening = await coordinator.ObserveOpeningSavedDamageAsync(context, ReadOpeningAsync, ct);
+                                        ct.ThrowIfCancellationRequested();
+                                        acceptedOpening = observedOpening && OpeningCurrent();
+                                    }
+                                    catch (Exception error) when (error is IOException or InvalidOperationException
+                                        or UnauthorizedAccessException or System.Text.Json.JsonException)
+                                    {
+                                        // An optional preview failure keeps the ordinary
+                                        // full admission/recovery path, without retrying.
+                                        acceptedOpening = false;
+                                    }
+                                    finally
+                                    {
+                                        // The callback can publish tracks before an outer
+                                        // observation declines, fails or returns late.
+                                        // Only this appearance may retire those values.
+                                        if (!acceptedOpening && ReferenceEquals(_appearanceLifetime, lifetime)
+                                            && ReferenceEquals(_presenter, presenter))
+                                        {
+                                            _openingSavedDamageContext = null;
+                                            invalidateSavedDamage?.Invoke();
+                                        }
                                     }
                                 }
                             }
+                            shown.TrySetResult();
                         }
-                        shown.TrySetResult();
-                    }
-                    catch (Exception error) { shown.TrySetException(error); }
-                })) shown.TrySetCanceled();
-                await shown.Task.WaitAsync(ct);
+                        catch (Exception error) { shown.TrySetException(error); }
+                    })) shown.TrySetCanceled();
+                    // Cancellation requests departure; it does not finish the
+                    // dispatched callback or release any read that it owns.
+                    await shown.Task;
+                }
+                finally
+                {
+                    if (ReferenceEquals(_openingEarlyEdgeReview, shown.Task))
+                        _openingEarlyEdgeReview = Task.CompletedTask;
+                }
             }
-            if (presenter is not null) await presenter.LoadAsync(ct, ReportStage, offerEarlyEdgeReview ? OfferEarlyEdgeReview : null);
+            long openingEquipmentEpoch = coordinator.EquipmentWorkspaceEpoch;
+            if (presenter is not null)
+                openingEquipment = await coordinator.ObservePlayOpeningAsync(admission,
+                    () => presenter.LoadAsync(ct, ReportStage, offerEarlyEdgeReview ? OfferEarlyEdgeReview : null), ct);
             ct.ThrowIfCancellationRequested();
-            if (presenter is not null) await LoadQuickActionWeaponsAsync(presenter, ct);
+            if (!OwnsOpening()) return false;
+            ReportStage(Sr5LocalPlayLoadStage.RuntimeValidation);
+            if (!await RefreshRecoveryBlockAsync(ct)) return false;
             ct.ThrowIfCancellationRequested();
-            await RefreshRecoveryBlockAsync(ct);
+            if (!OwnsOpening()) return false;
+            if (presenter is not null && _recoveryBlock is null
+                && presenter.Screen is { Pending: null, CommittedActionSnapshot: null, Frame: { } openingFrame }
+                && presenter.IsCurrent(openingFrame) && Capture() == openingFrame.Context)
+            {
+                ReportStage(Sr5LocalPlayLoadStage.Actions);
+                // Keep only this live frame's one-use display. No equipment query
+                // or additional dashboard load is started during appearance.
+                if (openingEquipment is not null && OwnsOpening() && !ct.IsCancellationRequested
+                    && openingEquipmentEpoch == coordinator.EquipmentWorkspaceEpoch
+                    && ReferenceEquals(presenter.Screen.Frame, openingFrame))
+                {
+                    _openingEquipment = new(openingFrame, openingEquipmentEpoch, openingEquipment);
+                    openingEquipment = null;
+                }
+                // Projection, pending requests and recovery are validated. Make
+                // their controls usable now; equipment requires an explicit tap.
+            }
             ct.ThrowIfCancellationRequested();
+            if (!OwnsOpening()) return false;
             // Authority and recovery custody precede controls. Armor is an explicit
             // optional read: another full Core admission here competes with the
             // first playable action even when its controls are already visible.
@@ -303,16 +424,33 @@ internal sealed partial class Sr5LocalPlayPanel(RunnerSessionCoordinator coordin
         }
         finally
         {
-            if (ReferenceEquals(_appearanceLifetime, lifetime))
+            try
             {
-                bool unfinished = _openingPlay;
-                // Detach before view cleanup, which can itself raise a UI error.
-                _appearanceLifetime = null;
-                _openingPlay = false;
-                _openingAccount = null;
-                _openingSavedDamageContext = null;
-                if (unfinished || ct.IsCancellationRequested) invalidateSavedDamage?.Invoke();
-                ClearEarlyEdgeReview();
+                openingEquipment?.Dispose();
+                if (ReferenceEquals(_appearanceLifetime, lifetime))
+                {
+                    bool unfinished = _openingPlay;
+                    if (unfinished || lifetime.IsCancellationRequested) ClearOpeningEquipment();
+                    // Detach before view cleanup, which can itself raise a UI error.
+                    _appearanceLifetime = null;
+                    _openingPlay = false;
+                    _openingAccount = null;
+                    _waitingView = null;
+                    _openingSavedDamageContext = null;
+                    _openingStatusLabel = null;
+                    _openingProgressIndicator = null;
+                    if (unfinished || ct.IsCancellationRequested) invalidateSavedDamage?.Invoke();
+                    ClearEarlyEdgeReview();
+                }
+            }
+            finally
+            {
+                // Keep the chain even if this waiter was canceled before it
+                // reached the join above. A third appearance must still wait
+                // for the original producer, not just its canceled successor.
+                await previousOpening;
+                if (ReferenceEquals(_appearanceFinished, finished)) _appearanceFinished = null;
+                finished.TrySetResult();
             }
         }
     }
@@ -344,6 +482,11 @@ internal sealed partial class Sr5LocalPlayPanel(RunnerSessionCoordinator coordin
         var pending = _appearanceLifetime;
         _appearanceLifetime = null;
         _openingAccount = null;
+        _waitingView = null;
+        _recoveryReady = false;
+        _equipmentLifetime?.Cancel();
+        _ammunitionPreviewLifetime?.Cancel();
+        _panelReadLifetime?.Cancel();
         pending?.Cancel(); // AppearAsync owns disposal, including overlapping appearances.
     }
 
@@ -360,7 +503,7 @@ internal sealed partial class Sr5LocalPlayPanel(RunnerSessionCoordinator coordin
         invalidateSavedDamage?.Invoke();
         _openingAccount = null;
         CancelNextActionsRead();
-        _acceptedAction = null; _acceptedActionContext = null;
+        _acceptedAction = null; _acceptedActionContext = null; _acceptedActionAccount = null;
         CancelAppearance();
         ClearEarlyEdgeReview();
         CancelArmorResistanceRead();
@@ -371,14 +514,25 @@ internal sealed partial class Sr5LocalPlayPanel(RunnerSessionCoordinator coordin
         _meleeWeapon = null; _meleeReview = null;
         ClearDroneAttack();
         ClearElementalForm5369();
-        _presenter?.ClearHistoricalCastingResult();
+        // The canceled appearance clears its historical view after the read
+        // joins. Disappear must not write that presenter during opening work.
+        if (_appearanceFinished is null && !_working && !HasAuxiliaryRead && _presenter is not { IsBusy: true }
+            && _openingEarlyEdgeReview.IsCompleted && _equipmentRead.IsCompleted)
+            _presenter?.ClearHistoricalCastingResult();
         _visible = false;
-        _quickWeapons = null; _quickWeaponsContext = null; _quickNotice = null;
-        _quickFreshSource = null; _quickFreshForFrame = null;
+        ClearOpeningEquipment();
+        _renderAfterRead = false;
+        ClearQuickObservation();
+        _quickNotice = null;
         _appearance = checked(_appearance + 1);
     }
     public void Render()
     {
+        if (!_visible) return;
+        if (_openingEquipment is { } pending && pending.Epoch != coordinator.EquipmentWorkspaceEpoch)
+            ClearOpeningEquipment();
+        if (_quickObservationEpoch is { } epoch && epoch != coordinator.EquipmentWorkspaceEpoch)
+            ClearQuickObservation();
         ReconcileOpeningSavedDamage();
         ReconcileEarlyEdgeReview();
         if (_openingPlay)
@@ -388,10 +542,34 @@ internal sealed partial class Sr5LocalPlayPanel(RunnerSessionCoordinator coordin
             body.Clear();
             body.Add(NativeTheme.Title(Text("Local play")));
             if (CanDisplayOpeningSavedDamage) renderSavedDamage?.Invoke();
-            body.Add(new ActivityIndicator { IsRunning = true });
-            var progress = NativeTheme.Body(Text("Loading current local play…"), NativeTheme.Muted);
+            body.Add(_openingProgressIndicator ?? new ActivityIndicator { IsRunning = true });
+            body.Add(_openingStatusLabel ?? NativeTheme.Body(Text("Loading current local play…"), NativeTheme.Muted));
+            if (_earlyEdgeReviewView is { } review) body.Add(review);
+            return;
+        }
+        // Delayed notifications can arrive while a producer owns the owner
+        // lease. Render only published progress until it joins: Capture,
+        // presenter.Screen and the form reconcilers may all enter that lease.
+        if (_working || _presenter is { IsBusy: true } || HasAuxiliaryRead)
+        {
+            _renderGeneration = checked(_renderGeneration + 1);
+            if (HasAuxiliaryRead && !_working) _renderAfterRead = true;
+            body.Clear();
+            body.Add(NativeTheme.Title(Text("Local play")));
+            if (_nextActionsLifetime is { IsCancellationRequested: false }
+                && _acceptedAction is { } receipt && _acceptedActionContext is { } receiptContext
+                && _acceptedActionAccount is { } receiptAccount
+                && receiptContext.Appearance == _appearance
+                && coordinator.IsLocalPlayOpeningViewCurrent(receiptContext, receiptAccount))
+                RenderAcceptedAction(receipt);
+            var progress = NativeTheme.Body(_nextActionsLifetime is { IsCancellationRequested: false }
+                ? Text("Preparing runner actions…")
+                : _actionProgress ?? Text("Loading, reviewing or applying local play… Saved requests remain available for recovery."));
             progress.AutomationId = "sr5-local-play-progress";
+            body.Add(new ActivityIndicator { IsRunning = true });
             body.Add(progress);
+            if (_working && _ammunitionPreviewLifetime is { IsCancellationRequested: false } preview)
+                RenderAmmunitionPreviewCancel(preview, progress);
             if (_earlyEdgeReviewView is { } review) body.Add(review);
             return;
         }
@@ -400,13 +578,22 @@ internal sealed partial class Sr5LocalPlayPanel(RunnerSessionCoordinator coordin
         _armorResistanceLabel = null;
         body.Clear();
         body.Add(NativeTheme.Title(Text("Local play")));
-        RenderDrugDoseEntry();
         if (Capture() is null)
         {
+            ClearOpeningEquipment();
+            ClearQuickObservation();
             invalidateSavedDamage?.Invoke();
             body.Add(NativeTheme.Body(Text(RunnerSessionCoordinator.LocalPlayContextUnavailableBlock), NativeTheme.Danger));
             return;
         }
+        if (!_recoveryReady)
+        {
+            ClearOpeningEquipment();
+            ClearQuickObservation();
+            body.Add(NativeTheme.Body(Text(RunnerSessionCoordinator.LocalPlayRecoveryUnknownBlock), NativeTheme.Muted));
+            return;
+        }
+        RenderDrugDoseEntry();
         // Opening can render an already completed observation, but cannot
         // start another read while the primary projection owns the lease.
         if (CanRefreshSavedDamage || CanDisplayOpeningSavedDamage)
@@ -414,31 +601,21 @@ internal sealed partial class Sr5LocalPlayPanel(RunnerSessionCoordinator coordin
         if (RenderInitialEdge()) return;
         if (_presenter is not { } presenter)
         {
+            ClearOpeningEquipment();
+            ClearQuickObservation();
             body.Add(NativeTheme.Body(Text("Durable local play is unavailable in this build."), NativeTheme.Muted));
             return;
         }
         var accepted = _acceptedActionContext == Capture() ? _acceptedAction : null;
-        if (_nextActionsLifetime is { IsCancellationRequested: false } && accepted is not null)
-        {
-            RenderAcceptedAction(accepted);
-            var progress = NativeTheme.Body(Text("Preparing runner actions…"));
-            progress.AutomationId = "sr5-local-play-progress";
-            body.Add(new ActivityIndicator { IsRunning = true });
-            body.Add(progress);
-            return;
-        }
-        if (_working || presenter.IsBusy)
-        {
-            var progress = NativeTheme.Body(Text("Loading, reviewing or applying local play… Saved requests remain available for recovery."));
-            progress.AutomationId = "sr5-local-play-progress";
-            body.Add(new ActivityIndicator { IsRunning = true });
-            body.Add(progress);
-            if (_earlyEdgeReviewView is { } review) body.Add(review);
-            return;
-        }
         if (_notice is not null && _noticeAppearance == _appearance)
             body.Add(NativeTheme.Body(Text(_notice), NativeTheme.Muted));
         var screen = presenter.Screen;
+        // A refresh can replace a frame without changing the runner or revision.
+        // Never consult live presenter state during a busy repaint.
+        var equipmentFrame = _recoveryBlock is null && screen.Pending is null
+            && screen.CommittedActionSnapshot is null ? screen.Frame : null;
+        if (_openingEquipment is { } held && !ReferenceEquals(held.Frame, equipmentFrame)) ClearOpeningEquipment();
+        if (_quickObservationFrame is { } observed && !ReferenceEquals(observed, equipmentFrame)) ClearQuickObservation();
         IReadOnlyList<Sr5LocalPlayAction> workingActions = [];
         // A retained acknowledgement is a receipt, never the source of the next
         // controls. The fresh frame restores compact Play after a write or recovery.
@@ -490,7 +667,8 @@ internal sealed partial class Sr5LocalPlayPanel(RunnerSessionCoordinator coordin
             RenderElementalOutcome5369(originalEffect, "sr5-local-play-elemental-original-result");
         if (reviewSavedCondition is not null)
             ButtonAction("Review or recover saved Play changes", "sr5-local-play-save-condition", reviewSavedCondition, readOnly: true);
-        ButtonAction("Reload current local play", "sr5-local-play-reload", () => presenter.LoadAsync(CancellationToken.None), readOnly: true);
+        ButtonAction("Reload current local play", "sr5-local-play-reload",
+            () => presenter.LoadAsync(_panelReadLifetime!.Token), readOnly: true, reloadPlay: true);
         if (RenderRccRecoveryEntry()) return;
         if (screen.Pending is not null)
         {
@@ -517,7 +695,7 @@ internal sealed partial class Sr5LocalPlayPanel(RunnerSessionCoordinator coordin
             body.Add(NativeTheme.Body(Text("Other actions remain locked until the original request is resolved. No automatic retry or remote acknowledgement is implied."), NativeTheme.Muted));
             return;
         }
-        if (screen.Frame is not { } frame || !presenter.IsCurrent(frame)) return;
+        if (_recoveryBlock is not null || screen.Frame is not { } frame || !presenter.IsCurrent(frame)) return;
         if (screen.AmmunitionUpgradeReview11209 is { } ammunitionUpgradeReview)
         {
             RenderAmmunitionUpgradeReview11209(presenter, frame, ammunitionUpgradeReview);
@@ -656,18 +834,23 @@ internal sealed partial class Sr5LocalPlayPanel(RunnerSessionCoordinator coordin
     }
     private void RenderLocalPlayAction(Sr5LocalPlayPresenter presenter, Sr5LocalPlayFrame frame, Sr5LocalPlayAction action)
     {
+        if (action.EventType == SessionPlayEventTypes.WeaponFire
+            && (!HasEquipmentObservation(frame) || _quickWeapons is null
+                || !action.Payload.TryGetValue("weaponId", out var weapon) || !Guid.TryParse(weapon.StringValue, out var weaponId)
+                || !new Sr5QuickActionsSource(frame, _quickWeapons).EquippedAmmunition(null)
+                    .Any(w => w.Identity.WeaponId == weaponId))) return;
         var actionLabel = LocalActionText(action, frame);
-        ButtonAction(action.EventType == SessionPlayEventTypes.WeaponFire ? Format("Review {0}", actionLabel) : actionLabel,
-            "sr5-local-play-" + action.Id, async () =>
+        var id = "sr5-local-play-" + action.Id;
+        if (action.EventType == SessionPlayEventTypes.WeaponFire)
         {
-            if (!presenter.IsCurrent(frame)) return;
-            if (action.EventType == SessionPlayEventTypes.WeaponFire)
-            {
-                await presenter.PreviewAmmunitionFire5706Async(frame, action, CancellationToken.None);
-                return;
-            }
-            await ConfirmLocalActionAsync(presenter, frame, action);
-        });
+            AmmunitionPreviewButton(Format("Review {0}", actionLabel), id, token =>
+                presenter.IsCurrent(frame) && HasEquipmentObservation(frame) && _quickWeapons is not null
+                    ? presenter.PreviewAmmunitionFire5706Async(frame, action, token)
+                    : Task.CompletedTask);
+            return;
+        }
+        ButtonAction(actionLabel, id, () => presenter.IsCurrent(frame)
+            ? ConfirmLocalActionAsync(presenter, frame, action) : Task.CompletedTask);
     }
 
     private void RenderInitiative(Sr5LocalPlayPresenter presenter, Sr5LocalPlayFrame frame)
@@ -761,20 +944,58 @@ internal sealed partial class Sr5LocalPlayPanel(RunnerSessionCoordinator coordin
             };
             quantity.TextChanged += (_, e) => { if (generation == _renderGeneration && presenter.IsCurrent(frame)) _ammoQuantity = e.NewTextValue ?? ""; };
             body.Add(picker); body.Add(quantity); body.Add(limit);
-            ButtonAction("Review ammunition transfer", "sr5-local-play-ammo-review", async () =>
+            AmmunitionPreviewButton("Review ammunition transfer", "sr5-local-play-ammo-review", async token =>
             {
                 if (!presenter.IsCurrent(frame) || picker.SelectedIndex < 0) return;
                 var choice = choices[picker.SelectedIndex];
                 if (!int.TryParse(quantity.Text, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int rounds)
                     || rounds < 1 || rounds > choice.MaximumRounds)
                 { _notice = Format("Enter a whole number from 1 to {0}.", choice.MaximumRounds); return; }
-                await presenter.PreviewAmmunitionTransfer5706Async(frame, choice, rounds, CancellationToken.None);
+                await presenter.PreviewAmmunitionTransfer5706Async(frame, choice, rounds, token);
             });
         }
         foreach (var diagnostic in frame.Snapshot.Play?.Diagnostics.Where(d => d.Capability == "ammo-reload") ?? [])
             body.Add(NativeTheme.Body(Text(diagnostic.Code == "ammunition-local-custody"
                 ? "Ammunition actions change this run's loaded and reserve quantities. Confirm After Run settlement to save those exact quantities to the character before export or return sync. Attack tests do not spend ammunition; record each shot once using its separate ammunition action. No damage or ammunition effects are applied."
                 : diagnostic.Message), NativeTheme.Muted));
+    }
+
+    private void AmmunitionPreviewButton(string label, string id, Func<CancellationToken, Task> preview)
+        => PanelButton(label, id, () => RunAmmunitionPreviewAsync(token =>
+            RunPanelActionAsync(() => preview(token), progressText: Text("Checking ammunition… Nothing has been applied."),
+                observationToken: token)), allowBlocked: false);
+
+    private void RenderAmmunitionPreviewCancel(CancellationTokenSource preview, Label progress)
+    {
+        var generation = _renderGeneration;
+        var appearance = _appearance;
+        var cancel = NativeTheme.SecondaryButton(Text("Cancel review"));
+        cancel.AutomationId = "sr5-local-play-ammo-cancel-preview";
+        cancel.Clicked += (_, _) =>
+        {
+            // Only signal this read. The live callback still owns its leases
+            // and rebuilds the panel after the read has actually finished.
+            if (!_visible || !_working || _appearance != appearance || _renderGeneration != generation
+                || !ReferenceEquals(_ammunitionPreviewLifetime, preview) || preview.IsCancellationRequested) return;
+            cancel.IsEnabled = false;
+            progress.Text = _actionProgress = Text("Cancelling the review…");
+            preview.Cancel();
+        };
+        body.Add(cancel);
+    }
+
+    private async Task RunAmmunitionPreviewAsync(Func<CancellationToken, Task> preview)
+    {
+        // Own the read from the initial drain through workspace admission,
+        // projection and recovery refresh. Back cancels it, then joins it.
+        if (!_visible || _openingPlay || _working || _ammunitionPreviewLifetime is not null) return;
+        using var lifetime = new CancellationTokenSource();
+        _ammunitionPreviewLifetime = lifetime;
+        try { await preview(lifetime.Token); }
+        finally
+        {
+            if (ReferenceEquals(_ammunitionPreviewLifetime, lifetime)) _ammunitionPreviewLifetime = null;
+        }
     }
 
     private string ArmorResistanceText(Sr5LocalPlayContext context)
@@ -794,6 +1015,13 @@ internal sealed partial class Sr5LocalPlayPanel(RunnerSessionCoordinator coordin
         pending?.Cancel(); // The owning handler disposes its source after the read finishes.
     }
 
+    private void RenderAfterAuxiliaryRead(long appearance)
+    {
+        if (!_renderAfterRead || !_visible || _appearance != appearance || _openingPlay || _working || HasAuxiliaryRead) return;
+        _renderAfterRead = false;
+        Render();
+    }
+
     private void RenderArmorResistanceRead(Sr5LocalPlayPresenter presenter, Sr5LocalPlayFrame frame)
     {
         var button = NativeTheme.SecondaryButton(Text("Show armor and damage resistance"));
@@ -803,11 +1031,12 @@ internal sealed partial class Sr5LocalPlayPanel(RunnerSessionCoordinator coordin
         var generation = _renderGeneration;
         button.Clicked += async (_, _) =>
         {
-            if (_working || presenter.IsBusy || !_visible || _appearance != appearance
+            if (_working || presenter.IsBusy || HasAuxiliaryRead || !_visible || _appearance != appearance
                 || _renderGeneration != generation || !ReferenceEquals(_presenter, presenter)
-                || !presenter.IsCurrent(frame) || _armorResistanceLifetime is not null) return;
+                || _armorResistanceLifetime is not null) return;
             using var lifetime = new CancellationTokenSource();
             _armorResistanceLifetime = lifetime;
+            var finished = _armorReadFinished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             bool Current() => !lifetime.IsCancellationRequested && _visible && _appearance == appearance
                 && ReferenceEquals(_armorResistanceLifetime, lifetime)
                 && ReferenceEquals(_presenter, presenter) && presenter.IsCurrent(frame);
@@ -818,6 +1047,8 @@ internal sealed partial class Sr5LocalPlayPanel(RunnerSessionCoordinator coordin
                 _armorResistanceDisplay = null;
                 button.IsEnabled = false;
                 if (_armorResistanceLabel is { } label) label.Text = ArmorResistanceText(frame.Context);
+                if (waitForSavedDamageRead is not null) await waitForSavedDamageRead(lifetime.Token);
+                if (!Current()) return;
                 var display = await coordinator.ReadLocalPlayArmorResistanceDisplayAsync(frame.Context, lifetime.Token);
                 if (Current())
                 {
@@ -832,18 +1063,27 @@ internal sealed partial class Sr5LocalPlayPanel(RunnerSessionCoordinator coordin
             }
             finally
             {
-                bool current = Current();
-                if (ReferenceEquals(_armorResistanceLifetime, lifetime))
+                try
                 {
-                    _armorResistanceLifetime = null;
-                    _armorResistanceLoadingContext = null;
+                    bool current = Current();
+                    if (ReferenceEquals(_armorResistanceLifetime, lifetime))
+                    {
+                        _armorResistanceLifetime = null;
+                        _armorResistanceLoadingContext = null;
+                    }
+                    if (current)
+                    {
+                        _armorResistanceLoadingContext = null;
+                        if (_armorResistanceLabel is { } currentLabel) currentLabel.Text = ArmorResistanceText(frame.Context);
+                        // A later render owns its own button; never reactivate a retired one.
+                        if (_renderGeneration == generation) button.IsEnabled = true;
+                    }
                 }
-                if (current)
+                finally
                 {
-                    _armorResistanceLoadingContext = null;
-                    if (_armorResistanceLabel is { } currentLabel) currentLabel.Text = ArmorResistanceText(frame.Context);
-                    // A later render owns its own button; never reactivate a retired one.
-                    if (_renderGeneration == generation) button.IsEnabled = true;
+                    if (ReferenceEquals(_armorReadFinished, finished)) _armorReadFinished = null;
+                    finished.TrySetResult();
+                    RenderAfterAuxiliaryRead(appearance);
                 }
             }
         };
@@ -851,91 +1091,189 @@ internal sealed partial class Sr5LocalPlayPanel(RunnerSessionCoordinator coordin
     }
 
     private void ButtonAction(string label, string id, Func<Task> action, bool readOnly = false,
+        Func<bool>? validateInputs = null, bool reloadPlay = false)
+        => PanelButton(label, id, () => RunPanelActionAsync(action, readOnly, reloadPlay: reloadPlay),
+            readOnly, validateInputs);
+
+    private void PanelButton(string label, string id, Func<Task> run, bool allowBlocked,
         Func<bool>? validateInputs = null)
     {
         var button = NativeTheme.SecondaryButton(PlayText(label));
         button.AutomationId = id;
-        button.IsEnabled = readOnly || _recoveryBlock is null;
+        button.IsEnabled = allowBlocked || _recoveryBlock is null;
         var appearance = _appearance;
         var generation = _renderGeneration;
         var owner = _admission;
         button.Clicked += async (_, _) =>
         {
-            if (_working || generation != _renderGeneration || !_visible || _appearance != appearance || _admission != owner || Capture() is null) return;
+            if (_working || HasAuxiliaryRead || _presenter is { IsBusy: true }
+                || generation != _renderGeneration || !_visible || _appearance != appearance || _admission != owner) return;
             if (validateInputs is not null && !validateInputs()) return;
-            await RunPanelActionAsync(action, readOnly);
+            await run();
         };
         body.Add(button);
     }
 
-    private async Task RunPanelActionAsync(Func<Task> action, bool readOnly = false)
+    private async Task RunPanelActionAsync(Func<Task> action, bool readOnly = false,
+        bool exactRender = false, string? progressText = null, Action? publishObservation = null,
+        CancellationToken observationToken = default, bool reloadPlay = false)
     {
-        if (_working || !_visible || Capture() is null) return;
+        if (_working || _openingPlay || HasAuxiliaryRead || _presenter is { IsBusy: true }
+            || !_recoveryReady || !_visible || _admission is null) return;
+        using var readLifetime = readOnly && reloadPlay
+            ? CancellationTokenSource.CreateLinkedTokenSource(observationToken) : null;
+        if (readLifetime is not null)
+        {
+            _panelReadLifetime = readLifetime;
+            observationToken = readLifetime.Token;
+        }
         var appearance = _appearance;
         var owner = _admission;
-        var contextBefore = Capture();
+        Sr5LocalPlayContext? contextBefore = null;
         var presenter = _presenter;
-        var previousAck = presenter?.Screen.CommittedActionSnapshot;
+        bool ammunitionPreview = _ammunitionPreviewLifetime is { } preview && observationToken == preview.Token;
+        Sr5LocalPlayFrame? ammunitionFrame = null;
+        long? actionGeneration = null;
+        bool OwnsAppearance() => _visible && _appearance == appearance && _admission == owner
+            && ReferenceEquals(_presenter, presenter);
+        bool OwnsAction() => OwnsAppearance()
+            && (!exactRender || actionGeneration is null || _renderGeneration == actionGeneration);
+        Chummer.Presentation.IPlayEquipmentDisplay? reloadedDisplay = null;
+        Sr5LocalPlayFrame? reloadedFrame = null;
+        long reloadEpoch = 0;
+        async Task ReloadAsync(Sr5LocalPlayContext context, Sr5LocalPlayPresenter source,
+            Func<Task> load, CancellationToken ct)
+        {
+            ClearOpeningEquipment();
+            ClearQuickObservation();
+            reloadEpoch = coordinator.EquipmentWorkspaceEpoch;
+            reloadedDisplay = await coordinator.ObservePlayOpeningAsync(context, load, ct);
+            if (reloadedDisplay is not null && !ct.IsCancellationRequested && OwnsAction())
+                reloadedFrame = source.Screen.Frame;
+        }
+
         CancelArmorResistanceRead();
         _working = true;
-        invalidateSavedDamage?.Invoke();
-        // Disable retired retained controls as well as showing progress on the live panel.
-        foreach (var item in body.Children.OfType<Button>()) item.IsEnabled = false;
-        Render();
+        _actionProgress = progressText;
+        var finished = _panelActionFinished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         try
         {
+            invalidateSavedDamage?.Invoke();
+            // Disable retired retained controls as well as showing progress on the live panel.
+            foreach (var item in body.Children.OfType<Button>()) item.IsEnabled = false;
+            Render();
+            actionGeneration = _renderGeneration;
             _noticeAppearance = appearance;
             _notice = null;
             // Invalidating the view does not release an in-flight injury read's
             // credential lease. Drain it before creating an intent, including
             // the first write after recovery. Never retry a dispatched request.
-            var token = _appearanceLifetime?.Token ?? CancellationToken.None;
+            // Ammunition previews still require the same workspace and recovery
+            // checks as confirmation. Only observations supply a cancellable
+            // token. Writes keep CancellationToken.None once admitted.
+            var token = readOnly || observationToken.CanBeCanceled
+                ? observationToken : _appearanceLifetime?.Token ?? CancellationToken.None;
+            await _equipmentRead;
+            if (!OwnsAction() || token.IsCancellationRequested) return;
             if (waitForSavedDamageRead is not null)
                 await waitForSavedDamageRead(token);
-            bool Current() => !token.IsCancellationRequested && _visible && _appearance == appearance
-                && _admission == owner && ReferenceEquals(_presenter, presenter)
+            if (!OwnsAction() || token.IsCancellationRequested) return;
+            contextBefore = await Task.Run(Capture, token);
+            bool Current() => !token.IsCancellationRequested && OwnsAction()
                 && contextBefore is not null && Capture() == contextBefore;
             if (contextBefore is null || !Current()) return;
-            if (readOnly)
+            var previousScreen = presenter?.Screen;
+            var previousAck = previousScreen?.CommittedActionSnapshot;
+            if (ammunitionPreview && previousScreen is { Pending: null, AmmunitionReview5706: null })
+                ammunitionFrame = previousScreen.Frame;
+            if (readOnly && reloadPlay && presenter is not null)
+                await ReloadAsync(contextBefore, presenter, action, token);
+            else if (readOnly)
                 await action();
             else
             {
                 var blocker = await coordinator.RunLocalPlayMutationAsync(contextBefore, Current,
-                    action, CancellationToken.None);
-                if (blocker is not null) _notice = blocker;
+                    action, observationToken);
+                if (blocker is not null && OwnsAction() && Capture() == contextBefore) _notice = blocker;
             }
             // Acknowledgement intentionally retires command authority. Keep its
             // verified values visible, then use the ordinary read-only Core load
             // once. Pending/uncertain writes and paths that already loaded a new
             // frame never enter here. _working coalesces retained/manual clicks.
-            if (_visible && _appearance == appearance && _admission == owner
+            if (!token.IsCancellationRequested && _visible && _appearance == appearance && _admission == owner
                 && ReferenceEquals(_presenter, presenter) && Capture() == contextBefore
                 && presenter?.Screen is { Frame: null, Pending: null, CommittedActionSnapshot: { } acknowledged }
                 && !ReferenceEquals(previousAck, acknowledged))
             {
                 _acceptedAction = acknowledged;
                 _acceptedActionContext = contextBefore;
+                _acceptedActionAccount = coordinator.Account;
                 using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(
                     _appearanceLifetime?.Token ?? CancellationToken.None);
                 _nextActionsLifetime = lifetime;
                 try
                 {
                     Render();
-                    await presenter.LoadAsync(lifetime.Token);
+                    await ReloadAsync(contextBefore, presenter, () => presenter.LoadAsync(lifetime.Token), lifetime.Token);
                 }
                 finally
                 {
                     if (ReferenceEquals(_nextActionsLifetime, lifetime)) _nextActionsLifetime = null;
                 }
             }
-            if (_visible && _appearance == appearance) await RefreshRecoveryBlockAsync(CancellationToken.None);
+            // Optional observations retain Back cancellation through recovery; commands keep their existing custody.
+            if (!observationToken.IsCancellationRequested && OwnsAction()
+                && await RefreshRecoveryBlockAsync(observationToken))
+            {
+                // A reload cannot authorize another read until recovery joins and
+                // the captured result still belongs to this exact visible frame.
+                if (reloadedDisplay is not null && reloadedFrame is not null && !token.IsCancellationRequested
+                    && OwnsAction() && _recoveryReady && _recoveryBlock is null
+                    && reloadEpoch == coordinator.EquipmentWorkspaceEpoch
+                    && presenter?.Screen is { Frame: { } fresh, Pending: null, CommittedActionSnapshot: null }
+                    && ReferenceEquals(fresh, reloadedFrame) && presenter.IsCurrent(fresh)
+                    && fresh.Context == contextBefore && Capture() == contextBefore)
+                {
+                    _openingEquipment = new(fresh, reloadEpoch, reloadedDisplay);
+                    reloadedDisplay = null;
+                }
+                publishObservation?.Invoke();
+            }
+        }
+        catch (OperationCanceledException) when (ammunitionPreview && observationToken.IsCancellationRequested)
+        {
+            // A cancelled read never issued a write requiring recovery.
         }
         catch (Exception error) when (error is InvalidOperationException or IOException or OperationCanceledException)
-        { _notice = RunnerSessionCoordinator.LocalPlayRecoveryUnknownBlock; }
+        { if (OwnsAction() && contextBefore is not null && Capture() == contextBefore) _notice = RunnerSessionCoordinator.LocalPlayRecoveryUnknownBlock; }
         finally
         {
+            reloadedDisplay?.Dispose();
+            if (ReferenceEquals(_panelReadLifetime, readLifetime)) _panelReadLifetime = null;
             _working = false;
-            if (_visible) Render();
+            _actionProgress = null;
+            // A busy repaint retires the observation, but still shows this
+            // action's progress. Rebuild the current view without publishing
+            // the retired result or touching a successor appearance.
+            try
+            {
+                if (OwnsAppearance() && ReferenceEquals(_panelActionFinished, finished))
+                {
+                    // Cancellation can race with publication while the recovery
+                    // read finishes. Discard only this frame's new preview.
+                    if (ammunitionFrame is not null && observationToken.IsCancellationRequested
+                        && presenter is not null && presenter.Screen is
+                            { Frame: { } frame, Pending: null, AmmunitionReview5706: not null }
+                        && ReferenceEquals(frame, ammunitionFrame))
+                        presenter.CancelAmmunitionReview5706(frame);
+                    Render();
+                }
+            }
+            finally
+            {
+                if (ReferenceEquals(_panelActionFinished, finished)) _panelActionFinished = null;
+                finished.TrySetResult();
+            }
         }
     }
 
@@ -966,15 +1304,21 @@ internal sealed partial class Sr5LocalPlayPanel(RunnerSessionCoordinator coordin
         }
     }
 
-    private async Task RefreshRecoveryBlockAsync(CancellationToken token)
+    private async Task<bool> RefreshRecoveryBlockAsync(CancellationToken token)
     {
+        var appearance = _appearance;
+        var presenter = _presenter;
         var context = Capture();
-        if (context is null) { _recoveryBlock = null; return; }
+        if (context is null) return false;
         string? blocker;
         try { blocker = await coordinator.ReadLocalPlayRecoveryBlockAsync(context, token); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or System.Text.Json.JsonException)
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or InvalidOperationException or System.Text.Json.JsonException)
         { blocker = RunnerSessionCoordinator.LocalPlayRecoveryUnknownBlock; }
-        if (Capture() == context) _recoveryBlock = blocker;
+        if (token.IsCancellationRequested || !_visible || _appearance != appearance
+            || !ReferenceEquals(_presenter, presenter) || Capture() != context) return false;
+        _recoveryBlock = blocker;
+        _recoveryReady = true;
+        return true;
     }
     private static string HistoryLabel(SessionEventEnvelope item, IReadOnlyList<SessionEventEnvelope> history)
     {

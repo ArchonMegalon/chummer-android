@@ -2091,6 +2091,7 @@ Fuente: {4}</value>
   <data name="Cancel ammunition review" xml:space="preserve"><value>Cancelar revisión de munición</value></data>
   <data name="Confirm reviewed ammunition action" xml:space="preserve"><value>Confirmar acción de munición revisada</value></data>
   <data name="Durable local play is unavailable in this build." xml:space="preserve"><value>El juego local persistente no está disponible en esta versión.</value></data>
+  <data name="Checking ammunition… Nothing has been applied." xml:space="preserve"><value>Comprobando la munición… Aún no se ha aplicado ningún cambio.</value></data>
   <data name="Loading, reviewing or applying local play… Saved requests remain available for recovery." xml:space="preserve"><value>Cargando, revisando o aplicando el juego local… Las solicitudes guardadas siguen disponibles para recuperarlas.</value></data>
   <data name="Mounted ammunition is unavailable for this saved loadout. Reload and check the ammunition diagnostics; the attack test does not spend rounds." xml:space="preserve"><value>La munición montada no está disponible para este equipo guardado. Vuelve a cargarlo y revisa el diagnóstico de munición; la prueba de ataque no gasta cartuchos.</value></data>
   <data name="Other actions remain locked until the original request is resolved. No automatic retry or remote acknowledgement is implied." xml:space="preserve"><value>Las demás acciones siguen bloqueadas hasta resolver la solicitud original. Esto no implica un reintento automático ni una confirmación remota.</value></data>

@@ -101,7 +101,7 @@ public sealed partial class RunnerSessionCoordinator
                 ? new(saved.Id.Value, saved.ContentRevision, saved.SavedRevision,
                     Sha256Hex(saved.Document.Content), ComputeDocumentAuthoritySha256(saved.Document)) : null;
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException
+        catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException
             or InvalidOperationException or System.Text.Json.JsonException or SessionPlayException)
         {
             // Inspection is optional and never repairs or recovers a journal.
@@ -123,7 +123,7 @@ public sealed partial class RunnerSessionCoordinator
                 if (_localPlayJournal is null || _localPlayJournal.ReadPending(context.Owner.Owner.NormalizedValue,
                     context.CharacterId) is not null) return null;
             }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException
+            catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException
                 or InvalidOperationException or System.Text.Json.JsonException) { return null; }
             return edge.ReadInitialEdge(context.Owner, new(context.CharacterId), context.Revision, token);
         }

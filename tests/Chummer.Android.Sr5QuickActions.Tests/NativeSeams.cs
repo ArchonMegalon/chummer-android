@@ -14,6 +14,34 @@ namespace Chummer.Application.Workspaces
 }
 namespace Chummer.Presentation
 {
+    // Narrow test contracts for the optional paired display route. The
+    // portable suite has no production presentation or session assembly.
+    public interface IOwnerBoundPlayEquipmentDisplayClient
+    {
+        Task<IPlayEquipmentDisplay?> ObservePlayOpeningAsync(object session, OwnerContextStamp owner,
+            CharacterWorkspaceId id, Func<Task> load, CancellationToken token);
+    }
+    public interface IPlayEquipmentDisplay : IDisposable
+    {
+        Task<CommandResult<WorkspaceWeaponsSnapshot>> ReadAsync(OwnerContextStamp owner, CharacterWorkspaceId id,
+            CancellationToken token);
+    }
+    public interface IOwnerBoundWorkspaceMutationClient
+    {
+        OwnerContextStamp CaptureOwnerContext();
+    }
+    public interface IOwnerBoundWorkspaceWeaponsSnapshotDisplayClient
+    {
+        bool SupportsCurrentWeaponsSnapshot { get; }
+        Task<CommandResult<WorkspaceWeaponsSnapshot>> GetCurrentWeaponsSnapshotAsync(
+            OwnerContextStamp owner, CharacterWorkspaceId id, CancellationToken token);
+    }
+    public interface IOwnerBoundWorkspaceWeaponsDisplayClient
+    {
+        bool SupportsCurrentWeaponsDisplay { get; }
+        Task<CommandResult<CharacterWeaponsSection>> GetCurrentWeaponsAsync(
+            OwnerContextStamp owner, CharacterWorkspaceId id, CancellationToken token);
+    }
     public interface IOwnerBoundWorkspaceProjectionClient
     {
         Task<JsonNode> GetSectionAsync(OwnerContextStamp owner, CharacterWorkspaceId id, string section, CancellationToken token);
@@ -28,13 +56,16 @@ namespace Chummer.Presentation.Overview
     public sealed record Sr5LocalPlayContext(OwnerContextStamp Owner, string CharacterId, long Revision,
         string RuntimeFingerprint, long SelectionGeneration, long Appearance, bool CleanSaved);
     public sealed record Sr5LocalPlayFrame(Sr5LocalPlayContext Context, SessionOverlaySnapshot Snapshot);
-    public sealed record Sr5LocalPlayScreen(Sr5LocalPlayFrame? Frame, object? Pending = null);
+    public sealed record Sr5LocalPlayScreen(Sr5LocalPlayFrame? Frame, object? Pending = null,
+        object? CommittedActionSnapshot = null);
     public sealed class Sr5LocalPlayPresenter
     {
         public Sr5LocalPlayScreen Screen { get; set; } = new(null);
         public Func<bool> Current { get; set; } = () => true;
         public Func<CancellationToken, Task>? Load { get; set; }
         public bool IsBusy { get; set; }
+        public bool ClearedHistoricalCastingResult { get; private set; }
+        public void ClearHistoricalCastingResult() => ClearedHistoricalCastingResult = true;
         public bool IsCurrent(Sr5LocalPlayFrame frame) => ReferenceEquals(Screen.Frame, frame) && Current();
         public Task LoadAsync(CancellationToken token) => Load?.Invoke(token) ?? Task.CompletedTask;
     }
@@ -108,9 +139,23 @@ namespace Chummer.Android.Native
             }
         }
     }
-    internal sealed record WorkspaceReadStamp(int Revision)
+    internal sealed record WorkspaceReadStamp(OwnerContextStamp DisplayOwnerContext,
+        CharacterWorkspaceId WorkspaceId, long ContentRevision, long SavedRevision, int Observation)
     {
-        public bool Matches(object state) => true;
+        public bool Matches(WorkspaceReadStamp state) => this == state;
+    }
+    internal sealed class DisplayQueue(RunnerSessionCoordinator coordinator)
+    {
+        internal async Task<(bool CanPublish, bool HasValue, T Value)> RunCurrentAsync<T>(
+            CharacterWorkspaceId id, Func<CancellationToken, Task<T>> read, CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            var stamp = coordinator.State;
+            if (stamp.WorkspaceId != id) return (false, false, default!);
+            var value = await read(token);
+            return (!token.IsCancellationRequested && coordinator.Context is not null
+                && stamp.Matches(coordinator.State), true, value);
+        }
     }
     public sealed partial class RunnerSessionCoordinator
     {
@@ -118,12 +163,25 @@ namespace Chummer.Android.Native
         internal RunnerSessionCoordinator(IWorkspaceCurrentWeaponsCapability? quickActionWeapons = null,
             IOwnerContextAccessor? damageJournalOwnerAccessor = null)
         {
+            _workspaceOperationCoordinator = new(this);
             _quickActionWeapons = quickActionWeapons;
             _damageJournalOwnerAccessor = damageJournalOwnerAccessor;
         }
         internal Sr5QuickDiceRollSession QuickDiceSession { get; } = new();
         internal object _client = null!;
-        public object State { get; } = new();
+        private readonly object _workspaceAuthoritySync = new();
+        private readonly object _localPlayClient = new();
+        private readonly CancellationTokenSource _lifetime = new();
+        private readonly DisplayQueue _workspaceOperationCoordinator;
+        private bool _disposed => _lifetime.IsCancellationRequested;
+        private long _workspaceAuthorityEpoch;
+        internal void RefreshEquipment()
+        {
+            lock (_workspaceAuthoritySync) _workspaceAuthorityEpoch++;
+        }
+        internal WorkspaceReadStamp State => Context is { } context
+            ? new(context.Owner, new CharacterWorkspaceId(context.CharacterId), context.Revision, context.Revision, RevisionRead)
+            : throw new InvalidOperationException("No test workspace");
         public Sr5LocalPlayContext? Context;
         public Sr5LocalPlayFrame? FreshFrame;
         public Func<Task>? BeforeProjection;
@@ -133,7 +191,8 @@ namespace Chummer.Android.Native
         internal Sr5LocalPlayContext? CaptureLocalPlayContext(long appearance) => Context;
         internal Task<WorkspaceReadStamp?> TryRefreshWorkspaceAuthorityAsync(CharacterWorkspaceId id, string? expectedPayloadSha256,
             CancellationToken ct, bool allowReadOnlyProductCapture, OwnerContextStamp expectedOwner)
-            => Task.FromResult<WorkspaceReadStamp?>(expectedOwner == Context?.Owner ? new(RevisionRead) : null);
+            => Task.FromResult<WorkspaceReadStamp?>(expectedOwner == Context?.Owner
+                && id.Value == Context?.CharacterId && !ct.IsCancellationRequested ? State : null);
         internal Sr5LocalPlayPresenter CreateLocalPlayPresenter(Func<Sr5LocalPlayContext?> capture)
         {
             var reader = new Sr5LocalPlayPresenter();
@@ -149,7 +208,8 @@ namespace Chummer.Android.Native
         private bool ReadLocalPlayRuntime(Sr5LocalPlayContext original) => RuntimeCurrent && Context == original;
     }
     internal sealed partial class Sr5LocalPlayPanel(RunnerSessionCoordinator coordinator,
-        Func<string, string, Task>? showQuickActionExplanation = null)
+        Func<string, string, Task>? showQuickActionExplanation = null,
+        Func<CancellationToken, Task>? waitForSavedDamageRead = null)
     {
         internal readonly List<View> body = [];
         // Publish only completed renders. The portable seam has no MAUI UI
@@ -159,24 +219,96 @@ namespace Chummer.Android.Native
         private bool _visible = true;
         private bool _working;
         private long _renderGeneration;
+        private long _appearance;
+        private CancellationTokenSource? _appearanceLifetime;
+        private Sr5LocalPlayContext? _admission;
+        private CancellationTokenSource? _equipmentLifetime;
+        private Task _equipmentRead = Task.CompletedTask;
+        internal Task EquipmentRead => _equipmentRead;
+        internal bool OverviewObserved => _presenter?.Screen.Frame is { } frame && HasEquipmentObservation(frame);
+        internal CharacterWeaponsSection? OverviewWeapons => OverviewObserved ? _quickWeapons : null;
+        internal bool _openingPlay;
+        internal bool _recoveryReady;
+        internal string? _recoveryBlock;
+        internal CancellationTokenSource? _armorResistanceLifetime;
+        private bool HasAuxiliaryRead => _quickReadFinished is not null;
+        private bool _renderAfterRead;
+        internal Func<Task>? Recover;
+        private void RenderAfterAuxiliaryRead(long appearance)
+        {
+            if (!_renderAfterRead || !_visible || _appearance != appearance || HasAuxiliaryRead) return;
+            _renderAfterRead = false;
+            Render();
+        }
+        // Model the visible busy state and the recovery boundary around an
+        // equipment observation. The linked handler owns admission and publication.
+        private async Task RunPanelActionAsync(Func<Task> action, bool readOnly, bool exactRender,
+            string? progressText, Action publishObservation, CancellationToken observationToken)
+        {
+            if (!readOnly || !exactRender || string.IsNullOrEmpty(progressText))
+                throw new InvalidOperationException("Expected a visible, read-only equipment operation.");
+            long opening = _appearance;
+            _working = true;
+            long generation = ++_renderGeneration;
+            Volatile.Write(ref _renderedViews, new View[] { new Label(progressText) { AutomationId = "sr5-local-play-progress" } });
+            try
+            {
+                await action();
+                if (Recover is { } recover) await recover();
+                if (generation == _renderGeneration && _visible && _recoveryReady && _recoveryBlock is null
+                    && !observationToken.IsCancellationRequested) publishObservation();
+            }
+            finally
+            {
+                _working = false;
+                if (_visible && opening == _appearance) Render();
+            }
+        }
         internal Sr5LocalPlayPresenter? _presenter;
         private Sr5LocalPlayContext? Capture() => coordinator.Context;
         internal void Render()
         {
             _renderGeneration++;
             body.Clear();
-            if (_presenter is not null) RenderQuickActions(_presenter);
+            if (_presenter is { } presenter)
+            {
+                if (presenter.Screen is { Frame: { } frame, Pending: null, CommittedActionSnapshot: null }
+                    && presenter.IsCurrent(frame) && _recoveryBlock is null)
+                    body.Add(EquipmentOverviewButton(presenter, frame));
+                RenderQuickActions(presenter);
+            }
             Volatile.Write(ref _renderedViews, body.ToArray());
         }
         internal async Task Open(Sr5LocalPlayFrame frame, object? pending = null)
         {
-            _visible = true;
-            coordinator.Context = frame.Context;
+            Leave();
+            await _equipmentRead;
+            _appearance++;
+            _appearanceLifetime = new();
+            _admission = coordinator.Context = frame.Context;
+            _visible = _recoveryReady = true;
+            _recoveryBlock = null;
+            _manageQuickFavorites = false;
+            _quickNotice = null;
             _presenter = new() { Screen = new(frame, pending), Current = () => coordinator.Context == frame.Context };
-            await LoadQuickActionWeaponsAsync(_presenter, CancellationToken.None);
             Render();
         }
-        internal void Leave() { _visible = false; _renderGeneration++; CancelQuickReads(); }
+        internal async Task ShowEquipment()
+        {
+            Button("sr5-local-play-equipment-load").Tap();
+            await _equipmentRead;
+        }
+        internal void Leave()
+        {
+            _visible = false;
+            _renderGeneration++;
+            _appearanceLifetime?.Cancel();
+            _appearanceLifetime?.Dispose();
+            _appearanceLifetime = null;
+            CancelQuickReads();
+            ClearOpeningEquipment();
+            ClearQuickObservation();
+        }
         internal void Working(bool value) => _working = value;
         internal Button Button(string id) => Views.OfType<Button>().Single(v => v.AutomationId == id);
         internal Picker Primary => Picker("sr5-quick-primary-picker");
