@@ -15,7 +15,8 @@ public sealed partial class RunnerSessionCoordinator
             throw new InvalidOperationException("Reopen weapon swaps for the current saved runner.");
         var request = new CharacterCareerGearEquipmentRequest(frame.Selection.WorkspaceId, Guid.NewGuid(),
             new(Array.Empty<Guid>()), "", false, WeaponSwap: selection);
-        var preview = await Task.Run(() => _careerGearEquipmentService!.Preview(frame.Owner, frame.Catalog.Binding, request), token);
+        var preview = await ReadBeforeRunGearAsync(frame,
+            _ => _careerGearEquipmentService!.Preview(frame.Owner, frame.Catalog.Binding, request), token);
         token.ThrowIfCancellationRequested();
         if (!IsBeforeRunGearCurrent(frame) || preview.Outcome != CharacterCareerGearEquipmentOutcome.Available
             || preview.Command is not { WeaponSwap: not null } command

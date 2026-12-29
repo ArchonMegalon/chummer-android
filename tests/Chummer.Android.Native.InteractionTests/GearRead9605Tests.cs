@@ -211,7 +211,7 @@ internal static partial class AfterRunAuthorityHarness
             using var gear = new CancelableGearRead9605 { HoldCancelledCleanup = true };
             await using var runtime = new NativeRewardRuntime(contentRoot, beforeRunGearService: gear);
             await runtime.Coordinator.InitializeAsync();
-            await runtime.LoadRunnerAsync();
+            await runtime.LoadRunnerAsync(JournalAccountCareerRunner(contentRoot));
             await runtime.Coordinator.SwitchWorkspaceAsync(runtime.Coordinator.State.OpenWorkspaces.Single(x => x.Id == runtime.Id));
             var entry = typeof(RunnerSessionCoordinator).GetMethod("CaptureBeforeRunEntry", BindingFlags.Instance | BindingFlags.NonPublic)!
                 .Invoke(runtime.Coordinator, null)!;
@@ -273,6 +273,64 @@ internal static partial class AfterRunAuthorityHarness
             }
             finally { release.TrySetResult(); await blocker; }
 
+            // A synchronous preview cannot stop mid-call. A second page must queue behind
+            // it until Core releases the owner, even after the first page disappears.
+            var snapshot = runtime.Coordinator.CaptureBeforeRunEntry()
+                ?? throw new InvalidOperationException("Expected a current Before Run entry.");
+            var frame = new Sr5BeforeRunGearFrame(snapshot.Owner, snapshot.Runner,
+                new CharacterCareerGearEquipmentCatalog(null!, [])
+                {
+                    WeaponSwaps = new([], []),
+                    Autosofts = new([], [])
+                }, null, null);
+            Task Swap(CancellationToken token) => runtime.Coordinator.ReviewBeforeRunWeaponSwapAsync(frame,
+                new(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid()), token);
+            Task Assign(CancellationToken token) => runtime.Coordinator.ReviewBeforeRunAutosoftAsync(frame,
+                new(Guid.NewGuid(), Guid.NewGuid()), token);
+
+            async Task ExpectCancelled(Task preview)
+            {
+                try { await preview.WaitAsync(TimeSpan.FromSeconds(5)); }
+                catch (OperationCanceledException) { return; }
+                throw new InvalidOperationException("A cancelled equipment preview must not publish a command.");
+            }
+
+            async Task CheckDrain(Func<CancellationToken, Task> start, Func<CancellationToken, Task> next)
+            {
+                var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                using var finish = new ManualResetEventSlim();
+                using var leaving = new CancellationTokenSource();
+                using var queued = new CancellationTokenSource();
+                int previews = 0;
+                gear.OnPreview = () =>
+                {
+                    if (Interlocked.Increment(ref previews) != 1)
+                        throw new InvalidOperationException("Preview overlapped the previous owner read.");
+                    entered.TrySetResult();
+                    if (!finish.Wait(TimeSpan.FromSeconds(10))) throw new TimeoutException("Held gear preview.");
+                };
+                Task first = start(leaving.Token);
+                try
+                {
+                    await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                    leaving.Cancel();
+                    Task second = next(queued.Token);
+                    await Task.WhenAny(second, Task.Delay(150));
+                    Require(!second.IsCompleted, "The next equipment page must wait for the in-flight preview.");
+                    queued.Cancel();
+                    await ExpectCancelled(second);
+                    Require(previews == 1, "The cancelled queued page dispatched another preview.");
+                }
+                finally
+                {
+                    finish.Set();
+                    await ExpectCancelled(first);
+                    gear.OnPreview = null;
+                }
+            }
+            await CheckDrain(Swap, Assign);
+            await CheckDrain(Assign, Swap);
+
             // Returning parent performs an actual fresh condition read after drain.
             var readCondition = typeof(RunnerSessionCoordinator).GetMethod("LoadBeforeRunConditionMonitorAsync",
                 BindingFlags.Instance | BindingFlags.NonPublic)!;
@@ -294,6 +352,7 @@ internal static partial class AfterRunAuthorityHarness
         public TaskCompletionSource CleanupEntered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public bool HoldCancelledCleanup;
         public int Reads, Mutations;
+        public Action? OnPreview;
         public bool LegacyReadUsed, CancellationObserved;
         public CharacterCareerGearEquipmentReadResult Read(OwnerContextStamp owner, CharacterWorkspaceId id)
         { LegacyReadUsed = true; return Read(owner, id, CancellationToken.None); }
@@ -314,7 +373,11 @@ internal static partial class AfterRunAuthorityHarness
             return new(CharacterCareerGearEquipmentOutcome.Unavailable);
         }
         public CharacterCareerGearEquipmentPreviewResult Preview(OwnerContextStamp owner, CharacterCareerGearEquipmentBinding displayed,
-            CharacterCareerGearEquipmentRequest request) => throw new InvalidOperationException("Unexpected preview.");
+            CharacterCareerGearEquipmentRequest request)
+        {
+            (OnPreview ?? throw new InvalidOperationException("Unexpected preview."))();
+            return new(CharacterCareerGearEquipmentOutcome.Unavailable);
+        }
         public CharacterCareerGearEquipmentResult Commit(OwnerContextStamp owner, CharacterCareerGearEquipmentCommand command,
             CancellationToken token = default) { Mutations++; throw new InvalidOperationException("Unexpected commit."); }
         public CharacterCareerGearEquipmentResult Lookup(OwnerContextStamp owner, string originalOwnerId, bool trustedLocalOwner,
