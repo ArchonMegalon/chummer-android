@@ -27,7 +27,13 @@ internal static partial class AfterRunAuthorityHarness
     public static Task RunLocalReviewedArmedPlayAsync(string contentRoot)
         => RunLocalArmedPlayAsync(contentRoot, useReviewedApply: true);
 
-    private static async Task RunLocalArmedPlayAsync(string contentRoot, bool useReviewedApply)
+    // Independent of the completed-preview path. Stop a live equipped read
+    // using the actual busy control, before a confirmation is available.
+    public static Task RunLocalArmedCancelPreviewAsync(string contentRoot)
+        => RunLocalArmedPlayAsync(contentRoot, useReviewedApply: true, cancelDuringPreview: true);
+
+    private static async Task RunLocalArmedPlayAsync(string contentRoot, bool useReviewedApply,
+        bool cancelDuringPreview = false)
     {
         VerifyArmedPlayDiagnosticCodes();
         await VerifyArmedPlayJoinedCloseAsync();
@@ -247,8 +253,53 @@ internal static partial class AfterRunAuthorityHarness
                 AssertCompletionFilesUnchanged(runtime, filesBefore);
                 Progress("ammunition-admission-cancel-returned");
                 Progress("ammunition-review-click-start");
+                var elapsed = System.Diagnostics.Stopwatch.StartNew();
                 var reviewClick = ui.BeginAsyncVoid(() => ((IButtonController)fireButton).SendClicked());
                 Progress("ammunition-review-click-dispatched");
+                if (cancelDuringPreview)
+                {
+                    var budget = TimeSpan.FromSeconds(30);
+                    while (!presenter.IsBusy)
+                    {
+                        Require(!reviewClick.IsCompleted && elapsed.Elapsed < budget,
+                            "SETUP: live ammunition preview did not start within the existing callback budget.");
+                        await Task.Delay(10);
+                    }
+                    Progress("ammunition-review-active");
+                    // Let the dispatched read reach its historical validation.
+                    // Never query the owner's state while that read owns the lease.
+                    await Task.Delay(TimeSpan.FromSeconds(5));
+                    Require(!reviewClick.IsCompleted && presenter.IsBusy && elapsed.Elapsed < budget,
+                        "SETUP: review was not in flight at the cancellation point.");
+                    var stop = IssuedElements(page).OfType<Button>()
+                        .Single(b => b.AutomationId == "sr5-local-play-ammo-cancel-preview");
+                    Require(stop.IsEnabled && !IssuedElements(page).Any(e => e.AutomationId == "sr5-local-play-ammo-confirm"),
+                        "A pending preview must offer cancellation without confirmation.");
+                    var lifetime = (CancellationTokenSource)ArmedPanelField(panel, "_ammunitionPreviewLifetime")!;
+                    var readToken = lifetime.Token;
+                    ((IButtonController)stop).SendClicked();
+                    Progress("ammunition-review-stop");
+                    Require(readToken.IsCancellationRequested && !stop.IsEnabled,
+                        "The current action must retire on cancellation.");
+                    var remaining = budget - elapsed.Elapsed;
+                    await JoinIssuedPageAsync(reviewClick.WaitAsync(remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero));
+                    Progress("ammunition-review-joined");
+                    Require(elapsed.Elapsed < budget && !presenter.IsBusy && presenter.IsCurrent(frame)
+                        && ArmedPanelField(panel, "_ammunitionPreviewLifetime") is null
+                        && ArmedPanelField(panel, "_panelActionFinished") is null
+                        && presenter.Screen is { Pending: null, CommittedActionSnapshot: null, AmmunitionReview5706: null }
+                        && State() == before && account.Requests == 0,
+                        "Stopping a live preview must restore the same runner, saved bytes and ledger without dispatch.");
+                    AssertCompletionFilesUnchanged(runtime, filesBefore);
+                    CheckOverview();
+                    Require(IssuedElements(page).OfType<Button>().Single(b => b.AutomationId == fireButton.AutomationId).IsEnabled
+                        && !IssuedElements(page).Any(e => e.AutomationId is "sr5-local-play-ammo-confirm"
+                            or "sr5-local-play-ammo-cancel-preview"),
+                        "Stopping a preview must return to the same usable equipped action.");
+                    Console.WriteLine("PASS armed-play code=live-preview-stopped-unchanged; managed-maui-only");
+                    panel.Disappear();
+                    return;
+                }
                 await JoinIssuedPageAsync(reviewClick);
                 Progress("ammunition-review-returned");
                 Console.WriteLine("INFO armed-play stage=review; " + ArmedPlayRefusal(presenter));

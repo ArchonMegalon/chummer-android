@@ -158,6 +158,11 @@ internal static class Program
             await AfterRunAuthorityHarness.RunLocalReviewedArmedPlayAsync(args[1]);
             return;
         }
+        if (args is ["--local-play-armed-cancel-preview", _])
+        {
+            await AfterRunAuthorityHarness.RunLocalArmedCancelPreviewAsync(args[1]);
+            return;
+        }
         if (args is ["--local-play-armed-manual", _])
         {
             await AfterRunAuthorityHarness.RunLocalManualArmedPlayAsync(args[1]);
