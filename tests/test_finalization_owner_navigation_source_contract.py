@@ -259,7 +259,7 @@ class FinalizationOwnerNavigationSourceContractTests(unittest.TestCase):
         self.assertRegex(build[declined:recheck], r"return;\s*}\s*$")
         self.assertLess(recheck, linked)
         self.assertLess(linked, token)
-        after_roster = account.split("await Coordinator.WaitForStarterAccountAsync(token);", 1)[1]
+        after_roster = account.split("using (await Coordinator.EnterLinkedAccountReadAsync(token))", 1)[1]
         admission = after_roster.split("await preference.ReadAsync(token)", 1)[0]
         self.assertIn("if (!Current() || !WorkerCurrent()) return null;", admission)
         self.assertLess(account.index("await preference.ReadAsync(token)"), account.index("RefreshSuggestedLanguage(inputs);"))

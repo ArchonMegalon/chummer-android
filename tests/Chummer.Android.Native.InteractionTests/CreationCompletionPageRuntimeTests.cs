@@ -837,7 +837,7 @@ internal static partial class AfterRunAuthorityHarness
                         link.Status = AndroidAccountLinkStatus.Linked;
                         int reads = link.AiReads;
                         var roster = (SemaphoreSlim)typeof(RunnerSessionCoordinator)
-                            .GetField("_linkedDataRefreshGate", BindingFlags.Instance | BindingFlags.NonPublic)!
+                            .GetField("_linkedAccountReadGate", BindingFlags.Instance | BindingFlags.NonPublic)!
                             .GetValue(runtime.Coordinator)!;
                         Require(roster.Wait(0), "SETUP: linked roster gate is already busy.");
                         try

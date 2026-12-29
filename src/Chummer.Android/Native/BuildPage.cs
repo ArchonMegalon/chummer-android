@@ -2296,7 +2296,7 @@ public sealed class BuildPage : NativePageBase
     {
         try
         {
-            await Coordinator.WaitForStarterAccountAsync(token);
+            using var read = await Coordinator.EnterLinkedAccountReadAsync(token);
             await session.ReadAsync(token);
         }
         // A newly created session has no preference until a signed read succeeds.

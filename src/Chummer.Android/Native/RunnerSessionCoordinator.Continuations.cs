@@ -79,6 +79,25 @@ public sealed partial class RunnerSessionCoordinator
     private long _continuationCatalogGeneration;
     private readonly SemaphoreSlim _linkedDataRefreshGate = new(1, 1);
 
+    // Roster admission above still rejects duplicate refresh actions. This
+    // narrower gate serializes signed catalog and Starter reads in either
+    // order, including reloads that bypass the automatic roster shortcut.
+    private readonly SemaphoreSlim _linkedAccountReadGate = new(1, 1);
+
+    internal async Task<IDisposable> EnterLinkedAccountReadAsync(CancellationToken cancellationToken)
+    {
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token, cancellationToken);
+        if (!await _linkedAccountReadGate.WaitAsync(TimeSpan.FromSeconds(30), lifetime.Token).ConfigureAwait(false))
+            throw new TimeoutException();
+        return new LinkedAccountRead(_linkedAccountReadGate);
+    }
+
+    private sealed class LinkedAccountRead(SemaphoreSlim gate) : IDisposable
+    {
+        private SemaphoreSlim? _gate = gate;
+        public void Dispose() => Interlocked.Exchange(ref _gate, null)?.Release();
+    }
+
     public bool OnlineRunnersLoaded => Volatile.Read(ref _continuationCatalog) is { } catalog
         && IsContinuationOwnerCurrent(catalog.Owner);
 
@@ -116,7 +135,7 @@ public sealed partial class RunnerSessionCoordinator
             // synchronously before their first await. Keep the whole chain, not
             // only the runner-list step, off the Android UI context. This is one
             // total budget, not a fresh allowance for each chained request.
-            await Task.Run(() => RefreshContinuationCatalogAsync(cancellation.Token, includeCampaigns, automaticOwner), cancellation.Token);
+            await RefreshContinuationCatalogAsync(cancellation.Token, includeCampaigns, automaticOwner);
         }
         catch (OperationCanceledException) when (budget.IsCancellationRequested && !ct.IsCancellationRequested
             && !_lifetime.IsCancellationRequested)
@@ -160,6 +179,17 @@ public sealed partial class RunnerSessionCoordinator
     private async Task RefreshContinuationCatalogAsync(CancellationToken ct, bool includeCampaigns,
         OwnerContextStamp? automaticOwner = null)
     {
+        // Queue before dispatch so cancellation can drop a waiting read without
+        // ever starting account work. Keep the signed chain off the UI thread.
+        using var read = await EnterLinkedAccountReadAsync(ct).ConfigureAwait(false);
+        await Task.Run(() => ReadContinuationCatalogAsync(ct, includeCampaigns, automaticOwner), ct).ConfigureAwait(false);
+    }
+
+    private async Task ReadContinuationCatalogAsync(CancellationToken ct, bool includeCampaigns,
+        OwnerContextStamp? automaticOwner)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (automaticOwner is { } queued && LinkedRosterOwner != queued) return;
         if (_account is AndroidAccountLinkService linkedAccount)
             await linkedAccount.InitializeForAuthenticatedRequestAsync(ct);
         else

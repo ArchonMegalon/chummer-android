@@ -1,3 +1,4 @@
+using Chummer.Android.Platform;
 using Chummer.Contracts.Characters;
 using Chummer.Presentation.Creation;
 
@@ -66,17 +67,20 @@ public sealed partial class CreationCompletionPage
             Refresh();
             await Task.Yield();
             if (!Current()) return null;
-            await Coordinator.WaitForStarterAccountAsync(token);
-            if (!Current() || !WorkerCurrent()) return null;
-            // Read the existing account preference for this exact owner/appearance.
-            // This read sends no character data and never enables AI implicitly.
-            var preference = Coordinator.CreateAiPreferenceSession(WorkerCurrent);
-            if (preference is null)
+            AndroidAccountAiPreferenceResult read;
+            NativeAccountAiPreferenceSession? preference;
+            // Do not hold a roster read slot while the player decides whether to send.
+            using (await Coordinator.EnterLinkedAccountReadAsync(token))
             {
-                _blockers = ["completion.android.link-required"];
-                return null;
+                if (!Current() || !WorkerCurrent()) return null;
+                preference = Coordinator.CreateAiPreferenceSession(WorkerCurrent);
+                if (preference is null)
+                {
+                    _blockers = ["completion.android.link-required"];
+                    return null;
+                }
+                read = await preference.ReadAsync(token);
             }
-            var read = await preference.ReadAsync(token);
             checkingPreference = false;
             if (!Current()) return null;
             if (read.Status != "ready" || preference.Preference is null)
