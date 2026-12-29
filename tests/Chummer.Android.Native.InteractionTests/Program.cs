@@ -959,9 +959,9 @@ if (args.Length == 3 && args[0] == "--before-run-contacts-cloned-local")
             await AfterRunAuthorityHarness.RunSr5KnowledgeRecoveryPageAsync();
             return;
         }
-        if (args.Length == 3 && args[0] == "--career-skill-discard-content-root")
+        if ((args.Length is 2 or 3) && args[0] == "--career-skill-discard-content-root")
         {
-            await AfterRunAuthorityHarness.RunCareerSkillDiscardAsync(args[1], args[2]);
+            await AfterRunAuthorityHarness.RunCareerSkillDiscardAsync(args[1], args.Length == 3 ? args[2] : null);
             return;
         }
         if ((args.Length is 2 or 3) && args[0] == "--career-group-discard-content-root")

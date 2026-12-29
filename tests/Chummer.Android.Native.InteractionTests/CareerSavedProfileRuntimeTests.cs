@@ -199,8 +199,11 @@ internal static partial class AfterRunAuthorityHarness
         MinimalRequireNoMachineValues(page);
     }
 
-    internal static async Task RunCareerSkillDiscardAsync(string contentRoot, string fixture)
+    internal static async Task RunCareerSkillDiscardAsync(string contentRoot, string? fixture)
     {
+        string xml = fixture is null
+            ? await RunLifeModuleCompletionScenariosAsync(contentRoot, ["save-career-reopen"])
+            : await File.ReadAllTextAsync(fixture);
         using var ui = new IssuedPageUiContext();
         await ui.RunAsync(async () =>
         {
@@ -209,7 +212,7 @@ internal static partial class AfterRunAuthorityHarness
             var c = runtime.Coordinator;
             await c.InitializeAsync();
             await AccountStartupTask(c).WaitAsync(TimeSpan.FromSeconds(10));
-            await runtime.LoadRunnerAsync(await File.ReadAllTextAsync(fixture));
+            await runtime.LoadRunnerAsync(xml);
             await RunSavedSkillReviewDiscardAsync(runtime, ui, async () =>
             {
                 var income = (await c.PrepareCareerManualKarmaEditAsync())!;
@@ -311,7 +314,7 @@ internal static partial class AfterRunAuthorityHarness
             using (var alerts = new IssuedPageAlerts(departed, window, confirm: args =>
             {
                 Require(credentials.CurrentCount == 1, "The original chooser held a lease during confirmation.");
-                ReselectSkillGroupRunner(c);
+                ReselectCareerRunner(c);
                 args.SetResult(true);
             }))
             {
@@ -468,7 +471,7 @@ internal static partial class AfterRunAuthorityHarness
         });
     }
 
-    private static void ReselectSkillGroupRunner(RunnerSessionCoordinator coordinator)
+    private static void ReselectCareerRunner(RunnerSessionCoordinator coordinator)
     {
         var state = coordinator.State;
         var selection = coordinator.CaptureAfterRunRewardBinding(Guid.Empty);
@@ -738,9 +741,12 @@ internal static partial class AfterRunAuthorityHarness
             "The unrelated save must leave the optional skill purchase unsubmitted.");
 
         CheckSkillDiscardGuards(editor, fresh, skill);
-        foreach (bool confirm in new[] { false, true })
+        var backend = new PreferencesSr5CareerCheckpointBackend();
+        string reviewed = backend.Read();
+        Require(!string.IsNullOrEmpty(reviewed), "SETUP: expected a durable skill review.");
+        foreach (var (confirm, reselect) in new[] { (false, false), (true, true), (true, false) })
         {
-            // A new chooser after Keep proves the durable review survived cancel.
+            // Only a new chooser may discard the review after reselection.
             var current = new Sr5CareerActiveSkillWizardPage(c, fresh);
             await navigation.PushAsync(current, false);
             using (var alerts = new IssuedPageAlerts(current, window, confirm: args =>
@@ -748,6 +754,7 @@ internal static partial class AfterRunAuthorityHarness
                 Require(args.Accept == Sr5CareerFlowStrings.Text("Abandon")
                     && args.Cancel == Sr5CareerFlowStrings.Text("Keep"),
                     "Discard must ask for an explicit Abandon/Keep decision.");
+                if (reselect) ReselectCareerRunner(c);
                 args.SetResult(confirm);
             }))
             {
@@ -758,7 +765,12 @@ internal static partial class AfterRunAuthorityHarness
                 await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)discard).SendClicked()));
                 Require(alerts.Titles.Count == 1 && ReferenceEquals(navigation.CurrentPage, current),
                     "Discard did not remain on the chooser after exactly one explicit decision.");
-                if (!confirm)
+                if (reselect)
+                {
+                    Require(backend.Read() == reviewed, "The stale chooser discarded the saved active skill review.");
+                    Require(!discard.IsVisible || !discard.IsEnabled, "The stale chooser still offers Abandon.");
+                }
+                else if (!confirm)
                     RequireDiscardOnly(current);
                 else
                 {
@@ -1075,7 +1087,7 @@ internal static partial class AfterRunAuthorityHarness
         var appliedCas = Sr5CareerSkillGroupCheckpointCas.From(groupReceipt);
         Require(acknowledge.IsEnabled && appliedStore.TryRead(out var pendingGroup, out _) && appliedCas.Matches(pendingGroup),
             "The saved group receipt must start as a current, readable Applied checkpoint.");
-        ReselectSkillGroupRunner(c);
+        ReselectCareerRunner(c);
         typeof(Sr5CareerSkillGroupReceiptPage).GetMethod("Refresh",
             BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(issuedReceipt, null);
         Require(!acknowledge.IsEnabled && !appliedStore.TryDeleteApplied(appliedCas, result.Receipt!, out _)
