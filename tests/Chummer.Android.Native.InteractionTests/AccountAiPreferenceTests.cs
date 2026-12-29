@@ -37,6 +37,11 @@ internal static class AccountAiPreferenceTests
         transport.NextWrite = "unauthorized";
         await session.SetAsync(false);
         Check(session.Preference is null && transport.Writes == 4, "Permission rejection left cached eligibility.");
+        using var leave = new CancellationTokenSource();
+        transport.BeforeRead = leave.Cancel;
+        var canceled = await session.ReadAsync(leave.Token);
+        Check(canceled.Status == "stale" && session.Preference is null && transport.Writes == 4,
+            "An affirmative response after leaving the dashboard re-enabled suggestions.");
         transport.BeforeRead = () => { current = owner with { TransitionRevision = 3 }; };
         var stale = await session.ReadAsync();
         Check(stale.Status == "stale" && session.Preference is null, "Away/back owner transition retained preference eligibility.");

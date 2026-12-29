@@ -2289,8 +2289,23 @@ internal static partial class AfterRunAuthorityHarness
             "Native refresh/recovery changed the persisted character or reward ledger.");
     }
 
-    public class CreationPageAccount : StrictPageProxy
+    public class CreationPageAccount : StrictPageProxy, IAndroidAccountAiPreferenceTransport
     {
+        internal AndroidAccountAiPreferenceResult AiRead = new("ready", new(true, 0, Guid.Empty));
+        internal int AiReads;
+        public Task<AndroidAccountAiPreferenceResult> ReadAiPreferenceAsync(OwnerContextStamp owner,
+            Func<bool> current, CancellationToken cancellationToken = default)
+        {
+            AiReads++;
+            return Task.FromResult(current() && !cancellationToken.IsCancellationRequested
+                ? AiRead : new AndroidAccountAiPreferenceResult("stale"));
+        }
+
+        public Task<AndroidAccountAiPreferenceResult> UpdateAiPreferenceAsync(OwnerContextStamp owner,
+            Chummer.Run.Contracts.Community.UpdateAccountAiPreferenceRequest update, Func<bool> current,
+            CancellationToken cancellationToken = default)
+            => throw new InvalidOperationException("The creation dashboard cannot write account preferences.");
+
         private AndroidAccountLinkSnapshot _snapshot = new(AndroidAccountLinkStatus.Unlinked, "Test device");
         public AndroidAccountLinkStatus Status
         {

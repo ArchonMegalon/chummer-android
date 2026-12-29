@@ -806,9 +806,33 @@ internal static partial class AfterRunAuthorityHarness
                             Require(unlinkedDashboard.OfType<Button>().Any(IsManualAction),
                                 "Hiding Starter suggestions must preserve manual creation or final review.");
                         }
+                        link.AiRead = new("ready", new(false, 1, Guid.NewGuid()));
                         link.Status = AndroidAccountLinkStatus.Linked;
+                        int reads = link.AiReads;
                         IssuedPageLifecycle(root, "Refresh");
+                        IssuedPageLifecycle(root, "Refresh");
+                        await root.JoinPageWorkAsync();
+                        Require(link.AiReads == reads + 1
+                            && !MinimalVisible(root).Any(x => x.AutomationId is "creation-completion-open"
+                                or "creation-completion-check-account" or "creation-completion-original-open")
+                            && MinimalVisible(root).OfType<Button>().Any(IsManualAction),
+                            "A saved No must remove Starter suggestions while leaving manual creation usable.");
+                        await ClickCompletionControlAsync(ui, open);
+                        Require(root.Navigation.NavigationStack.Count == beforeOpen,
+                            "The detached Starter action reopened after opting out.");
+                        link.AiRead = new("unavailable");
+                        IssuedPageLifecycle(root, "OnDisappearing");
+                        await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(root, "OnAppearing")));
+                        await root.JoinPageWorkAsync();
+                        Require(!MinimalVisible(root).Any(x => x.AutomationId == "creation-completion-open"),
+                            "A failed account read must not be interpreted as default Yes.");
+                        var retry = CompletionPageControl<Button>(root, "creation-completion-check-account");
+                        link.AiRead = new("ready", new(true, 0, Guid.Empty));
+                        await ClickCompletionControlAsync(ui, retry);
+                        await root.JoinPageWorkAsync();
                         open = CompletionPageControl<Button>(root, "creation-completion-open");
+                        Require(link.AiReads == reads + 3 && open.IsEnabled && root.Navigation.NavigationStack.Count == beforeOpen,
+                            "A fresh authoritative default must restore a single entry without launching it.");
                     }
                     var dashboardControls = MinimalVisible(root).ToList();
                     var manualActions = dashboardControls.OfType<Button>().Where(IsManualAction).ToList();

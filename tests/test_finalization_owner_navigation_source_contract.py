@@ -104,9 +104,12 @@ class FinalizationOwnerNavigationSourceContractTests(unittest.TestCase):
         self.assertIn("SelectedIndex = Array.FindIndex(choices, option => option.Identity == preferred)", picker)
         self.assertLess(picker.index("SelectedIndex ="), picker.index("picker.SelectedIndexChanged +="))
         handler = picker.split("picker.SelectedIndexChanged +=", 1)[1].split("_body.Add(NativeTheme.FieldLabel", 1)[0]
-        self.assertIn("!Current(appearance, render) || _busy", handler)
-        self.assertIn("picker.SelectedIndex >= choices.Length", handler)
-        self.assertLess(handler.index("!Current(appearance, render)"), handler.index("select(choices["))
+        before_select = handler.split("select(choices[", 1)[0]
+        self.assertIn("select(choices[", handler)
+        for guard in ("!ReferenceEquals(picker.Parent, _body)", "!picker.IsEnabled", "_busy", "_leaving",
+                      "ReadToken.IsCancellationRequested", "!Current(appearance, render)",
+                      "picker.SelectedIndex < 0", "picker.SelectedIndex >= choices.Length) return;"):
+            self.assertIn(guard, before_select)
         self.assertIn("InvalidateProposal();", handler)
         invalidation = source.split("private void InvalidateProposal()", 1)[1].split("private async Task BuildAiAsync()", 1)[0]
         for retired in ("_inputVersion++;", "_proposal = _proposalNeedingStatus = null;", "_review = null;", '_roll = string.Empty;'):
@@ -160,10 +163,17 @@ class FinalizationOwnerNavigationSourceContractTests(unittest.TestCase):
                       "intent.InputsSnapshotDigest != issued.SnapshotDigest", "inputs.SnapshotDigest == issued.SnapshotDigest",
                       "!ct.IsCancellationRequested", "isCurrentPage()", "CompletionRoundSettlement.Observe("):
             self.assertIn(guard, rounds)
-        for code in (rounds, (NATIVE / "RunnerSessionCoordinator.CompletionQualities.cs").read_text(encoding="utf-8")):
-            registration = code.split("_completionProposals.Add(", 1)[1].split("});", 1)[0]
-            self.assertIn("Settlement =", registration)
-            self.assertIn("NativeExecution = new(", registration)
+        direct = rounds.split("_completionProposals.Add(proposal, new(", 1)[1].split("});", 1)[0]
+        qualities = (NATIVE / "RunnerSessionCoordinator.CompletionQualities.cs").read_text(encoding="utf-8")
+        issued = qualities.split("var issued = new CompletionProposalDisplay(", 1)[1]
+        registration, admission = issued.split("};", 1)
+        self.assertIn("_completionProposals.Add(proposal, issued);", admission)
+        self.assertIn("NativeCompletionQualityCurrent(settled.Custody)",
+                      admission.split("_completionProposals.Add(proposal, issued);", 1)[0])
+        self.assertIn("Settlement = settlement,", direct)
+        self.assertIn("Settlement = settled,", registration)
+        for record in (direct, registration):
+            self.assertIn("NativeExecution = new(", record)
         self.assertIn("LoadCreationFinalizationInBackground(", source)
         self.assertNotIn("IsCreationFinalizationStateCurrent", source)
         self.assertIn('_roll = string.Empty;', source)
@@ -249,7 +259,7 @@ class FinalizationOwnerNavigationSourceContractTests(unittest.TestCase):
         self.assertRegex(build[declined:recheck], r"return;\s*}\s*$")
         self.assertLess(recheck, linked)
         self.assertLess(linked, token)
-        self.assertLess(account.index("await preference.ReadAsync()"), account.index("RefreshSuggestedLanguage(inputs);"))
+        self.assertLess(account.index("await preference.ReadAsync(token)"), account.index("RefreshSuggestedLanguage(inputs);"))
         self.assertLess(account.index("RefreshSuggestedLanguage(inputs);"), account.index("var intent = capture();"))
         self.assertLess(account.index("intent.NativeLanguageSourceId"), account.index("await DisplayAlertAsync("))
         self.assertIn("_languagePickedByPlayer && available.Count", source)

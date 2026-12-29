@@ -2463,7 +2463,11 @@
   <data name="Completion.Ai.Disabled" xml:space="preserve"><value>La IA de la cuenta está desactivada o falta el consentimiento. Revisa tu configuración de IA antes de pedir sugerencias.</value></data>
   <data name="Completion.Ai.HistoryUnavailable" xml:space="preserve"><value>El servicio respondió, pero este dispositivo no puede verificar el historial de la solicitud original. Sigue editando manualmente; la solicitud sigue registrada.</value></data>
   <data name="Completion.Ai.IntentUnavailable" xml:space="preserve"><value>Esta conexión de IA no puede enviar preferencias o permisos sin guardar. Consérvalos, completa esas elecciones en Creación y vuelve a revisar.</value></data>
-  <data name="Completion.Ai.PreferenceUnavailable" xml:space="preserve"><value>No se pudo comprobar la configuración de IA de tu cuenta. Revisa tu conexión o sigue editando manualmente. No se envió ninguna solicitud de sugerencias.</value></data>
+  <data name="Completion.Ai.Checking" xml:space="preserve"><value>Comprobando si la IA está activada…</value></data>
+  <data name="Completion.Ai.CheckAgain" xml:space="preserve"><value>IA no disponible · Volver a comprobar la cuenta</value></data>
+  <data name="Completion.Ai.DisabledTitle" xml:space="preserve"><value>La IA está desactivada para esta cuenta</value></data>
+  <data name="Completion.Ai.NoOriginal" xml:space="preserve"><value>No hay ninguna solicitud anterior que consultar.</value></data>
+  <data name="Completion.Ai.PreferenceUnavailable" xml:space="preserve"><value>No se pudo confirmar si la IA está activada para esta cuenta. Comprueba tu conexión e inténtalo de nuevo. No se envió ninguna solicitud de sugerencias.</value></data>
   <data name="Completion.Ai.PreferenceAccess" xml:space="preserve"><value>No se pudo acceder a la configuración de IA de tu cuenta. Revisa la vinculación de tu cuenta o sigue editando manualmente. No se envió ninguna solicitud de sugerencias.</value></data>
   <data name="Completion.Ai.LinkRequired" xml:space="preserve"><value>Vincula tu cuenta antes de pedir a la IA que termine este runner.</value></data>
   <data name="Completion.Ai.Missing" xml:space="preserve"><value>El servicio no encontró la solicitud original. Se conserva su registro; no se enviará otra en su lugar.</value></data>

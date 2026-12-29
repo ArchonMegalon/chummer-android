@@ -1079,7 +1079,7 @@ Verbleibendes Karma: {1}</value></data>
   <data name="Completion.VehiclePreference.Pilot" xml:space="preserve"><value>Drohnen-Pilot mindestens</value></data>
   <data name="Completion.VehiclePreference.PermitPurchases" xml:space="preserve"><value>Kaufvorschläge für Fahrzeuge und Drohnen erlauben</value></data>
   <data name="Completion.VehiclePreference.PurchaseHelp" xml:space="preserve"><value>Standardmäßig aus. Kaufvorschläge müssen zum Restbudget und den Regeln passen. Erst Anwenden ändert etwas.</value></data>
-  <data name="Completion.Progress.CheckingPreference" xml:space="preserve"><value>Deine KI-Einstellungen werden geprüft… Es wurde noch keine Anfrage für Vorschläge gesendet.</value></data>
+  <data name="Completion.Progress.CheckingPreference" xml:space="preserve"><value>Wir prüfen, ob KI für dieses Konto aktiviert ist… Es wurde noch keine Anfrage für Vorschläge gesendet.</value></data>
   <data name="Completion.VehiclePreference.NeedTransport" xml:space="preserve"><value>Wähle eine Transportoption.</value></data>
   <data name="Completion.VehiclePreference.NeedDrone" xml:space="preserve"><value>Wähle eine Drohnenrolle.</value></data>
   <data name="Completion.VehiclePreference.InvalidSeats" xml:space="preserve"><value>Gib für die Mindestanzahl an Sitzplätzen eine ganze Zahl von 1 bis 100 ein.</value></data>

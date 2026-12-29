@@ -21,7 +21,7 @@ public sealed partial class CreationCompletionPage
             ? Copy("Ai.RecoveryRequired", "The original AI request needs checking. Use Check original AI request or Stop AI; reopening this page will not repeat it.")
             : Copy("Ai.RequestResultUnavailable", "The app could not finish loading the result of this request. Return to creation and continue editing manually. Keep your app data and do not send another request while its outcome is unknown.");
 
-    // Linkage permits displaying the request. The signed account, AI preference,
+    // Dashboard visibility is never consent. The signed account, AI preference,
     // reviewed input and explicit consent are checked again before dispatch.
     private bool HostedRequestContextCurrent()
         => Coordinator.Account is { IsLinked: true, IsLoading: false, IsPending: false }
@@ -31,7 +31,7 @@ public sealed partial class CreationCompletionPage
            && Coordinator.IsCreationFinalizationDisplayCurrent(_display) && InputsCurrent();
 
     private bool CanStartHostedRequest()
-        => !_busy && !_confirming && !_applyStarted && !_leaving && Suggestions.CanSend
+        => !OriginalRequestOnly && !_busy && !_confirming && !_applyStarted && !_leaving && Suggestions.CanSend
            && !HasUnresolvedHostedResult(_blockers)
            && !AiRoundCapacityReached()
            && !_preparationDeferredForRecovery
@@ -49,7 +49,7 @@ public sealed partial class CreationCompletionPage
         // checked here before/after the await, never from that worker callback.
         bool WorkerCurrent() => !token.IsCancellationRequested && Interlocked.Read(ref _inputVersion) == version
             && Coordinator.SaveFeedbackContext.Selection == selection;
-        bool Current() => CurrentInput(appearance, version) && HostedRequestContextCurrent()
+        bool Current() => !OriginalRequestOnly && CurrentInput(appearance, version) && HostedRequestContextCurrent()
             && !HasUnresolvedHostedResult(_blockers)
             && !AiRoundCapacityReached()
             && AiRecoveryCurrent() && Suggestions.CanSend
@@ -60,12 +60,14 @@ public sealed partial class CreationCompletionPage
         _busy = _confirming = true;
         var checking = BeginReadAnalysis(new(CompletionAnalysisStage.LoadingChoices, 0, 1), Current, token);
         checking.IndeterminateStatus = CreationAllocationStrings.Get("Completion.Progress.CheckingPreference",
-            "Checking your AI settings… No suggestion request has been sent.");
+            "Checking whether AI is on for this account… No suggestion request has been sent.");
         try
         {
             Refresh();
             await Task.Yield();
             if (!Current()) return null;
+            await Coordinator.WaitForStarterAccountAsync(token);
+            if (!Current() || !WorkerCurrent()) return;
             // Read the existing account preference for this exact owner/appearance.
             // This read sends no character data and never enables AI implicitly.
             var preference = Coordinator.CreateAiPreferenceSession(WorkerCurrent);
@@ -74,10 +76,10 @@ public sealed partial class CreationCompletionPage
                 _blockers = ["completion.android.link-required"];
                 return null;
             }
-            var read = await preference.ReadAsync();
+            var read = await preference.ReadAsync(token);
             checkingPreference = false;
             if (!Current()) return null;
-            if (read.Status != "ready")
+            if (read.Status != "ready" || preference.Preference is null)
             {
                 _blockers = [read.Status == "unauthorized"
                     ? "completion.android.preference-access" : "completion.android.preference-unavailable"];
@@ -85,6 +87,8 @@ public sealed partial class CreationCompletionPage
             }
             if (preference.Preference is not { Enabled: true })
             {
+                OriginalRequestOnly = true;
+                Title = Copy("Ai.DisabledTitle", "Account AI is off");
                 _blockers = ["completion.ai-disabled"];
                 return null;
             }

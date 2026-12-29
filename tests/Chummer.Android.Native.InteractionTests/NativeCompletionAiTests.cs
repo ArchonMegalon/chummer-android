@@ -477,7 +477,10 @@ internal static partial class AfterRunAuthorityHarness
                 shell.Items.Add(new ShellContent { Content = root });
                 window.Page = shell;
                 await JoinAppearanceAsync(root, 0);
-                await ClickCompletionControlAsync(ui, CompletionPageControl<Button>(root, "creation-completion-open"));
+                await root.JoinPageWorkAsync();
+                Require(!MinimalVisible(root).Any(x => x.AutomationId == "creation-completion-open"),
+                    "Opted-out recovery must not expose Starter suggestions.");
+                await ClickCompletionControlAsync(ui, CompletionPageControl<Button>(root, "creation-completion-original-open"));
                 page = (CreationCompletionPage)root.Navigation.NavigationStack.Last();
                 if (IssuedPageField<int>(root, "_subscribed") == 1)
                     IssuedPageLifecycle(root, "OnDisappearing");
