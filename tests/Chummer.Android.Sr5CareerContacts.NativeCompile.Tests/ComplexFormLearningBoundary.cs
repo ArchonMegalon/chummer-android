@@ -15,20 +15,26 @@ public sealed partial class RunnerSessionCoordinator
     internal CareerComplexFormLearningReview? LastComplexFormReview { get; private set; }
 
     internal bool IsCareerComplexFormLearningIdentityCurrent(CareerSocialEntry entry)
-        => IsCareerSocialEntryCurrent(entry);
+        => entry.OwnerKey == Current.OwnerKey && entry.Workspace == Current.Workspace;
 
+    internal List<CareerSocialEntry> ComplexFormReads { get; } = [];
+    internal List<CareerSocialEntry> ComplexFormRecoveries { get; } = [];
+    internal CareerComplexFormLearningPending? ComplexFormPending { get; set; }
+    internal bool CommitComplexFormBeforeWaiting { get; set; }
     internal int ComplexFormReadFailures { get; set; }
 
     internal async Task<CareerComplexFormLearningScreen?> LoadCareerComplexFormLearningAsync(CareerSocialEntry entry,
         Func<bool> currentPage, CancellationToken token)
     {
+        if (!currentPage() || !IsCareerSocialEntryCurrent(entry) || token.IsCancellationRequested) return null;
+        ComplexFormReads.Add(entry);
         await WaitForLearningResponseAsync(token);
         if (ComplexFormReadFailures > 0)
         {
             ComplexFormReadFailures--;
             throw new IOException("Unavailable source list");
         }
-        return new(entry, null, ComplexFormCatalog);
+        return new(entry, ComplexFormPending, ComplexFormPending is null ? ComplexFormCatalog : null);
     }
 
     internal async Task<CareerComplexFormLearningPreviewState?> PreviewCareerComplexFormLearningAsync(
@@ -56,11 +62,20 @@ public sealed partial class RunnerSessionCoordinator
         CareerComplexFormLearningReview review, Func<bool> currentPage, CancellationToken token)
     {
         ComplexFormConfirmations.Add(review);
+        if (CommitComplexFormBeforeWaiting)
+        {
+            ComplexFormPending = new();
+            Current = Current with { Revision = Current.Revision + 1 };
+        }
         await WaitForLearningResponseAsync(token);
         return new(CareerComplexFormLearningStatus.NotApplied, Current, null);
     }
 
     internal Task<CareerComplexFormLearningResolution?> RecoverCareerComplexFormLearningAsync(
         CareerComplexFormLearningScreen screen, Func<bool> currentPage, CancellationToken token)
-        => Task.FromResult<CareerComplexFormLearningResolution?>(null);
+    {
+        if (currentPage() && IsCareerSocialEntryCurrent(screen.Entry) && !token.IsCancellationRequested)
+            ComplexFormRecoveries.Add(screen.Entry);
+        return Task.FromResult<CareerComplexFormLearningResolution?>(null);
+    }
 }

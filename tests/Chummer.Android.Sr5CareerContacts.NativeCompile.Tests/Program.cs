@@ -117,6 +117,9 @@ internal static partial class Program
                     () => OnContactsUiThreadAsync(() => SpellDepartureAsync(reenter, failure)));
         foreach (string change in new[] { "owner", "workspace", "revision" })
             await Case($"spell identity change / {change}", () => OnContactsUiThreadAsync(() => SpellIdentityChangeAsync(change)));
+        foreach (string change in new[] { "owner", "workspace", "revision" })
+            await Case($"complex form return before navigation attachment / {change}",
+                () => OnContactsUiThreadAsync(() => ComplexFormReturnBeforeAttachmentAsync(change)));
         await Case("complex form read failure and retry", ComplexFormReadRetryAsync);
         await Case("complex form chooser paging, filters and detached rows", ComplexFormChooserAsync);
         await Case("complex form review date, retained input, cancellation and exact confirmation", ComplexFormReviewAsync);
