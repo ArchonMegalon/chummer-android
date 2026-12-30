@@ -354,7 +354,7 @@ public sealed class Sr5BeforeRunWeaponSwapPage : NativePageBase
         long version = _callbackVersion;
         button.Clicked += async (_, _) =>
         {
-            if (_working || version != _callbackVersion || !CanUsePage()) return;
+            if (_working || !_body.Children.Contains(button) || version != _callbackVersion || !CanUsePage()) return;
             if (!Coordinator.IsBeforeRunGearCurrent(_frame, requireRevision))
             {
                 InvalidateReview();

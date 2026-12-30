@@ -1026,11 +1026,14 @@ public sealed class Sr5AfterRunSettlementReviewPage : NativePageBase
             && CanPresentResult(CaptureAppearanceGeneration(), _checkpoint);
     }
 
-    private bool CanPresentResult(long appearance, Sr5AfterRunSettlementCheckpoint checkpoint)
+    private bool IsActiveReviewPage(long appearance)
         => IsCurrentAppearanceGeneration(appearance)
             && !Coordinator.State.IsBusy
             && Navigation.ModalStack.Count == 0
-            && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this)
+            && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this);
+
+    private bool CanPresentResult(long appearance, Sr5AfterRunSettlementCheckpoint checkpoint)
+        => IsActiveReviewPage(appearance)
             && _origin.IsSameSelection(Coordinator, _checkpointAuthority.CurrentOwnerId)
             && (checkpoint.Phase == Sr5CareerCheckpointPhase.Applied
                 ? _checkpointAuthority.OwnsRecordedReceipt(checkpoint)
@@ -1102,8 +1105,11 @@ public sealed class Sr5AfterRunSettlementReviewPage : NativePageBase
 
     private async Task ApplyAsync()
     {
-        if (_applying || _resolving || Coordinator.State.IsBusy) return;
         long appearance = CaptureAppearanceGeneration();
+        // A queued click must still belong to the visible, active review before
+        // it can take durable Applying custody. Admitted work keeps its lifetime.
+        if (_applying || _resolving || !_apply.IsVisible || !_apply.IsEnabled
+            || !IsActiveReviewPage(appearance)) return;
         var expected = Sr5AfterRunSettlementCheckpointCas.From(_checkpoint);
         _applying = true;
         RefreshEnabledState();

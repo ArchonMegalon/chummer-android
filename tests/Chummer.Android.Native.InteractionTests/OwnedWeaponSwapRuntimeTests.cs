@@ -193,7 +193,22 @@ internal static partial class AfterRunAuthorityHarness
                 var req = new CharacterCareerGearEquipmentRequest(runtime.Id, Guid.NewGuid(), new([]), "", false, WeaponSwap: choice);
                 Require(CharacterCareerGearEquipmentTransaction.TryPlan(cat, req, out _), "Native source-bound plan unavailable.");
                 Require(gear.Inner.Preview(owner, cat.Binding, req).Outcome == CharacterCareerGearEquipmentOutcome.Available, "Native source-bound preview unavailable.");
+                var detachedReview = Button(page, "review");
+                int previewsBeforeDetachedReview = gear.Previews;
+                RefreshChoices();
+                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)detachedReview).SendClicked()));
+                Require(gear.Previews == previewsBeforeDetachedReview
+                    && !IssuedElements(page).OfType<Button>().Any(b => b.AutomationId == "weapon-swap-confirm"),
+                    "A Review detached by an equivalent refresh must not preview or open confirmation.");
                 await Click(page, "review");
+                var detachedConfirm = Button(page, "confirm");
+                int commitsBeforeDetachedConfirm = gear.Commits;
+                RefreshChoices();
+                var currentConfirm = Button(page, "confirm");
+                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)detachedConfirm).SendClicked()));
+                Require(gear.Commits == commitsBeforeDetachedConfirm
+                    && ReferenceEquals(Button(page, "confirm"), currentConfirm) && currentConfirm.IsEnabled,
+                    "A Confirm detached by an equivalent refresh must not commit or invalidate the current review.");
                 var oldConfirm = Button(page, "confirm");
                 await Click(page, "cancel");
                 RequireSameRewardDocument(before, new FileWorkspaceStore(runtime.StateDirectory).Get(runtime.Id).Value!);
