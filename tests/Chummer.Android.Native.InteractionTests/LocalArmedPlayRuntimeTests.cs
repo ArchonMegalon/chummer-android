@@ -916,8 +916,13 @@ internal static partial class AfterRunAuthorityHarness
                         && ArmedPanelField(panel, "_quickWeaponsContext") is null,
                         "A refused observation must join real post-read recovery before publishing even unavailability.");
                 }
-                account.Account.OwnerAuthority.Invalidate();
-                account.Account.OwnerAuthority.PublishLocal();
+                Require(account.Owner.TryAcquire(owner, out var ownerChangeLease),
+                    "SETUP: equipment owner change requires the credential commit gate.");
+                using (ownerChangeLease)
+                {
+                    account.Account.OwnerAuthority.Invalidate();
+                    account.Account.OwnerAuthority.PublishLocal();
+                }
                 Require(account.Owner.Capture() != owner, "SETUP: equipment owner generation did not change.");
                 panel.Disappear();
                 Require(lifetime.IsCancellationRequested && probe.Token.IsCancellationRequested
@@ -1632,8 +1637,13 @@ internal static partial class AfterRunAuthorityHarness
                 {
                     // This fixture has no provider traffic. A new local owner
                     // generation must invalidate the original read admission.
-                    account.Account.OwnerAuthority.Invalidate();
-                    account.Account.OwnerAuthority.PublishLocal();
+                    Require(account.Owner.TryAcquire(owner, out var ownerChangeLease),
+                        "SETUP: synthetic owner change requires the credential commit gate.");
+                    using (ownerChangeLease)
+                    {
+                        account.Account.OwnerAuthority.Invalidate();
+                        account.Account.OwnerAuthority.PublishLocal();
+                    }
                     Require(account.Owner.Capture() != owner, "SETUP: synthetic owner generation did not change.");
                 }
                 firstLifetime.Cancel();
