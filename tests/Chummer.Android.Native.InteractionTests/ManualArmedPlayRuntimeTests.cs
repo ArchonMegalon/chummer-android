@@ -400,36 +400,51 @@ internal static partial class AfterRunAuthorityHarness
                 });
                 string before = State();
                 var files = CompletionFiles(runtime);
-                await Click(page, fire!.AutomationId!);
-                var review = presenter.Screen.AmmunitionReview5706;
-                Check(review is not null && review.Request.Events.Single().EventType == SessionPlayEventTypes.WeaponFire
-                    && Guid.Parse(review.Request.Events.Single().Payload["weaponId"].StringValue!) == weaponId
-                    && review.Before.Weapons.Single().LoadedRounds == rounds
-                    && review.Before.Inventory.Single().GearId == ammunitionId
-                    && review.Before.Inventory.Single().AvailableRounds == purchasedRounds - rounds
-                    && review.Before.Inventory.Single().TotalRounds == purchasedRounds
-                    && review.After.Weapons.Single().LoadedRounds < rounds
-                    && review.After.Weapons.Single().LoadedRounds >= 0
-                    && review.After.Inventory.Single().AvailableRounds == purchasedRounds - rounds
-                    && review.After.Inventory.Single().TotalRounds == purchasedRounds - rounds
-                        + review.After.Weapons.Single().LoadedRounds,
-                    "actual-fire-review-unavailable");
-                Check(presenter.Screen.Pending is null && presenter.Screen.CommittedActionSnapshot is null && State() == before,
-                    "fire-review-spent-ammunition-or-changed-ledger");
-                AssertCompletionFilesUnchanged(runtime, files);
-                Check(Control<Button>(page, "sr5-local-play-ammo-confirm").IsEnabled, "fire-review-confirm-unavailable");
-                await Click(page, "sr5-local-play-ammo-cancel");
-                Check(presenter.Screen.AmmunitionReview5706 is null && presenter.Screen.Pending is null
-                    && presenter.Screen.CommittedActionSnapshot is null && presenter.IsCurrent(frame) && State() == before
-                    && Operations() == 1 && Transfers() == 1,
-                    "fire-cancel-changed-quantities-ledger-or-saved-bytes");
-                AssertCompletionFilesUnchanged(runtime, files);
-                CheckOverview();
-                Check(Control<Button>(page, fire.AutomationId!).IsEnabled
-                    && !IssuedElements(page).Any(e => e.AutomationId == "sr5-local-play-ammo-confirm"),
-                    "fire-cancel-did-not-restore-compact-action");
-                Check(account.Owner.Capture() == owner && account.Requests == 0, "guest-owner-or-provider-request-changed");
+                string fireId = fire!.AutomationId!;
+                async Task<SessionPatchRequest> ReviewAndCancelAsync()
+                {
+                    await Click(page, fireId);
+                    var review = presenter.Screen.AmmunitionReview5706;
+                    Check(review is not null && review.Request.Events.Single().EventType == SessionPlayEventTypes.WeaponFire
+                        && Guid.Parse(review.Request.Events.Single().Payload["weaponId"].StringValue!) == weaponId
+                        && review.Before.Weapons.Single().LoadedRounds == rounds
+                        && review.Before.Inventory.Single().GearId == ammunitionId
+                        && review.Before.Inventory.Single().AvailableRounds == purchasedRounds - rounds
+                        && review.Before.Inventory.Single().TotalRounds == purchasedRounds
+                        && review.After.Weapons.Single().LoadedRounds < rounds
+                        && review.After.Weapons.Single().LoadedRounds >= 0
+                        && review.After.Inventory.Single().AvailableRounds == purchasedRounds - rounds
+                        && review.After.Inventory.Single().TotalRounds == purchasedRounds - rounds
+                            + review.After.Weapons.Single().LoadedRounds,
+                        "actual-fire-review-unavailable");
+                    Check(presenter.Screen.Pending is null && presenter.Screen.CommittedActionSnapshot is null && State() == before,
+                        "fire-review-spent-ammunition-or-changed-ledger");
+                    AssertCompletionFilesUnchanged(runtime, files);
+                    Check(Control<Button>(page, "sr5-local-play-ammo-confirm").IsEnabled, "fire-review-confirm-unavailable");
+                    await Click(page, "sr5-local-play-ammo-cancel");
+                    Check(presenter.Screen.AmmunitionReview5706 is null && presenter.Screen.Pending is null
+                        && presenter.Screen.CommittedActionSnapshot is null && presenter.IsCurrent(frame) && State() == before
+                        && Operations() == 1 && Transfers() == 1,
+                        "fire-cancel-changed-quantities-ledger-or-saved-bytes");
+                    AssertCompletionFilesUnchanged(runtime, files);
+                    CheckOverview();
+                    Check(Control<Button>(page, fireId).IsEnabled
+                        && !IssuedElements(page).Any(e => e.AutomationId == "sr5-local-play-ammo-confirm"),
+                        "fire-cancel-did-not-restore-compact-action");
+                    Check(account.Owner.Capture() == owner && account.Requests == 0, "guest-owner-or-provider-request-changed");
+                    return review!.Request;
+                }
+
+                var first = await ReviewAndCancelAsync();
                 Console.WriteLine("PASS armed-play-manual code=manual-gear-reload-checkpoint-fire-cancel-unchanged; managed-maui-only");
+                // Stay on the same display. Click resolves the freshly rendered button.
+                Progress("compact-fire-review-again");
+                var second = await ReviewAndCancelAsync();
+                Check(!string.IsNullOrEmpty(first.OperationId) && !string.IsNullOrEmpty(second.OperationId)
+                    && first.OperationId != second.OperationId
+                    && first.Events.Single().EventId != second.Events.Single().EventId,
+                    "fire-reused-cancelled-intent");
+                Console.WriteLine("PASS armed-play-manual code=fresh-second-fire-cancel-unchanged; managed-maui-only");
             }
             finally { panel?.Disappear(); }
         }));
