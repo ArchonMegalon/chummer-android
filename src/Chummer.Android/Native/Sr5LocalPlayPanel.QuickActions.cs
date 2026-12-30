@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Chummer.Application.Workspaces;
 using Chummer.Contracts.Characters;
 using Chummer.Presentation.Overview;
 using Q = Chummer.Android.Native.Sr5QuickActionsText;
@@ -26,6 +27,7 @@ internal sealed partial class Sr5LocalPlayPanel
         return null;
     }
 
+    private WorkspaceAmmunitionPreviewRead? _equipmentPreview;
     private CharacterWeaponsSection? _quickWeapons;
     private Sr5LocalPlayContext? _quickWeaponsContext;
     private Sr5QuickActionsSource? _quickFreshSource;
@@ -43,6 +45,7 @@ internal sealed partial class Sr5LocalPlayPanel
     // character, revision or Play frame. Retire derived rolls with their source.
     private void ClearQuickObservation()
     {
+        Interlocked.Exchange(ref _equipmentPreview, null)?.Dispose();
         _quickObservationEpoch = null;
         _quickWeapons = null;
         _quickWeaponsContext = null;
@@ -106,6 +109,7 @@ internal sealed partial class Sr5LocalPlayPanel
         long? generation = null;
         long workspaceEpoch = coordinator.EquipmentWorkspaceEpoch;
         bool observed = false;
+        WorkspaceAmmunitionPreviewRead? preview = null;
         CharacterWeaponsSection? weapons = null;
         bool Current() => !lifetime.IsCancellationRequested && _visible && !_openingPlay
             && _appearance == appearance && _admission == owner && _renderGeneration == generation
@@ -132,6 +136,7 @@ internal sealed partial class Sr5LocalPlayPanel
                     {
                         using var opening = TakeOpeningEquipment(frame, workspaceEpoch);
                         weapons = await coordinator.ReadQuickActionWeaponsAsync(frame.Context, Current, lifetime.Token, opening);
+                        if (weapons is not null) preview = opening?.TakeAmmunitionPreview();
                     }
                 }
                 catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { return; }
@@ -145,6 +150,8 @@ internal sealed partial class Sr5LocalPlayPanel
                 // Equipment never admits actions. The wrapper's recovery check
                 // must join after the producer and before any result is published.
                 if (!observed || !Current()) return;
+                Interlocked.Exchange(ref _equipmentPreview, preview)?.Dispose();
+                preview = null;
                 _quickWeapons = weapons;
                 _quickWeaponsContext = frame.Context;
                 _quickObservationFrame = frame;
@@ -155,6 +162,7 @@ internal sealed partial class Sr5LocalPlayPanel
         }
         finally
         {
+            preview?.Dispose();
             if (ReferenceEquals(_equipmentLifetime, lifetime)) _equipmentLifetime = null;
             // Departure and reappearance join this task, never cancellation alone.
             if (lifetime.IsCancellationRequested) presenter.ClearHistoricalCastingResult();
@@ -169,6 +177,7 @@ internal sealed partial class Sr5LocalPlayPanel
 
         // Favorites can use their fresh frame immediately. The overview and fire
         // controls belong to the presenter's original frame until Play is reloaded.
+        if (!samePlay || readWeapons) Interlocked.Exchange(ref _equipmentPreview, null)?.Dispose();
         if (!samePlay)
         {
             _quickWeapons = null;

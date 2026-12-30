@@ -7,6 +7,7 @@ using Chummer.Contracts.Characters;
 using Chummer.Contracts.Owners;
 using Chummer.Contracts.Session;
 using Chummer.Infrastructure.Files;
+using Chummer.Presentation;
 using Chummer.Presentation.Overview;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Maui.Controls;
@@ -28,7 +29,7 @@ internal static partial class AfterRunAuthorityHarness
         => RunLocalArmedPlayAsync(contentRoot, useReviewedApply: true);
 
     // Independent of the completed-preview path. Stop a live equipped read
-    // using the actual busy control, before a confirmation is available.
+    // using the actual busy control, then leave another held Fire read via Back.
     public static Task RunLocalArmedCancelPreviewAsync(string contentRoot)
         => RunLocalArmedPlayAsync(contentRoot, useReviewedApply: true, cancelDuringPreview: true);
 
@@ -297,6 +298,10 @@ internal static partial class AfterRunAuthorityHarness
                             or "sr5-local-play-ammo-cancel-preview"),
                         "Stopping a preview must return to the same usable equipped action.");
                     Console.WriteLine("PASS armed-play code=live-preview-stopped-unchanged; managed-maui-only");
+                    await VerifyArmedPlayFireBackReentryAsync(runtime, page, panel, presenter, frame,
+                        fireButton.AutomationId!, application.Window, recoveryOwners, ui, Progress);
+                    CheckOverview();
+                    Require(account.Requests == 0, "Back and re-entry must not make account provider requests.");
                     panel.Disappear();
                     return;
                 }
@@ -365,6 +370,132 @@ internal static partial class AfterRunAuthorityHarness
 
     private static object? ArmedPanelField(Sr5LocalPlayPanel panel, string name)
         => typeof(Sr5LocalPlayPanel).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(panel);
+
+    private static async Task VerifyArmedPlayFireBackReentryAsync(NativeRewardRuntime runtime,
+        Sr5TableWizardPage page, Sr5LocalPlayPanel panel, Sr5LocalPlayPresenter presenter,
+        Sr5LocalPlayFrame frame, string fireId, Window window,
+        ArmedPlayRecoveryOwnerProbe owners, IssuedPageUiContext ui, Action<string> progress)
+    {
+        // Keep the shipping page's confirmation delegate. Observe only its real
+        // private Window transport, declining any unexpected confirmation.
+        window.Page = page;
+        using var alerts = new IssuedPageAlerts(page, window, confirm: args => args.SetResult(false));
+        await alerts.PreflightAsync();
+        string before = ArmedPlayPersistence(runtime, frame.Context.Owner, frame.Context.CharacterId);
+        string ammunitionBefore = JsonSerializer.Serialize(frame.Snapshot.Play?.Ammunition);
+        var filesBefore = CompletionFiles(runtime);
+        var fire = IssuedElements(page).OfType<Button>().Single(b => b.AutomationId == fireId);
+        // Opening and re-entry require the coordinator's concrete in-process
+        // client for the single-use equipment observation. Intercept only this
+        // presenter's next preview, after its real equipment read has joined.
+        var session = typeof(Sr5LocalPlayPresenter).GetFields(BindingFlags.Instance | BindingFlags.NonPublic)
+            .Single(f => f.FieldType == typeof(ISessionClient));
+        var original = (ISessionClient)session.GetValue(presenter)!;
+        var delayed = DispatchProxy.Create<ISessionClient, ArmedPlayFireReadObservation>();
+        var read = (ArmedPlayFireReadObservation)delayed;
+        read.Inner = original;
+        Require(fire.IsEnabled && read.Calls == 0,
+            "SETUP: Back regression requires the current equipped Fire control without an earlier dispatch.");
+        Task? click = null;
+        Task<bool>? replacement = null;
+        bool completed = false;
+        try
+        {
+            session.SetValue(presenter, delayed);
+            progress("fire-back-read-start");
+            click = ui.BeginAsyncVoid(() => ((IButtonController)fire).SendClicked());
+            await JoinIssuedPageAsync(read.Held.Task);
+            var lifetime = (CancellationTokenSource)ArmedPanelField(panel, "_ammunitionPreviewLifetime")!;
+            var token = lifetime.Token;
+            var finished = (TaskCompletionSource)ArmedPanelField(panel, "_panelActionFinished")!;
+            Require(token.CanBeCanceled && !token.IsCancellationRequested
+                && read.Token.CanBeCanceled && !read.Token.IsCancellationRequested
+                && presenter.IsBusy && !click.IsCompleted && !finished.Task.IsCompleted
+                && ArmedPanelField(panel, "_working") is true
+                && read.Calls == 1
+                && presenter.Screen is { Pending: null, CommittedActionSnapshot: null, AmmunitionReview5706: null }
+                && IssuedElements(page).OfType<Button>().Single(b => b.AutomationId == "sr5-local-play-ammo-cancel-preview").IsEnabled
+                && !IssuedElements(page).Any(e => e.AutomationId == "sr5-local-play-ammo-confirm"),
+                "The actual Fire preview must own a cancellable, held session read before confirmation or publication.");
+
+            // Default Back navigation leaves through the shipping page's
+            // OnDisappearing; use the same panel admission as this fixture.
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            Require(!(bool)typeof(Sr5TableWizardPage).GetMethod("OnBackButtonPressed", flags)!.Invoke(page, null)!,
+                "A held Fire preview must leave default Back navigation available.");
+            typeof(Sr5TableWizardPage).GetMethod("OnDisappearing", flags)!.Invoke(page, null);
+            Require(token.IsCancellationRequested && read.Token.IsCancellationRequested
+                && !click.IsCompleted && !finished.Task.IsCompleted && !read.Delivered
+                && ArmedPanelField(panel, "_visible") is false,
+                "Back must cancel the Fire scope without claiming its held result has joined.");
+
+            replacement = panel.AppearAsync(CancellationToken.None, offerEarlyEdgeReview: false);
+            Require(!replacement.IsCompleted && ArmedPanelField(panel, "_presenter") is null
+                && ArmedPanelField(panel, "_admission") is null && ArmedPanelField(panel, "_openingPlay") is true
+                && ReferenceEquals(finished, ArmedPanelField(panel, "_panelActionFinished"))
+                && ReferenceEquals(lifetime, ArmedPanelField(panel, "_ammunitionPreviewLifetime"))
+                && !IssuedElements(page).OfType<Button>().Any(),
+                "Re-entry must detach the old presenter and controls while joining the canceled Fire attempt.");
+            Require(alerts.Titles.Count == 0 && read.Calls == 1
+                && ArmedPlayPersistence(runtime, frame.Context.Owner, frame.Context.CharacterId) == before,
+                "A held, departed Fire read must not confirm, create a journal or write runner state.");
+            AssertCompletionFilesUnchanged(runtime, filesBefore);
+
+            progress("fire-back-late-delivery");
+            read.Resume.TrySetResult();
+            await JoinIssuedPageAsync(click);
+            Require(await replacement, "SETUP: real Play re-admission after Back failed.");
+            var fresh = (Sr5LocalPlayPresenter)ArmedPanelField(panel, "_presenter")!;
+            var reopened = fresh.Screen.Frame
+                ?? throw new InvalidOperationException("Re-entered Play did not return a real frame.");
+            Require(read.Delivered && finished.Task.IsCompletedSuccessfully && !presenter.IsBusy
+                && !presenter.IsCurrent(frame) && !ReferenceEquals(fresh, presenter)
+                && presenter.Screen is { Pending: null, CommittedActionSnapshot: null, AmmunitionReview5706: null }
+                && fresh.IsCurrent(reopened) && reopened.Context.Owner == frame.Context.Owner
+                && reopened.Context.CharacterId == frame.Context.CharacterId
+                && reopened.Context.Appearance != frame.Context.Appearance
+                && fresh.Screen is { Pending: null, CommittedActionSnapshot: null, AmmunitionReview5706: null }
+                && ArmedPanelField(panel, "_working") is false
+                && ArmedPanelField(panel, "_panelActionFinished") is null
+                && ArmedPanelField(panel, "_ammunitionPreviewLifetime") is null
+                && ArmedPanelField(panel, "_quickWeapons") is null
+                && ArmedPanelField(panel, "_quickWeaponsContext") is null
+                && JsonSerializer.Serialize(reopened.Snapshot.Play?.Ammunition) == ammunitionBefore,
+                "Late Fire completion must retire busy/preview custody without publishing into either presenter or changing ammunition.");
+            bool HasOldPreview() => IssuedElements(page).Any(e => e.AutomationId is "sr5-local-play-ammo-confirm"
+                or "sr5-local-play-ammo-cancel-preview" or "sr5-local-play-progress"
+                || e.AutomationId?.StartsWith("sr5-local-play-ammo-reviewed-", StringComparison.Ordinal) == true);
+            Require(!HasOldPreview() && ArmedEquipmentButton(page).IsEnabled,
+                "Re-entered Play must expose a usable fresh overview without old progress, review or confirmation.");
+            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => SendRetainedPlayClick(fire)));
+            Require(read.Calls == 1 && ReferenceEquals(fresh.Screen.Frame, reopened) && !HasOldPreview(),
+                "A delivered old Fire callback must not read again or publish into the re-entered panel.");
+            await ReadArmedPlayEquipmentAsync(page, panel, ui, owners, progress);
+            Require(IssuedElements(page).OfType<Button>().Single(b => b.AutomationId == fireId).IsEnabled
+                && !HasOldPreview() && alerts.Titles.Count == 0
+                && read.Calls == 1
+                && ArmedPlayPersistence(runtime, frame.Context.Owner, frame.Context.CharacterId) == before,
+                "Back, late delivery and re-entry must restore equipped Fire without confirmation, journal creation or writes.");
+            AssertCompletionFilesUnchanged(runtime, filesBefore);
+            completed = true;
+            Console.WriteLine("PASS armed-play code=fire-preview-back-reentry-late-unchanged; managed-maui-only");
+        }
+        finally
+        {
+            if (!completed) panel.Disappear();
+            read.Resume.TrySetResult();
+            try { if (click is not null) await JoinIssuedPageAsync(click); }
+            finally
+            {
+                try { if (replacement is not null) await replacement; }
+                finally
+                {
+                    try { await ui.DrainDispatchedAsyncVoidAsync(); }
+                    finally { session.SetValue(presenter, original); }
+                }
+            }
+        }
+    }
 
     private static Button ArmedEquipmentButton(Element root)
         => IssuedElements(root).OfType<Button>().Single(b => b.AutomationId == "sr5-local-play-equipment-load");
@@ -1758,5 +1889,54 @@ internal static partial class AfterRunAuthorityHarness
                 new string('a', 97) })
             Require(ArmedPlayDiagnosticCode(unsafeCode) == "unavailable",
                 "Armed Play diagnostics must omit missing, unbounded and non-code values.");
+    }
+}
+
+// DispatchProxy needs a public base. This observer is installed on the old
+// presenter only and permits exactly one real Fire preview, never a write.
+public class ArmedPlayFireReadObservation : DispatchProxy
+{
+    public ISessionClient Inner = null!;
+    public readonly TaskCompletionSource Held = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public readonly TaskCompletionSource Resume = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public CancellationToken Token;
+    public bool Delivered;
+    public int Calls;
+
+    protected override object? Invoke(MethodInfo? method, object?[]? args)
+    {
+        if (Interlocked.Increment(ref Calls) != 1
+            || method?.Name != nameof(ISessionClient.PreviewCharacterAmmunition5706Async)
+            || args is not [OwnerContextStamp owner, string id, SessionPatchRequest request, CancellationToken token]
+            || request.Events is not [{ EventType: SessionPlayEventTypes.WeaponFire }])
+        {
+            var error = new InvalidOperationException("Unexpected dispatch during held Fire preview.");
+            Held.TrySetException(error);
+            throw error;
+        }
+        Token = token;
+        return DeliverAsync(owner, id, request, token);
+    }
+
+    private async Task<SessionApiResult<SessionPlayAmmunitionReview5701>> DeliverAsync(
+        OwnerContextStamp owner, string id, SessionPatchRequest request, CancellationToken token)
+    {
+        SessionApiResult<SessionPlayAmmunitionReview5701> result;
+        try
+        {
+            result = await Inner.PreviewCharacterAmmunition5706Async(owner, id, request, token);
+            if (result.Failure is not null || result.NotImplemented is not null || result.Payload is not { } review
+                || review.Request.OperationId != request.OperationId || review.Request.OverlayId != request.OverlayId
+                || review.Request.BaseCharacterVersion != request.BaseCharacterVersion
+                || review.Request.Events.Single().EventId != request.Events.Single().EventId)
+                throw new InvalidOperationException("SETUP: Fire requires a successful matching ammunition review.");
+        }
+        catch (Exception error) { Held.TrySetException(error); throw; }
+        // The real read and its lease have finished. Hold its unmodified success
+        // past Back, ignoring cancellation only at this delivery barrier.
+        Held.TrySetResult();
+        await Resume.Task;
+        Delivered = true;
+        return result;
     }
 }
