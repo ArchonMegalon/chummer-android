@@ -26,9 +26,18 @@ internal static partial class AfterRunAuthorityHarness
         var captureMethod = proofType.GetMethod("Capture", BindingFlags.Static | BindingFlags.NonPublic,
             null, [typeof(WorkspaceStoredDocument), typeof(ICharacterSourceDataContext), typeof(ICharacterCreationRuleSourceRecovery)], null)!;
         var originalProof = captureMethod.Invoke(null, [original, originalContext, null])!;
-        object?[] prerequisite = [originalContext, null, null, null, null];
-        Require((bool)proofType.GetMethod("Read", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .Invoke(originalProof, prerequisite)!, "SETUP confirmed prerequisite source replay unavailable.");
+        var readPrerequisite = proofType.GetMethod("Read", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        // Reflection needs the optional token on newer Core builds. Both paths
+        // replay the same retained source and return the draft in slot one.
+        object?[] prerequisite = readPrerequisite.GetParameters() switch
+        {
+            [_, _, _, _, _] => [originalContext, null, null, null, null],
+            [_, _, _, _, _, { IsOptional: true, ParameterType: var type }] when type == typeof(CancellationToken)
+                => [originalContext, null, null, null, null, CancellationToken.None],
+            _ => throw new InvalidOperationException("SETUP unexpected priority source read signature.")
+        };
+        Require((bool)readPrerequisite.Invoke(originalProof, prerequisite)!,
+            "SETUP confirmed prerequisite source replay unavailable.");
         var root = XElement.Parse(originalXml);
         // The pending saved draft intentionally lacks final Priority fields.
         // Use the same actual compiler as preview/finalization, then bind its
