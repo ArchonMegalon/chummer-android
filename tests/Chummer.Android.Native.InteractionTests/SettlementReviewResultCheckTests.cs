@@ -27,6 +27,7 @@ internal static partial class AfterRunAuthorityHarness
                 await NativeSettlementDispatchReloadsOwnSuccessorAsync(ui, owned);
             await SettlementReviewRejectsBusyApplyResultAsync(ui);
             await SettlementReviewRejectsReselectedRunnerConfirmationAsync(ui);
+            await SettlementReviewRejectsDepartedConfirmationAsync(ui);
             foreach (string change in new[] { "runner", "selection-returned", "owner-context", "busy", "saved" })
                 await SettlementReviewWithdrawsFencedBeginAsync(ui, change);
             await SettlementPendingReleaseRequiresUndispatchedInvocationAsync();
@@ -297,6 +298,38 @@ internal static partial class AfterRunAuthorityHarness
         Require(f.Presenter.Lookups == 0 && f.Presenter.Dispatches == 1 && f.Page.Backend.Payload == applying,
             $"Stale {change} entry admitted lookup or mutation.");
         Console.WriteLine($"PASS settlement review rejects {change} before lookup");
+    }
+
+    private static async Task SettlementReviewRejectsDepartedConfirmationAsync(IssuedPageUiContext ui)
+    {
+        using var f = new SettlementResultFixture();
+        Require(f.Apply.IsVisible && f.Apply.IsEnabled, "Original reviewed runner could not confirm.");
+        var originalState = f.Page.State;
+        var originalSelection = f.Page.Coordinator.CaptureAfterRunRewardBinding(OwnerId);
+        var reviewed = Sr5AfterRunSettlementCheckpointCas.From(ResultCheckCheckpoint(f.Review));
+        string journal = f.Page.Backend.Payload;
+        string custody = f.Page.OwnerBackend.Payload;
+
+        f.Change("departed");
+        Require(ReferenceEquals(f.Page.State, originalState)
+            && f.Page.Coordinator.CaptureAfterRunRewardBinding(OwnerId).SameSelection(originalSelection)
+            && f.Apply.IsEnabled,
+            "The late Confirm case must retain the runner and previously enabled control.");
+        int starts = ui.AsyncVoidStarts;
+        await f.ClickAsync(ui, f.Apply);
+        Require(ui.AsyncVoidStarts > starts, "The late Confirm click did not enter the actual page callback.");
+
+        Require(ResultCheckCheckpoint(f.Review).Phase == Sr5CareerCheckpointPhase.Reviewed
+            && Sr5AfterRunSettlementCheckpointCas.From(ResultCheckCheckpoint(f.Review)) == reviewed
+            && f.Page.Backend.Payload == journal && f.Page.OwnerBackend.Payload == custody,
+            "A departed Confirm click changed the durable Reviewed checkpoint or took Applying custody.");
+        bool actionRunning = (bool)typeof(NativePageBase)
+            .GetProperty("IsPageActionRunning", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(f.Review)!;
+        Require(f.Presenter.Dispatches == 0 && f.Presenter.Lookups == 0 && f.Page.ServiceCalls == 0
+            && !actionRunning && !f.Resolve.IsVisible && !f.Saving.IsRunning && !f.Saving.IsVisible
+            && !f.Navigation.NavigationStack.OfType<Sr5AfterRunSettlementReceiptPage>().Any(),
+            "A departed Confirm click dispatched, looked up, retained the action gate, or exposed recovery.");
+        Console.WriteLine("PASS late Confirm after departure preserves Reviewed custody and releases the action gate");
     }
 
     private static async Task SettlementReviewRejectsReselectedRunnerConfirmationAsync(IssuedPageUiContext ui)

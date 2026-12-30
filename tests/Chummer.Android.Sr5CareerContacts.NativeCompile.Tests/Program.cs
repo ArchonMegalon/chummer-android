@@ -39,9 +39,14 @@ internal static partial class Program
                     () => OnContactsUiThreadAsync(() => ContactDraftEligibilityAsync(identityEditable)));
             await Case($"{culture}: interrupted contact save keeps recovery on the refreshed runner",
                 () => OnContactsUiThreadAsync(InterruptedContactSaveAsync));
+            await Case($"{culture}: contacts refuse a saved revision from a stale activation",
+                () => OnContactsUiThreadAsync(StaleContactActivationAsync));
             foreach (bool confirmed in new[] { false, true })
                 await Case($"{culture}: pending contacts retain only recovery (confirmed={confirmed})",
                     () => OnContactsUiThreadAsync(() => ContactPendingActionsAsync(confirmed)));
+            foreach (bool confirmed in new[] { false, true })
+                await Case($"{culture}: contacts recover without a projection (confirmed={confirmed})",
+                    () => OnContactsUiThreadAsync(() => ContactJournalRecoveryAsync(confirmed)));
             foreach (bool beforeTop in new[] { false, true })
                 await Case($"{culture}: initial spell cancellation (before top={beforeTop})",
                     () => OnContactsUiThreadAsync(() => SpellInitialCancellationAsync(beforeTop)));
@@ -117,6 +122,9 @@ internal static partial class Program
                     () => OnContactsUiThreadAsync(() => SpellDepartureAsync(reenter, failure)));
         foreach (string change in new[] { "owner", "workspace", "revision" })
             await Case($"spell identity change / {change}", () => OnContactsUiThreadAsync(() => SpellIdentityChangeAsync(change)));
+        foreach (string change in new[] { "owner", "workspace", "revision" })
+            await Case($"complex form return before navigation attachment / {change}",
+                () => OnContactsUiThreadAsync(() => ComplexFormReturnBeforeAttachmentAsync(change)));
         await Case("complex form read failure and retry", ComplexFormReadRetryAsync);
         await Case("complex form chooser paging, filters and detached rows", ComplexFormChooserAsync);
         await Case("complex form review date, retained input, cancellation and exact confirmation", ComplexFormReviewAsync);
@@ -449,6 +457,23 @@ internal static partial class Program
         Equal(0, coordinator.Confirms + coordinator.Writes.Count, "field editing and preview do not save");
     }
 
+    private static async Task StaleContactActivationAsync()
+    {
+        var coordinator = new RunnerSessionCoordinator();
+        var page = await OpenAsync(coordinator);
+        Lifecycle(page, "OnDisappearing");
+        coordinator.Current = coordinator.Current with
+        {
+            Revision = coordinator.Current.Revision + 1,
+            ActivationGeneration = coordinator.Current.ActivationGeneration + 1
+        };
+        Lifecycle(page, "OnAppearing");
+        await page.AppearanceRead.WaitAsync(TimeSpan.FromSeconds(5));
+        Equal(1, coordinator.ListReadCount, "a stale activation cannot adopt the saved revision or read contacts");
+        AssertEditingUnavailable(page);
+        Equal(0, coordinator.Writes.Count, "a stale activation cannot send a contact command");
+    }
+
     private static async Task InterruptedContactSaveAsync()
     {
         var coordinator = new RunnerSessionCoordinator { InterruptAfterSave = true };
@@ -468,6 +493,64 @@ internal static partial class Program
         Equal(1, coordinator.Recoveries, "the current page can check the original command");
         Check(coordinator.CheckedPending is { CommandDigest: "confirmed-digest" } pending
             && pending.Command == coordinator.Writes.Single(), "check the exact original pending change");
+    }
+
+    private static async Task ContactJournalRecoveryAsync(bool confirmed)
+    {
+        var coordinator = new RunnerSessionCoordinator();
+        var entry = coordinator.Current;
+        var request = new CharacterCareerContactsRequest(default, Guid.NewGuid(),
+            new(Guid.NewGuid(), CharacterCareerContactChangeKind.Add));
+        var binding = new CharacterCareerContactsBinding(entry.OwnerKey, default, entry.Revision,
+            "source", "auxiliary", "rules", "runtime", "target");
+        var pending = new CareerContactsPending(new(request, binding, ExpectedPreviewDigest: "preview",
+            ExplicitlyConfirmed: confirmed), "journal-command", true);
+        coordinator.ContactsJournal = pending;
+        coordinator.ListReads.Enqueue(() => throw new IOException("private projection failure"));
+        var page = await OpenAsync(coordinator);
+        AssertEditingUnavailable(page);
+        Check(!VisibleText(page).Contains("Before save"), "journal recovery has no contact projection");
+        var recover = Button(page, "sr5-career-contact-recover");
+        Check(recover.IsEnabled, "journal recovery remains available without contact data");
+        Equal(0, coordinator.ActionsReadCount, "journal recovery does not require edit authority");
+        await ClickAsync(page, recover);
+        Equal(1, coordinator.Recoveries, "journal recovery dispatches once");
+        Check(ReferenceEquals(pending, coordinator.CheckedPending), "recover the exact journal command");
+        Equal(0, coordinator.Previews + coordinator.Confirms + coordinator.Writes.Count,
+            "journal recovery cannot preview, confirm or save");
+        Check(confirmed ? coordinator.ContactsJournal == pending : coordinator.ContactsJournal is null,
+            "confirmed recovery retains uncertainty; unconfirmed recovery discards the journal");
+        await ClickAsync(page, recover);
+        Equal(1, coordinator.Recoveries, "retired recovery cannot dispatch again");
+
+        var admitted = await coordinator.LoadCareerContactsRecoveryAsync(coordinator.Current, () => true, default);
+        Check(confirmed ? admitted is not null : admitted is null,
+            "only a remaining journal command admits another recovery");
+        if (confirmed)
+        {
+            Check(await coordinator.LoadCareerContactsRecoveryAsync(coordinator.Current, () => false, default) is null,
+                "inactive page cannot acquire recovery");
+            Check(await coordinator.LoadCareerContactsRecoveryAsync(coordinator.Current, () => true,
+                new CancellationToken(true)) is null, "canceled page cannot acquire recovery");
+            Check(admitted is not null, "confirmed pending command can be read again");
+            Check(await coordinator.RecoverCareerContactsAsync(new CareerContactsRecovery(coordinator.Current, pending),
+                () => true, default) is null, "fabricated recovery is rejected");
+            coordinator.ContactsOwnerContext = (coordinator.Current with { OwnerGeneration = 99 }).Owner;
+            Check(await coordinator.LoadCareerContactsRecoveryAsync(coordinator.Current, () => true, default) is null,
+                "shell owner context mismatch blocks recovery admission");
+            Check(await coordinator.RecoverCareerContactsAsync(admitted!, () => true, default) is null,
+                "shell owner context mismatch blocks retained recovery");
+            coordinator.ContactsOwnerContext = null;
+            coordinator.Current = coordinator.Current with { Revision = coordinator.Current.Revision + 1 };
+            Check(await coordinator.RecoverCareerContactsAsync(admitted!, () => true, default) is null,
+                "revision drift blocks retained journal recovery");
+            var held = new TaskCompletionSource<CareerContactsPending?>(TaskCreationOptions.RunContinuationsAsynchronously);
+            coordinator.RecoveryReads.Enqueue(() => held.Task);
+            var read = coordinator.LoadCareerContactsRecoveryAsync(coordinator.Current, () => true, default);
+            coordinator.Current = coordinator.Current with { OwnerGeneration = coordinator.Current.OwnerGeneration + 1 };
+            held.SetResult(pending);
+            Check(await read is null, "owner generation change rejects a late journal result");
+        }
     }
 
     private static async Task ContactPendingActionsAsync(bool confirmed)
@@ -502,10 +585,14 @@ internal static partial class Program
         foreach (var button in retained) await ClickAsync(page, button);
         Equal(calls, coordinator.Calls.Count, "retired editing controls cannot dispatch during recovery");
         Check(!Views(page).Any(x => x.AutomationId == "sr5-career-contact-draft-name"), "retired Add/Edit cannot open a draft");
-        coordinator.ActionsReads.Enqueue(() => new(coordinator.Screen(), pending));
+        if (confirmed) coordinator.ActionsReads.Enqueue(() => new(coordinator.Screen(), pending));
         await ClickAsync(page, recover);
-        AssertEditingUnavailable(page);
-        Check(Button(page, "sr5-career-contact-recover").IsEnabled, "unresolved recovery stays available");
+        if (confirmed)
+        {
+            AssertEditingUnavailable(page);
+            Check(Button(page, "sr5-career-contact-recover").IsEnabled, "unresolved recovery stays available");
+        }
+        else AssertContactAction(page, "sr5-career-contacts-add", true);
         await ClickAsync(page, recover);
         Equal(1, coordinator.Recoveries, "only the current recovery control dispatches once");
         Equal(0, coordinator.Previews + coordinator.Confirms + coordinator.Cancels + coordinator.Writes.Count,

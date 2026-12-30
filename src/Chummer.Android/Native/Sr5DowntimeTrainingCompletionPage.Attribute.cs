@@ -196,20 +196,27 @@ public sealed partial class Sr5DowntimeTrainingCompletionPage
         { _status.Text = Text(result.Message); return; }
         if (!_attributeCheckpoints.TryRecordAuthoritativeResolution(Sr5CareerAttributeCheckpointCas.From(applying), result.Resolution, out _, out blocker))
             throw new InvalidOperationException(blocker);
-        await RecoverAttributeAsync();
+        await RecoverAttributeAsync(completingApply: true);
     }
 
-    private async Task RecoverAttributeAsync()
+    private async Task RecoverAttributeAsync(CancellationToken token = default,
+        Func<bool>? current = null, bool completingApply = false)
     {
-        if (!await ReadTrainingPlanAsync(completingApply: true)) return;
+        long appearance = CaptureAppearanceGeneration();
+        bool Current() => !token.IsCancellationRequested && (current?.Invoke() ?? true)
+            && (completingApply || IsCurrentAppearanceGeneration(appearance));
+        if (!Current() || !await ReadTrainingPlanAsync(token, completingApply) || !Current()) return;
         if (_plan.AttributeAdvancement is not { } link || _attributeCareer is null) return;
+        var plan = _plan;
+        var career = _attributeCareer;
+        var checkpoints = _attributeCheckpoints;
         if (link.Receipt is not null)
         {
             AcknowledgeAttributeReceipt(link);
             _status.Text = Text("Original saved advancement linked. This receipt is historical; it does not assert the runner's current rating.");
             return;
         }
-        bool retained = ReadMatchingAttribute(out var checkpoint);
+        bool retained = ReadMatchingAttribute(out var checkpoint, readOnly: !completingApply);
         if (retained && checkpoint.Phase == Sr5CareerCheckpointPhase.Reviewed)
         {
             _attempted = _binding != link.Binding || !CleanRevision(link.Binding)
@@ -218,7 +225,10 @@ public sealed partial class Sr5DowntimeTrainingCompletionPage
                 : "Original reviewed attribute restored. Confirm once or cancel; nothing has been charged.");
             return;
         }
-        var resolution = await _attributeCareer.ResolveAsync(retained ? checkpoint : link.Checkpoint);
+        var resolution = await career.ResolveAsync(retained ? checkpoint : link.Checkpoint, token);
+        token.ThrowIfCancellationRequested();
+        if (!Current() || !ReferenceEquals(_plan, plan)
+            || !ReferenceEquals(_attributeCareer, career) || !ReferenceEquals(_attributeCheckpoints, checkpoints)) return;
         RequireEntry();
         if (resolution.Status == Sr5CareerAttributeRecoveryStatus.OutcomeUnknown)
         { _attempted = true; _status.Text = Text(resolution.Message); return; }

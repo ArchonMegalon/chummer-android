@@ -49,6 +49,10 @@ public sealed class CareerComplexFormLearningPage : NativePageBase
         _screen = null;
         _receipt = null;
         _notice = null;
+        // Only a new appearance may adopt a revision, within the original owner/workspace activation.
+        if (_readAppearance != 0 && Coordinator.CaptureCareerSocialEntry() is { } fresh
+            && Coordinator.IsCareerComplexFormLearningIdentityCurrent(_entry)
+            && Coordinator.IsCareerComplexFormLearningIdentityCurrent(fresh)) _entry = fresh;
         _readAppearance = CaptureAppearanceGeneration();
         _appearanceRead = null;
         return EnsureAppearanceReadAsync(_readAppearance);

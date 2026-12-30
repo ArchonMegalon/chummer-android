@@ -11,6 +11,7 @@ public sealed class CareerImplantCommercePage : NativePageBase
     private CareerImplantCommerceScreen? _screen;
     private CareerImplantCommerceReview? _review;
     private CharacterCareerImplantCommerceReceipt? _receipt;
+    private CareerImplantCommerceResolution? _awaitingAcknowledgement;
     private CancellationTokenSource? _lifetime;
     private CancellationTokenSource? _operation;
     private Label? _progress;
@@ -46,7 +47,12 @@ public sealed class CareerImplantCommercePage : NativePageBase
         _review = null;
         _screen = null;
         _receipt = null;
+        _awaitingAcknowledgement = null;
         _notice = null;
+        // Appearance can precede navigation attachment. Retry must use the current saved revision.
+        if (_readAppearance != 0 && Coordinator.CaptureCareerSocialEntry() is { } fresh
+            && Coordinator.IsCareerImplantCommerceIdentityCurrent(_entry)
+            && Coordinator.IsCareerImplantCommerceIdentityCurrent(fresh)) _entry = fresh;
         _readAppearance = CaptureAppearanceGeneration();
         _appearanceRead = null;
         return EnsureAppearanceReadAsync(_readAppearance);
@@ -127,6 +133,7 @@ public sealed class CareerImplantCommercePage : NativePageBase
         _review = null;
         _screen = null;
         _receipt = null;
+        _awaitingAcknowledgement = null;
         _notice = null;
         ClearRefundDraft();
         base.OnDisappearing();
@@ -161,6 +168,7 @@ public sealed class CareerImplantCommercePage : NativePageBase
             _screen = null;
             _review = null;
             _receipt = null;
+            _awaitingAcknowledgement = null;
             _notice = null;
             ClearRefundDraft();
         }
@@ -169,7 +177,23 @@ public sealed class CareerImplantCommercePage : NativePageBase
             AddNotice(Sr5CareerFlowStrings.Format("Implant action saved. Nuyen after: {0}.",
                 savedQuote.NuyenAfter.ToString(CultureInfo.CurrentCulture)), "sr5-career-implant-commerce-saved");
 
-        if (_screen is { Pending: { } pending } screen)
+        if (_awaitingAcknowledgement is { Pending: { } issued } saved && _screen?.Pending == issued)
+        {
+            AddNotice(PendingIdentity(issued.Command.Request), "sr5-career-implant-commerce-pending-identity");
+            AddAction("Acknowledge receipt", "sr5-career-implant-commerce-acknowledge",
+                "Working…", currentPage, async token =>
+                {
+                    bool accepted = await Coordinator.AcknowledgeCareerImplantCommerceAsync(saved, currentPage, token);
+                    if (!currentPage()) return;
+                    _notice = accepted ? null : Sr5CareerFlowStrings.Text("The result could not be acknowledged. Its record is still protected.");
+                    if (accepted)
+                    {
+                        _awaitingAcknowledgement = null;
+                        _receipt = null;
+                    }
+                });
+        }
+        else if (_screen is { Pending: { } pending } screen)
         {
             AddNotice(Sr5CareerFlowStrings.Text("An implant action is pending. Check its original result before starting another."),
                 "sr5-career-implant-commerce-pending");
@@ -460,6 +484,8 @@ public sealed class CareerImplantCommercePage : NativePageBase
             ClearRefundDraft();
         _entry = result.Entry;
         _receipt = result.Receipt;
+        _awaitingAcknowledgement = result.Status == CareerImplantCommerceStatus.Saved
+            && result.Pending is not null ? result : null;
         _notice = result.Status switch
         {
             CareerImplantCommerceStatus.NotApplied => Sr5CareerFlowStrings.Text("This action did not change your implant or Nuyen."),

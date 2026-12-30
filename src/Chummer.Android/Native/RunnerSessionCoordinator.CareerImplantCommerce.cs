@@ -14,6 +14,7 @@ public sealed partial class RunnerSessionCoordinator
     private readonly CareerImplantCommerceJournal? _careerImplantCommerceJournal;
     private readonly ConditionalWeakTable<CareerImplantCommerceScreen, string> _implantCommerceScreens = new();
     private readonly ConditionalWeakTable<CareerImplantCommerceReview, string> _implantCommerceReviews = new();
+    private readonly ConditionalWeakTable<CareerImplantCommerceResolution, CareerImplantCommercePending> _implantCommerceAcknowledgements = new();
     private readonly ConcurrentDictionary<string, CareerImplantCommercePending> _implantCommercePending = new();
     private CareerImplantCommerceReview? _activeImplantCommerceReview;
 
@@ -223,26 +224,52 @@ public sealed partial class RunnerSessionCoordinator
             unresolved = unresolved with { Entry = fresh };
             await SyncShellAsync(token);
             if (!currentPage() || !IsCareerSocialEntryCurrent(fresh) || !IsCareerImplantCommerceIdentityCurrent(entry)) return unresolved;
-            await Task.Run(() =>
+            // Keep the checkpoint through departure and restart until the saved receipt has been seen.
+            if (!receipt.NeverApplied)
             {
-                var owner = CaptureImplantCommerceOwner(fresh, true, currentPage, token);
-                var authority = (IOwnerContextLeaseAccessor)_damageJournalOwnerAccessor!;
-                if (!authority.TryAcquire(owner, out var lease)) throw new OperationCanceledException();
-                using (lease)
-                {
-                    token.ThrowIfCancellationRequested();
-                    if (!currentPage()) throw new OperationCanceledException();
-                    _careerImplantCommerceJournal!.ClearResolved(pending);
-                    _implantCommercePending.TryRemove(CareerImplantCommerceJournal.Identity(owner, entry.Runner.WorkspaceId), out _);
-                }
-            });
+                var saved = new CareerImplantCommerceResolution(CareerImplantCommerceStatus.Saved, fresh, pending, receipt);
+                _implantCommerceAcknowledgements.Add(saved, pending);
+                NotifyChanged();
+                return saved;
+            }
+
+            // A verified no-op has no economic result to acknowledge.
+            await RetireImplantCommerceAsync(fresh, pending, currentPage, token);
             if (!currentPage() || !IsCareerSocialEntryCurrent(fresh)) return unresolved;
             NotifyChanged();
-            // A sealed no-op resolves pending state but must never display an economic success/quote.
-            return receipt.NeverApplied
-                ? new(CareerImplantCommerceStatus.NotApplied, fresh, null)
-                : new(CareerImplantCommerceStatus.Saved, fresh, null, receipt);
+            return new(CareerImplantCommerceStatus.NotApplied, fresh, null);
         }
         catch (Exception error) when (error is not OutOfMemoryException) { return unresolved; }
     }
+
+    internal Task<bool> AcknowledgeCareerImplantCommerceAsync(CareerImplantCommerceResolution resolution,
+        Func<bool> currentPage, CancellationToken token) => WithWorkspaceActivationGateAsync<bool>(async () =>
+    {
+        if (!currentPage() || token.IsCancellationRequested || !IsCareerSocialEntryCurrent(resolution.Entry)
+            || !_implantCommerceAcknowledgements.TryGetValue(resolution, out var pending)
+            || resolution.Status != CareerImplantCommerceStatus.Saved || resolution.Pending != pending
+            || resolution.Receipt is not { NeverApplied: false } receipt
+            || receipt.Command != pending.Command || receipt.CommandDigest != pending.CommandDigest)
+            return false;
+        await RetireImplantCommerceAsync(resolution.Entry, pending, currentPage, token);
+        _implantCommerceAcknowledgements.Remove(resolution);
+        return true;
+    }, token);
+
+    private Task RetireImplantCommerceAsync(CareerSocialEntry entry, CareerImplantCommercePending pending,
+        Func<bool> currentPage, CancellationToken token) => Task.Run(() =>
+    {
+        var owner = CaptureImplantCommerceOwner(entry, true, currentPage, token);
+        var authority = (IOwnerContextLeaseAccessor)_damageJournalOwnerAccessor!;
+        if (!authority.TryAcquire(owner, out var lease)) throw new OperationCanceledException();
+        using (lease)
+        {
+            token.ThrowIfCancellationRequested();
+            if (!currentPage() || !pending.Matches(owner, entry.Runner.WorkspaceId)
+                || ReadImplantCommercePending(owner, entry) != pending)
+                throw new InvalidOperationException("Original implant action is no longer current.");
+            _careerImplantCommerceJournal!.ClearResolved(pending);
+            _implantCommercePending.TryRemove(CareerImplantCommerceJournal.Identity(owner, entry.Runner.WorkspaceId), out _);
+        }
+    }, token);
 }

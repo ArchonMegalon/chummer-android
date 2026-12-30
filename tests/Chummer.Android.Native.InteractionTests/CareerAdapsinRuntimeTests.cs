@@ -727,6 +727,38 @@ internal static partial class AfterRunAuthorityHarness
         }
     }
 
+    private static async Task CheckColdImplantAcknowledgementAsync(NativeRewardRuntime runtime,
+        CareerSocialEntry entry, WorkspaceStoredDocument saved, CharacterCareerImplantCommerceReceipt receipt)
+    {
+        var coordinator = runtime.Coordinator;
+        var workspace = receipt.Command.Request.WorkspaceId;
+        var journal = new CareerImplantCommerceJournal(Path.Combine(runtime.StateDirectory, "career-implant-commerce"));
+        var intent = new CareerImplantCommercePending(receipt.Command, receipt.CommandDigest);
+        void CheckUnchanged() => RequireSameRewardDocument(saved, new FileWorkspaceStore(runtime.StateDirectory).Get(workspace).Value!);
+
+        var screen = await coordinator.LoadCareerImplantCommerceAsync(entry, () => true, CancellationToken.None);
+        Require(screen?.Pending == intent && journal.Read(entry.Owner, workspace) == intent,
+            "Cold load lost the original implant action.");
+        CheckUnchanged();
+        var recovered = await coordinator.RecoverCareerImplantCommerceAsync(screen!, () => true, CancellationToken.None);
+        Require(recovered is { Status: CareerImplantCommerceStatus.Saved, Receipt: { NeverApplied: false } }
+            && recovered.Pending == intent && journal.Read(entry.Owner, workspace) == intent
+            && System.Text.Json.JsonSerializer.Serialize(recovered.Receipt) == System.Text.Json.JsonSerializer.Serialize(receipt),
+            "Recovery must retain the exact original receipt until acknowledgement.");
+        CheckUnchanged();
+        Require(!await coordinator.AcknowledgeCareerImplantCommerceAsync(recovered! with { }, () => true, CancellationToken.None)
+            && journal.Read(entry.Owner, workspace) == intent, "An unissued copy retired the implant result.");
+        CheckUnchanged();
+        Require(!await coordinator.AcknowledgeCareerImplantCommerceAsync(recovered!, () => false, CancellationToken.None)
+            && journal.Read(entry.Owner, workspace) == intent, "A departed page retired the implant result.");
+        CheckUnchanged();
+        Require(await coordinator.AcknowledgeCareerImplantCommerceAsync(recovered!, () => true, CancellationToken.None)
+            && journal.Read(entry.Owner, workspace) is null, "Receipt acknowledgement did not retire the intent.");
+        Require(!await coordinator.AcknowledgeCareerImplantCommerceAsync(recovered!, () => true, CancellationToken.None),
+            "A second acknowledgement must not be admitted.");
+        CheckUnchanged();
+    }
+
     private static async Task QualifyPurchasedBiowareReopenAsync(string sources)
     {
         // This source mirror omits the native Priority profile's pinned lifestyle package.
@@ -902,10 +934,12 @@ internal static partial class AfterRunAuthorityHarness
                     "Fresh sale review changed the selected instance, refund or saved balance.");
                 RequireSameRewardDocument(saved, store.Get(workspace).Value!);
                 var saleResult = await cold.Coordinator.ConfirmCareerImplantCommerceAsync(saleReview, () => true, CancellationToken.None);
-                Require(saleResult is { Status: CareerImplantCommerceStatus.Saved, Pending: null,
+                Require(saleResult is { Status: CareerImplantCommerceStatus.Saved, Pending: not null,
                         Receipt: { NeverApplied: false, Quote: not null } },
                     $"Purchased Bioware sale did not resolve as saved: {saleResult?.Status.ToString() ?? "unavailable"}.");
                 saleReceipt = saleResult!.Receipt!;
+                var intent = new CareerImplantCommercePending(saleReceipt.Command, saleReceipt.CommandDigest);
+                Require(saleResult.Pending == intent, "Saved sale did not retain the confirmed intent.");
                 sold = new FileWorkspaceStore(state).Get(workspace).Value!;
                 Require(saleReceipt.Command == (saleReview.Preview.Command with { ExplicitlyConfirmed = true })
                     && saleReceipt.CommandDigest == CharacterCareerImplantCommerceTransaction.CommandDigest(saleReceipt.Command)
@@ -929,7 +963,7 @@ internal static partial class AfterRunAuthorityHarness
                     && cold.Coordinator.State.Progress?.Nuyen == expectedSaleNuyen
                     && cold.Coordinator.State.ContentRevision == sold.ContentRevision
                     && cold.Coordinator.State.SavedRevision == sold.SavedRevision
-                    && new CareerImplantCommerceJournal(Path.Combine(state, "career-implant-commerce")).Read(saleResult.Entry.Owner, workspace) is null
+                    && new CareerImplantCommerceJournal(Path.Combine(state, "career-implant-commerce")).Read(saleResult.Entry.Owner, workspace) == intent
                     && cold.Services.GetRequiredService<ISr5CareerAugmentationPurchaseJournal>().ReadWorkspace(workspace).Count == 0,
                     "Sale did not remove the purchased instance, save exactly the quoted refund or refresh the current saved funds.");
             }
@@ -944,6 +978,7 @@ internal static partial class AfterRunAuthorityHarness
                 RequireSameRewardDocument(sold, new FileWorkspaceStore(state).Get(workspace).Value!);
                 var entry = afterSale.Coordinator.CaptureCareerSocialEntry()
                     ?? throw new InvalidOperationException("Sold implant runner has no saved Career entry after restart.");
+                await CheckColdImplantAcknowledgementAsync(afterSale, entry, sold, saleReceipt);
                 var saleLookup = afterSale.Services.GetRequiredService<ICharacterCareerImplantCommerceService>()
                     .Lookup(entry.Owner, workspace, saleReceipt.Command.Request.OperationId, saleReceipt.CommandDigest);
                 Require(saleLookup is { Outcome: CharacterCareerImplantCommerceOutcome.Applied or CharacterCareerImplantCommerceOutcome.Replayed,
@@ -1087,10 +1122,12 @@ internal static partial class AfterRunAuthorityHarness
 
                 // Confirm this production review exactly once. Reopen/revisit below must only read the saved result.
                 var result = await runtime.Coordinator.ConfirmCareerImplantCommerceAsync(review, () => true, CancellationToken.None);
-                Require(result is { Status: CareerImplantCommerceStatus.Saved, Pending: null,
+                Require(result is { Status: CareerImplantCommerceStatus.Saved, Pending: not null,
                         Receipt: { NeverApplied: false, Quote: not null } },
                     $"Affordable purchased Bioware upgrade did not resolve as saved: {result?.Status.ToString() ?? "unavailable"}.");
                 upgradeReceipt = result!.Receipt!;
+                var intent = new CareerImplantCommercePending(upgradeReceipt.Command, upgradeReceipt.CommandDigest);
+                Require(result.Pending == intent, "Saved upgrade did not retain the confirmed intent.");
                 upgraded = store.Get(workspace).Value!;
                 Require(upgradeReceipt.Command == (review.Preview.Command with { ExplicitlyConfirmed = true })
                     && upgradeReceipt.CommandDigest == CharacterCareerImplantCommerceTransaction.CommandDigest(upgradeReceipt.Command)
@@ -1117,7 +1154,7 @@ internal static partial class AfterRunAuthorityHarness
                     && runtime.Coordinator.State.Progress?.Nuyen == expectedNuyen
                     && runtime.Coordinator.State.ContentRevision == upgraded.ContentRevision
                     && runtime.Coordinator.State.SavedRevision == upgraded.SavedRevision
-                    && new CareerImplantCommerceJournal(Path.Combine(state, "career-implant-commerce")).Read(result.Entry.Owner, workspace) is null,
+                    && new CareerImplantCommerceJournal(Path.Combine(state, "career-implant-commerce")).Read(result.Entry.Owner, workspace) == intent,
                     "Upgrade changed the purchased identity/history, lost Alphaware, or failed to save exactly the quoted debit and current funds.");
                 // The commerce quote carries implant Essence, not a runner total. Ask Core for the saved total.
                 var savedPreparation = runtime.Services.GetRequiredService<ICharacterAugmentationPurchaseAuthority>()
@@ -1140,6 +1177,7 @@ internal static partial class AfterRunAuthorityHarness
                 RequireSameRewardDocument(upgraded, store.Get(workspace).Value!);
                 var entry = cold.Coordinator.CaptureCareerSocialEntry()
                     ?? throw new InvalidOperationException("Upgraded runner has no saved Career entry after restart.");
+                await CheckColdImplantAcknowledgementAsync(cold, entry, upgraded, upgradeReceipt);
                 var commerce = cold.Services.GetRequiredService<ICharacterCareerImplantCommerceService>();
                 Require(!ReferenceEquals(commerce, originalCommerce), "Restart reused the original commerce service.");
                 var lookup = commerce.Lookup(entry.Owner, workspace, upgradeReceipt.Command.Request.OperationId, upgradeReceipt.CommandDigest);
