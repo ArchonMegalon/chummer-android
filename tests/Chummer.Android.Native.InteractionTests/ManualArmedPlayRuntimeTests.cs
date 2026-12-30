@@ -16,7 +16,7 @@ internal static partial class AfterRunAuthorityHarness
 {
     // Entry: --local-play-armed-manual <content-root>
     // Fresh disposable guest only. Core issues every creation/purchase receipt;
-    // Play owns one reload intent and recovery checkpoints that same journal.
+    // Play owns one reload and one confirmed Fire; recovery checkpoints each.
     // The AI Completion exercise remains --local-play-armed-native.
     public static async Task RunLocalManualArmedPlayAsync(string contentRoot)
     {
@@ -212,7 +212,17 @@ internal static partial class AfterRunAuthorityHarness
             var ledger = runtime.Services.GetRequiredService<FileSessionLedgerStore>();
             int Operations() => ledger.Inspect(owner.Owner, runtime.Id.Value, reader => reader?.ReadOperations().Count ?? 0);
             int Transfers() => ledger.Inspect(owner.Owner, runtime.Id.Value, reader => reader?.ReadConditionTransfers().Count ?? 0);
-            string Saved() => JsonSerializer.Serialize(store.Get(runtime.Id).Value);
+            // After Play enrolls the runner, a plain store cannot prove a
+            // successful reopen. Use the same retained sources and guest custody.
+            FileWorkspaceStore OpenStore() => FileWorkspaceStore.CreateWithRetainedRuleSources(
+                runtime.StateDirectory, runtime.Services.GetRequiredService<ICharacterFileQueries>(),
+                new FileWorkspaceStore.OriginTrustDomain(Path.Combine(runtime.StateDirectory, "app-no-backup", "workspace-origin-custody")));
+            string Saved()
+            {
+                var current = OpenStore().Get(runtime.Id).Value;
+                Check(current is not null, "saved-ammunition-runner-unavailable");
+                return JsonSerializer.Serialize(current);
+            }
             async Task LoadEquipment(Element page, Sr5LocalPlayPanel currentPanel,
                 Sr5LocalPlayPresenter presenter, Sr5LocalPlayFrame frame)
             {
@@ -240,6 +250,7 @@ internal static partial class AfterRunAuthorityHarness
             Sr5LocalPlayPanel? panel = null;
             Guid weaponId = Guid.Empty;
             int rounds = 0;
+            SessionPlayAmmunition reloadExpected;
             Progress("play-reload");
             try
             {
@@ -309,41 +320,49 @@ internal static partial class AfterRunAuthorityHarness
                     && reloaded.Snapshot.Play.Ammunition.Inventory.Single().TotalRounds == purchasedRounds
                     && Operations() == 1 && Transfers() == 0 && Saved() == savedBefore,
                     "reload-journal-unverified");
+                reloadExpected = reload!.After;
                 Console.WriteLine("PASS armed-play-manual code=single-reload-journaled; managed-maui-only");
             }
             finally { panel?.Disappear(); }
 
-            // Reload is a live overlay, not saved ammunition. Checkpoint this
-            // fixture's one intent through the real bridge, without another reload.
+            // The live overlay precedes the saved checkpoint. Compare the actual
+            // quantities and identities because the saved revision can change.
+            async Task<SessionPlayAmmunition> CheckpointAsync(SessionPlayAmmunition expected, int count)
+            {
+                var recoveryEntry = coordinator.CaptureNaturalRecoveryEntry();
+                Check(recoveryEntry is not null && recoveryEntry.Owner == owner, "checkpoint-entry-unavailable");
+                var recovery = await coordinator.LoadNaturalRecoveryAsync(recoveryEntry!, () => true, default);
+                Check(recovery is { Pending: null, TransferPending: null,
+                    Session: { HasJournal: true, NeedsTransfer: true, Blocker: null, AmmunitionCheckpointPending: true } },
+                    "ammunition-checkpoint-unavailable");
+                string beforeCheckpoint = ArmedPlayPersistence(runtime, owner);
+                var checkpointFiles = CompletionFiles(runtime);
+                var transfer = await coordinator.PreviewRecoveryConditionTransferAsync(recovery!, () => true, default);
+                Check(transfer?.Review.Ammunition is not null && ArmedPlayPersistence(runtime, owner) == beforeCheckpoint,
+                    "ammunition-checkpoint-review-unavailable");
+                AssertCompletionFilesUnchanged(runtime, checkpointFiles);
+                var resolution = await coordinator.ConfirmRecoveryConditionTransferAsync(transfer!, () => true, default);
+                Check(resolution is { Pending: false, NotDispatched: false }, "ammunition-checkpoint-unverified");
+                var readback = await coordinator.LoadNaturalRecoveryAsync(resolution!.Entry, () => true, default);
+                var savedAmmo = readback?.Session?.CanonicalAmmunition;
+                Check(readback is { Pending: null, TransferPending: null,
+                        Session: { Blocker: null, NeedsTransfer: false, AmmunitionCheckpointPending: false } }
+                    && savedAmmo is { Weapons.Count: 1, Inventory.Count: 1 }
+                    && savedAmmo.Weapons.Single().WeaponId == weaponId
+                    && savedAmmo.Weapons.Single().LoadedGearId == expected.Weapons.Single().LoadedGearId
+                    && savedAmmo.Weapons.Single().LoadedRounds == expected.Weapons.Single().LoadedRounds
+                    && savedAmmo.Inventory.Single().GearId == ammunitionId
+                    && savedAmmo.Inventory.Single().TotalRounds == expected.Inventory.Single().TotalRounds
+                    && savedAmmo.Inventory.Single().AvailableRounds == expected.Inventory.Single().AvailableRounds
+                    && Operations() == count && Transfers() == count
+                    && coordinator.State.SavedRevision == recoveryEntry!.Runner.SavedRevision + 1
+                    && coordinator.State.ContentRevision == coordinator.State.SavedRevision && !coordinator.State.IsDirty,
+                    "saved-ammunition-readback-mismatch");
+                return savedAmmo!;
+            }
+
             Progress("ammunition-checkpoint");
-            var recoveryEntry = coordinator.CaptureNaturalRecoveryEntry();
-            Check(recoveryEntry is not null && recoveryEntry.Owner == owner, "checkpoint-entry-unavailable");
-            var recovery = await coordinator.LoadNaturalRecoveryAsync(recoveryEntry!, () => true, default);
-            Check(recovery is { Pending: null, TransferPending: null,
-                Session: { HasJournal: true, NeedsTransfer: true, Blocker: null, AmmunitionCheckpointPending: true } },
-                "ammunition-checkpoint-unavailable");
-            string beforeCheckpoint = ArmedPlayPersistence(runtime, owner);
-            var checkpointFiles = CompletionFiles(runtime);
-            var transfer = await coordinator.PreviewRecoveryConditionTransferAsync(recovery!, () => true, default);
-            Check(transfer?.Review.Ammunition is not null && ArmedPlayPersistence(runtime, owner) == beforeCheckpoint,
-                "ammunition-checkpoint-review-unavailable");
-            AssertCompletionFilesUnchanged(runtime, checkpointFiles);
-            var resolution = await coordinator.ConfirmRecoveryConditionTransferAsync(transfer!, () => true, default);
-            Check(resolution is { Pending: false, NotDispatched: false }, "ammunition-checkpoint-unverified");
-            var readback = await coordinator.LoadNaturalRecoveryAsync(resolution!.Entry, () => true, default);
-            var savedAmmo = readback?.Session?.CanonicalAmmunition;
-            Check(readback is { Pending: null, TransferPending: null,
-                    Session: { Blocker: null, NeedsTransfer: false, AmmunitionCheckpointPending: false } }
-                && savedAmmo is { Weapons.Count: 1, Inventory.Count: 1 }
-                && savedAmmo.Weapons.Single().WeaponId == weaponId && savedAmmo.Weapons.Single().LoadedGearId == ammunitionId
-                && savedAmmo.Weapons.Single().LoadedRounds == rounds
-                && savedAmmo.Inventory.Single().GearId == ammunitionId
-                && savedAmmo.Inventory.Single().TotalRounds == purchasedRounds
-                && savedAmmo.Inventory.Single().AvailableRounds == purchasedRounds - rounds
-                && Operations() == 1 && Transfers() == 1
-                && coordinator.State.SavedRevision == recoveryEntry!.Runner.SavedRevision + 1
-                && coordinator.State.ContentRevision == coordinator.State.SavedRevision && !coordinator.State.IsDirty,
-                "saved-ammunition-readback-mismatch");
+            var savedAmmo = await CheckpointAsync(reloadExpected, 1);
             Console.WriteLine("PASS armed-play-manual code=ammunition-checkpoint-readback; managed-maui-only");
 
             Progress("compact-fire-review-cancel");
@@ -445,6 +464,71 @@ internal static partial class AfterRunAuthorityHarness
                     && first.Events.Single().EventId != second.Events.Single().EventId,
                     "fire-reused-cancelled-intent");
                 Console.WriteLine("PASS armed-play-manual code=fresh-second-fire-cancel-unchanged; managed-maui-only");
+
+                Progress("compact-third-fire-confirm");
+                using var fireAlerts = new IssuedPageAlerts(page, application.Window, confirm: args => args.SetResult(true));
+                var reloadOperation = ledger.Inspect(owner.Owner, runtime.Id.Value,
+                    reader => reader!.ReadOperations().Single());
+                string reloadReceipt = JsonSerializer.Serialize(reloadOperation);
+                string reloadTransfer = ledger.Inspect(owner.Owner, runtime.Id.Value,
+                    reader => JsonSerializer.Serialize(reader!.ReadConditionTransfers().Single()));
+                string savedBeforeFire = Saved();
+                await Click(page, fireId);
+                var third = presenter.Screen.AmmunitionReview5706;
+                Check(third is not null && !string.IsNullOrEmpty(third.Request.OperationId)
+                    && third.Request.OperationId != first.OperationId && third.Request.OperationId != second.OperationId
+                    && third.Request.Events.Single().EventId != first.Events.Single().EventId
+                    && third.Request.Events.Single().EventId != second.Events.Single().EventId
+                    && third.Request.Events.Single().EventType == SessionPlayEventTypes.WeaponFire
+                    && Guid.Parse(third.Request.Events.Single().Payload["weaponId"].StringValue!) == weaponId
+                    && JsonSerializer.Serialize(third.Before) == JsonSerializer.Serialize(frame.Snapshot.Play!.Ammunition)
+                    && third.After.Weapons.Single().LoadedRounds < third.Before.Weapons.Single().LoadedRounds
+                    && third.After.Weapons.Single().LoadedRounds >= 0
+                    && third.After.Inventory.Single().AvailableRounds == third.Before.Inventory.Single().AvailableRounds
+                    && third.Before.Inventory.Single().TotalRounds - third.After.Inventory.Single().TotalRounds
+                        == third.Before.Weapons.Single().LoadedRounds - third.After.Weapons.Single().LoadedRounds,
+                    "fresh-third-fire-review-unavailable");
+                Check(State() == before && presenter.Screen.Pending is null
+                    && presenter.Screen.CommittedActionSnapshot is null, "third-fire-review-mutated-state");
+                AssertCompletionFilesUnchanged(runtime, files);
+                await Click(page, "sr5-local-play-ammo-confirm");
+                var fired = presenter.Screen.Frame;
+                var operations = ledger.Inspect(owner.Owner, runtime.Id.Value,
+                    reader => reader!.ReadOperations().ToArray());
+                var fireOperation = operations.SingleOrDefault(operation => operation.Intent.OperationId == third!.Request.OperationId);
+                var journal = Field<Sr5LocalPlayJournal>(coordinator, "_localPlayJournal");
+                Check(fireAlerts.Messages.Count == 1 && presenter.Screen.Pending is null
+                    && presenter.Screen.AmmunitionReview5706 is null && fired is not null && presenter.IsCurrent(fired)
+                    && fired.Context.Owner == owner && fired.Context.CleanSaved
+                    && JsonSerializer.Serialize(fired.Snapshot.Play!.Ammunition) == JsonSerializer.Serialize(third!.After)
+                    && fired.Snapshot.Play.Weapons.Single().AmmoRemaining == third.After.Weapons.Single().LoadedRounds
+                    && operations.Length == 2 && Transfers() == 1
+                    && JsonSerializer.Serialize(operations.Single(operation => operation.Intent.OperationId == reloadOperation.Intent.OperationId)) == reloadReceipt
+                    && fireOperation is not null && fireOperation.Intent.PayloadDigest == third.PayloadDigest
+                    && JsonSerializer.Serialize(fireOperation.Intent.Events) == JsonSerializer.Serialize(third.Request.Events)
+                    && fireOperation.Result is { Failure: null, Snapshot: not null }
+                    && JsonSerializer.Serialize(fireOperation.Result.Snapshot.Play!.Ammunition) == JsonSerializer.Serialize(third.After)
+                    && journal.ReadPending(owner.Owner.NormalizedValue, runtime.Id.Value) is null
+                    && Saved() == savedBeforeFire && account.Owner.Capture() == owner && account.Requests == 0,
+                    "third-fire-exactly-once-journal-unverified");
+                Console.WriteLine("PASS armed-play-manual code=fresh-third-fire-confirmed-once; managed-maui-only");
+
+                panel.Disappear();
+                panel = null;
+                Progress("fire-ammunition-checkpoint");
+                await CheckpointAsync(third!.After, 2);
+                var freshSaved = OpenStore().Get(runtime.Id).Value;
+                Check(freshSaved is not null && freshSaved.SavedRevision == coordinator.State.SavedRevision
+                    && ledger.Inspect(owner.Owner, runtime.Id.Value, reader => reader!.ReadConditionTransfers()
+                        .Count(receipt => JsonSerializer.Serialize(receipt) == reloadTransfer)) == 1
+                    && JsonSerializer.Serialize(ledger.Inspect(owner.Owner, runtime.Id.Value,
+                        reader => reader!.ReadOperations().ToArray())) == JsonSerializer.Serialize(operations)
+                    && journal.ReadPending(owner.Owner.NormalizedValue, runtime.Id.Value) is null
+                    && freshSaved.ContentRevision == freshSaved.SavedRevision
+                    && JsonSerializer.Serialize(freshSaved) != savedBeforeFire
+                    && account.Owner.Capture() == owner && coordinator.State.DisplayOwnerContext == owner && account.Requests == 0,
+                    "fire-checkpoint-fresh-store-readback-mismatch");
+                Console.WriteLine("PASS armed-play-manual code=third-fire-checkpoint-fresh-store-readback; managed-maui-only");
             }
             finally { panel?.Disappear(); }
         }));
