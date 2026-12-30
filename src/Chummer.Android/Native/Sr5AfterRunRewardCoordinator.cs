@@ -141,6 +141,7 @@ public sealed class Sr5AfterRunRewardCoordinator(
             if (!_store.TryPrepare(confirmed, () => OwnsExact(review.Runner), out blocker, out bool writeUnknown))
                 return writeUnknown
                     ? Unknown(confirmed, "No Core commit was started, but journal persistence is uncertain. Retain this exact command. " + blocker)
+                        with { UnacknowledgedPreparation = review }
                     : Blocked(blocker);
             return await ExecuteAsync(confirmed, before, mayCommit: true, cancellationToken).ConfigureAwait(false);
         }, CancellationToken.None);

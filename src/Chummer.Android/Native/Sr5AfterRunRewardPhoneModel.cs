@@ -41,6 +41,7 @@ public sealed class Sr5AfterRunRewardPhoneModel
     private readonly Func<CancellationToken, Task<Guid?>>? _preparedReward;
     private bool _busy;
     private CharacterAfterRunRewardCommand? _confirmedIntent;
+    private Sr5AfterRunRewardReview? _unacknowledgedPreparation;
 
     public Sr5AfterRunRewardPhoneModel(Sr5AfterRunRewardCoordinator coordinator,
         ISr5AfterRunRewardRunnerAuthority authority, ISr5AfterRunRewardSavedRunnerRefresh refresh,
@@ -255,7 +256,7 @@ public sealed class Sr5AfterRunRewardPhoneModel
     public Task RecoverAsync(CancellationToken cancellationToken = default, Action? savedProgress = null)
         => ResolveAsync(retry: false, cancellationToken, savedProgress);
 
-    /// <summary>Explicit user retry only; coordinator looks up and uses original persisted command.</summary>
+    /// <summary>Only an explicit retry can finish preparing the original confirmed review.</summary>
     public Task RetryAsync(CancellationToken cancellationToken = default, Action? savedProgress = null)
         => ResolveAsync(retry: true, cancellationToken, savedProgress);
 
@@ -276,9 +277,16 @@ public sealed class Sr5AfterRunRewardPhoneModel
                 catch (Exception) { return; }
                 if (!OwnsSelection()) { ChangedRunner(); return; }
             }
-            var result = retry
-                ? await _coordinator.RetryAsync(OperationId, cancellationToken)
-                : await _coordinator.RecoverAsync(OperationId, cancellationToken);
+            // ConfirmAsync checks for an existing exact command first. If the
+            // first write never landed, it revalidates the original saved
+            // revision and source before journaling the same identities.
+            Sr5AfterRunRewardResolution result;
+            if (!retry)
+                result = await _coordinator.RecoverAsync(OperationId, cancellationToken);
+            else if (_unacknowledgedPreparation is { } original)
+                result = await _coordinator.ConfirmAsync(original, cancellationToken);
+            else
+                result = await _coordinator.RetryAsync(OperationId, cancellationToken);
             await AcceptAsync(result, cancellationToken, savedProgress);
         }
         catch (Exception) { Status = Sr5AfterRunRewardPhoneStatus.OutcomeUnknown; }
@@ -297,6 +305,7 @@ public sealed class Sr5AfterRunRewardPhoneModel
                 return;
             }
             Retain(checkpoint);
+            _unacknowledgedPreparation = result.UnacknowledgedPreparation;
         }
         if (!OwnsSelection()) { ChangedRunner(); return; }
         if (result.Status != Sr5AfterRunRewardResolutionStatus.Recorded
