@@ -22,6 +22,7 @@ public class DowntimeTrainingReadProxy : DispatchProxy
     public int Reads;
     public int AttributeApplies, Saves, LostSaveReplies;
     public bool LoseNextSaveReply;
+    public bool ReportAttributeNotFound;
     public WorkspaceWizardRequest? AttributeRequest;
     public WorkspaceWizardResult? AttributeApplyResult, AttributeLookupResult;
 
@@ -52,6 +53,7 @@ public class DowntimeTrainingReadProxy : DispatchProxy
     private async Task<WorkspaceWizardResult> LookupAttributeAsync(MethodInfo method, object?[] args)
     {
         var result = await (Task<WorkspaceWizardResult>)Forward(method, args)!;
+        if (ReportAttributeNotFound) result = result with { Outcome = WorkspaceWizardOutcome.NotFound };
         AttributeLookupResult = result;
         return result;
     }
@@ -1359,6 +1361,61 @@ internal static partial class AfterRunAuthorityHarness
                 var linkedReview = Read(plan.OperationId);
                 var link = linkedReview.AttributeAdvancement!;
                 Require(link is { Receipt: null }, "The original training review must have no purchase receipt.");
+                // Exercise the non-Legacy branch using the existing client proxy. The
+                // runner has no purchase; only the lookup classification is injected.
+                Require(Checkpoints().TryBeginApply(Sr5CareerAttributeCheckpointCas.From(link.Checkpoint),
+                    out var pendingLookup, out var pendingBlocker), pendingBlocker);
+                string pendingPayload = JsonSerializer.Serialize(pendingLookup);
+                int lookupWrites = backend.Writes, lookupApplies = probe.AttributeApplies, lookupSaves = probe.Saves;
+                probe.ReportAttributeNotFound = true;
+                var lookupStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                var resumeLookup = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                int lookupReads = 0;
+                probe.BeforeRead = async () =>
+                {
+                    if (Interlocked.Increment(ref lookupReads) != 2) return true;
+                    lookupStarted.TrySetResult();
+                    return await resumeLookup.Task;
+                };
+                var lookupStatus = Completion<Label>("status");
+                Task departingLookup = Click(completion!, Completion<Button>("recover"));
+                string? departedLookupStatus = null;
+                try
+                {
+                    await lookupStarted.Task.WaitAsync(TimeSpan.FromSeconds(15));
+                    Require(probe.AttributeLookupResult is { Outcome: WorkspaceWizardOutcome.NotFound, Receipt: null },
+                        "The paused independent resolution must follow a non-Legacy explicit lookup.");
+                    IssuedPageLifecycle(completion!, "OnDisappearing");
+                    departedLookupStatus = lookupStatus.Text;
+                }
+                finally
+                {
+                    probe.BeforeRead = null;
+                    resumeLookup.TrySetResult(true);
+                    await departingLookup.WaitAsync(TimeSpan.FromSeconds(45));
+                }
+                Require(lookupStatus.Text == departedLookupStatus
+                    && Checkpoints().TryReadForDisplay(out var stillPending, out _)
+                    && JsonSerializer.Serialize(stillPending) == pendingPayload
+                    && Read(plan.OperationId).Digest == linkedReview.Digest && backend.Writes == lookupWrites
+                    && probe.AttributeApplies == lookupApplies && probe.Saves == lookupSaves,
+                    "Departed explicit lookup changed status, checkpoint, link or character.");
+                await ui.BeginAsyncVoid(() => IssuedPageLifecycle(completion!, "OnAppearing"))
+                    .WaitAsync(TimeSpan.FromSeconds(45));
+                await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(TimeSpan.FromSeconds(45));
+                Require(Checkpoints().TryReadForDisplay(out stillPending, out _)
+                    && JsonSerializer.Serialize(stillPending) == pendingPayload,
+                    "Reentry must observe the pending operation without resolving it.");
+                await Click(completion!, Completion<Button>("recover"));
+                Require(Checkpoints().TryReadForDisplay(out var resumedReview, out _)
+                    && resumedReview.Phase == Sr5CareerCheckpointPhase.Reviewed
+                    && JsonSerializer.Serialize(resumedReview.Draft) == JsonSerializer.Serialize(link.Checkpoint.Draft)
+                    && Read(plan.OperationId).Digest == linkedReview.Digest && backend.Writes == lookupWrites
+                    && probe.AttributeApplies == lookupApplies && probe.Saves == lookupSaves,
+                    "Fresh explicit recovery must resolve only the original operation without replay.");
+                RequireSameRewardDocument(original, workspaceStore.Get(runtime.Id).Value!);
+                probe.ReportAttributeNotFound = false;
+                Console.WriteLine("PASS non-Legacy explicit attribute lookup: departure during independent resolution, unchanged pending checkpoint and status, safe reentry and no mutation replay (injected NotFound).");
                 int saves = probe.Saves;
                 probe.LoseNextSaveReply = true;
                 await Click(completion!, Completion<Button>("apply"));

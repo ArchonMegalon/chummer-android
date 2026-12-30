@@ -28,6 +28,7 @@ public sealed partial class Sr5DowntimeTrainingCompletionPage
         _attempted = true;
         _attributePurchaseSaved = false;
         _status.Text = Text("Checking the saved advancement…");
+        Func<bool>? explicitRecoveryCurrent = null;
         try
         {
             // Capture the immutable row before yielding. Recovery and page changes
@@ -166,12 +167,18 @@ public sealed partial class Sr5DowntimeTrainingCompletionPage
             // also checks the local owner, checkpoint and original saved revision.
             if (recover && !_receiptOnly && ((saved && matchingExpense) || missing))
             {
-                await RecoverAttributeAsync();
-                // Only join the verified amounts to a successful link for this same purchase.
-                // Keep recovery failures and unknown outcomes visible.
-                if (matchingExpense && !token.IsCancellationRequested && IsCurrentAppearanceGeneration(appearance)
-                    && EntryCurrent() && Coordinator.IsWizardRecoveryContextCurrent(captured)
-                    && _plan.OperationId == plan.OperationId
+                bool CurrentOperation() => !token.IsCancellationRequested
+                    && ReferenceEquals(_attributeCheckLifetime, lifetime)
+                    && IsCurrentAppearanceGeneration(appearance) && EntryCurrent()
+                    && _localOwner.CurrentOwnerId == draft.OwnerId && activation > 0
+                    && Coordinator.IsWizardReceiptSelectionCurrent(captured, activation)
+                    && SameSelection() && _plan.OperationId == plan.OperationId;
+                bool CurrentReview() => CurrentOperation() && _plan.Digest == plan.Digest;
+                explicitRecoveryCurrent = CurrentReview;
+                await RecoverAttributeAsync(token, CurrentReview);
+                // A successful link changes the plan digest. Require the exact new
+                // receipt on the original operation before exposing the verified amounts.
+                if (matchingExpense && CurrentOperation()
                     && _plan.AttributeAdvancement?.Receipt == lookup!.Receipt!.AttributeReceipt)
                     _status.Text = Text("Purchase saved and linked to this training plan.") + "\n" + details;
             }
@@ -179,7 +186,9 @@ public sealed partial class Sr5DowntimeTrainingCompletionPage
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
-            if (IsCurrentAppearanceGeneration(appearance) && EntryCurrent())
+            if (!token.IsCancellationRequested && ReferenceEquals(_attributeCheckLifetime, lifetime)
+                && IsCurrentAppearanceGeneration(appearance) && EntryCurrent()
+                && (explicitRecoveryCurrent?.Invoke() ?? true))
                 _status.Text = Text("Purchase check unavailable. Keep the original plan and check again; do not repeat the purchase.");
         }
         finally
