@@ -9,12 +9,22 @@ namespace Chummer.Android.Native;
 
 // Test-only adapter boundary: page and draft/render/command decisions are production source.
 // The coordinator records every read and command and permits reads to fail or remain pending.
-internal sealed record CareerSocialEntry(string OwnerKey, string Workspace, int Revision, int OwnerGeneration = 1)
+internal sealed record CareerContactsRunnerBinding(
+    string OwnerKey, string Workspace, long ActivationGeneration, long ContentRevision, long SavedRevision)
+{
+    internal CharacterWorkspaceId WorkspaceId => default;
+    internal bool SameSelection(CareerContactsRunnerBinding other)
+        => OwnerKey == other.OwnerKey && Workspace == other.Workspace
+            && ActivationGeneration == other.ActivationGeneration;
+}
+
+internal sealed record CareerSocialEntry(string OwnerKey, string Workspace, int Revision,
+    int OwnerGeneration = 1, long ActivationGeneration = 1)
 {
     // Synthetic identity for page tests only; Core owner admission is not exercised here.
     internal OwnerContextStamp Owner => new(default, OwnerKey, OwnerGeneration);
-    internal (CharacterWorkspaceId WorkspaceId, long ContentRevision, long SavedRevision) Runner
-        => (default, Revision, Revision);
+    internal CareerContactsRunnerBinding Runner
+        => new(OwnerKey, Workspace, ActivationGeneration, Revision, Revision);
 }
 internal sealed record CareerContactsScreen(CareerSocialEntry Entry, CharacterContactsSection Section);
 public sealed record CareerContactsPending(CharacterCareerContactsCommand Command,
@@ -68,7 +78,7 @@ public sealed partial class RunnerSessionCoordinator
     internal CareerContactsScreen Screen() => new(Current, new(1, [SavedContact]));
     internal bool IsCareerSocialEntryCurrent(CareerSocialEntry entry) => entry == Current && IsCareerContactsIdentityCurrent(entry);
     internal bool IsCareerContactsIdentityCurrent(CareerSocialEntry entry)
-        => entry.Owner == Current.Owner && entry.Workspace == Current.Workspace
+        => entry.Owner == Current.Owner && entry.Runner.SameSelection(Current.Runner)
             && (ContactsOwnerContext ?? Current.Owner) == entry.Owner;
     internal bool IsCareerContactsScreenCurrent(CareerContactsScreen screen)
         => IsCareerSocialEntryCurrent(screen.Entry);

@@ -39,6 +39,8 @@ internal static partial class Program
                     () => OnContactsUiThreadAsync(() => ContactDraftEligibilityAsync(identityEditable)));
             await Case($"{culture}: interrupted contact save keeps recovery on the refreshed runner",
                 () => OnContactsUiThreadAsync(InterruptedContactSaveAsync));
+            await Case($"{culture}: contacts refuse a saved revision from a stale activation",
+                () => OnContactsUiThreadAsync(StaleContactActivationAsync));
             foreach (bool confirmed in new[] { false, true })
                 await Case($"{culture}: pending contacts retain only recovery (confirmed={confirmed})",
                     () => OnContactsUiThreadAsync(() => ContactPendingActionsAsync(confirmed)));
@@ -453,6 +455,23 @@ internal static partial class Program
             coordinator.PreviewChanges.Single(), "preview preserves supported edits, locked fields and exact identity");
         await ClickAsync(page, Button(page, "sr5-career-contact-cancel-review"));
         Equal(0, coordinator.Confirms + coordinator.Writes.Count, "field editing and preview do not save");
+    }
+
+    private static async Task StaleContactActivationAsync()
+    {
+        var coordinator = new RunnerSessionCoordinator();
+        var page = await OpenAsync(coordinator);
+        Lifecycle(page, "OnDisappearing");
+        coordinator.Current = coordinator.Current with
+        {
+            Revision = coordinator.Current.Revision + 1,
+            ActivationGeneration = coordinator.Current.ActivationGeneration + 1
+        };
+        Lifecycle(page, "OnAppearing");
+        await page.AppearanceRead.WaitAsync(TimeSpan.FromSeconds(5));
+        Equal(1, coordinator.ListReadCount, "a stale activation cannot adopt the saved revision or read contacts");
+        AssertEditingUnavailable(page);
+        Equal(0, coordinator.Writes.Count, "a stale activation cannot send a contact command");
     }
 
     private static async Task InterruptedContactSaveAsync()
