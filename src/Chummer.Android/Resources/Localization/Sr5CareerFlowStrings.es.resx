@@ -2038,11 +2038,15 @@ Fuente: {4}</value>
   <data name="Loading armor and damage resistance…" xml:space="preserve"><value>Cargando armadura y resistencia al daño…</value></data>
   <data name="Armor and damage resistance unavailable" xml:space="preserve"><value>Armadura y resistencia al daño no disponibles</value></data>
   <data name="Review {0}" xml:space="preserve"><value>Revisar {0}</value></data>
+  <data name="{0} · {1} · {2} round · {3} → {4}" xml:space="preserve"><value>{0} · {1} · {2} cartucho · {3} → {4}</value></data>
   <data name="{0} · {1} · {2} rounds · {3} → {4}" xml:space="preserve"><value>{0} · {1} · {2} cartuchos · {3} → {4}</value></data>
+  <data name="{0}: {1} round loaded" xml:space="preserve"><value>{0}: {1} cartucho cargado</value></data>
   <data name="{0}: {1} rounds loaded" xml:space="preserve"><value>{0}: {1} cartuchos cargados</value></data>
+  <data name="{0}: {1} loose / {2} total round" xml:space="preserve"><value>{0}: {1} suelto / {2} cartucho en total</value></data>
   <data name="{0}: {1} loose / {2} total rounds" xml:space="preserve"><value>{0}: {1} sueltos / {2} cartuchos en total</value></data>
+  <data name="{0}: {1} → {2} round loaded" xml:space="preserve"><value>{0}: {1} → {2} cartucho cargado</value></data>
   <data name="{0}: {1} → {2} rounds loaded" xml:space="preserve"><value>{0}: {1} → {2} cartuchos cargados</value></data>
-  <data name="{0}: {1} → {2} loose rounds · {3} → {4} total rounds" xml:space="preserve"><value>{0}: {1} → {2} cartuchos sueltos · {3} → {4} cartuchos en total</value></data>
+  <data name="{0}: loose rounds {1} → {2} · total {3} → {4}" xml:space="preserve"><value>{0}: cartuchos sueltos {1} → {2} · total {3} → {4}</value></data>
   <data name="Ammunition custody" xml:space="preserve"><value>Inventario de munición</value></data>
   <data name="No legal transfer is available. Reload needs compatible equipped inventory and free capacity; unload needs loaded rounds." xml:space="preserve"><value>No hay transferencias válidas disponibles. Recargar requiere munición compatible equipada y capacidad libre; descargar requiere cartuchos cargados.</value></data>
   <data name="Weapon, ammunition and transfer" xml:space="preserve"><value>Arma, munición y transferencia</value></data>
@@ -2054,6 +2058,7 @@ Fuente: {4}</value>
   <data name="drum" xml:space="preserve"><value>cargador de tambor</value></data>
   <data name="belt" xml:space="preserve"><value>cinta de munición</value></data>
   <data name="feed" xml:space="preserve"><value>alimentación</value></data>
+  <data name="{0}: {1} round ({2})" xml:space="preserve"><value>{0}: {1} cartucho ({2})</value></data>
   <data name="{0}: {1} rounds ({2})" xml:space="preserve"><value>{0}: {1} cartuchos ({2})</value></data>
   <data name="Unload to original inventory" xml:space="preserve"><value>Descargar al inventario original</value></data>
   <data name="Load/top up" xml:space="preserve"><value>Cargar / completar</value></data>

@@ -76,15 +76,17 @@ internal static class Sr5LocalPlayDisplayText
     };
 
     internal static string Fire(string name, CharacterWeaponFireMode mode, int consumed, int before, int after)
-        => Format("{0} · {1} · {2} rounds · {3} → {4}", name, FireMode(mode), consumed, before, after);
+        => Format(consumed == 1 ? "{0} · {1} · {2} round · {3} → {4}" : "{0} · {1} · {2} rounds · {3} → {4}",
+            name, FireMode(mode), consumed, before, after);
 
-    internal static string Loaded(string name, int rounds) => Format("{0}: {1} rounds loaded", name, rounds);
+    internal static string Loaded(string name, int rounds)
+        => Format(rounds == 1 ? "{0}: {1} round loaded" : "{0}: {1} rounds loaded", name, rounds);
     internal static string Inventory(string name, int loose, int total)
-        => Format("{0}: {1} loose / {2} total rounds", name, loose, total);
+        => Format(total == 1 ? "{0}: {1} loose / {2} total round" : "{0}: {1} loose / {2} total rounds", name, loose, total);
     internal static string LoadedReview(string name, int before, int after)
-        => Format("{0}: {1} → {2} rounds loaded", name, before, after);
+        => Format(after == 1 ? "{0}: {1} → {2} round loaded" : "{0}: {1} → {2} rounds loaded", name, before, after);
     internal static string InventoryReview(string name, int beforeLoose, int afterLoose, int beforeTotal, int afterTotal)
-        => Format("{0}: {1} → {2} loose rounds · {3} → {4} total rounds", name, beforeLoose, afterLoose, beforeTotal, afterTotal);
+        => Format("{0}: loose rounds {1} → {2} · total {3} → {4}", name, beforeLoose, afterLoose, beforeTotal, afterTotal);
 
     internal static string Feed(string id, int capacity)
     {
@@ -93,7 +95,7 @@ internal static class Sr5LocalPlayDisplayText
             : id.EndsWith("(m)", StringComparison.Ordinal) ? "internal magazine"
             : id.EndsWith("(d)", StringComparison.Ordinal) ? "drum"
             : id.EndsWith("(belt)", StringComparison.Ordinal) ? "belt" : "feed";
-        return Format("{0}: {1} rounds ({2})", Text(kind), capacity, id);
+        return Format(capacity == 1 ? "{0}: {1} round ({2})" : "{0}: {1} rounds ({2})", Text(kind), capacity, id);
     }
 
     internal static string TransferKind(string kind) => kind switch

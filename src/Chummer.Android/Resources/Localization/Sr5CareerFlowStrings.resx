@@ -2266,11 +2266,15 @@ Source: {4}</value>
   <data name="Loading armor and damage resistance…" xml:space="preserve"><value>Loading armor and damage resistance…</value></data>
   <data name="Armor and damage resistance unavailable" xml:space="preserve"><value>Armor and damage resistance unavailable</value></data>
   <data name="Review {0}" xml:space="preserve"><value>Review {0}</value></data>
+  <data name="{0} · {1} · {2} round · {3} → {4}" xml:space="preserve"><value>{0} · {1} · {2} round · {3} → {4}</value></data>
   <data name="{0} · {1} · {2} rounds · {3} → {4}" xml:space="preserve"><value>{0} · {1} · {2} rounds · {3} → {4}</value></data>
+  <data name="{0}: {1} round loaded" xml:space="preserve"><value>{0}: {1} round loaded</value></data>
   <data name="{0}: {1} rounds loaded" xml:space="preserve"><value>{0}: {1} rounds loaded</value></data>
+  <data name="{0}: {1} loose / {2} total round" xml:space="preserve"><value>{0}: {1} loose / {2} total round</value></data>
   <data name="{0}: {1} loose / {2} total rounds" xml:space="preserve"><value>{0}: {1} loose / {2} total rounds</value></data>
+  <data name="{0}: {1} → {2} round loaded" xml:space="preserve"><value>{0}: {1} → {2} round loaded</value></data>
   <data name="{0}: {1} → {2} rounds loaded" xml:space="preserve"><value>{0}: {1} → {2} rounds loaded</value></data>
-  <data name="{0}: {1} → {2} loose rounds · {3} → {4} total rounds" xml:space="preserve"><value>{0}: {1} → {2} loose rounds · {3} → {4} total rounds</value></data>
+  <data name="{0}: loose rounds {1} → {2} · total {3} → {4}" xml:space="preserve"><value>{0}: loose rounds {1} → {2} · total {3} → {4}</value></data>
   <data name="Ammunition custody" xml:space="preserve"><value>Ammunition custody</value></data>
   <data name="No legal transfer is available. Reload needs compatible equipped inventory and free capacity; unload needs loaded rounds." xml:space="preserve"><value>No legal transfer is available. Reload needs compatible equipped inventory and free capacity; unload needs loaded rounds.</value></data>
   <data name="Weapon, ammunition and transfer" xml:space="preserve"><value>Weapon, ammunition and transfer</value></data>
@@ -2282,6 +2286,7 @@ Source: {4}</value>
   <data name="drum" xml:space="preserve"><value>drum</value></data>
   <data name="belt" xml:space="preserve"><value>belt</value></data>
   <data name="feed" xml:space="preserve"><value>feed</value></data>
+  <data name="{0}: {1} round ({2})" xml:space="preserve"><value>{0}: {1} round ({2})</value></data>
   <data name="{0}: {1} rounds ({2})" xml:space="preserve"><value>{0}: {1} rounds ({2})</value></data>
   <data name="Unload to original inventory" xml:space="preserve"><value>Unload to original inventory</value></data>
   <data name="Load/top up" xml:space="preserve"><value>Load/top up</value></data>

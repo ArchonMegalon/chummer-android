@@ -225,7 +225,9 @@ internal static partial class AfterRunAuthorityHarness
                 Check(screen.Input?.Row == row, "ammunition-catalog-selection-mismatch");
                 Control<Picker>(shop, "sr5-career-gear-ammunition-category").SelectedIndex =
                     row.AmmunitionChoices!.ToList().FindIndex(choice => choice.WeaponCategory == "Light Pistols");
-                purchasedRounds = row.Quantity!.DefaultValue;
+                // Keep the ordinary path on the catalog default. The mixed runner
+                // explicitly buys the stock ten-round pack used in the phone journey.
+                purchasedRounds = mixedGear ? 10 : row.Quantity!.DefaultValue;
                 Check(purchasedRounds > 0 && decimal.Truncate(purchasedRounds) == purchasedRounds,
                     "ammunition-quantity-unavailable");
                 Control<Entry>(shop, "sr5-career-gear-quantity").Text = purchasedRounds.ToString(CultureInfo.CurrentCulture);
@@ -242,7 +244,11 @@ internal static partial class AfterRunAuthorityHarness
                 Check(completed is { Status: CareerGearPurchaseStatus.Saved, Pending: null, Receipt: not null }
                     && completed.Receipt.Command.Request == review!.Preview.Command.Request,
                     "ammunition-purchase-unverified");
-                ammunitionId = completed.Receipt!.Quote.GearId;
+                var quote = completed.Receipt!.Quote;
+                Check(!mixedGear || (quote.TotalCost == 20 && quote.NuyenAfter == quote.NuyenBefore - 20
+                    && review!.Preview.Quote.TotalCost == quote.TotalCost && review.Preview.Quote.NuyenAfter == quote.NuyenAfter),
+                    "mixed-regular-ammunition-cost-mismatch");
+                ammunitionId = quote.GearId;
             }
             finally { IssuedPageLifecycle(shop, "OnDisappearing"); }
             Check(ammunitionId != Guid.Empty && !coordinator.State.IsDirty
@@ -334,6 +340,7 @@ internal static partial class AfterRunAuthorityHarness
                     && choice.Transfer.GearId == ammunitionId && choice.Transfer.Kind != SessionPlayAmmoTransferKind.Unload);
                 Check(choiceIndex >= 0 && choices[choiceIndex].MaximumRounds > 0, "reload-choice-unavailable");
                 rounds = (int)Math.Min(3, choices[choiceIndex].MaximumRounds);
+                Check(!mixedGear || rounds == 3, "mixed-three-round-reload-unavailable");
                 Control<Picker>(page, "sr5-local-play-ammo-choice").SelectedIndex = choiceIndex;
                 Control<Entry>(page, "sr5-local-play-ammo-rounds").Text = rounds.ToString(CultureInfo.InvariantCulture);
                 string savedBefore = await SavedAsync();
@@ -465,22 +472,49 @@ internal static partial class AfterRunAuthorityHarness
                 string before = State();
                 var files = CompletionFiles(runtime);
                 string fireId = fire!.AutomationId!;
+                var expectedFire = Sr5LocalPlayDisplayText.Fire(weapon.DisplayName,
+                    CharacterWeaponFireMode.SingleShot, 1, rounds, rounds - 1);
+                Check(fire.Text == Sr5CareerFlowStrings.Format("Review {0}", expectedFire),
+                    "compact-single-shot-label-mismatch");
+                if (CultureInfo.CurrentUICulture.TwoLetterISOLanguageName is "en" or "iv")
+                    Check(expectedFire.Contains(" · 1 round · ", StringComparison.Ordinal), "singular-round-label-mismatch");
+
+                void CheckSingleShotReview(SessionPlayAmmunitionReview5701 current)
+                {
+                    var request = current.Request.Events.Single();
+                    var loaded = current.Before.Weapons.Single();
+                    var stock = current.Before.Inventory.Single();
+                    var gun = current.After.Weapons.Single();
+                    var ammo = current.After.Inventory.Single();
+                    Check(request.EventType == SessionPlayEventTypes.WeaponFire
+                        && Guid.Parse(request.Payload["weaponId"].StringValue!) == weaponId
+                        && request.Payload["mode"].StringValue == nameof(CharacterWeaponFireMode.SingleShot)
+                        && JsonSerializer.Serialize(current.Before) == JsonSerializer.Serialize(frame.Snapshot.Play!.Ammunition)
+                        && loaded.WeaponId == weaponId && loaded.LoadedGearId == ammunitionId && loaded.LoadedRounds == rounds
+                        && stock.GearId == ammunitionId && stock.AvailableRounds == purchasedRounds - rounds
+                        && stock.TotalRounds == purchasedRounds
+                        && gun.WeaponId == weaponId && gun.LoadedRounds == rounds - 1
+                        && gun.LoadedGearId == ammunitionId
+                        && ammo.GearId == ammunitionId && ammo.AvailableRounds == purchasedRounds - rounds
+                        && ammo.TotalRounds == purchasedRounds - 1,
+                        "single-shot-quantity-or-source-mismatch");
+                    var displayedGun = Control<Label>(page, "sr5-local-play-ammo-reviewed-loaded");
+                    var displayedAmmo = Control<Label>(page, "sr5-local-play-ammo-reviewed-inventory");
+                    Check(displayedGun.IsVisible && displayedAmmo.IsVisible
+                        && displayedGun.Text == Sr5LocalPlayDisplayText.LoadedReview(
+                            $"{gun.DisplayName} [{weaponId.ToString("N")[..8]}]", rounds, rounds - 1)
+                        && displayedAmmo.Text == Sr5LocalPlayDisplayText.InventoryReview(
+                            $"{ammo.DisplayName} [{ammunitionId.ToString("N")[..8]}]", ammo.AvailableRounds,
+                            ammo.AvailableRounds, (int)purchasedRounds, (int)purchasedRounds - 1),
+                        "single-shot-visible-ammunition-mismatch");
+                }
+
                 async Task<SessionPatchRequest> ReviewAndCancelAsync()
                 {
                     await Click(page, fireId);
                     var review = presenter.Screen.AmmunitionReview5706;
-                    Check(review is not null && review.Request.Events.Single().EventType == SessionPlayEventTypes.WeaponFire
-                        && Guid.Parse(review.Request.Events.Single().Payload["weaponId"].StringValue!) == weaponId
-                        && review.Before.Weapons.Single().LoadedRounds == rounds
-                        && review.Before.Inventory.Single().GearId == ammunitionId
-                        && review.Before.Inventory.Single().AvailableRounds == purchasedRounds - rounds
-                        && review.Before.Inventory.Single().TotalRounds == purchasedRounds
-                        && review.After.Weapons.Single().LoadedRounds < rounds
-                        && review.After.Weapons.Single().LoadedRounds >= 0
-                        && review.After.Inventory.Single().AvailableRounds == purchasedRounds - rounds
-                        && review.After.Inventory.Single().TotalRounds == purchasedRounds - rounds
-                            + review.After.Weapons.Single().LoadedRounds,
-                        "actual-fire-review-unavailable");
+                    Check(review is not null, "actual-fire-review-unavailable");
+                    CheckSingleShotReview(review!);
                     Check(presenter.Screen.Pending is null && presenter.Screen.CommittedActionSnapshot is null && State() == before,
                         "fire-review-spent-ammunition-or-changed-ledger");
                     AssertCompletionFilesUnchanged(runtime, files);
@@ -523,16 +557,9 @@ internal static partial class AfterRunAuthorityHarness
                 Check(third is not null && !string.IsNullOrEmpty(third.Request.OperationId)
                     && third.Request.OperationId != first.OperationId && third.Request.OperationId != second.OperationId
                     && third.Request.Events.Single().EventId != first.Events.Single().EventId
-                    && third.Request.Events.Single().EventId != second.Events.Single().EventId
-                    && third.Request.Events.Single().EventType == SessionPlayEventTypes.WeaponFire
-                    && Guid.Parse(third.Request.Events.Single().Payload["weaponId"].StringValue!) == weaponId
-                    && JsonSerializer.Serialize(third.Before) == JsonSerializer.Serialize(frame.Snapshot.Play!.Ammunition)
-                    && third.After.Weapons.Single().LoadedRounds < third.Before.Weapons.Single().LoadedRounds
-                    && third.After.Weapons.Single().LoadedRounds >= 0
-                    && third.After.Inventory.Single().AvailableRounds == third.Before.Inventory.Single().AvailableRounds
-                    && third.Before.Inventory.Single().TotalRounds - third.After.Inventory.Single().TotalRounds
-                        == third.Before.Weapons.Single().LoadedRounds - third.After.Weapons.Single().LoadedRounds,
+                    && third.Request.Events.Single().EventId != second.Events.Single().EventId,
                     "fresh-third-fire-review-unavailable");
+                CheckSingleShotReview(third!);
                 Check(State() == before && presenter.Screen.Pending is null
                     && presenter.Screen.CommittedActionSnapshot is null, "third-fire-review-mutated-state");
                 AssertCompletionFilesUnchanged(runtime, files);
