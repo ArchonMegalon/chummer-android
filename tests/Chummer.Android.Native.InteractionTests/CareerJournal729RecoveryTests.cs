@@ -12,6 +12,13 @@ using Chummer.Presentation;
 
 internal static partial class AfterRunAuthorityHarness
 {
+    // A synthetic publisher bypasses the account Changed event. Await the same
+    // owner bootstrap as the coordinator, without a startup restore observer.
+    private static Task<bool> InitializeFreshWorkspaceOwnerAsync(RunnerSessionCoordinator coordinator)
+        => (Task<bool>)typeof(RunnerSessionCoordinator)
+            .GetMethod("InitializeWorkspaceOwnerAsync", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(coordinator, new object?[] { CancellationToken.None, null })!;
+
     internal static async Task RunCareerJournal729RecoveryCasesAsync(string contentRoot)
     {
         using var ui = new IssuedPageUiContext();
@@ -107,9 +114,7 @@ internal static partial class AfterRunAuthorityHarness
                 // Re-enter through the real owner initialization: loading a workspace alone
                 // intentionally cannot replace the session's retired owner stamp.
                 // Reflection invokes existing coordinator paths; no display state is overwritten.
-                Require(await (Task<bool>)typeof(RunnerSessionCoordinator)
-                    .GetMethod("InitializeWorkspaceOwnerAsync", BindingFlags.Instance | BindingFlags.NonPublic)!
-                    .Invoke(runtime.Coordinator, new object[] { CancellationToken.None })!,
+                Require(await InitializeFreshWorkspaceOwnerAsync(runtime.Coordinator),
                     "729 fresh owner initialization failed.");
                 await ((IOwnerBoundWorkspaceRefreshPresenter)runtime.Presenter)
                     .LoadAsync(owners.Capture(), runtime.Id, default);

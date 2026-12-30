@@ -351,7 +351,7 @@ internal static partial class AfterRunAuthorityHarness
                     presenter, frame, ui, recoveryOwners, Progress);
                 Require(State() == before, "Refusal and refresh probes changed the saved runner or Play ledger.");
                 AssertCompletionFilesUnchanged(runtime, filesBefore);
-                await VerifyArmedPlayEquipmentTransitionsAsync(page, panel, account, recoveryOwners, ui, Progress);
+                await VerifyArmedPlayEquipmentTransitionsAsync(page, panel, runtime, account, recoveryOwners, ui, Progress);
                 panel.Disappear();
                 await VerifyArmedPlayEarlyCallbackJoinAsync(runtime, account, recoveryOwners, ui);
                 Require(ArmedPlayPersistence(runtime, owner, originalWorkspace) == persistenceBefore,
@@ -868,7 +868,8 @@ internal static partial class AfterRunAuthorityHarness
     }
 
     private static async Task VerifyArmedPlayEquipmentTransitionsAsync(Element root, Sr5LocalPlayPanel panel,
-        ActualAccountFixture account, ArmedPlayRecoveryOwnerProbe owners, IssuedPageUiContext ui, Action<string> progress)
+        NativeRewardRuntime runtime, ActualAccountFixture account, ArmedPlayRecoveryOwnerProbe owners,
+        IssuedPageUiContext ui, Action<string> progress)
     {
         foreach (bool duringRecovery in new[] { false, true })
         {
@@ -881,6 +882,10 @@ internal static partial class AfterRunAuthorityHarness
                     "SETUP: post-read departure requires real Play re-admission.");
                 progress("equipment-recovery-reappearance-returned");
             }
+            var coordinator = runtime.Coordinator;
+            var prior = coordinator.State;
+            Require(prior.WorkspaceId == runtime.Id && prior.DisplayOwnerContext == account.Owner.Capture(),
+                "SETUP: equipment transition requires the current saved Play selection.");
             string stage = duringRecovery ? "equipment-recovery-departure" : "equipment-producer-departure";
             var probe = new ArmedPlayEquipmentReadProbe();
             var recovery = new ArmedPlayRecoveryReadGate();
@@ -974,6 +979,23 @@ internal static partial class AfterRunAuthorityHarness
                     try { await replacement; } catch (OperationCanceledException) { }
                 }
             }
+
+            // The producer and post-read cases each retire the admitted owner.
+            // Reopen the same saved runner before the next independent probe.
+            var fresh = account.Owner.Capture();
+            Require(prior.DisplayOwnerContext != fresh && coordinator.State.WorkspaceId is null
+                && coordinator.CaptureLocalPlayContext(0) is null,
+                "A new local generation must not inherit the retired Play selection.");
+            progress(stage + "-owner-initialize");
+            Require(await InitializeFreshWorkspaceOwnerAsync(coordinator),
+                "SETUP: fresh local workspace owner initialization failed.");
+            progress(stage + "-owner-reopen");
+            await coordinator.SwitchWorkspaceAsync(coordinator.State.OpenWorkspaces.Single(x => x.Id == runtime.Id));
+            var reopened = coordinator.CaptureLocalPlayContext(0);
+            Require(reopened is { CleanSaved: true } && reopened.Owner == fresh
+                && reopened.CharacterId == runtime.Id.Value && reopened.Revision == prior.ContentRevision,
+                "SETUP: the original saved revision must reopen under the new local generation.");
+            progress(stage + "-owner-ready");
         }
         Console.WriteLine("PASS armed-play code=explicit-equipment-owner-cancel-reappearance-join; managed-maui-only");
         Console.WriteLine("PASS armed-play code=equipment-post-read-recovery-back-join; managed-maui-only");
