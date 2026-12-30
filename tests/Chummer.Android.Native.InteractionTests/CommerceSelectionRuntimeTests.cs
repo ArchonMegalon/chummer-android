@@ -628,8 +628,8 @@ internal static class CommerceSelectionRuntimeTests
             var remaining = rows.Single(row => row.InstanceId != soldId);
             await ClickAsync(Sell());
             await ClickAsync(Find<Button>("confirm"));
-            Require(Screen() is { Pending: { } pending, Catalog: null }
-                && pending.Command.Request.InstanceId == soldId
+            Require(Screen() is { Pending: { } pendingSale, Catalog: null }
+                && pendingSale.Command.Request.InstanceId == soldId
                 && !string.IsNullOrWhiteSpace(Find<Label>("saved").Text)
                 && !body.Children.OfType<Button>().Any(b => b.AutomationId == prefix + "confirm"),
                 "Confirmed sale must retain the selected implant receipt and withhold further purchases.");
