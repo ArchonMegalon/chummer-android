@@ -9,10 +9,10 @@ namespace Chummer.Android.Native;
 
 // Test-only adapter boundary: page and draft/render/command decisions are production source.
 // The coordinator records every read and command and permits reads to fail or remain pending.
-internal sealed record CareerSocialEntry(string OwnerKey, string Workspace, int Revision)
+internal sealed record CareerSocialEntry(string OwnerKey, string Workspace, int Revision, int OwnerGeneration = 1)
 {
     // Synthetic identity for page tests only; Core owner admission is not exercised here.
-    internal OwnerContextStamp Owner => new(default, OwnerKey, 1);
+    internal OwnerContextStamp Owner => new(default, OwnerKey, OwnerGeneration);
     internal (CharacterWorkspaceId WorkspaceId, long ContentRevision, long SavedRevision) Runner
         => (default, Revision, Revision);
 }
@@ -20,8 +20,14 @@ internal sealed record CareerContactsScreen(CareerSocialEntry Entry, CharacterCo
 public sealed record CareerContactsPending(CharacterCareerContactsCommand Command,
     string CommandDigest, bool WasTrustedLocalSingleUser);
 
+internal sealed record CareerContactsRecovery(CareerSocialEntry Entry, CareerContactsPending Pending);
+
 public sealed partial class RunnerSessionCoordinator
 {
+    internal OwnerContextStamp? ContactsOwnerContext { get; set; }
+    internal CareerContactsPending? ContactsJournal { get; set; }
+    internal Queue<Func<Task<CareerContactsPending?>>> RecoveryReads { get; } = [];
+    private readonly HashSet<CareerContactsRecovery> _contactRecoveries = new(ReferenceEqualityComparer.Instance);
     private TaskCompletionSource? _nextLearningResponse;
     internal CancellationToken LearningWait { get; private set; }
 
@@ -60,9 +66,10 @@ public sealed partial class RunnerSessionCoordinator
     internal static CharacterContactSummary Contact(string name) => new(name, "Broker", "Seattle", 3, 2,
         Guid: ContactId.ToString(), Notes: "Prior runner notes");
     internal CareerContactsScreen Screen() => new(Current, new(1, [SavedContact]));
-    internal bool IsCareerSocialEntryCurrent(CareerSocialEntry entry) => entry == Current;
+    internal bool IsCareerSocialEntryCurrent(CareerSocialEntry entry) => entry == Current && IsCareerContactsIdentityCurrent(entry);
     internal bool IsCareerContactsIdentityCurrent(CareerSocialEntry entry)
-        => entry.OwnerKey == Current.OwnerKey && entry.Workspace == Current.Workspace;
+        => entry.Owner == Current.Owner && entry.Workspace == Current.Workspace
+            && (ContactsOwnerContext ?? Current.Owner) == entry.Owner;
     internal bool IsCareerContactsScreenCurrent(CareerContactsScreen screen)
         => IsCareerSocialEntryCurrent(screen.Entry);
 
@@ -80,7 +87,21 @@ public sealed partial class RunnerSessionCoordinator
     {
         Calls.Add("actions");
         if (AsyncActionsReads.TryDequeue(out var delayed)) return delayed();
-        return Task.FromResult(ActionsReads.TryDequeue(out var read) ? read() : new(screen, null));
+        return Task.FromResult(ActionsReads.TryDequeue(out var read) ? read() : new(screen, ContactsJournal));
+    }
+
+    internal async Task<CareerContactsRecovery?> LoadCareerContactsRecoveryAsync(CareerSocialEntry entry,
+        Func<bool> isCurrent, CancellationToken token)
+    {
+        Calls.Add("recovery-read");
+        bool CurrentEntry() => !token.IsCancellationRequested && isCurrent()
+            && IsCareerSocialEntryCurrent(entry);
+        if (!CurrentEntry()) return null;
+        var pending = RecoveryReads.TryDequeue(out var read) ? await read() : ContactsJournal;
+        if (!CurrentEntry() || pending is null) return null;
+        var recovery = new CareerContactsRecovery(entry, pending);
+        _contactRecoveries.Add(recovery);
+        return recovery;
     }
 
     internal async Task<CareerContactsReview?> PreviewCareerContactsAsync(CareerContactsActions actions,
@@ -121,6 +142,7 @@ public sealed partial class RunnerSessionCoordinator
         if (InterruptAfterSave)
         {
             var pending = new CareerContactsPending(command, "confirmed-digest", true);
+            ContactsJournal = pending;
             ActionsReads.Enqueue(() => new(Screen(), pending));
             return Task.FromResult<CareerContactsResolution?>(new(CareerContactsStatus.Pending, Current, pending));
         }
@@ -136,11 +158,34 @@ public sealed partial class RunnerSessionCoordinator
     internal Task<CareerContactsResolution?> RecoverCareerContactsAsync(CareerContactsActions actions,
         Func<bool> isCurrent, CancellationToken token)
     {
+        if (token.IsCancellationRequested || !isCurrent() || !IsCareerContactsScreenCurrent(actions.Screen)
+            || actions.Pending is not { } pending) return Task.FromResult<CareerContactsResolution?>(null);
+        return RecoverContactsPendingAsync(actions.Screen.Entry, pending);
+    }
+
+    internal Task<CareerContactsResolution?> RecoverCareerContactsAsync(CareerContactsRecovery recovery,
+        Func<bool> isCurrent, CancellationToken token)
+    {
+        if (token.IsCancellationRequested || !isCurrent() || !IsCareerSocialEntryCurrent(recovery.Entry)
+            || !_contactRecoveries.Remove(recovery)) return Task.FromResult<CareerContactsResolution?>(null);
+        return RecoverContactsPendingAsync(recovery.Entry, recovery.Pending);
+    }
+
+    private Task<CareerContactsResolution?> RecoverContactsPendingAsync(CareerSocialEntry entry,
+        CareerContactsPending pending)
+    {
         Calls.Add("recover");
         ++Recoveries;
-        CheckedPending = actions.Pending;
-        return Task.FromResult<CareerContactsResolution?>(null);
+        CheckedPending = pending;
+        if (!pending.Command.ExplicitlyConfirmed)
+        {
+            ContactsJournal = null;
+            return Task.FromResult<CareerContactsResolution?>(new(CareerContactsStatus.NotApplied, entry, null));
+        }
+        // No receipt is supplied by this fixture: a confirmed command remains unresolved.
+        return Task.FromResult<CareerContactsResolution?>(new(CareerContactsStatus.Pending, entry, pending));
     }
+
 }
 
 // Minimal lifecycle/action gate, deliberately not the production NativePageBase/host.
