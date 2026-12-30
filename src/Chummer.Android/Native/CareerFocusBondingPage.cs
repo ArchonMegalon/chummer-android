@@ -57,6 +57,12 @@ public sealed class CareerFocusBondingPage : NativePageBase
         long appearance = CaptureAppearanceGeneration(), render = _render;
         bool CurrentLoad() => IsCurrentAppearanceGeneration(appearance) && render == _render
             && Coordinator.IsCareerFocusBondingIdentityCurrent(_entry);
+        // A departed receipt check may have advanced this selection's saved revision.
+        if (CurrentLoad() && !linked.IsCancellationRequested
+            && Coordinator.CaptureCareerSocialEntry() is { } fresh
+            && fresh.Owner == _entry.Owner && fresh.Runner.SameSelection(_entry.Runner)
+            && Coordinator.IsCareerSocialEntryCurrent(fresh))
+            _entry = fresh;
         var screen = await Coordinator.LoadCareerFocusBondingAsync(_entry, CurrentLoad, linked.Token);
         if (CurrentLoad() && !linked.IsCancellationRequested) _screen = screen;
     }

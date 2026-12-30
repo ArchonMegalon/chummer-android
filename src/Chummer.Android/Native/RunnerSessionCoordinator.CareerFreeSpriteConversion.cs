@@ -20,17 +20,27 @@ public sealed partial class RunnerSessionCoordinator
     internal Task<CareerFreeSpriteConversionScreen?> LoadCareerFreeSpriteConversionAsync(CareerSocialEntry entry, Func<bool> currentPage, CancellationToken token)
         => WithWorkspaceActivationGateAsync<CareerFreeSpriteConversionScreen?>(async () =>
         {
-            if (!currentPage() || !IsCareerSocialEntryCurrent(entry)) return null;
-            var screen = await Task.Run(() =>
+            if (!currentPage() || !entry.Runner.IsCleanSavedSr5() || !IsCareerFreeSpriteConversionIdentityCurrent(entry)
+                || CaptureCareerSocialEntry() is not { } fresh || fresh.Owner != entry.Owner
+                || !fresh.Runner.SameSelection(entry.Runner)) return null;
+            bool stale = !IsCareerSocialEntryCurrent(entry);
+            var screen = await Task.Run<CareerFreeSpriteConversionScreen?>(() =>
             {
                 token.ThrowIfCancellationRequested();
                 if (_careerFreeSpriteConversion is null || _careerFreeSpriteConversionJournal is null)
-                    return new CareerFreeSpriteConversionScreen(entry, null, Blocker: "free_sprite_conversion_unavailable");
+                    return stale ? null : new CareerFreeSpriteConversionScreen(entry, null, Blocker: "free_sprite_conversion_unavailable");
                 var pending = _careerFreeSpriteConversionJournal.Read(entry.Owner, entry.Runner.WorkspaceId);
-                if (pending is not null) return new CareerFreeSpriteConversionScreen(entry, pending);
-                return new CareerFreeSpriteConversionScreen(entry, null);
+                if (pending is not null)
+                {
+                    if (!pending.Matches(entry.Owner, entry.Runner.WorkspaceId)) return null;
+                    // A departed recovery may have loaded a newer saved revision. Rebind
+                    // only its validated pending operation on the same owner/activation.
+                    if (stale) entry = fresh;
+                    return new CareerFreeSpriteConversionScreen(entry, pending);
+                }
+                return stale ? null : new CareerFreeSpriteConversionScreen(entry, null);
             }, token);
-            if (!currentPage() || !IsCareerSocialEntryCurrent(entry) || token.IsCancellationRequested) return null;
+            if (screen is null || !currentPage() || !IsCareerSocialEntryCurrent(entry) || token.IsCancellationRequested) return null;
             _freeSpriteConversionScreens.Add(screen, CareerFreeSpriteConversionModel.Identity(screen)); return screen;
         }, token);
     internal Task<CareerFreeSpriteConversionPreviewState?> PreviewCareerFreeSpriteConversionAsync(CareerFreeSpriteConversionScreen screen,

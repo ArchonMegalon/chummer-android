@@ -213,14 +213,20 @@ internal static partial class AfterRunAuthorityHarness
             await c.InitializeAsync();
             await AccountStartupTask(c).WaitAsync(TimeSpan.FromSeconds(10));
             await runtime.LoadRunnerAsync(xml);
-            await RunSavedSkillReviewDiscardAsync(runtime, ui, async () =>
+            var older = (await c.PrepareCareerActiveSkillAdvanceAsync())!;
+            await RunSavedSkillReviewDiscardAsync(runtime, ui, SaveUnrelatedAdvancementAsync);
+            var previous = (await c.PrepareCareerActiveSkillAdvanceAsync())!;
+            await SaveUnrelatedAdvancementAsync();
+            await RunSavedSkillRetainedRecoveryAsync(runtime, ui, previous, older);
+
+            async Task SaveUnrelatedAdvancementAsync()
             {
                 var income = (await c.PrepareCareerManualKarmaEditAsync())!;
                 await c.ApplyCareerManualKarmaEditAsync(new CareerManualKarmaEditRequest(
                     income.WorkspaceId, income.ContentRevision, income.Karma, CharacterCareerManualKarmaAction.Gain,
                     1, "Unrelated award", new DateTime(2081, 6, 1, 12, 0, 0), false, false, false));
                 Require(c.State.Error is null && !c.State.IsDirty, "The unrelated award did not save.");
-            });
+            }
         });
     }
 
@@ -695,6 +701,121 @@ internal static partial class AfterRunAuthorityHarness
         Console.WriteLine("PASS skill discard guards, account switch, lease, mutation owner and durable journal checks");
     }
 
+    private sealed class RetainedSkillRecoveryPresenter(Sr5CareerRunnerBinding binding) : ISr5CareerActiveSkillPresenter
+    {
+        public Sr5CareerRunnerBinding Binding => binding;
+        public int Reads;
+        public int Dispatches;
+        public Task<CareerActiveSkillAdvanceEditorState?> LoadActiveSkillsAsync(CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref Reads);
+            return Task.FromResult<CareerActiveSkillAdvanceEditorState?>(null);
+        }
+        public Task<CareerKarmaExpenseEditorState?> LoadKarmaExpensesAsync(CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref Reads);
+            return Task.FromResult<CareerKarmaExpenseEditorState?>(null);
+        }
+        public Task<bool> ApplyAndSaveAsync(CareerActiveSkillAdvanceRequest request, CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref Dispatches);
+            return Task.FromResult(false);
+        }
+    }
+
+    private static async Task RunSavedSkillRetainedRecoveryAsync(NativeRewardRuntime runtime,
+        IssuedPageUiContext ui, CareerActiveSkillAdvanceEditorState previous, CareerActiveSkillAdvanceEditorState older)
+    {
+        var c = runtime.Coordinator;
+        var workspace = new FileWorkspaceStore(runtime.StateDirectory);
+        var before = workspace.Get(runtime.Id).Value!;
+        var current = (await c.PrepareCareerActiveSkillAdvanceAsync())!;
+        Require(previous.ContentRevision + 1 == current.ContentRevision
+            && older.ContentRevision + 1 < current.ContentRevision,
+            "SETUP: recovery needs both the saved successor and an older saved advancement.");
+        foreach (var (source, phase) in new[]
+        {
+            (current, Sr5CareerCheckpointPhase.Applying), (previous, Sr5CareerCheckpointPhase.Applied),
+            (older, Sr5CareerCheckpointPhase.Applying), (older, Sr5CareerCheckpointPhase.Applied)
+        })
+        {
+            bool laterSave = source.ContentRevision + 1 < current.ContentRevision;
+            var owner = new RewardDoneOwner(Guid.NewGuid());
+            var presenter = new RetainedSkillRecoveryPresenter(new RunnerSessionSr5CareerActiveSkillPresenter(c).Binding);
+            var authority = new Sr5CareerLiveReviewedCheckpointAuthority(owner, current, () => presenter.Binding);
+            Require(Sr5CareerActiveSkillDraft.TryCreate(source, source.Skills.First(row => row.CanAdvance),
+                owner.CurrentOwnerId, Guid.NewGuid(), new DateTime(2026, 12, 1, 12, 0, 0), out var draft, out var blocker), blocker);
+            var checkpoint = Sr5CareerDraftCheckpoint.FromDraft(draft) with
+            {
+                Phase = phase, Version = phase == Sr5CareerCheckpointPhase.Applying ? 2 : 3
+            };
+            int journalReads = 0;
+            var journal = new MemoryBackend
+            {
+                Payload = JsonSerializer.Serialize(checkpoint),
+                BeforeRead = () => Interlocked.Increment(ref journalReads)
+            };
+            var custody = new MemoryBackend();
+            var store = new Sr5CareerDraftCheckpointStore(journal, authority, new Sr5CareerMutationOwnerStore(custody));
+            var page = new Sr5CareerActiveSkillWizardPage(c, current, new(presenter, authority), store, authority);
+            var window = new Window(new NavigationPage(page));
+            using var alerts = new IssuedPageAlerts(page, window);
+            // Attaching the window installs MAUI's navigation proxy. Connect the
+            // controlled stack afterwards so visibility changes reach the page.
+            var navigation = new SettlementEntryNavigation(page);
+            ((Microsoft.Maui.Controls.Internals.NavigationProxy)page.Navigation).Inner = navigation;
+            Require(checkpoint.IsStructurallyValid() && (laterSave || authority.OwnsCurrentRunner(checkpoint)),
+                $"SETUP: invalid {phase} recovery checkpoint (older save: {laterSave}).");
+
+            // A covered appearance must not consume the one automatic recovery attempt.
+            navigation.Stack.Add(new ContentPage());
+            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+            Require(journalReads == 0 && presenter.Reads == 0, "A covered skill chooser started automatic recovery.");
+            IssuedPageLifecycle(page, "OnDisappearing");
+            navigation.Stack.RemoveAt(navigation.Stack.Count - 1);
+            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+            Require(ReferenceEquals(page.Navigation.NavigationStack.LastOrDefault(), page)
+                && page.Navigation.ModalStack.Count == 0 && journalReads > 0,
+                $"Visible {phase} skill page did not read its checkpoint (older save: {laterSave}).");
+            Require(CareerPageField<Sr5CareerDraftCheckpoint>(page, "_checkpoint") == checkpoint,
+                $"Visible {phase} recovery did not retain the checkpoint (older save: {laterSave}).");
+            var resolve = MinimalVisible(page).OfType<Button>().Single(x => x.AutomationId == "sr5-career-active-skill-resolve-outcome");
+            Require(resolve.IsEnabled && journalReads > 0 && (laterSave || presenter.Reads == 2),
+                "Visible current skill recovery did not retain its automatic lookup and explicit recovery button.");
+            int reads = journalReads;
+            int lookups = presenter.Reads;
+            await ClickAsync();
+            Require(laterSave ? journalReads > reads : presenter.Reads == lookups + 2,
+                "The current explicit skill recovery button did not start its authorized read.");
+
+            string retained = journal.Payload;
+            foreach (string change in new[] { "covered", "modal", "departed" })
+            {
+                if (change == "covered") navigation.Stack.Add(new ContentPage());
+                if (change == "modal") navigation.Modals.Add(new ContentPage());
+                if (change == "departed")
+                {
+                    IssuedPageLifecycle(page, "OnDisappearing");
+                    navigation.Stack.Clear();
+                }
+                reads = journalReads;
+                lookups = presenter.Reads;
+                await ClickAsync();
+                Require(journalReads == reads && presenter.Reads == lookups,
+                    $"A retained {phase} skill recovery button started a read after {change} (older save: {laterSave}).");
+                if (change == "covered") navigation.Stack.RemoveAt(navigation.Stack.Count - 1);
+                if (change == "modal") navigation.Modals.Clear();
+            }
+            Require(journal.Payload == retained && custody.Payload.Length == 0 && presenter.Dispatches == 0
+                && navigation.Pushes == 0 && alerts.Titles.Count == 0,
+                "Retained skill recovery changed the checkpoint, resent a purchase or presented stale UI.");
+            RequireSameRewardDocument(before, workspace.Get(runtime.Id).Value!);
+
+            Task ClickAsync() => JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)resolve).SendClicked()));
+        }
+        Console.WriteLine("PASS active skill retained recovery: visible automatic/explicit reads preserved; covered, modal and departed buttons cannot read current or older Applying/Applied locks or resend a purchase.");
+    }
+
     private static async Task RunSavedSkillReviewDiscardAsync(NativeRewardRuntime runtime,
         IssuedPageUiContext ui, Func<Task> saveUnrelatedAdvancement)
     {
@@ -994,6 +1115,120 @@ internal static partial class AfterRunAuthorityHarness
         MinimalRequireNoMachineValues(page);
     }
 
+    private static async Task RunSavedGroupRecoveryReturnAsync(NativeRewardRuntime runtime,
+        IssuedPageUiContext ui, Sr5CareerSkillGroupCheckpoint checkpoint,
+        ISr5CareerSkillGroupCheckpointAuthority checkpointAuthority)
+    {
+        string Number(int value) => value.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        var documents = new FileWorkspaceStore(runtime.StateDirectory);
+        var saved = documents.Get(runtime.Id).Value!;
+        var editor = (await runtime.Coordinator.PrepareCareerSkillGroupAdvanceAsync())!;
+        var backend = new MemoryBackend();
+        string appliedBytes = JsonSerializer.Serialize(checkpoint);
+        backend.Write(appliedBytes);
+        var store = new Sr5CareerSkillGroupCheckpointStore(backend, checkpointAuthority,
+            new Sr5CareerMutationOwnerStore(new MemoryBackend()));
+        var presenter = new DelayedSavedGroupLookupPresenter(
+            new RunnerSessionSr5CareerSkillGroupPresenter(runtime.Coordinator), checkpoint.Draft.ToCommand());
+        var authority = new Sr5CareerSkillGroupCoordinator(presenter, checkpointAuthority);
+        var page = new Sr5CareerSkillGroupWizardPage(runtime.Coordinator, editor, authority, store, checkpointAuthority);
+        var navigation = new NavigationPage(new ContentPage());
+        await navigation.PushAsync(page, false);
+        var window = new Window(navigation);
+        using var alerts = new IssuedPageAlerts(page, window);
+        Task? pending = null;
+        try
+        {
+            pending = ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing"));
+            await presenter.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            var check = MinimalVisible(page).OfType<Button>().Single(
+                x => x.AutomationId == "sr5-career-skill-group-resolve-outcome");
+            Require(!check.IsEnabled && presenter.Lookups == 1,
+                "SETUP: the original saved group lookup did not remain outstanding.");
+            var returned = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            void OnVisibilityChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
+            {
+                if (args.PropertyName == nameof(Button.IsVisible) && check.IsVisible) returned.TrySetResult();
+            }
+            check.PropertyChanged += OnVisibilityChanged;
+            try
+            {
+                IssuedPageLifecycle(page, "OnDisappearing");
+                pending = ui.AttachAsyncVoid(pending, () => IssuedPageLifecycle(page, "OnAppearing"));
+                await returned.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                Require(!check.IsEnabled && presenter.Lookups == 1 && backend.Read() == appliedBytes,
+                    "Returning during a group lookup repeated recovery or released the original lock.");
+            }
+            finally { check.PropertyChanged -= OnVisibilityChanged; }
+            presenter.Release.TrySetResult();
+            await JoinIssuedPageAsync(pending);
+            pending = null;
+            Require(ReferenceEquals(navigation.CurrentPage, page) && check.IsEnabled
+                && check.Text == Sr5CareerFlowStrings.Text("Check whether the group advanced")
+                && presenter.Lookups == 1 && backend.Read() == appliedBytes
+                && !MinimalVisible(page).OfType<Picker>().Any()
+                && MinimalVisible(page).OfType<Label>().Single(x => x.AutomationId == "sr5-career-skill-group-pending")
+                    .Text == Sr5CareerFlowStrings.Format("{0} · {1} → {2} · {3} Karma", checkpoint.Draft.Quote.Name,
+                        Number(checkpoint.Draft.Quote.GroupRating), Number(checkpoint.Draft.Quote.TargetGroupRating),
+                        Number(checkpoint.Draft.Quote.KarmaCost)),
+                "The departed lookup opened a receipt or stranded retry after returning to the same group page.");
+
+            // A retained enabled control can deliver a queued click after departure.
+            IssuedPageLifecycle(page, "OnDisappearing");
+            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)check).SendClicked()));
+            Require(presenter.Lookups == 1 && ReferenceEquals(navigation.CurrentPage, page),
+                "A departed group page dispatched an obsolete checkpoint lookup.");
+            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+            Require(check.IsEnabled && presenter.Lookups == 1, "Returning automatically replayed the saved group lookup.");
+            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)check).SendClicked()));
+            Require(navigation.CurrentPage is Sr5CareerSkillGroupReceiptPage receipt
+                && CareerPageField<CharacterCareerSkillGroupAdvanceReceipt>(receipt, "_receipt") == checkpoint.Receipt
+                && presenter.Lookups == 2 && presenter.Advances == 0 && alerts.Titles.Count == 0
+                && backend.Read() == appliedBytes,
+                "Explicit group retry failed to recover the original receipt without resending advancement.");
+            RequireSameRewardDocument(saved, documents.Get(runtime.Id).Value!);
+        }
+        finally
+        {
+            presenter.Release.TrySetResult();
+            if (pending is not null) await JoinIssuedPageAsync(pending);
+            IssuedPageLifecycle(page, "OnDisappearing");
+            if (navigation.CurrentPage is Sr5CareerSkillGroupReceiptPage receipt)
+                IssuedPageLifecycle(receipt, "OnDisappearing");
+        }
+        Console.WriteLine("PASS saved group recovery: delayed result ignored after leave/return, retry restored, departed click denied, exact receipt recovered without advancement replay.");
+    }
+
+    private sealed class DelayedSavedGroupLookupPresenter(ISr5CareerSkillGroupPresenter inner,
+        CharacterCareerSkillGroupAdvanceCommand original) : ISr5CareerSkillGroupPresenter
+    {
+        internal readonly TaskCompletionSource Entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal readonly TaskCompletionSource Release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal int Lookups, Advances;
+        public Sr5CareerRunnerBinding Binding => inner.Binding;
+        public Task<CareerSkillGroupAdvanceEditorState?> LoadSkillGroupsAsync(CancellationToken token)
+            => inner.LoadSkillGroupsAsync(token);
+        public Task<CharacterCareerSkillGroupAdvanceResult?> AdvanceAsync(CharacterCareerSkillGroupAdvanceCommand command,
+            CancellationToken token)
+        {
+            Advances++;
+            throw new InvalidOperationException("Saved group recovery must never submit advancement.");
+        }
+        public async Task<CharacterCareerSkillGroupAdvanceResult?> LookupAsync(CharacterCareerSkillGroupAdvanceCommand command,
+            CancellationToken token)
+        {
+            Require(command == original, "Group recovery replaced the original saved command with a fresh quote.");
+            int lookup = ++Lookups;
+            var result = await inner.LookupAsync(command, token);
+            if (lookup == 1)
+            {
+                Entered.TrySetResult();
+                await Release.Task.WaitAsync(token);
+            }
+            return result;
+        }
+    }
+
     private static async Task<Chummer.Application.Workspaces.WorkspaceStoredDocument> RunSavedFreeSkillsAsync(
         NativeRewardRuntime runtime, IssuedPageUiContext ui)
     {
@@ -1073,6 +1308,7 @@ internal static partial class AfterRunAuthorityHarness
             && XNode.DeepEquals(before.Element("improvements"), savedXml.Element("improvements"))
             && XNode.DeepEquals(skillXml.Element("newskills")!.Element("skills"), savedXml.Element("newskills")!.Element("skills")),
             "Atomic group save must retain grants and individual allocations with the exact budget.");
+        await RunSavedGroupRecoveryReturnAsync(runtime, ui, groupReceipt, groupCheckpointAuthority);
         // A receipt can outlive a runner selection without any change to the owner
         // or saved bytes. Reuse the real receipt with an isolated checkpoint.
         var receiptBackend = new MemoryBackend();
