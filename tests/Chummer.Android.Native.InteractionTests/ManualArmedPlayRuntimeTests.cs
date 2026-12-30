@@ -3,6 +3,7 @@ using System.Reflection;
 using System.Text.Json;
 using Chummer.Android.Native;
 using Chummer.Application.Characters;
+using Chummer.Application.Owners;
 using Chummer.Contracts.Characters;
 using Chummer.Contracts.Session;
 using Chummer.Infrastructure.Files;
@@ -251,16 +252,21 @@ internal static partial class AfterRunAuthorityHarness
             var ledger = runtime.Services.GetRequiredService<FileSessionLedgerStore>();
             int Operations() => ledger.Inspect(owner.Owner, runtime.Id.Value, reader => reader?.ReadOperations().Count ?? 0);
             int Transfers() => ledger.Inspect(owner.Owner, runtime.Id.Value, reader => reader?.ReadConditionTransfers().Count ?? 0);
-            // After Play enrolls the runner, a plain store cannot prove a
-            // successful reopen. Use the same retained sources and guest custody.
-            FileWorkspaceStore OpenStore() => FileWorkspaceStore.CreateWithRetainedRuleSources(
-                runtime.StateDirectory, runtime.Services.GetRequiredService<ICharacterFileQueries>(),
-                new FileWorkspaceStore.OriginTrustDomain(Path.Combine(runtime.StateDirectory, "app-no-backup", "workspace-origin-custody")));
-            string Saved()
+            // Play enrolls this runner in the current rule environment. Reopen
+            // from disk under the original owner for each comparison.
+            Task<string> SavedAsync()
             {
-                var current = OpenStore().Get(runtime.Id).Value;
-                Check(current is not null, "saved-ammunition-runner-unavailable");
-                return JsonSerializer.Serialize(current);
+                var revision = coordinator.State.SavedRevision;
+                var cold = FileWorkspaceStore.CreateWithRetainedRuleSources(
+                    runtime.StateDirectory, runtime.Services.GetRequiredService<ICharacterFileQueries>(),
+                    new FileWorkspaceStore.OriginTrustDomain(Path.Combine(runtime.StateDirectory, "app-no-backup", "workspace-origin-custody")));
+                return account.Owner.RunReadAsync(owner, () =>
+                    cold.WithCurrentRuleEnvironment(account.Owner, owner, runtime.Id, (saved, _) =>
+                    {
+                        Check(saved.Id == runtime.Id && saved.ContentRevision == saved.SavedRevision
+                            && saved.SavedRevision == revision, "saved-ammunition-runner-mismatch");
+                        return JsonSerializer.Serialize(saved);
+                    }), default);
             }
             async Task LoadEquipment(Element page, Sr5LocalPlayPanel currentPanel,
                 Sr5LocalPlayPresenter presenter, Sr5LocalPlayFrame frame)
@@ -330,7 +336,7 @@ internal static partial class AfterRunAuthorityHarness
                 rounds = (int)Math.Min(3, choices[choiceIndex].MaximumRounds);
                 Control<Picker>(page, "sr5-local-play-ammo-choice").SelectedIndex = choiceIndex;
                 Control<Entry>(page, "sr5-local-play-ammo-rounds").Text = rounds.ToString(CultureInfo.InvariantCulture);
-                string savedBefore = Saved();
+                string savedBefore = await SavedAsync();
                 string persistenceBefore = ArmedPlayPersistence(runtime, owner);
                 var files = CompletionFiles(runtime);
                 await Click(page, "sr5-local-play-ammo-review");
@@ -357,7 +363,7 @@ internal static partial class AfterRunAuthorityHarness
                     && reloaded.Snapshot.Play!.Ammunition!.Weapons.Single().LoadedRounds == rounds
                     && reloaded.Snapshot.Play.Ammunition.Inventory.Single().AvailableRounds == purchasedRounds - rounds
                     && reloaded.Snapshot.Play.Ammunition.Inventory.Single().TotalRounds == purchasedRounds
-                    && Operations() == 1 && Transfers() == 0 && Saved() == savedBefore,
+                    && Operations() == 1 && Transfers() == 0 && await SavedAsync() == savedBefore,
                     "reload-journal-unverified");
                 reloadExpected = reload!.After;
                 Console.WriteLine("PASS armed-play-manual code=single-reload-journaled; managed-maui-only");
@@ -511,7 +517,7 @@ internal static partial class AfterRunAuthorityHarness
                 string reloadReceipt = JsonSerializer.Serialize(reloadOperation);
                 string reloadTransfer = ledger.Inspect(owner.Owner, runtime.Id.Value,
                     reader => JsonSerializer.Serialize(reader!.ReadConditionTransfers().Single()));
-                string savedBeforeFire = Saved();
+                string savedBeforeFire = await SavedAsync();
                 await Click(page, fireId);
                 var third = presenter.Screen.AmmunitionReview5706;
                 Check(third is not null && !string.IsNullOrEmpty(third.Request.OperationId)
@@ -548,7 +554,7 @@ internal static partial class AfterRunAuthorityHarness
                     && fireOperation.Result is { Failure: null, Snapshot: not null }
                     && JsonSerializer.Serialize(fireOperation.Result.Snapshot.Play!.Ammunition) == JsonSerializer.Serialize(third.After)
                     && journal.ReadPending(owner.Owner.NormalizedValue, runtime.Id.Value) is null
-                    && Saved() == savedBeforeFire && account.Owner.Capture() == owner && account.Requests == 0,
+                    && await SavedAsync() == savedBeforeFire && account.Owner.Capture() == owner && account.Requests == 0,
                     "third-fire-exactly-once-journal-unverified");
                 Console.WriteLine("PASS armed-play-manual code=fresh-third-fire-confirmed-once; managed-maui-only");
 
@@ -556,15 +562,13 @@ internal static partial class AfterRunAuthorityHarness
                 panel = null;
                 Progress("fire-ammunition-checkpoint");
                 await CheckpointAsync(third!.After, 2);
-                var freshSaved = OpenStore().Get(runtime.Id).Value;
-                Check(freshSaved is not null && freshSaved.SavedRevision == coordinator.State.SavedRevision
-                    && ledger.Inspect(owner.Owner, runtime.Id.Value, reader => reader!.ReadConditionTransfers()
+                string freshSaved = await SavedAsync();
+                Check(ledger.Inspect(owner.Owner, runtime.Id.Value, reader => reader!.ReadConditionTransfers()
                         .Count(receipt => JsonSerializer.Serialize(receipt) == reloadTransfer)) == 1
                     && JsonSerializer.Serialize(ledger.Inspect(owner.Owner, runtime.Id.Value,
                         reader => reader!.ReadOperations().ToArray())) == JsonSerializer.Serialize(operations)
                     && journal.ReadPending(owner.Owner.NormalizedValue, runtime.Id.Value) is null
-                    && freshSaved.ContentRevision == freshSaved.SavedRevision
-                    && JsonSerializer.Serialize(freshSaved) != savedBeforeFire
+                    && freshSaved != savedBeforeFire
                     && account.Owner.Capture() == owner && coordinator.State.DisplayOwnerContext == owner && account.Requests == 0,
                     "fire-checkpoint-fresh-store-readback-mismatch");
                 Console.WriteLine("PASS armed-play-manual code=third-fire-checkpoint-fresh-store-readback; managed-maui-only");
