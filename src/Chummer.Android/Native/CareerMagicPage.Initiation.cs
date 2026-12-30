@@ -23,7 +23,7 @@ public sealed partial class CareerMagicPage
         if (resonance) benefits = benefits.OrderBy(x => x.Blockers.Count > 0).ToArray();
         bool echoContextAvailable = !resonance || quote.Selection.Mode != CharacterCareerInitiationMode.DeferredBenefit
             || quote.SubmersionGrades is { Count: > 0 };
-        bool offerBenefit = !gradeOnly && echoContextAvailable && (!resonance || benefits.Length > 0);
+        bool offerBenefit = !gradeOnly && echoContextAvailable && benefits.Length > 0;
         if (offerBenefit)
         {
             var picker = new Picker { Title = S(resonance ? "Choose an Echo" : "Choose an initiation benefit"),
@@ -41,8 +41,9 @@ public sealed partial class CareerMagicPage
             };
             _body.Add(picker);
         }
-        else if (resonance && !gradeOnly && echoContextAvailable)
-            _body.Add(NativeTheme.Body(S("No Echo choices are available with the current sources.")));
+        else if (!gradeOnly && echoContextAvailable)
+            _body.Add(NativeTheme.Body(S(FamilyText("No initiation benefits are available with the current sources.",
+                "No Echo choices are available with the current sources."))));
         if (resonance && offerBenefit)
         {
             if (quote.Selection.Mode == CharacterCareerInitiationMode.GradeAndBenefit)
