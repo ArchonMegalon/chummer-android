@@ -628,9 +628,16 @@ internal static class CommerceSelectionRuntimeTests
             var remaining = rows.Single(row => row.InstanceId != soldId);
             await ClickAsync(Sell());
             await ClickAsync(Find<Button>("confirm"));
-            Require(Screen().Catalog!.Rows.Count == 1 && Screen().Catalog!.Rows[0].InstanceId == remaining.InstanceId
-                && !string.IsNullOrWhiteSpace(Find<Label>("saved").Text),
-                "Confirmed sale did not leave the other installed implant and saved feedback.");
+            Require(Screen() is { Pending: { } pending, Catalog: null }
+                && pending.Command.Request.InstanceId == soldId
+                && !string.IsNullOrWhiteSpace(Find<Label>("saved").Text)
+                && !body.Children.OfType<Button>().Any(b => b.AutomationId == prefix + "confirm"),
+                "Confirmed sale must retain the selected implant receipt and withhold further purchases.");
+            await ClickAsync(Find<Button>("acknowledge"));
+            Require(Screen() is { Pending: null, Catalog.Rows.Count: 1 } settled
+                && settled.Catalog.Rows[0].InstanceId == remaining.InstanceId
+                && !body.Children.OfType<Button>().Any(b => b.AutomationId == prefix + "acknowledge"),
+                "Acknowledging the receipt must return to the other installed implant.");
             Require(Find<Label>("item-" + remaining.InstanceId!.Value.ToString("D")).Text == remaining.Name,
                 "The surviving unique implant retained an unnecessary copy label or identifier.");
             RequireDefault("A completed implant action retained its refund draft.");
