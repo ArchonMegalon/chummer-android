@@ -5692,6 +5692,7 @@ Kosten {3} Karma · Erwarteter Rest {4} Karma</value></data>
   <data name="Choose the size, visibility, flexibility and controls for each mount." xml:space="preserve"><value>Wähle für jede Halterung Größe, Sichtbarkeit, Beweglichkeit und Steuerung.</value></data>
   <data name="Choose a vehicle or drone, add upgrades and check the price." xml:space="preserve"><value>Wähle ein Fahrzeug oder eine Drohne, füge Umbauten hinzu und prüfe den Preis.</value></data>
   <data name="No Echo choices are available with the current sources." xml:space="preserve"><value>Mit den aktuellen Quellen sind keine Echo-Optionen verfügbar.</value></data>
+  <data name="No initiation benefits are available with the current sources." xml:space="preserve"><value>Mit den aktuellen Quellen sind keine Initiationsvorteile verfügbar.</value></data>
   <data name="Check whether this quality change was saved. Checking will not apply it again." xml:space="preserve"><value>Prüfe, ob die Änderung gespeichert wurde. Sie wird dabei nicht erneut angewendet.</value></data>
   <data name="Reopen Qualities with the original runner and account to check this change." xml:space="preserve"><value>Öffne die Vor- und Nachteile mit dem ursprünglichen Runner und Konto, um die Änderung zu prüfen.</value></data>
   <data name="Resume this quality review or discard it. Your runner has not changed." xml:space="preserve"><value>Setze die Prüfung fort oder verwirf sie. Dein Runner ist unverändert.</value></data>

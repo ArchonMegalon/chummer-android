@@ -615,11 +615,80 @@ internal static partial class AfterRunAuthorityHarness
                 }
                 finally { CultureInfo.CurrentUICulture = previousCulture; }
             }
+            await RunMagicUnavailableBenefitsAsync(contentRoot, ui);
             await RunSubmersionChoicePresentationAsync(contentRoot, ui);
             await RunMagicStaleReadAsync(contentRoot, ui);
             await RunMagicCareerEntryAsync(contentRoot, ui);
             await RunMagicDestinationCallbacksAsync(contentRoot, ui);
         });
+    }
+
+    private static async Task RunMagicUnavailableBenefitsAsync(string contentRoot, IssuedPageUiContext ui)
+    {
+        var previousCulture = CultureInfo.CurrentUICulture;
+        CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo("en-GB");
+        try
+        {
+            foreach (bool allBlocked in new[] { false, true })
+            {
+                string scenario = allBlocked ? "initiation-all-blocked-benefits" : "initiation-empty-benefits";
+                var owners = new ControlledLinkedOwner();
+                await using var runtime = new NativeRewardRuntime(contentRoot, linkedOwners: owners);
+                await runtime.Coordinator.InitializeAsync();
+                await AccountStartupTask(runtime.Coordinator).WaitAsync(TimeSpan.FromSeconds(10));
+                await runtime.LoadRunnerAsync();
+                var tx = new MagicInteractionTransactions(runtime, owners, scenario);
+                tx.InitiationPresentation = quote => quote with
+                {
+                    Benefits = allBlocked
+                        ? quote.Benefits.Select(benefit => benefit with { Blockers = ["unavailable"] }).ToArray()
+                        : []
+                };
+                var journal = new CareerMagicPendingStore(Path.Combine(runtime.StateDirectory, scenario));
+                SetMagicDependency(runtime.Coordinator, "_careerMagicTransactions", tx);
+                SetMagicDependency(runtime.Coordinator, "_careerMagicPendingStore", journal);
+                var navigation = new NavigationPage(new ContentPage());
+                var page = new CareerMagicPage(runtime.Coordinator);
+                await navigation.PushAsync(page, animated: false);
+                var window = new Window(navigation);
+                using var alerts = new IssuedPageAlerts(page, window);
+                await alerts.PreflightAsync();
+                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+                bool Has(string id) => MinimalVisible(page).OfType<VisualElement>().Any(x => x.AutomationId == id);
+                async Task Click(string id) => await JoinIssuedPageAsync(ui.BeginAsyncVoid(() =>
+                    ((IButtonController)MinimalVisible(page).OfType<Button>().Single(x => x.AutomationId == id)).SendClicked()));
+                var initialRevision = runtime.Coordinator.State.ContentRevision;
+                var initialSavedRevision = runtime.Coordinator.State.SavedRevision;
+                try
+                {
+                    await Click("career-magic-initiation");
+                    Require(tx.InitiationSelections.Count == 1
+                        && tx.InitiationSelections.Single() == new CharacterCareerInitiationSelection(Guid.Empty)
+                        && !Has("career-magic-benefit") && !Has("career-magic-review-initiation")
+                        && !Has("career-magic-confirm")
+                        && MinimalVisibleText(page).Contains("No initiation benefits are available with the current sources.")
+                        && !MinimalVisible(page).OfType<Label>().Any(label => label.Text is { } text
+                            && text.Contains("choose", StringComparison.OrdinalIgnoreCase)
+                            && text.Contains("benefit", StringComparison.OrdinalIgnoreCase)),
+                        scenario + ": unavailable benefits exposed a picker, impossible choice prompt or review, or lost the English explanation.");
+                    Require(Has("career-magic-back"), scenario + ": unavailable initiation trapped the user.");
+                    await Click("career-magic-back");
+                    Require(Has("career-magic-initiation") && !Has("career-magic-benefit")
+                        && !Has("career-magic-review-initiation") && !Has("career-magic-confirm")
+                        && !MinimalVisibleText(page).Contains("No initiation benefits are available with the current sources."),
+                        scenario + ": returning to Magic retained initiation controls or its empty-state message.");
+                    Require(tx.InitiationSelections.Count == 1 && tx.Commits == 0 && tx.Reviews == 0
+                        && tx.Lookups.Count == 0 && journal.Read(owners.Capture(), runtime.Id) is null
+                        && owners.ActiveLeases == 0 && alerts.Titles.Count == 0
+                        && runtime.Coordinator.State.ContentRevision == initialRevision
+                        && runtime.Coordinator.State.SavedRevision == initialSavedRevision,
+                        scenario + ": unavailable initiation or return mutated the workspace, submitted a transaction or retained authority.");
+                }
+                finally { IssuedPageLifecycle(page, "OnDisappearing"); }
+                Console.WriteLine($"PASS career-magic/{scenario}: no available benefit, no transaction and safe return to Magic (UI double)");
+            }
+        }
+        finally { CultureInfo.CurrentUICulture = previousCulture; }
     }
 
     private static async Task RunSubmersionChoicePresentationAsync(string contentRoot, IssuedPageUiContext ui)

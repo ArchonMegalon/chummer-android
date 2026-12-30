@@ -41,6 +41,53 @@ internal static partial class Program
     private static string ComplexFormRowId(CharacterCareerComplexFormLearningCatalogEntry entry)
         => ComplexFormPrefix + "review-" + entry.SourceId.ToString("D");
 
+    private static async Task ComplexFormReturnBeforeAttachmentAsync(string change)
+    {
+        var coordinator = ComplexFormCoordinator();
+        var page = new CareerComplexFormLearningPage(coordinator, coordinator.Current);
+        var navigation = new NavigationPage(new ContentPage());
+        await navigation.PushAsync(page, animated: false);
+        Lifecycle(page, "OnAppearing");
+        await page.AppearanceRead.WaitAsync(TimeSpan.FromSeconds(5));
+        await ClickAsync(page, ComplexFormRows(page).First(row => row.IsEnabled));
+        coordinator.CommitComplexFormBeforeWaiting = true;
+        var response = coordinator.PauseLearningResponse();
+        var waiting = ClickAsync(page, Button(page, ComplexFormPrefix + "confirm"));
+        Equal(1, coordinator.ComplexFormConfirmations.Count, "learning committed before departure");
+        Check(!waiting.IsCompleted, "saved result is still in flight");
+        Lifecycle(page, "OnDisappearing");
+        await page.Navigation.PopAsync();
+        await waiting;
+        Check(coordinator.LearningWait.IsCancellationRequested, "departure stops the committed learning wait");
+        response.SetResult();
+        var committed = coordinator.Current;
+        coordinator.Current = change switch
+        {
+            "owner" => committed with { OwnerKey = "owner-b" },
+            "workspace" => committed with { Workspace = "workspace-b" },
+            _ => committed
+        };
+        Lifecycle(page, "OnAppearing");
+        await page.AppearanceRead.WaitAsync(TimeSpan.FromSeconds(5));
+        Equal(1, coordinator.ComplexFormReads.Count, "before-top return defers the pending read");
+        await navigation.PushAsync(page, animated: false);
+        await page.CompleteInitialNavigationAsync();
+        Equal(1, coordinator.ComplexFormReads.Count, "old navigation completion cannot admit a return");
+        await ClickAsync(page, Button(page, ComplexFormPrefix + "reload"));
+        bool sameActivation = change == "revision";
+        Equal(sameActivation ? 2 : 1, coordinator.ComplexFormReads.Count,
+            "retry only reads within the original activation");
+        if (sameActivation)
+        {
+            Equal(committed, coordinator.ComplexFormReads.Last(), "retry adopts the committed revision before attachment");
+            await ClickAsync(page, Button(page, ComplexFormPrefix + "recover"));
+            Equal(committed, coordinator.ComplexFormRecoveries.Single(), "pending lookup uses the fresh revision");
+            Equal(0, ComplexFormRows(page).Length, "pending learning cannot offer another purchase");
+        }
+        Equal(1, coordinator.ComplexFormPreviews.Count, "return never previews again");
+        Equal(1, coordinator.ComplexFormConfirmations.Count, "return never resubmits committed learning");
+    }
+
     private static async Task ComplexFormReadRetryAsync()
     {
         var coordinator = ComplexFormCoordinator();
