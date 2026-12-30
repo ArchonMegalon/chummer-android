@@ -628,7 +628,10 @@ public sealed class Sr5CareerKnowledgeSkillWizardPage : NativePageBase
         finally
         {
             _checkingAdvancement = false;
-            if (IsCurrentAppearanceGeneration(appearance)) RefreshEnabledState();
+            // A newer appearance may have reloaded the checkpoint while this
+            // lookup was pending. Refresh its controls from current authority;
+            // the old result still cannot update the journal or navigate.
+            if (IsCurrentAppearanceGeneration(CaptureAppearanceGeneration())) RefreshEnabledState();
         }
     }
 

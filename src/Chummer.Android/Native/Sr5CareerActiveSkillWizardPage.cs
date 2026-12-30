@@ -354,10 +354,13 @@ public sealed class Sr5CareerActiveSkillWizardPage : NativePageBase
         // NativePageBase has already initialized the coordinator. Keep recovery in
         // the same awaited appearance pipeline so it cannot race a second page load.
         cancellationToken.ThrowIfCancellationRequested();
+        long appearance = CaptureAppearanceGeneration();
+        if (!IsCurrentRecoveryAppearance(appearance)) return;
         // A child review page may have durably moved Applying back to
         // Reviewed, or forward to Applied, while this chooser was hidden.
         // Re-read the journal before deciding whether recovery may run.
         await LoadRecoveryCheckpointAsync(cancellationToken);
+        if (!IsCurrentRecoveryAppearance(appearance)) return;
         RefreshEnabledState();
         if (_checkpoint?.Phase is (Sr5CareerCheckpointPhase.Applying
             or Sr5CareerCheckpointPhase.Applied)
@@ -567,14 +570,20 @@ public sealed class Sr5CareerActiveSkillWizardPage : NativePageBase
             && checkpoint.ExpectedContentRevision < long.MaxValue
             && Coordinator.State.ContentRevision > checkpoint.ExpectedContentRevision + 1;
 
+    private bool IsCurrentRecoveryAppearance(long appearance)
+        => IsCurrentAppearanceGeneration(appearance)
+            && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this)
+            && Navigation.ModalStack.Count == 0;
+
     private async Task RefreshAndResolveCheckpointAsync()
     {
+        long appearance = CaptureAppearanceGeneration();
+        if (!IsCurrentRecoveryAppearance(appearance)) return;
         if (_checkpoint is not { } expected) return;
         if (CanInspectLaterSave(expected))
         {
-            long appearance = CaptureAppearanceGeneration();
             await LoadRecoveryCheckpointAsync();
-            if (!IsCurrentAppearanceGeneration(appearance)) return;
+            if (!IsCurrentRecoveryAppearance(appearance)) return;
             RefreshEnabledState();
             if (_checkpoint != expected || HistoricalResult(expected) is null) return;
         }
@@ -584,6 +593,7 @@ public sealed class Sr5CareerActiveSkillWizardPage : NativePageBase
     private async Task ResolveCheckpointAsync()
     {
         long appearance = CaptureAppearanceGeneration();
+        if (!IsCurrentRecoveryAppearance(appearance)) return;
         if (_checkpoint is null
             || _checkpoint.Phase is not (Sr5CareerCheckpointPhase.Applying
                 or Sr5CareerCheckpointPhase.Applied)
@@ -598,7 +608,7 @@ public sealed class Sr5CareerActiveSkillWizardPage : NativePageBase
         var historical = HistoricalResult(pending);
         Sr5CareerRecoveryResolution resolution =
             historical ?? await _authority.ResolveAsync(_checkpoint);
-        if (!IsCurrentAppearanceGeneration(appearance) || _checkpoint != pending
+        if (!IsCurrentRecoveryAppearance(appearance) || _checkpoint != pending
             || !(_reviewedAuthority.OwnsCurrentRunner(pending) || HistoricalResult(pending) is not null)) return;
         if (resolution.Status == Sr5CareerRecoveryStatus.OutcomeUnknown)
         {
@@ -617,7 +627,7 @@ public sealed class Sr5CareerActiveSkillWizardPage : NativePageBase
                     expected, resolution, out var saved, out var failure);
                 return (Recorded: recorded, Saved: saved, Blocker: failure);
             });
-            if (!IsCurrentAppearanceGeneration(appearance)) return;
+            if (!IsCurrentRecoveryAppearance(appearance)) return;
             if (!outcome.Recorded)
             {
                 _recovery.Text = outcome.Blocker;
@@ -650,7 +660,7 @@ public sealed class Sr5CareerActiveSkillWizardPage : NativePageBase
         }
 
         await LoadRecoveryCheckpointAsync();
-        if (IsCurrentAppearanceGeneration(appearance)) RefreshEnabledState();
+        if (IsCurrentRecoveryAppearance(appearance)) RefreshEnabledState();
     }
 
     private bool CanDiscardSuperseded(Sr5CareerDraftCheckpoint? checkpoint)
@@ -704,12 +714,14 @@ public sealed class Sr5CareerActiveSkillWizardPage : NativePageBase
 
     private async Task LoadRecoveryCheckpointAsync(CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+        long appearance = CaptureAppearanceGeneration();
+        if (!IsCurrentRecoveryAppearance(appearance)) return;
         _canChooseSkill = false;
         _checkpoint = null;
         _recoveryDraft = null;
         _recovery.Text = Text("Checking saved advancement…");
         RefreshEnabledState();
-        long appearance = CaptureAppearanceGeneration();
         var live = _reviewedAuthority as Sr5CareerLiveReviewedCheckpointAuthority;
         live?.Remember(null);
         var loaded = await Task.Run(() =>
@@ -718,7 +730,7 @@ public sealed class Sr5CareerActiveSkillWizardPage : NativePageBase
             return (Found: found, Saved: saved, Receipt: receipt, Blocker: failure);
         });
         cancellationToken.ThrowIfCancellationRequested();
-        if (!IsCurrentAppearanceGeneration(appearance)) return;
+        if (!IsCurrentRecoveryAppearance(appearance)) return;
         Sr5CareerDraftCheckpoint checkpoint = loaded.Saved;
         string loadBlocker = loaded.Blocker;
         if (!loaded.Found)
@@ -766,7 +778,7 @@ public sealed class Sr5CareerActiveSkillWizardPage : NativePageBase
             var history = await _authority.ObserveHistoryAsync(
                 Coordinator.VerifySavedActiveSkillAsync, checkpoint, loaded.Receipt, cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
-            if (!IsCurrentAppearanceGeneration(appearance)) return;
+            if (!IsCurrentRecoveryAppearance(appearance)) return;
             live.Remember(history);
         }
         if (!_reviewedAuthority.OwnsCurrentRunner(checkpoint) && HistoricalResult(checkpoint) is null)
