@@ -205,6 +205,7 @@ internal static partial class AfterRunAuthorityHarness
                 await CareerFocusRecoveryReadFailureAsync(contentRoot, ui);
                 foreach (bool cancel in new[] { false, true })
                     await CareerFocusInterruptedReloadAsync(contentRoot, ui, cancel);
+                await CareerFocusInterruptedReloadAsync(contentRoot, ui, cancel: false, depart: true);
             });
             Console.WriteLine("PASS Focus bonding loading, scoped choices, cancel/refusal, review cancellation, stale controls and fixed pickers.");
         }
@@ -526,7 +527,7 @@ internal static partial class AfterRunAuthorityHarness
         Console.WriteLine("PASS Focus recovery after response/read failures and a delayed receipt: same runner, retained journal, no replay.");
     }
 
-    private static async Task CareerFocusInterruptedReloadAsync(string contentRoot, IssuedPageUiContext ui, bool cancel)
+    private static async Task CareerFocusInterruptedReloadAsync(string contentRoot, IssuedPageUiContext ui, bool cancel, bool depart = false)
     {
         var service = new InterruptedReloadFocusService();
         var preferences = new InterruptedFocusPreferences();
@@ -577,6 +578,8 @@ internal static partial class AfterRunAuthorityHarness
         int interruptions = 0;
         bool stopped = false;
         Task? waiting = null;
+        Task? departure = null;
+        Button? departedStop = null;
         Button Check() => body.Children.OfType<Button>().Single(x => x.AutomationId == "sr5-career-focus-bonding-recover");
         try
         {
@@ -593,6 +596,13 @@ internal static partial class AfterRunAuthorityHarness
                     && fresh.Runner.SavedRevision == saved.SavedRevision,
                     "The interrupted focus check did not reach the stale-entry path after Load.");
                 interruptions++;
+                if (depart)
+                {
+                    departedStop = body.Children.OfType<Button>().Single(x => x.AutomationId == "sr5-career-focus-bonding-stop");
+                    departure = navigation.PopAsync(false);
+                    IssuedPageLifecycle(page, "OnDisappearing");
+                    return;
+                }
                 if (!cancel) throw new IOException("Controlled focus shell sync failure after Load.");
                 var stop = body.Children.OfType<Button>().Single(x => x.AutomationId == "sr5-career-focus-bonding-stop");
                 Require(stop.IsVisible && stop.IsEnabled, "Stop waiting was unavailable during focus shell sync.");
@@ -605,6 +615,25 @@ internal static partial class AfterRunAuthorityHarness
             await JoinIssuedPageAsync(waiting);
             await ui.DrainDispatchedAsyncVoidAsync();
             Require(interruptions == 1 && (!cancel || stopped), "The focus check did not reach the requested shell interruption.");
+            if (depart)
+            {
+                await departure!;
+                Require(!ReferenceEquals(navigation.CurrentPage, page)
+                    && typeof(CareerFocusBondingPage).GetField("_entry",
+                        System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(page)
+                        is CareerSocialEntry departedEntry && departedEntry == entry
+                    && typeof(CareerFocusBondingPage).GetField("_screen",
+                        System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(page) is null
+                    && !runtime.Coordinator.IsCareerSocialEntryCurrent(entry)
+                    && journal.Read(entry.Owner, runtime.Id) == pending && service.LookupCalls == 1 && service.OtherCalls == 0,
+                    "Departure lost the original pending operation or admitted the departed result.");
+                ((IButtonController)oldCheck).SendClicked();
+                Require(service.LookupCalls == 1, "A departed focus callback retained recovery authority.");
+                await navigation.PushAsync(page, false);
+                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+                await ui.DrainDispatchedAsyncVoidAsync();
+                ((IButtonController)departedStop!).SendClicked();
+            }
             var screen = (CareerFocusBondingScreen?)typeof(CareerFocusBondingPage).GetField("_screen",
                 System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(page);
             Require(ReferenceEquals(navigation.CurrentPage, page) && Check().IsEnabled
@@ -616,8 +645,11 @@ internal static partial class AfterRunAuthorityHarness
                 "Interrupted focus reload did not expose only an admitted same-page original-operation check.");
             var afterInterruption = await File.ReadAllBytesAsync(journalPath);
             Require(journal.Read(entry.Owner, runtime.Id) == pending
-                && journalBytes.SequenceEqual(afterInterruption) && service.LookupCalls == 1,
+                && journalBytes.SequenceEqual(afterInterruption) && service.LookupCalls == 1 && service.OtherCalls == 0
+                && screen!.Pending!.Command.Request.OperationId == command.Request.OperationId
+                && screen.Pending.CommandDigest == pending.CommandDigest,
                 "Interrupted focus reload cleared/replaced the journal or automatically checked again.");
+            RequireSameRewardDocument(saved, store.Get(runtime.Id).Value!);
             ((IButtonController)oldCheck).SendClicked();
             Require(service.LookupCalls == 1, "A late focus callback retained recovery authority.");
             await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)Check()).SendClicked()));
@@ -637,7 +669,7 @@ internal static partial class AfterRunAuthorityHarness
             IssuedPageLifecycle(page, "OnDisappearing");
             window.Page = null;
         }
-        Console.WriteLine($"PASS Focus same-page recovery after post-load {(cancel ? "Stop waiting" : "IO failure")}: original lookup, no dispatch or data changes.");
+        Console.WriteLine($"PASS Focus same-page recovery after post-load {(depart ? "departure/return" : cancel ? "Stop waiting" : "IO failure")}: original lookup, no dispatch or data changes.");
     }
 
     private sealed class InterruptedFocusPreferences : Microsoft.Maui.Storage.IPreferences
