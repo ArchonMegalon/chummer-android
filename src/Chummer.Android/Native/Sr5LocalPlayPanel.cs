@@ -846,7 +846,7 @@ internal sealed partial class Sr5LocalPlayPanel(RunnerSessionCoordinator coordin
             AmmunitionPreviewButton(Format("Review {0}", actionLabel), id, async token =>
             {
                 if (!presenter.IsCurrent(frame) || !HasEquipmentObservation(frame) || _quickWeapons is null) return;
-                using var preview = Interlocked.Exchange(ref _equipmentPreview, null);
+                using var preview = Volatile.Read(ref _equipmentPreview)?.BeginRead();
                 await presenter.PreviewAmmunitionFire5706Async(frame, action, token, preview);
             });
             return;
@@ -954,7 +954,7 @@ internal sealed partial class Sr5LocalPlayPanel(RunnerSessionCoordinator coordin
                     || rounds < 1 || rounds > choice.MaximumRounds)
                 { _notice = Format("Enter a whole number from 1 to {0}.", choice.MaximumRounds); return; }
                 using var preview = HasEquipmentObservation(frame) && _quickWeapons is not null
-                    ? Interlocked.Exchange(ref _equipmentPreview, null) : null;
+                    ? Volatile.Read(ref _equipmentPreview)?.BeginRead() : null;
                 await presenter.PreviewAmmunitionTransfer5706Async(frame, choice, rounds, token, preview);
             });
         }

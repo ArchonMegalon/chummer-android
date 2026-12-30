@@ -27,7 +27,7 @@ internal sealed partial class Sr5LocalPlayPanel
         return null;
     }
 
-    private WorkspaceAmmunitionPreviewRead? _equipmentPreview;
+    private WorkspaceAmmunitionPreviewDisplay? _equipmentPreview;
     private CharacterWeaponsSection? _quickWeapons;
     private Sr5LocalPlayContext? _quickWeaponsContext;
     private Sr5QuickActionsSource? _quickFreshSource;
@@ -109,7 +109,7 @@ internal sealed partial class Sr5LocalPlayPanel
         long? generation = null;
         long workspaceEpoch = coordinator.EquipmentWorkspaceEpoch;
         bool observed = false;
-        WorkspaceAmmunitionPreviewRead? preview = null;
+        WorkspaceAmmunitionPreviewDisplay? preview = null;
         CharacterWeaponsSection? weapons = null;
         bool Current() => !lifetime.IsCancellationRequested && _visible && !_openingPlay
             && _appearance == appearance && _admission == owner && _renderGeneration == generation
@@ -136,7 +136,11 @@ internal sealed partial class Sr5LocalPlayPanel
                     {
                         using var opening = TakeOpeningEquipment(frame, workspaceEpoch);
                         weapons = await coordinator.ReadQuickActionWeaponsAsync(frame.Context, Current, lifetime.Token, opening);
-                        if (weapons is not null) preview = opening?.TakeAmmunitionPreview();
+                        if (weapons is not null)
+                        {
+                            using var offer = opening?.TakeAmmunitionPreview();
+                            preview = offer?.OpenDisplay();
+                        }
                     }
                 }
                 catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { return; }

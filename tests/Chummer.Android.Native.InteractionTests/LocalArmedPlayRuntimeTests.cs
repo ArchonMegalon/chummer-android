@@ -3,6 +3,7 @@ using System.Text.Json;
 using Chummer.Android.Native;
 using Chummer.Application.Owners;
 using Chummer.Application.Session;
+using Chummer.Application.Workspaces;
 using Chummer.Contracts.Characters;
 using Chummer.Contracts.Owners;
 using Chummer.Contracts.Session;
@@ -411,6 +412,7 @@ internal static partial class AfterRunAuthorityHarness
             progress("fire-back-read-start");
             click = ui.BeginAsyncVoid(() => ((IButtonController)fire).SendClicked());
             await JoinIssuedPageAsync(read.Held.Task);
+            progress("fire-back-equipment-read-held");
             var lifetime = (CancellationTokenSource)ArmedPanelField(panel, "_ammunitionPreviewLifetime")!;
             var token = lifetime.Token;
             var finished = (TaskCompletionSource)ArmedPanelField(panel, "_panelActionFinished")!;
@@ -432,7 +434,8 @@ internal static partial class AfterRunAuthorityHarness
             typeof(Sr5TableWizardPage).GetMethod("OnDisappearing", flags)!.Invoke(page, null);
             Require(token.IsCancellationRequested && read.Token.IsCancellationRequested
                 && !click.IsCompleted && !finished.Task.IsCompleted && !read.Delivered
-                && ArmedPanelField(panel, "_visible") is false,
+                && ArmedPanelField(panel, "_visible") is false
+                && ArmedPanelField(panel, "_equipmentPreview") is null,
                 "Back must cancel the Fire scope without claiming its held result has joined.");
 
             replacement = panel.AppearAsync(CancellationToken.None, offerEarlyEdgeReview: false);
@@ -1946,7 +1949,7 @@ internal static partial class AfterRunAuthorityHarness
 
 // DispatchProxy needs a public base. This observer is installed on the old
 // presenter only and permits exactly one real Fire preview, never a write.
-public class ArmedPlayFireReadObservation : DispatchProxy
+public class ArmedPlayFireReadObservation : DispatchProxy, IEquipmentAmmunitionPreviewClient
 {
     public ISessionClient Inner = null!;
     public readonly TaskCompletionSource Held = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -1957,26 +1960,23 @@ public class ArmedPlayFireReadObservation : DispatchProxy
 
     protected override object? Invoke(MethodInfo? method, object?[]? args)
     {
-        if (Interlocked.Increment(ref Calls) != 1
-            || method?.Name != nameof(ISessionClient.PreviewCharacterAmmunition5706Async)
-            || args is not [OwnerContextStamp owner, string id, SessionPatchRequest request, CancellationToken token]
-            || request.Events is not [{ EventType: SessionPlayEventTypes.WeaponFire }])
-        {
-            var error = new InvalidOperationException("Unexpected dispatch during held Fire preview.");
-            Held.TrySetException(error);
-            throw error;
-        }
-        Token = token;
-        return DeliverAsync(owner, id, request, token);
+        var error = new InvalidOperationException("The second Fire must use the current equipment display.");
+        Held.TrySetException(error);
+        throw error;
     }
 
-    private async Task<SessionApiResult<SessionPlayAmmunitionReview5701>> DeliverAsync(
-        OwnerContextStamp owner, string id, SessionPatchRequest request, CancellationToken token)
+    public async Task<SessionApiResult<SessionPlayAmmunitionReview5701>> PreviewEquipmentAmmunitionAsync(
+        OwnerContextStamp owner, string id, SessionPatchRequest request, WorkspaceAmmunitionPreviewRead preview,
+        CancellationToken token)
     {
         SessionApiResult<SessionPlayAmmunitionReview5701> result;
         try
         {
-            result = await Inner.PreviewCharacterAmmunition5706Async(owner, id, request, token);
+            if (Interlocked.Increment(ref Calls) != 1 || Inner is not IEquipmentAmmunitionPreviewClient local
+                || request.Events is not [{ EventType: SessionPlayEventTypes.WeaponFire }])
+                throw new InvalidOperationException("Unexpected dispatch during held Fire preview.");
+            Token = token;
+            result = await local.PreviewEquipmentAmmunitionAsync(owner, id, request, preview, token);
             if (result.Failure is not null || result.NotImplemented is not null || result.Payload is not { } review
                 || review.Request.OperationId != request.OperationId || review.Request.OverlayId != request.OverlayId
                 || review.Request.BaseCharacterVersion != request.BaseCharacterVersion
