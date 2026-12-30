@@ -47,7 +47,10 @@ public sealed partial class FreeSpriteConversionPage
         long appearance = CaptureAppearanceGeneration(), render = _careerRender;
         bool CurrentLoad() => IsCurrentAppearanceGeneration(appearance) && render == _careerRender
             && Coordinator.IsCareerFreeSpriteConversionIdentityCurrent(entry);
-        _careerScreen = await Coordinator.LoadCareerFreeSpriteConversionAsync(entry, CurrentLoad, linked.Token);
+        var screen = await Coordinator.LoadCareerFreeSpriteConversionAsync(entry, CurrentLoad, linked.Token);
+        if (!CurrentLoad() || linked.IsCancellationRequested) return;
+        _careerScreen = screen;
+        if (screen is not null) _careerEntry = screen.Entry;
     }
     protected override void OnDisappearing()
     {
@@ -166,7 +169,15 @@ public sealed partial class FreeSpriteConversionPage
                 if (current() && !_careerSaved && _careerReview is null && _careerLifetime is { IsCancellationRequested: false } lifetime)
                 {
                     _careerScreen = null;
-                    try { _careerScreen = await Coordinator.LoadCareerFreeSpriteConversionAsync(_careerEntry!, current, lifetime.Token); }
+                    try
+                    {
+                        var screen = await Coordinator.LoadCareerFreeSpriteConversionAsync(_careerEntry!, current, lifetime.Token);
+                        if (current() && !lifetime.IsCancellationRequested)
+                        {
+                            _careerScreen = screen;
+                            if (screen is not null) _careerEntry = screen.Entry;
+                        }
+                    }
                     catch (Exception error) when (error is not OutOfMemoryException) { }
                 }
                 // A canceled operation may finish after this page has appeared again.
