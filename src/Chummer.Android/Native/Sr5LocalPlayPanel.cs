@@ -13,7 +13,8 @@ internal sealed partial class Sr5LocalPlayPanel(RunnerSessionCoordinator coordin
     Func<CareerSocialEntry, Task>? openDrugDoseReview = null, Func<Sr5BeforeRunGearFrame, Task>? openSavedGearReview = null,
     Func<string, string, Task>? showQuickActionExplanation = null,
     Action? renderSavedDamage = null, Func<CancellationToken, Task>? waitForSavedDamageRead = null,
-    Func<Task<bool>>? readOpeningSavedDamage = null, Action? invalidateSavedDamage = null)
+    Func<Task<bool>>? readOpeningSavedDamage = null, Action? invalidateSavedDamage = null,
+    Action? renderOpeningBack = null)
 {
     private Chummer.Application.Characters.CharacterArmorResistanceDisplay? _armorResistanceDisplay;
     private Sr5LocalPlayContext? _armorResistanceContext;
@@ -64,6 +65,9 @@ internal sealed partial class Sr5LocalPlayPanel(RunnerSessionCoordinator coordin
     // Expanding the initial Edge view admits a new Play projection without
     // changing the page lifetime or the saved character revision.
     internal long AdmissionGeneration => _appearance;
+
+    internal bool IsOpening(long admission) => _openingPlay && _visible && _appearance == admission
+        && _appearanceLifetime is { IsCancellationRequested: false };
 
     private bool HasAuxiliaryRead => _armorReadFinished is not null || _quickReadFinished is not null;
 
@@ -541,6 +545,7 @@ internal sealed partial class Sr5LocalPlayPanel(RunnerSessionCoordinator coordin
             // dose rendering can acquire the live lease held by full projection.
             body.Clear();
             body.Add(NativeTheme.Title(Text("Local play")));
+            renderOpeningBack?.Invoke();
             if (CanDisplayOpeningSavedDamage) renderSavedDamage?.Invoke();
             body.Add(_openingProgressIndicator ?? new ActivityIndicator { IsRunning = true });
             body.Add(_openingStatusLabel ?? NativeTheme.Body(Text("Loading current local play…"), NativeTheme.Muted));

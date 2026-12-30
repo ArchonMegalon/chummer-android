@@ -102,8 +102,10 @@ internal static partial class AfterRunAuthorityHarness
             var navigation = new NavigationPage(root);
             application.Window.Page = navigation;
             var alerts = new List<IssuedPageAlerts>();
+            var attached = new HashSet<Page>();
             void Attach(Page page)
             {
+                if (!attached.Add(page)) return;
                 foreach (var scroll in IssuedElements(page).OfType<ScrollView>())
                     scroll.ScrollToRequested += (_, _) => scroll.SendScrollFinished();
                 alerts.Add(new IssuedPageAlerts(page, application.Window));
@@ -123,6 +125,7 @@ internal static partial class AfterRunAuthorityHarness
             var route = Sr5CareerWizardPhoneCatalog.Actions.Single(a => a.ActionId == Sr5CareerWizardActionIds.Playtime);
             var family = Sr5CareerWizardPhoneCatalog.Families.Single(f => f.FamilyId == route.FamilyId);
             await Click(career, family.RouteId);
+            var playFamily = (Sr5CareerActionFamilyPage)navigation.CurrentPage;
             observation.Next = first;
             await Click(navigation.CurrentPage, route.AutomationId);
             var play = (Sr5TableWizardPage)navigation.CurrentPage;
@@ -844,6 +847,7 @@ internal static partial class AfterRunAuthorityHarness
                     string beforeWorkspace = WorkspaceBytes();
                     Task pending;
                     Button? retainedReload = null;
+                    Button? retainedOpeningBack = null;
                     if (opening)
                     {
                         Leave();
@@ -882,9 +886,23 @@ internal static partial class AfterRunAuthorityHarness
                         }
                         if (leaveAndReturn)
                         {
-                            Leave();
+                            if (opening)
+                            {
+                                retainedOpeningBack = IssuedElements(play).OfType<Button>()
+                                    .Single(b => b.AutomationId == "sr5-table-opening-back");
+                                Require(retainedOpeningBack.IsEnabled && retainedOpeningBack.IsVisible,
+                                    "Opening Back must be available while the first projection is held.");
+                                _ = ui.AttachAsyncVoid(pending, () => ((IButtonController)retainedOpeningBack).SendClicked());
+                                await Until(() => ReferenceEquals(navigation.CurrentPage, playFamily));
+                                Require(!held.Release.IsSet && !pending.IsCompleted && projections == beforeProjections + 1,
+                                    "Opening Back must return to the original action family before projection release.");
+                            }
+                            // The managed navigation host can require an explicit disappearance.
+                            if (!opening || !readToken.IsCancellationRequested) Leave();
                             Require(readToken.IsCancellationRequested && !pending.IsCompleted,
                                 "Back must cancel the read without claiming that its noncooperative producer joined.");
+                            if (opening)
+                                await navigation.PushAsync(play, animated: false);
                             _ = ui.AttachAsyncVoid(pending, () => IssuedPageLifecycle(play, "OnAppearing"));
                             Require(Field(panel, "_openingPlay") is true && Field(panel, "_admission") is null
                                 && Field(panel, "_presenter") is null && !pending.IsCompleted
@@ -892,6 +910,11 @@ internal static partial class AfterRunAuthorityHarness
                                 "Return must show progress before capture and wait for the retired producer.");
                             if (opening)
                             {
+                                _ = ui.AttachAsyncVoid(pending, () => SendRetainedPlayClick(retainedOpeningBack!));
+                                await Task.Yield();
+                                Require(ReferenceEquals(navigation.CurrentPage, play) && !held.Release.IsSet
+                                    && !pending.IsCompleted && projections == beforeProjections + 1,
+                                    "A retained opening Back must not pop the next appearance or start another projection.");
                                 // Cancel the successor too. Its completion must
                                 // retain the original producer in the drain chain.
                                 Leave();
@@ -938,6 +961,9 @@ internal static partial class AfterRunAuthorityHarness
                             && !IssuedElements(play).Any(e => e.AutomationId is "sr5-table-opening-status" or "sr5-local-play-progress")
                             && session.Requests.Count == 0 && Ledger() == beforeLedger && WorkspaceBytes() == beforeWorkspace,
                             "A joined read must restore one current frame, suppress the retired result and preserve saved bytes without replay.");
+                        if (opening)
+                            Require(!IssuedElements(play).Any(e => e.AutomationId == "sr5-table-opening-back"),
+                                "Opening Back must be gone after full Play admission.");
                     }
                     finally
                     {
