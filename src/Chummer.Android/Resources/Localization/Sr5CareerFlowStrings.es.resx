@@ -2042,8 +2042,8 @@ Fuente: {4}</value>
   <data name="{0} · {1} · {2} rounds · {3} → {4}" xml:space="preserve"><value>{0} · {1} · {2} cartuchos · {3} → {4}</value></data>
   <data name="{0}: {1} round loaded" xml:space="preserve"><value>{0}: {1} cartucho cargado</value></data>
   <data name="{0}: {1} rounds loaded" xml:space="preserve"><value>{0}: {1} cartuchos cargados</value></data>
-  <data name="{0}: {1} loose / {2} total round" xml:space="preserve"><value>{0}: {1} suelto / {2} cartucho en total</value></data>
-  <data name="{0}: {1} loose / {2} total rounds" xml:space="preserve"><value>{0}: {1} sueltos / {2} cartuchos en total</value></data>
+  <data name="{0}: {1} loose / {2} total round" xml:space="preserve"><value>{0}: sin cargar {1} / {2} cartucho en total</value></data>
+  <data name="{0}: {1} loose / {2} total rounds" xml:space="preserve"><value>{0}: sin cargar {1} / {2} cartuchos en total</value></data>
   <data name="{0}: {1} → {2} round loaded" xml:space="preserve"><value>{0}: {1} → {2} cartucho cargado</value></data>
   <data name="{0}: {1} → {2} rounds loaded" xml:space="preserve"><value>{0}: {1} → {2} cartuchos cargados</value></data>
   <data name="{0}: loose rounds {1} → {2} · total {3} → {4}" xml:space="preserve"><value>{0}: cartuchos sueltos {1} → {2} · total {3} → {4}</value></data>
