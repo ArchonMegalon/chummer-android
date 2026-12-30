@@ -1657,6 +1657,9 @@ internal static partial class AfterRunAuthorityHarness
                 }, openAllActions: true, offerEarlyEdgeReview: true);
                 appearances.Add(first);
                 await gate.Entered.Task.WaitAsync(TimeSpan.FromSeconds(30));
+                Console.WriteLine(changeOwner
+                    ? "INFO armed-play early-recovery=owner-paused"
+                    : "INFO armed-play early-recovery=cancel-paused");
                 var callback = (Task)Field(panel, "_openingEarlyEdgeReview")!;
                 Require(armed && gate.Owner == owner && !first.IsCompleted && !callback.IsCompleted
                     && drains == 1 && Field(panel, "_recoveryReady") is false,
@@ -1680,13 +1683,21 @@ internal static partial class AfterRunAuthorityHarness
                 appearances.Add(replacement);
                 object? replacementOwner = Field(panel, "_appearanceLifetime");
                 int reads = owners.Reads;
-                await ui.RunAsync(() => Task.CompletedTask);
+                // The dispatched recovery is deliberately held open here.
+                // RunAsync checks for an idle pump on return, which is only
+                // valid after releasing the gate and joining the callback.
+                Require(ReferenceEquals(SynchronizationContext.Current, ui),
+                    "SETUP: early recovery reentry must run on the managed UI pump.");
+                await Task.Yield();
                 Require(!first.IsCompleted && !replacement.IsCompleted && !callback.IsCompleted
                     && ReferenceEquals(Field(panel, "_appearanceLifetime"), replacementOwner)
                     && ReferenceEquals(Field(panel, "_openingEarlyEdgeReview"), callback)
                     && drains == 1 && owners.Reads == reads && Field(panel, "_presenter") is null
                     && Field(panel, "_openingPlay") is true && Field(panel, "_recoveryReady") is false,
                     "Cancellation and owner changes must join early recovery before returning or draining reentry.");
+                Console.WriteLine(changeOwner
+                    ? "INFO armed-play early-recovery=owner-reentry-waiting"
+                    : "INFO armed-play early-recovery=cancel-reentry-waiting");
                 int beforeRelease = stages.Count;
                 replacementLifetime.Cancel();
                 gate.Resume.TrySetResult();
@@ -1717,6 +1728,9 @@ internal static partial class AfterRunAuthorityHarness
                 }
                 await ui.DrainDispatchedAsyncVoidAsync();
             }
+            Console.WriteLine(changeOwner
+                ? "INFO armed-play early-recovery=owner-joined"
+                : "INFO armed-play early-recovery=cancel-joined");
         }
         Console.WriteLine("PASS armed-play code=early-recovery-cancel-owner-join; managed-maui-only");
     }
