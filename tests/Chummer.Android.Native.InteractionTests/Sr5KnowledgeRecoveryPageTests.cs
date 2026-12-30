@@ -26,6 +26,7 @@ internal static partial class AfterRunAuthorityHarness
             foreach (string change in new[] { "owner", "runner", "revision", "departed", "returned", "covered", "checkpoint", "reload" })
             foreach (var phase in new[] { Sr5CareerCheckpointPhase.Applying, Sr5CareerCheckpointPhase.Applied })
                 await KnowledgeRecoveryRejectsLateResultAsync(phase, change);
+            await KnowledgeRecoveryReturnsWithPendingLookupAsync(ui);
             await KnowledgeRecoveryBlocksLoadingAsync(ui);
             await KnowledgeRecoveryBlocksBadJournalAsync(ui);
             await KnowledgeRecoveryReviewedActionsAsync();
@@ -107,6 +108,60 @@ internal static partial class AfterRunAuthorityHarness
         if (change is "owner" or "runner" or "revision")
             Require(!f.Element<Label>("pending").IsVisible && !f.Resolve.IsEnabled,
                 "A changed owner or runner retained another context's summary or check action.");
+    }
+
+    private static async Task KnowledgeRecoveryReturnsWithPendingLookupAsync(IssuedPageUiContext ui)
+    {
+        foreach (var phase in new[] { Sr5CareerCheckpointPhase.Applying, Sr5CareerCheckpointPhase.Applied })
+        foreach (bool reselect in new[] { false, true })
+        foreach (bool failure in new[] { false, true })
+        {
+            using var f = new KnowledgeRecoveryFixture(phase);
+            await f.LoadAsync();
+            var originalPage = f.Page;
+            var response = new TaskCompletionSource<CareerKnowledgeSkillAdvanceEditorState?>(TaskCreationOptions.RunContinuationsAsynchronously);
+            f.Presenter.Load = () => response.Task;
+            Task pending = f.CallAsync("ResolveCheckpointAsync");
+            Require(f.Presenter.Lookups == 1 && !f.Resolve.IsEnabled, "The pending lookup did not disable overlapping checks.");
+            if (reselect)
+            {
+                ReselectCareerRunner(f.Coordinator);
+                f.Reopen();
+            }
+            else f.Change("returned");
+            await f.LoadAsync();
+            f.RequireNoNewChoice();
+            Require(f.Resolve.IsVisible && f.Resolve.IsEnabled == reselect,
+                "Re-entry lost the retained checkpoint or inherited another page's pending lookup.");
+            string journal = f.Journal.Payload;
+            string character = f.CharacterState;
+            if (failure) response.SetException(new IOException("Synthetic interrupted lookup"));
+            else response.SetResult(f.SavedEditor);
+            await pending;
+            // Do not manually refresh: releasing the old lookup must render the
+            // returned chooser without admitting its stale result or retrying it.
+            f.RequireOriginal();
+            Require(f.Journal.Payload == journal && f.CharacterState == character
+                && f.Navigation.Stack.Count == 1 && f.Presenter.Lookups == 1 && f.Presenter.Dispatches == 0,
+                "A late lookup changed the retained checkpoint, navigated or replayed recovery.");
+            if (reselect)
+            {
+                // Exercise the obsolete callback even if MAUI suppresses its disabled button.
+                await ((Task)typeof(Sr5CareerKnowledgeSkillWizardPage)
+                    .GetMethod("ResolveCheckpointAsync", BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .Invoke(originalPage, null)!).WaitAsync(TimeSpan.FromSeconds(10));
+                Require(f.Presenter.Lookups == 1 && f.Journal.Payload == journal
+                    && f.CharacterState == character && f.Navigation.Stack.Count == 1,
+                    "An obsolete chooser acted on the new runner selection.");
+                f.RequireOriginal();
+            }
+            f.Presenter.Load = () => Task.FromResult<CareerKnowledgeSkillAdvanceEditorState?>(null);
+            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)f.Resolve).SendClicked()));
+            f.RequireOriginal();
+            Require(f.Presenter.Lookups == 2 && f.Presenter.Dispatches == 0
+                && f.Journal.Payload == journal && f.CharacterState == character && f.Navigation.Stack.Count == 1,
+                "The returned chooser could not perform one explicit read-only retry without changing the saved action.");
+        }
     }
 
     private static async Task KnowledgeRecoveryBlocksLoadingAsync(IssuedPageUiContext ui)

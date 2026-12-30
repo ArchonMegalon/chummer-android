@@ -423,6 +423,7 @@ public sealed class Sr5CareerSkillGroupWizardPage : NativePageBase
     private async Task ResolveCheckpointAsync()
     {
         long appearance = CaptureAppearanceGeneration();
+        if (!IsCurrentAppearanceGeneration(appearance)) return;
         if (_checkpoint is null
             || _checkpoint.Phase is not (Sr5CareerCheckpointPhase.Applying
                 or Sr5CareerCheckpointPhase.Applied)
@@ -443,12 +444,15 @@ public sealed class Sr5CareerSkillGroupWizardPage : NativePageBase
         finally
         {
             _checkingAdvancement = false;
-            if (IsCurrentAppearanceGeneration(appearance)) RefreshEnabledState();
+            // A lookup can outlive a departure and return to this same page.
+            // Release its busy state for the current appearance without using its result.
+            if (IsCurrentAppearanceGeneration(CaptureAppearanceGeneration())) RefreshEnabledState();
         }
     }
 
     private async Task CheckSavedAdvancementAsync(Sr5CareerSkillGroupCheckpoint original, long appearance)
     {
+        if (!IsCurrentAppearanceGeneration(appearance) || !_checkpointAuthority.OwnsCurrentRunner(original)) return;
         Sr5CareerSkillGroupRecoveryResolution resolution;
         try
         {
