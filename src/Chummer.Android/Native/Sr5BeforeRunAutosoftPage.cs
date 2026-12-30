@@ -229,6 +229,9 @@ public sealed class Sr5BeforeRunAutosoftPage : NativePageBase
                 var result = await Coordinator.CommitBeforeRunGearAsync(_frame, command, PageToken,
                     () => version == _callbackVersion && CanUsePage());
                 if (!CanUsePage() || version != _callbackVersion) return;
+                if (result.Resolved && result.Applied
+                    && plan.Selection.Action == CharacterDroneAutosoftAction.ReturnToInventory)
+                    _inventoryCopy = plan.Copy.Id;
                 _message = result.Resolved && result.Applied ? Text(plan.Selection.Action switch
                 {
                     CharacterDroneAutosoftAction.ReturnToInventory => "Autosoft returned to inventory and saved. Nuyen and Karma are unchanged.",

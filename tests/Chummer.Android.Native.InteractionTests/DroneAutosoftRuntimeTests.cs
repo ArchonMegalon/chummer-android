@@ -281,6 +281,21 @@ internal static partial class AfterRunAuthorityHarness
             Require(IssuedElements(recovery.Page).OfType<Label>().Any(label => label.Text?.Contains("Rating 4") == true && label.Text.Contains("(assigned)")), "Reopened page did not show the replacement rating.");
             Console.WriteLine("PASS delayed review, confirm and unavailable/successful lookup show accessible progress; second and detached taps never redispatch; lost reply recovers saved full records without replay");
 
+            var stockedPicker = Picker(recovery.Page, "inventory");
+            int stockedIndex = stockedPicker.Items.ToList().FindIndex(item => item.Contains(outgoingId.ToString()));
+            Require(stockedIndex >= 0, "Previously replaced copy is missing from inventory before return.");
+            stockedPicker.SelectedIndex = stockedIndex;
+            await Click(recovery.Page, "review-return");
+            Require(Review(recovery.Page).Autosoft!.Selection == new CharacterDroneAutosoftSelection(targetId, incomingId)
+                { Action = CharacterDroneAutosoftAction.ReturnToInventory },
+                "Return must bind the assigned copy while a different owned copy is selected in inventory.");
+            var canceledStockedReturn = Button(recovery.Page, "confirm");
+            await Click(recovery.Page, "cancel");
+            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)canceledStockedReturn).SendClicked()));
+            RequireSameRewardDocument(replaced, store.Get(runtime.Id).Value!);
+            var canceledInventory = Picker(recovery.Page, "inventory");
+            Require(canceledInventory.Items[canceledInventory.SelectedIndex].Contains(outgoingId.ToString()),
+                "Canceled return must retain the previously selected inventory copy.");
             await Click(recovery.Page, "review-return");
             var returnedConfirm = Button(recovery.Page, "confirm");
             await Click(recovery.Page, "confirm");
@@ -290,7 +305,13 @@ internal static partial class AfterRunAuthorityHarness
             Require(returned.ContentRevision == replaced.ContentRevision + 1 && returned.SavedRevision == returned.ContentRevision && gear.Commits == 2, "Return did not persist once.");
             RequireCopy(returnedRoot, "gears", outgoingId, outgoing);
             RequireCopy(returnedRoot, "gears", incomingId, incoming);
+            Require(returnedRoot.Element("gears")!.Elements("gear").Count()
+                == replacedRoot.Element("gears")!.Elements("gear").Count() + 1,
+                "Confirmed return must add exactly one inventory copy alongside existing stock.");
             Require(!returnedRoot.Element("vehicles")!.Descendants("gear").Any(), "Return left an assigned copy.");
+            var returnedInventory = Picker(recovery.Page, "inventory");
+            Require(returnedInventory.Items[returnedInventory.SelectedIndex].Contains(incomingId.ToString()),
+                "Confirmed return must select the returned copy rather than the previously selected inventory copy.");
             Require(Labels(recovery.Page).Contains("returned to inventory and saved"), "Successful return had no visible outcome.");
             Require(root.Element("nuyen")!.Value == returnedRoot.Element("nuyen")!.Value && root.Element("karma")!.Value == returnedRoot.Element("karma")!.Value, "Autosoft moves charged Nuyen or Karma.");
             IssuedPageLifecycle(recovery.Page, "OnDisappearing");
