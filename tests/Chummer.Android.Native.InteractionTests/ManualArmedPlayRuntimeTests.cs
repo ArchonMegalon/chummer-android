@@ -14,11 +14,13 @@ using Microsoft.Maui.Controls;
 
 internal static partial class AfterRunAuthorityHarness
 {
-    // Entry: --local-play-armed-manual <content-root>
+    // --local-play-armed-manual starts with a weapon and an empty ordinary basket.
+    // --local-play-armed-mixed buys two transceivers before the same weapon.
+    // Both take a content root and verify the full path through the Fire checkpoint.
     // Fresh disposable guest only. Core issues every creation/purchase receipt;
     // Play owns one reload and one confirmed Fire; recovery checkpoints each.
     // The AI Completion exercise remains --local-play-armed-native.
-    public static async Task RunLocalManualArmedPlayAsync(string contentRoot)
+    public static async Task RunLocalManualArmedPlayAsync(string contentRoot, bool mixedGear = false)
     {
         VerifyArmedPlayDiagnosticCodes();
         using var ui = new IssuedPageUiContext();
@@ -86,6 +88,13 @@ internal static partial class AfterRunAuthorityHarness
             Check(coordinator.State.DisplayOwnerContext == owner && coordinator.State.Profile?.Created == false,
                 "creation-owner-unavailable");
 
+            const string ordinaryGearId = "gear:d1fca845-ae01-4b39-a176-1506da699e0e";
+            const string lightPistolId = "weapon:67474de7-d29b-4b31-a6ae-1e2e981fa5d2";
+            var beforeLoadout = initial;
+            decimal mixedStartingNuyen = 0;
+            string? ordinaryGearDraftDigest = null;
+            if (mixedGear) await SaveOrdinaryGearAsync();
+
             var gearPresenter = new CharacterCreationGearInteractionPresenter(
                 runtime.Services.GetRequiredService<ICharacterCreationGearService>(),
                 runtime.Services.GetRequiredService<IOwnerBoundCharacterCreationGearService>());
@@ -106,9 +115,13 @@ internal static partial class AfterRunAuthorityHarness
                 Check(loadout is not null, "manual-loadout-catalog-unavailable");
                 var pistol = loadout!.Inputs.Authority.Options.Where(row => row.Kind == CharacterCreationLoadoutKinds.Weapon
                         && row.Category == "Light Pistols" && row.IsSelectable && row.PricingIsExact
-                        && row.AvailabilityIsExact && row.Blockers.Count == 0 && row.UnitCost > 0)
+                        && row.AvailabilityIsExact && row.Blockers.Count == 0 && row.UnitCost > 0
+                        && (!mixedGear || row.OptionId == lightPistolId))
                     .OrderBy(row => row.UnitCost).ThenBy(row => row.OptionId, StringComparer.Ordinal).FirstOrDefault();
                 Check(pistol is not null, "light-pistol-catalog-unavailable");
+                if (mixedGear)
+                    Check(pistol!.Name == "Ares Light Fire 70" && pistol.UnitCost == 200,
+                        "mixed-light-pistol-option-unverified");
                 var files = CompletionFiles(runtime);
                 Control<Picker>(gearPage, "creation-loadout-type").SelectedIndex = 0;
                 // Category-first navigation is required: the initial catalog does
@@ -119,29 +132,55 @@ internal static partial class AfterRunAuthorityHarness
                 await Click(gearPage, "creation-loadout-preview");
                 var prepared = Field<CharacterCreationLoadoutPreparedPreview>(gearPage, "_loadoutPrepared");
                 Check(prepared is not null, "manual-loadout-review-unavailable");
+                if (mixedGear)
+                    Check(prepared!.Preview.TotalStartingNuyen == mixedStartingNuyen
+                        && prepared.Preview.TotalPurchaseCost == 400
+                        && prepared.Preview.RemainingNuyen == mixedStartingNuyen - 400,
+                        "mixed-cumulative-quote-unverified");
                 AssertCompletionFilesUnchanged(runtime, files);
                 Progress("confirm-pistol");
                 await Click(gearPage, "creation-loadout-confirm");
                 var purchased = store.Get(runtime.Id).Value!;
                 var receipts = purchased.Document.AuxiliaryState.CharacterCreationLoadoutReceipts;
-                Check(purchased.ContentRevision == initial.ContentRevision + 1
+                Check(purchased.ContentRevision == beforeLoadout.ContentRevision + 1
                     && purchased.SavedRevision == purchased.ContentRevision
                     && purchased.Document.Content == initial.Document.Content
                     && receipts is { Count: 1 }
                     && receipts[0].PreviewDigest == prepared!.Preview.PreviewDigest
                     && receipts[0].Draft.Lines.Single().OptionId == pistol.OptionId,
                     "manual-loadout-receipt-unverified");
+                if (mixedGear)
+                {
+                    var retained = runtime.Services.GetRequiredService<ICharacterCreationGearService>()
+                        .Load(new(runtime.Id));
+                    Check(retained.Outcome == CharacterCreationGearOutcomes.Available
+                        && retained.Value?.PendingDraft is { } retainedDraft
+                        && retainedDraft.DraftDigest == ordinaryGearDraftDigest
+                        && retainedDraft.Lines is { Count: 1 }
+                        && retainedDraft.Lines[0].OptionId == ordinaryGearId
+                        && retainedDraft.Lines[0].Quantity == 2
+                        && retainedDraft.Lines[0].TotalCost == 200
+                        && purchased.Document.AuxiliaryState.CharacterCreationGearReceipts is { Count: 1 }
+                        && purchased.Document.AuxiliaryState.CharacterCreationGearReceipts[0].Receipt.ReceiptDigest
+                            == beforeLoadout.Document.AuxiliaryState.CharacterCreationGearReceipts![0].Receipt.ReceiptDigest
+                        && receipts is { Count: 1 } && receipts[0].Draft.PurchaseCost == 200,
+                        "mixed-purchases-not-retained");
+                    Console.WriteLine("PASS armed-play-manual code=mixed-gear-loadout-retained; managed-maui-only");
+                }
             }
             finally { IssuedPageLifecycle(gearPage, "OnDisappearing"); }
 
             // Seal the empty ordinary Gear basket through the same actual service
             // used by ReadyContext. The pistol is the separate, saved loadout receipt.
-            Progress("confirm-empty-gear");
-            var gear = runtime.Services.GetRequiredService<ICharacterCreationGearService>();
-            var gearPreview = gear.Preview(new(gear.Load(new(runtime.Id)).Value!.Binding, [])).Value!;
-            var gearReceipt = gear.Confirm(new(gearPreview.Binding, [], gearPreview.PreviewDigest,
-                "manual-armed-empty-gear", true));
-            Check(gearReceipt.Outcome == CharacterCreationGearOutcomes.Applied, "gear-stage-unconfirmed");
+            if (!mixedGear)
+            {
+                Progress("confirm-empty-gear");
+                var gear = runtime.Services.GetRequiredService<ICharacterCreationGearService>();
+                var gearPreview = gear.Preview(new(gear.Load(new(runtime.Id)).Value!.Binding, [])).Value!;
+                var gearReceipt = gear.Confirm(new(gearPreview.Binding, [], gearPreview.PreviewDigest,
+                    "manual-armed-empty-gear", true));
+                Check(gearReceipt.Outcome == CharacterCreationGearOutcomes.Applied, "gear-stage-unconfirmed");
+            }
             Progress("manual-finalization");
             await runtime.Shell.InitializeAsync(default);
             await runtime.Presenter.InitializeAsync(default);
@@ -531,6 +570,67 @@ internal static partial class AfterRunAuthorityHarness
                 Console.WriteLine("PASS armed-play-manual code=third-fire-checkpoint-fresh-store-readback; managed-maui-only");
             }
             finally { panel?.Disappear(); }
+
+            async Task SaveOrdinaryGearAsync()
+            {
+                Progress("confirm-ordinary-gear");
+                var ordinaryGear = runtime.Services.GetRequiredService<ICharacterCreationGearService>();
+                var state = ordinaryGear.Load(new(runtime.Id));
+                Check(state.Outcome == CharacterCreationGearOutcomes.Available
+                    && state.Value is { CanEdit: true }, "ordinary-gear-unavailable");
+                var option = state.Value!.Authority.Options.SingleOrDefault(row => row.OptionId == ordinaryGearId);
+                Check(option is not null && option.Name == "Micro-Transceiver"
+                    && option.SourceId == Guid.Parse("d1fca845-ae01-4b39-a176-1506da699e0e")
+                    && option.IsSelectable && option.PricingIsExact && option.AvailabilityIsExact
+                    && option.Blockers.Count == 0, "ordinary-gear-option-unavailable");
+                CharacterCreationGearSelection[] basket = [new(ordinaryGearId, 2)];
+                var files = CompletionFiles(runtime);
+                var review = ordinaryGear.Preview(new(state.Value.Binding, basket));
+                Check(review.Outcome == CharacterCreationGearOutcomes.Available
+                    && review.Value is { CanConfirm: true } && review.Value.Blockers.Count == 0,
+                    "ordinary-gear-review-unavailable");
+                var preview = review.Value!;
+                Check(preview.After.Lines is { Count: 1 }
+                    && preview.After.Lines[0].OptionId == ordinaryGearId
+                    && preview.After.Lines[0].Quantity == 2 && preview.After.Lines[0].TotalCost == 200
+                    && preview.BudgetAfter.IsExact && preview.BudgetAfter.BasketCost == 200
+                    && preview.BudgetAfter.Overspend == 0,
+                    "ordinary-gear-quote-unverified");
+                mixedStartingNuyen = preview.BudgetAfter.TotalStartingNuyen;
+                Check(preview.BudgetAfter.RemainingNuyen == mixedStartingNuyen - 200,
+                    "ordinary-gear-budget-unverified");
+                AssertCompletionFilesUnchanged(runtime, files);
+                var confirmed = ordinaryGear.Confirm(new(preview.Binding, basket, preview.PreviewDigest,
+                    "manual-armed-mixed-gear", true));
+                Check(confirmed.Outcome == CharacterCreationGearOutcomes.Applied
+                    && confirmed.Value is not null && confirmed.Value.PreviewDigest == preview.PreviewDigest
+                    && confirmed.Value.LineCount == 1 && confirmed.Value.BasketCost == 200,
+                    "ordinary-gear-receipt-unverified");
+                beforeLoadout = store.Get(runtime.Id).Value!;
+                var savedGear = ordinaryGear.Load(new(runtime.Id));
+                ordinaryGearDraftDigest = confirmed.Value!.DraftDigest;
+                Check(beforeLoadout.ContentRevision == initial.ContentRevision + 1
+                    && beforeLoadout.SavedRevision == beforeLoadout.ContentRevision
+                    && beforeLoadout.Document.Content == initial.Document.Content
+                    && beforeLoadout.Document.AuxiliaryState.CharacterCreationGearReceipts is { Count: 1 }
+                    && beforeLoadout.Document.AuxiliaryState.CharacterCreationGearReceipts[0].Receipt.ReceiptDigest
+                        == confirmed.Value.ReceiptDigest
+                    && savedGear.Outcome == CharacterCreationGearOutcomes.Available
+                    && savedGear.Value?.PendingDraft is { } savedDraft
+                    && savedDraft.DraftDigest == ordinaryGearDraftDigest
+                    && savedDraft.Lines is { Count: 1 }
+                    && savedDraft.Lines[0].OptionId == ordinaryGearId
+                    && savedDraft.Lines[0].Quantity == 2
+                    && savedDraft.Lines[0].TotalCost == 200,
+                    "ordinary-gear-save-unverified");
+                await runtime.Shell.InitializeAsync(default);
+                await runtime.Presenter.InitializeAsync(default);
+                await runtime.Presenter.LoadAsync(runtime.Id, default);
+                Check(coordinator.State.DisplayOwnerContext == owner && !coordinator.State.IsDirty
+                    && coordinator.State.ContentRevision == beforeLoadout.ContentRevision
+                    && coordinator.State.SavedRevision == beforeLoadout.SavedRevision,
+                    "ordinary-gear-display-stale");
+            }
         }));
     }
 
