@@ -299,7 +299,7 @@ internal static partial class AfterRunAuthorityHarness
                         "Stopping a preview must return to the same usable equipped action.");
                     Console.WriteLine("PASS armed-play code=live-preview-stopped-unchanged; managed-maui-only");
                     await VerifyArmedPlayFireBackReentryAsync(runtime, page, panel, presenter, frame,
-                        fireButton.AutomationId!, application.Window, recoveryOwners, ui, Progress);
+                        fireButton.AutomationId!, recoveryOwners, ui, Progress);
                     CheckOverview();
                     Require(account.Requests == 0, "Back and re-entry must not make account provider requests.");
                     panel.Disappear();
@@ -373,14 +373,20 @@ internal static partial class AfterRunAuthorityHarness
 
     private static async Task VerifyArmedPlayFireBackReentryAsync(NativeRewardRuntime runtime,
         Sr5TableWizardPage page, Sr5LocalPlayPanel panel, Sr5LocalPlayPresenter presenter,
-        Sr5LocalPlayFrame frame, string fireId, Window window,
+        Sr5LocalPlayFrame frame, string fireId,
         ArmedPlayRecoveryOwnerProbe owners, IssuedPageUiContext ui, Action<string> progress)
     {
-        // Keep the shipping page's confirmation delegate. Observe only its real
-        // private Window transport, declining any unexpected confirmation.
-        window.Page = page;
+        // The panel has already been admitted. Replacing an active Window's Page
+        // invokes OnAppearing again, racing this Fire with a second Play read.
+        // Attach the real alert transport without activating a second appearance.
+        var window = new Window(page);
         using var alerts = new IssuedPageAlerts(page, window, confirm: args => args.SetResult(false));
         await alerts.PreflightAsync();
+        Require(ReferenceEquals(ArmedPanelField(panel, "_presenter"), presenter)
+            && presenter.IsCurrent(frame) && !presenter.IsBusy
+            && ArmedPanelField(panel, "_openingPlay") is false,
+            "Attaching the alert transport must preserve the admitted Fire frame.");
+        progress("fire-back-alert-ready");
         string before = ArmedPlayPersistence(runtime, frame.Context.Owner, frame.Context.CharacterId);
         string ammunitionBefore = JsonSerializer.Serialize(frame.Snapshot.Play?.Ammunition);
         var filesBefore = CompletionFiles(runtime);
