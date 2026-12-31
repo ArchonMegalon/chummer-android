@@ -1889,6 +1889,7 @@ internal static partial class AfterRunAuthorityHarness
             Convert.ToBase64String(issuer.ExportSubjectPublicKeyInfo()), AndroidPrivateFileDurability.SyncDirectory);
         await using var fixture = await NativeContinuationFixture.CreateAsync(contentRoot,
             recoveryConfiguration: configuration);
+        var originalOwner = fixture.Owner;
         const string decision = "preserve-local-and-adopt-incoming/v1";
         var workspace = fixture.Exported.Snapshot.Workspace;
         var binding = new WorkspacePrivateRuleSourceClosureBinding(WorkspacePrivateRuleSourceClosureBinding.SchemaV2,
@@ -1897,7 +1898,8 @@ internal static partial class AfterRunAuthorityHarness
             { CurrentEnvironmentDigest = "sha256:" + new string('b', 64) };
         var transfer = new WorkspaceRuleEnvironmentTransfer(WorkspaceRuleEnvironmentTransfer.SchemaV1, binding, 4096);
         Guid operation = Guid.NewGuid();
-        string admission = "sha256:" + new string('c', 64);
+        // Match Core's unprefixed admission digest. Only closure and environment digests use sha256:.
+        string admission = new string('c', 64);
         string before = fixture.TargetBytes();
         var local = new FileWorkspaceStore(fixture.Runtime.StateDirectory).Get(fixture.Owner.Owner, fixture.Id).Value;
         Require(local is { ContentRevision: 2, SavedRevision: 1 } && local.LocalHistory?.LastRestore is null,
@@ -1916,6 +1918,13 @@ internal static partial class AfterRunAuthorityHarness
             throw new InvalidOperationException("A saved amendment decision cannot authorize a private source request.");
         };
         await fixture.RestartRestoreRecoveryAsync(contentRoot);
+        Require(fixture.Owner.IsValid && fixture.Owner.Owner == originalOwner.Owner,
+            "Restart recovery must remain in the original account's workspace partition.");
+        Require(fixture.Account.Owner.Capture() == fixture.Owner
+            && fixture.Runtime.Services.GetRequiredService<IOwnerContextAccessor>() is IOwnerContextLeaseAccessor liveOwners
+            && liveOwners.Capture() == fixture.Owner
+            && fixture.Runtime.Coordinator.State.Session.OwnerContext == fixture.Owner,
+            "Restart recovery must use the current account, runtime and session owner stamp.");
         var restarted = new AndroidRuleEnvironmentTransferJournal(fixture.Runtime.StateDirectory);
         Require(restarted.ReadRestore(fixture.Owner, fixture.Id) == original && original.Decision == decision
             && fixture.TargetBytes() == before,
@@ -1925,7 +1934,10 @@ internal static partial class AfterRunAuthorityHarness
         var proof = await fixture.RecoveryRules!.RecoverAsync(fixture.Owner, fixture.Id, operation, admission, default);
         Require(proof.Outcome == WorkspaceContinuationRestoreOutcome.RecoveryProofMissing
             && proof.Receipt is null && proof.RuleUpdate is null,
-            "The real client must forward missing Core proof without inventing amendment progress or authority.");
+            "The real client must forward missing Core proof without inventing amendment progress or authority. "
+            + $"Outcome={proof.Outcome}; ownerCurrent={fixture.Account.Owner.Capture() == fixture.Owner}; "
+            + $"ruleUpdateState={proof.RuleUpdate?.State.ToString() ?? "None"}; "
+            + $"receiptPresent={proof.Receipt is not null}; ruleUpdatePresent={proof.RuleUpdate is not null}.");
         int lists = fixture.Account.SignedLists;
         int statuses = fixture.Account.SignedStatuses;
         int groups = fixture.Account.SignedGroupLists;
@@ -2034,6 +2046,7 @@ internal static partial class AfterRunAuthorityHarness
 
         private NativeRewardRuntime CreateRuntime(string contentRoot)
             => new(contentRoot, linkedOwners: Account.Owner, creationBootstrap: true, accountService: Account.Service,
+                retainedRuleSources: _recoveryConfiguration is not null,
                 retainedStateDirectory: _recoveryDirectory?.FullName, originTrustConfiguration: _recoveryConfiguration,
                 ruleEnvironmentsFactory: _recoveryConfiguration is null ? null : services => RecoveryRules =
                     NativeRecoveryResumeSpy.Wrap(
@@ -2048,6 +2061,12 @@ internal static partial class AfterRunAuthorityHarness
             Runtime = CreateRuntime(contentRoot);
             await InitializeReceivedAmendedRuntimeAsync(Runtime);
             await Runtime.Coordinator.RefreshLinkedDataAsync();
+            // Hydration may replace the stamp even for the same account. Keep
+            // the account partition fixed, then use its current lease identity.
+            var currentOwner = Account.Owner.Capture();
+            Require(currentOwner.IsValid && currentOwner.Owner == Owner.Owner,
+                "Restart changed the recovery fixture's account partition.");
+            Owner = currentOwner;
             Character = Runtime.Coordinator.OnlineCharacters.Single(item => item.WorkspaceId == Id.Value);
         }
 
