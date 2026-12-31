@@ -1146,13 +1146,57 @@ internal static partial class AfterRunAuthorityHarness
         {
             var table = new PhoneTablePage(runtime.Coordinator);
             var flow = await OpenAsync(table);
+            var store = new FileWorkspaceStore(runtime.StateDirectory);
+            var original = store.Get(workspaceId).Value!;
+            var originalDraft = model.Draft;
+            var originalReview = model.Review;
+            var originalOperation = model.OperationId;
+            var originalReward = model.RewardId;
+            var originalCheckpoint = model.Checkpoint;
+            var originalHandoff = model.Handoff;
+            var admittedLifetime = (CancellationTokenSource)typeof(Sr5AfterRunRewardWizardPage)
+                .GetField("_lifetime", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(flow.Page)!;
+            var retainedConfirm = RewardElement<Button>(View(flow.Page), "sr5-reward-confirm");
+            Require(retainedConfirm.IsVisible && retainedConfirm.IsEnabled,
+                "SETUP: real Confirm handler unavailable before navigation cover.");
+            async Task DeniedConfirmationAsync(string scenario)
+            {
+                Require(!admittedLifetime.IsCancellationRequested && ReferenceEquals(admittedLifetime,
+                        typeof(Sr5AfterRunRewardWizardPage).GetField("_lifetime", BindingFlags.Instance | BindingFlags.NonPublic)!
+                            .GetValue(flow.Page)),
+                    "SETUP: navigation cover must preserve the admitted lifetime: " + scenario);
+                var stack = flow.Navigation.Navigation.NavigationStack.ToArray();
+                var modals = flow.Navigation.Navigation.ModalStack.ToArray();
+                await ui.BeginAsyncVoid(() => RewardPropagateClick(retainedConfirm));
+                await ui.DrainDispatchedAsyncVoidAsync();
+                Require(probe.CommitCalls == 0 && probe.Lookups.Count == 0 && runtime.Settings.RejectedWrites == 0,
+                    scenario + " dispatched reward work or attempted a presenter write.");
+                Require(model.CanConfirm && !model.HasRetainedIntent && model.Draft == originalDraft
+                    && ReferenceEquals(model.Review, originalReview) && model.OperationId == originalOperation
+                    && model.RewardId == originalReward && ReferenceEquals(model.Checkpoint, originalCheckpoint)
+                    && ReferenceEquals(model.Handoff, originalHandoff),
+                    scenario + " replaced the original review or reward operation.");
+                Require(flow.Navigation.Navigation.NavigationStack.SequenceEqual(stack)
+                    && flow.Navigation.Navigation.ModalStack.SequenceEqual(modals), scenario + " changed navigation.");
+                RequireSameRewardDocument(original, store.Get(workspaceId).Value!);
+            }
             runtime.Settings.FailSelectedWorkspaceWrite = true;
-            try { await ClickAsync(flow.Page, "confirm"); }
+            try
+            {
+                await flow.Navigation.Navigation.PushModalAsync(new ContentPage(), animated: false);
+                await DeniedConfirmationAsync("Modal-covered retained Confirm");
+                await flow.Navigation.Navigation.PopModalAsync(animated: false);
+                await flow.Navigation.PushAsync(new ContentPage(), animated: false);
+                await DeniedConfirmationAsync("Stack-covered retained Confirm");
+                await flow.Navigation.PopAsync(animated: false);
+                await ClickAsync(flow.Page, "confirm");
+            }
             finally { runtime.Settings.FailSelectedWorkspaceWrite = false; }
             Require(model.Status == Sr5AfterRunRewardPhoneStatus.RefreshRequired && !model.CanContinue
-                && model.Checkpoint?.Phase == Sr5AfterRunRewardCheckpointPhase.Applied && probe.CommitCalls == 1,
+                && model.Checkpoint?.Phase == Sr5AfterRunRewardCheckpointPhase.Applied && probe.CommitCalls == 1
+                && runtime.Settings.RejectedWrites == 1 && model.OperationId == originalOperation
+                && model.RewardId == originalReward,
                 "SETUP: real reward must be committed with its presenter refresh interrupted.");
-            var store = new FileWorkspaceStore(runtime.StateDirectory);
             var saved = store.Get(runtime.Id).Value!;
             var operation = model.OperationId;
             var digest = model.Checkpoint!.CommandDigest;
@@ -1213,7 +1257,7 @@ internal static partial class AfterRunAuthorityHarness
             Require(!model.CanContinue, "SETUP: selection switch retained continuation authority.");
             await DeniedAsync(stale, "Changed runner Done");
             Unchanged();
-            Console.WriteLine("PASS actual reward Done: recovered Table-to-Career, safe Back, adjacent Career/root, stale/departed/covered/modal/repeated refusal, one Core commit and retained operation");
+            Console.WriteLine("PASS actual reward Done: retained Confirm refused under modal/stack cover, recovered Table-to-Career, safe Back, adjacent Career/root, stale/departed/covered/modal/repeated refusal, one Core commit and retained operation");
         }
         finally
         {
