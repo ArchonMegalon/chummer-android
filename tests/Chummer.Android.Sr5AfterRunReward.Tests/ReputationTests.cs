@@ -332,6 +332,7 @@ internal static partial class ReputationTests
     private static async Task SupersededCommand(bool loseAcknowledgement)
     {
         using var f = new Fixture();
+        var runner = f.Authority.Current;
         var review = await f.Review();
         var operation = review.Preview.Command.Request.OperationId;
         f.Core.BeforeCommit = _ => f.SavedEdit();
@@ -341,13 +342,33 @@ internal static partial class ReputationTests
         if (loseAcknowledgement) f.Backend.LoseAtWrite = f.Backend.Writes + 1;
         Equal(Sr5CareerReputationResolutionStatus.Superseded, (await f.Coordinator.CloseSupersededAsync(operation)).Status);
         Equal("", f.Owner.Read());
-        Equal(0, (await f.Coordinator.InspectAsync()).History.Count);
-        Equal(1, (await f.Coordinator.InspectAsync()).SupersededHistory.Count);
+        var closed = await f.Coordinator.InspectAsync();
+        Equal(0, closed.History.Count);
+        Equal(1, closed.SupersededHistory.Count);
+        Check(closed.RecoveryRequired is null);
         Equal(Sr5CareerReputationResolutionStatus.Superseded, (await f.Coordinator.RetryAsync(operation)).Status);
         Equal(1, f.Core.Commits); // the rejected old CAS was called only once
         var before = f.Store.Get(f.Id).Value!;
         Equal("3", XElement.Parse(before.Document.Content).Element("streetcred")!.Value);
         Check(before.Document.AuxiliaryState.CharacterCareerReputationReceipts is not { Count: > 0 });
+        string saved = JsonSerializer.Serialize(before);
+        string path = Path.Combine(f.Root, "sr5-career-reputation.v1.json");
+        string journal = File.ReadAllText(path);
+        var cold = f.ReopenCoordinator();
+        var reopened = await cold.InspectAsync();
+        Equal(runner, f.Authority.Current);
+        Equal(runner.OwnerId, reopened.SupersededHistory.Single().OwnerId);
+        Equal(operation, reopened.SupersededHistory.Single().Command.Request.OperationId);
+        Equal(JsonSerializer.Serialize(closed), JsonSerializer.Serialize(reopened));
+        Equal(Sr5CareerReputationResolutionStatus.Superseded, (await cold.ConfirmAsync(review)).Status);
+        Equal(Sr5CareerReputationResolutionStatus.Superseded, (await cold.RetryAsync(operation)).Status);
+        Equal(1, f.Core.Commits);
+        Equal("", f.Owner.Read());
+        Equal(saved, JsonSerializer.Serialize(f.Store.Get(f.Id).Value));
+        Equal(journal, File.ReadAllText(path));
+        var after = await cold.InspectAsync();
+        Check(after.RecoveryRequired is null);
+        Equal(JsonSerializer.Serialize(closed), JsonSerializer.Serialize(after));
         f.Authority.Current = f.Authority.Current with { ContentRevision = 2, SavedRevision = 2 };
         Recorded(await f.Coordinator.ConfirmAsync(await f.Review()));
         Equal(1, (await f.Coordinator.InspectAsync()).History.Count);
@@ -484,13 +505,20 @@ internal static partial class ReputationTests
     private static async Task PhoneCold()
     {
         using var f = new Fixture();
+        var runner = f.Authority.Current;
         var original = await PhoneReview(f);
         f.Core.BeforeCommit = _ => throw new IOException("Did not enter Core.");
         await original.ConfirmAsync();
-        var cold = f.Phone();
+        var coordinator = f.ReopenCoordinator();
+        var cold = f.Phone(coordinator);
         await cold.InitializeAsync();
+        Equal(runner, f.Authority.Current);
         Equal(Sr5CareerReputationPhoneStatus.Pending, cold.Status);
         Equal(original.OperationId, cold.OperationId);
+        Equal(runner.OwnerId, cold.Checkpoint!.OwnerId);
+        Check(cold.HasRetainedIntent);
+        Equal(0, cold.History.Count);
+        Equal(0, cold.SupersededHistory.Count);
         Check(!cold.CanEdit && !cold.CanConfirm && cold.CanRecover && cold.CanRetry);
         Equal(0, f.Core.Commits);
         f.Core.BeforeCommit = null;
@@ -499,6 +527,11 @@ internal static partial class ReputationTests
         await cold.RetryAsync();
         Equal(Sr5CareerReputationPhoneStatus.Recorded, cold.Status);
         Equal(1, f.Core.Commits);
+        var state = await coordinator.InspectAsync();
+        Check(state.RecoveryRequired is null);
+        Equal(original.OperationId, state.History.Single().Command.Request.OperationId);
+        Equal(0, state.SupersededHistory.Count);
+        Equal("", f.Owner.Read());
     }
 
     private static async Task PhoneRefreshFailure()
@@ -593,7 +626,10 @@ internal static partial class ReputationTests
             Coordinator = new(Core, Authority, Journal);
             Refresh = new(this);
         }
-        public Sr5CareerReputationPhoneModel Phone() => new(Coordinator, Authority, Refresh);
+        public Sr5CareerReputationCoordinator ReopenCoordinator() => new(Core, Authority,
+            new Sr5CareerReputationJournal(new FileSr5CareerCommandJournalBackend(Root, Sr5CareerCommandJournalDomain.Reputation),
+                new Sr5CareerMutationOwnerStore(Owner), Core));
+        public Sr5CareerReputationPhoneModel Phone(Sr5CareerReputationCoordinator? coordinator = null) => new(coordinator ?? Coordinator, Authority, Refresh);
         public CharacterCareerReputationRequest Request() => new(Id, Guid.NewGuid(), CharacterCareerReputationOperation.AdjustManualAwards, new(1, -1, 2), "After Run consequence");
         public async Task<Sr5CareerReputationReview> Review()
         { var result = await Coordinator.PreviewAsync(Request()); return result.Review ?? throw new InvalidOperationException(result.Error); }
