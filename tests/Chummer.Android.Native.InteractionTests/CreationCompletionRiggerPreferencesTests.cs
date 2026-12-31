@@ -26,7 +26,8 @@ internal static partial class AfterRunAuthorityHarness
     private enum RiggerPreferenceContinuationCase
     {
         RunnerRoundTrip, RealRefreshWhileEditing,
-        RenewedSession, ChangedRunner, ChangedOwner, ReloadedProfileConsent
+        RenewedSession, ChangedRunner, ChangedOwner, ReloadedProfileConsent,
+        VerifiedOriginalRecovery
     }
 
     internal static async Task RunRiggerPreferencesAsync(string contentRoot)
@@ -542,6 +543,12 @@ internal static partial class AfterRunAuthorityHarness
         WorkspaceStoredDocument saved, IReadOnlyDictionary<string, string> files,
         RiggerPreferenceContinuationCase scenario, CharacterWorkspaceId? otherWorkspace, Func<Button, Task> clickAsync)
     {
+        if (scenario == RiggerPreferenceContinuationCase.VerifiedOriginalRecovery)
+        {
+            await CheckRiggerVerifiedOriginalRecoveryAsync(ui, runtime, fixture, peer, service, page,
+                alerts, saved, files, clickAsync);
+            return;
+        }
         var coordinator = runtime.Coordinator;
         var owner = fixture.Owner.Capture();
         long selection = coordinator.SaveFeedbackContext.Selection;
@@ -858,6 +865,300 @@ internal static partial class AfterRunAuthorityHarness
                 && !MinimalVisible(page).Any(row => row.AutomationId is "creation-completion-vehicle-continue"
                     or "creation-completion-ai-request" or "creation-completion-ai-status" or "creation-completion-ai-resume"),
                 "A changed runner or owner must reject the held continuation without consent, dispatch, custody or inherited controls.");
+        }
+    }
+
+    // Local synthetic HTTP advice; both the equipment quote and recovered draft
+    // must pass the stock owner-bound Core services. No provider or device work.
+    private static async Task CheckRiggerVerifiedOriginalRecoveryAsync(IssuedPageUiContext ui,
+        NativeRewardRuntime runtime, ContinuationAccountFixture fixture, NativeQualityPeerCounters peer,
+        CompletionServiceProbe service, CreationCompletionPage page, IssuedPageAlerts alerts,
+        WorkspaceStoredDocument saved, IReadOnlyDictionary<string, string> files, Func<Button, Task> clickAsync)
+    {
+        var coordinator = runtime.Coordinator;
+        var owner = fixture.Owner.Capture();
+        long selection = coordinator.SaveFeedbackContext.Selection;
+        long appearance = IssuedPageField<long>(page, "_appearanceGeneration");
+        var requirements = new CharacterCreationVehicleRequirements(CharacterCreationMobilityRequirement.OwnedTransport,
+            CharacterCreationDroneRequirement.OwnedDrone, 3, 1, true);
+        var respond = fixture.CompletionResponse!;
+        var observe = coordinator.ObserveNativeIntentRoundtrip1480;
+        CompletionOodaPreparedContext? prepared = null;
+        CompletionRoundRequest? open = null;
+        CompletionRoundResponse? selected = null;
+        CharacterCreationCompletionPlanRequest? candidate = null;
+        string? advice = null;
+        DateTimeOffset deadline = default;
+        var commands = new List<(string Path, CompletionRoundRequest Command)>();
+        var scope = Enum.GetValues<CompletionOodaAspect>()
+            .Select(aspect => new CompletionOodaScope(aspect, CompletionOodaRequirement.Evaluate)).ToArray();
+        coordinator.ObserveNativeIntentRoundtrip1480 = (a, b, local, remote) =>
+        {
+            observe?.Invoke(a, b, local, remote);
+            Require(local.Intent.VehicleRequirements == requirements && local.Intent.ArchetypeId == CompletionAssistantRules.Rigger,
+                "SETUP: real preparation lost the consented Rigger requirements.");
+            prepared = local with { Campaign = null, RuleSources = null, FreshEvaluation = null, OriginalReviewAdmission = null };
+        };
+
+        CompletionQualityBundleQuote Quote(CompletionQualityBundleSelection choice)
+        {
+            var binding = prepared!.AuthorizedBaseline.CampaignAuthority!;
+            var reader = ActivatorUtilities.CreateInstance<WorkspaceContinuationCompletionReader>(runtime.Services);
+            using var lifetime = new CancellationTokenSource(TimeSpan.FromSeconds(open!.Open!.Limits.MaximumSeconds));
+            var exported = new WorkspaceContinuationExportService(runtime.Services.GetRequiredService<IWorkspaceStore>(),
+                fixture.Owner).Export(owner, saved.Id);
+            Require(exported.Success && exported.Value?.SnapshotDigest == open.Open.Selection.ContinuationDigest,
+                "SETUP: Rigger quote must use the original saved continuation.");
+            byte[] bytes = WorkspaceContinuationCodec.Encode(exported.Value!, 512 * 1024);
+            try
+            {
+                return reader.EvaluateCompletionInputs(owner, bytes, 512 * 1024,
+                    CharacterCreationCompletionReviewSchemas.RuleSourceExecutionV4, (fresh, sources) =>
+                    {
+                        Require(fresh.Success && fresh.Identity == binding.RetainedIdentity && sources is not null,
+                            "SETUP: stock Rigger quote lost its retained rule sources.");
+                        var live = prepared with { Inputs = fresh.Inputs!, RuleSources = sources,
+                            Campaign = new(binding, (phase, token) => CharacterCreationCampaignExecutionContext.Capture(
+                                new NativeQualityPeerCampaign8539(binding, phase, () => fixture.Owner.Capture() == owner), phase, token)),
+                            FreshEvaluation = new((run, token) => { token.ThrowIfCancellationRequested(); run(fresh.Inputs!, sources); }) };
+                        var result = CompletionQualityBundleReview.Prepare(live, candidate!, choice, scope, lifetime.Token);
+                        Require(result.Quote is not null,
+                            "SETUP: stock Rigger quote unavailable: " + string.Join(",", result.Blockers));
+                        return result.Quote!;
+                    }, lifetime.Token, sourcebookSelection: true);
+            }
+            finally { CryptographicOperations.ZeroMemory(bytes); }
+        }
+
+        fixture.CompletionResponse = (path, body) =>
+        {
+            var command = body.Deserialize<CompletionRoundRequest>(RoundTestJson)!;
+            commands.Add((path, command));
+            string route = path.Split('/').Last();
+            if (route == "open")
+            {
+                Require(open is null && command.Open?.Intent.VehicleRequirements == requirements,
+                    "Only one typed Open with the reviewed Rigger preferences is authorized.");
+                open = command;
+                deadline = DateTimeOffset.UtcNow.AddSeconds(open.Open!.Limits.MaximumSeconds);
+                using var response = respond(path, body); // Reuse the controlled peer's Open/custody checks.
+                return CompletionReply(CompletionObservation(open) with { DeadlineUtc = deadline, Limits = open.Open.Limits });
+            }
+            if (route == "round")
+            {
+                peer.RoundCalls++;
+                Require(peer.RoundCalls == 1 && command.Round == 1 && command.OpenId == open!.OpenId
+                    && runtime.CompletionCustody.ReadActiveRounds().Single().LastCommand == command,
+                    "Rigger recovery must never submit another provider round.");
+                var retained = runtime.CompletionCustody.ReadActiveRounds().Single();
+                advice = HostedDraftQualityDecision(prepared!, retained.ScopeDigest, []);
+                var intent = prepared!.Intent;
+                var observation = new CompletionOodaObservation(retained.ScopeDigest, 1, prepared.Inputs.SnapshotDigest,
+                    intent.ArchetypeId, intent.Concept, intent.SecondaryRole, intent.PlayStyle, scope, [])
+                    { Inputs = prepared.Inputs, AuthorizedBaseline = prepared.AuthorizedBaseline };
+                Require(CompletionOodaDecisionReader.TryReadCandidateAdvice(System.Text.Encoding.UTF8.GetBytes(advice),
+                    observation, "candidate-a", out var parsed, out var error), "SETUP: Rigger advice is invalid: " + error);
+                Require(CompletionOodaRuntime.ValidateAdviceCandidate(prepared.Inputs, intent, prepared.AuthorizedBaseline,
+                    scope, parsed!) is null, "SETUP: Rigger advice exceeded the actual edit permissions.");
+                candidate = parsed!.Request;
+                selected = CompletionObservation(open!, 3, 2) with
+                {
+                    State = "AwaitingQualities", CanDispatch = false, PaidStatus = "Completed",
+                    Feedback = [new("candidate-a", "Success", [], new string('a', 64))],
+                    Progress = "quality-review-required", DeadlineUtc = deadline, Limits = open!.Open!.Limits,
+                    QualityBundle = new(0, "awaiting-review", deadline.AddHours(24).AddSeconds(-open.Open.Limits.MaximumSeconds), null, null)
+                };
+                return CompletionReply(selected);
+            }
+            if (route is "quality-status" or "status")
+            {
+                peer.QualityReads++;
+                if (selected?.QualityBundle?.State == "confirmed") peer.ConfirmedQualityReads++;
+                Require(command.OpenId == open!.OpenId && command.Open is null && command.Round is null && command.Quality is null,
+                    "Rigger status must read only the original operation.");
+                if (selected!.QualityBundle!.Quote is null)
+                {
+                    var choice = new CompletionQualityBundleSelection("suggested", prepared!.Inputs.SnapshotDigest,
+                        CompletionQualityBundleReview.CandidateDigest(candidate!), candidate!.QualityOptionIds.ToArray(), [], [])
+                        { SupportsQualityContactReviewV1 = open.SupportsQualityContactReviewV1 };
+                    var initial = Quote(choice);
+                    var equipment = initial.Equipment
+                        ?? throw new InvalidOperationException("SETUP: stock Rigger quote has no equipment offers: " + string.Join(",", initial.Blockers));
+                    var offer = equipment.Vehicles.Where(option => option.Requirements == requirements)
+                        .OrderBy(option => option.Cost).ThenBy(option => option.Id, StringComparer.Ordinal).FirstOrDefault();
+                    Require(offer is not null && equipment.Ammunition.Count == 0,
+                        "SETUP: stock quote has no three-seat/Pilot-1 owned transport/drone offer or needs ammunition selection: "
+                        + string.Join(",", initial.Blockers));
+                    var selectedEquipment = CompletionEquipmentChoices.Choose(equipment, null, offer!.Id);
+                    choice = choice with { Equipment = selectedEquipment };
+                    var quoted = Quote(choice);
+                    Require(CompletionEquipmentChoices.IsValid(selectedEquipment)
+                        && quoted.Equipment is { } reviewedEquipment
+                        && reviewedEquipment.ChoicesDigest == selectedEquipment.ChoicesDigest
+                        && reviewedEquipment.Vehicles.Any(option => option.Id == selectedEquipment.VehicleOptionId
+                            && option.Requirements == requirements),
+                        "SETUP: fresh stock quote changed the selected Rigger transport/drone requirements.");
+                    Require(quoted.CanConfirm && quoted.Blockers.Count == 0,
+                        "SETUP: stock Rigger equipment cannot be confirmed: " + string.Join(",", quoted.Blockers));
+                    selected = selected with { QualityBundle = selected.QualityBundle with
+                        { State = "awaiting-confirmation", Selection = choice, Quote = quoted } };
+                }
+                return CompletionReply(selected);
+            }
+            Require(route == "quality-confirm", "Unexpected Rigger mutation: " + route);
+            peer.QualityConfirmCalls++;
+            var quality = command.Quality!;
+            Require(peer.QualityConfirmCalls == 1 && JsonSerializer.Serialize(
+                runtime.CompletionCustody.ReadActiveRounds().Single().Quality?.PendingCommand, RoundTestJson)
+                == JsonSerializer.Serialize(command, RoundTestJson), "Quality confirmation must have exact durable custody once.");
+            var quote = Quote(quality.Selection);
+            Require(quote.CanConfirm && quality.ExpectedReviewDigest == quote.ReviewDigest,
+                "SETUP: fresh stock Rigger confirmation failed: " + string.Join(",", quote.Blockers));
+            selected = selected! with
+            {
+                State = "ReadyForReview", Progress = "review-ready",
+                QualityBundle = new(quality.ExpectedRevision + 1, "confirmed", selected.QualityBundle!.ExpiresUtc,
+                    quality.Selection, quote) { LastOperation = new(quality.OperationId, route,
+                        AndroidAccountLinkService.CompletionQualityCommandDigest(quality), quality.ExpectedRevision + 1) },
+                CandidateAdvice = new("candidate-a", advice!)
+                    { CandidateRound = 1, AcceptedQualities = quality.Selection, QualityReviewDigest = quote.ReviewDigest }
+            };
+            Require(AndroidAccountLinkService.ValidCompletionQualityObservation(selected, command),
+                "SETUP: Rigger confirmation must satisfy the actual transport contract.");
+            peer.ConfirmedQualityOptionIds = quality.Selection.SelectedOptionIds.ToArray();
+            return CompletionReply(selected);
+        };
+        // The account client can translate a failed local peer into an unavailable
+        // response. Preserve the concrete stock-quote failure for this test's report.
+        var riggerRespond = fixture.CompletionResponse;
+        Exception? peerFailure = null;
+        fixture.CompletionResponse = (path, body) =>
+        {
+            try { return riggerRespond!(path, body); }
+            catch (Exception error) when (error is not OutOfMemoryException)
+            {
+                peerFailure = error;
+                throw;
+            }
+        };
+
+        try
+        {
+            int preferences = fixture.StarterAiPreferenceReads, consents = alerts.Titles.Count;
+            var request = CompletionPageControl<Button>(page, "creation-completion-ai-request");
+            await clickAsync(request);
+            T Field<T>(string id) where T : VisualElement => CompletionPageControl<T>(page, "creation-completion-vehicle-" + id);
+            Field<Picker>("transport").SelectedIndex = Field<Picker>("drones").SelectedIndex = 1;
+            Field<Entry>("seats").Text = "3";
+            Field<Entry>("pilot").Text = "1";
+            Field<Switch>("purchases").IsToggled = true;
+            var accept = Field<Button>("continue");
+            await clickAsync(accept);
+            Require(peerFailure is null, "SETUP: real stock Rigger quote failed: " + peerFailure?.Message);
+            Require(peer.OpenCalls == 1 && peer.RoundCalls == 1 && alerts.Titles.Count == consents + 1
+                && fixture.StarterAiPreferenceReads == preferences + 1
+                && alerts.Messages.Last().Contains("Minimum seats: 3", StringComparison.Ordinal)
+                && alerts.Messages.Last().Contains("Minimum drone Pilot: 1", StringComparison.Ordinal)
+                && alerts.Messages.Last().Contains("Allow vehicle and drone purchase suggestions: Yes", StringComparison.Ordinal),
+                "Exactly one consented Rigger Send must reach the first-round equipment review.");
+            var original = runtime.CompletionCustody.ReadActiveRounds().Single();
+            string originalOpen = JsonSerializer.Serialize(original.Original, RoundTestJson);
+            string originalRound = JsonSerializer.Serialize(original.LastCommand, RoundTestJson);
+            Require(original.SameOwner(owner) && original.CanRead(owner) && original.Workspace == saved.Id.Value
+                && original.LastCommand.Round == 1 && original.InputsDigest == prepared!.Inputs.SnapshotDigest,
+                "The Rigger first round must retain owner-bound original custody.");
+            int failures = 0;
+            string? failedCustody = null;
+            service.BeforeCampaignDraftReview = () =>
+            {
+                Require(DraftPageFieldOrNull<CompletionAssistantProposal>(page, "_proposal") is { } attached
+                    && coordinator.IsCreationCompletionProposalCurrent(attached),
+                    "SETUP: fail only the actual attached Rigger proposal's local draft validation.");
+                failures++;
+                failedCustody = JsonSerializer.Serialize(runtime.CompletionCustody.ReadActiveRounds().Single(), RoundTestJson);
+                throw new IOException("Synthetic Rigger local draft verification failure.");
+            };
+            var confirm = CompletionPageControl<Button>(page, "completion-quality-confirm");
+            await clickAsync(confirm);
+            Require(peerFailure is null, "SETUP: real stock Rigger confirmation failed: " + peerFailure?.Message);
+            Require(failures == 1 && service.CampaignDraftPreparations == 1 && service.DraftReviewCalls == 0,
+                "The local Rigger draft verification fault must occur exactly once.");
+            var status = CompletionPageControl<Button>(page, "creation-completion-ai-status");
+            Require(status.IsEnabled && MinimalVisible(page).Contains(status)
+                && status.Text == CreationCompletionPage.Copy("Ai.Status", "Check original AI request")
+                && DraftPageField<object>(page, "_busy") is false && page.Suggestions.Pending is null
+                && DraftPageField<IReadOnlyList<string>>(page, "_blockers").Contains("completion-ui-validation-failed")
+                && DraftPageFieldOrNull<CharacterCreationCompletionDraftReview>(page, "_draftReview") is null
+                && service.DraftApplyCalls == 0 && service.ApplyCalls == 0
+                && !coordinator.TryGetPendingCreationCompletion(out _, out _, out _)
+                && !MinimalVisible(page).Any(row => row.AutomationId is "creation-completion-ai-request"
+                    or "creation-completion-ai-resume" or "creation-completion-apply-draft" or "creation-completion-apply")
+                && JsonSerializer.Serialize(runtime.CompletionCustody.ReadActiveRounds().Single(), RoundTestJson) == failedCustody,
+                "Failed verification must retain pending original custody and only actionable recovery, never Apply.");
+            int beforeStale = commands.Count;
+            foreach (var stale in new[] { request, accept, confirm }) ((IButtonController)stale).SendClicked();
+            await ui.DrainDispatchedAsyncVoidAsync();
+            Require(commands.Count == beforeStale && failures == 1, "Detached Send/confirm controls replayed Rigger work.");
+
+            service.BeforeCampaignDraftReview = null; // Recovery now delegates to the real stock service.
+            int beforeRecovery = commands.Count;
+            await clickAsync(status);
+            Require(peerFailure is null, "Real stock Rigger recovery failed: " + peerFailure?.Message);
+            var reads = commands.Skip(beforeRecovery).ToArray();
+            string expectedRead = JsonSerializer.Serialize(original.LastCommand with
+                { Open = null, Round = null, ExpectedVersion = null, Quality = null }, RoundTestJson);
+            Require(reads.Length > 0 && reads.All(row => row.Path == RoundRoute + "/quality-status"
+                && JsonSerializer.Serialize(row.Command, RoundTestJson) == expectedRead),
+                "One recovery gesture and its Core rechecks may only read the exact original confirmed operation.");
+            var draft = DraftPageFieldOrNull<CharacterCreationCompletionDraftReview>(page, "_draftReview");
+            Require(draft is not null && service.CampaignDraftPreparations == 2 && service.DraftReviewCalls == 1
+                && coordinator.IsCreationCompletionDraftReviewCurrent(draft)
+                && DraftPageFieldOrNull<CompletionAssistantProposal>(page, "_proposal") is { } proposal
+                && coordinator.IsCreationCompletionProposalCurrent(proposal)
+                && draft.DraftReviewDigest == CharacterCreationCompletionDraftReviewRules.ComputeDigest(draft)
+                && draft.Binding.WorkspaceId == saved.Id && draft.Binding.ContentRevision == saved.ContentRevision
+                && draft.Binding.SavedRevision == saved.SavedRevision
+                && DraftPageFieldOrNull<CompletionAssistantProposal>(page, "_proposalNeedingStatus") is null
+                && !DraftPageField<IReadOnlyList<string>>(page, "_blockers").Contains("completion-ui-validation-failed"),
+                "Real stock Rigger draft verification did not recover successfully: "
+                + string.Join(",", DraftPageField<IReadOnlyList<string>>(page, "_blockers")));
+            var apply = CompletionPageControl<Button>(page, "creation-completion-apply-draft");
+            Require(apply.IsEnabled && MinimalVisible(page).Contains(apply)
+                && apply.Text == CreationCompletionPage.Copy("Draft.Apply", "Apply starter suggestions")
+                && DraftPageField<object>(page, "_busy") is false && page.Suggestions.Pending is null
+                && !MinimalVisible(page).Any(row => row.AutomationId is "creation-completion-ai-request" or "creation-completion-ai-resume")
+                && service.DraftApplyCalls == 0 && service.ApplyCalls == 0
+                && !coordinator.TryGetPendingCreationCompletion(out _, out _, out _)
+                && peer.OpenCalls == 1 && peer.RoundCalls == 1 && peer.QualityConfirmCalls == 1 && peer.Reviews == 0
+                && commands.Count(row => row.Path == RoundRoute + "/open") == 1
+                && commands.Count(row => row.Path == RoundRoute + "/round") == 1
+                && failures == 1 && alerts.Titles.Count == consents + 1 && fixture.StarterAiPreferenceReads == preferences + 1,
+                "Verified Rigger preview must offer Apply without applying, reconfirming consent or resubmitting to the provider.");
+            int settledRequests = commands.Count;
+            ((IButtonController)status).SendClicked();
+            await ui.DrainDispatchedAsyncVoidAsync();
+            Require(commands.Count == settledRequests && service.CampaignDraftPreparations == 2 && service.DraftReviewCalls == 1
+                && ReferenceEquals(draft, DraftPageFieldOrNull<CharacterCreationCompletionDraftReview>(page, "_draftReview")),
+                "The detached recovery control must not repeat recovery or replace the verified preview.");
+            var retained = runtime.CompletionCustody.ReadActiveRounds().Single();
+            Require(retained.SameOwner(owner) && retained.CanRead(owner)
+                && JsonSerializer.Serialize(retained.Original, RoundTestJson) == originalOpen
+                && JsonSerializer.Serialize(retained.LastCommand, RoundTestJson) == originalRound
+                && retained.Quality is { PendingCommand: null }
+                && fixture.Owner.Capture() == owner && coordinator.State.WorkspaceId == saved.Id
+                && coordinator.SaveFeedbackContext.Selection == selection
+                && IssuedPageField<long>(page, "_appearanceGeneration") == appearance,
+                "Successful recovery must preserve exact original custody and page/runner authority.");
+            AssertCompletionFilesUnchanged(runtime, files);
+            MinimalRequireNoMachineValues(page);
+            ui.AssertHealthy();
+            Console.WriteLine("PASS local-only Rigger: one Open/first round, failed draft verification, one original recovery to a real verified actionable preview.");
+        }
+        finally
+        {
+            service.BeforeCampaignDraftReview = null;
+            fixture.CompletionResponse = respond;
+            coordinator.ObserveNativeIntentRoundtrip1480 = observe;
         }
     }
 }
