@@ -30,6 +30,8 @@ internal static partial class AfterRunAuthorityHarness
             await KnowledgeRecoveryBlocksLoadingAsync(ui);
             await KnowledgeRecoveryBlocksBadJournalAsync(ui);
             await KnowledgeRecoveryReviewedActionsAsync();
+            await KnowledgeRetainedConfirmAsync(ui);
+            await KnowledgeRetainedReceiptContinueAsync(ui);
             await KnowledgeRecoveryNotAppliedAsync();
             foreach (string category in new[] { "Academic", "Language" })
             foreach (bool empty in new[] { false, true })
@@ -249,6 +251,83 @@ internal static partial class AfterRunAuthorityHarness
                 && f.Store.TryRead(out var newReview, out _) && newReview.Phase == Sr5CareerCheckpointPhase.Reviewed
                 && newReview.Draft.Plan.ExpenseId != f.Draft.Plan.ExpenseId && f.Presenter.Dispatches == 0,
                 "The cleared journal did not permit a new, distinct review without applying it.");
+        }
+    }
+
+    private static async Task KnowledgeRetainedConfirmAsync(IssuedPageUiContext ui)
+    {
+        foreach (string category in new[] { "Academic", "Language" })
+        {
+            using var f = new KnowledgeRecoveryFixture(Sr5CareerCheckpointPhase.Reviewed, category);
+            await f.LoadAsync();
+            await f.CallAsync("ResumeReviewAsync");
+            var review = (Sr5CareerKnowledgeSkillReviewPage)f.Navigation.NavigationStack.Last();
+            ((NavigationProxy)review.Navigation).Inner = f.Navigation;
+            f.Depart();
+            f.Admit(review); // The stack-only navigation fixture does not issue appearance callbacks.
+            var confirm = IssuedElements(review).OfType<Button>()
+                .Single(button => button.AutomationId == "sr5-career-knowledge-skill-apply");
+            Require(confirm.IsVisible && confirm.IsEnabled, "The visible knowledge confirmation was not admitted.");
+            string journal = f.Journal.Payload;
+            string character = f.CharacterState;
+            f.Depart(review);
+            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)confirm).SendClicked()));
+            Require(f.Presenter.Dispatches == 0 && f.Presenter.Lookups == 0
+                && f.Journal.Payload == journal && f.CharacterState == character
+                && f.Navigation.Stack.Count == 2
+                && (int)typeof(Sr5CareerKnowledgeSkillReviewPage)
+                    .GetField("_attempted", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(review)! == 0,
+                "A retained hidden confirmation attempted or dispatched advancement, or changed its checkpoint.");
+
+            f.AllowSuccessfulApply();
+            f.Admit(review);
+            Require(confirm.IsEnabled, "A hidden callback consumed the confirmation before return.");
+            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)confirm).SendClicked()));
+            Require(f.Presenter.Dispatches == 1 && f.Presenter.Lookups == 1
+                && f.Store.TryRead(out var applied, out _) && applied.Phase == Sr5CareerCheckpointPhase.Applied
+                && applied.MatchesActionDraft(f.Draft)
+                && f.Navigation.Stack.Last() is Sr5CareerKnowledgeSkillReceiptPage,
+                "The returned visible confirmation did not apply once and open its saved receipt.");
+            f.Depart(review);
+        }
+    }
+
+    private static async Task KnowledgeRetainedReceiptContinueAsync(IssuedPageUiContext ui)
+    {
+        foreach (string category in new[] { "Academic", "Language" })
+        {
+            using var f = new KnowledgeRecoveryFixture(Sr5CareerCheckpointPhase.Applied, category);
+            await f.LoadAsync();
+            f.Presenter.Load = () => Task.FromResult<CareerKnowledgeSkillAdvanceEditorState?>(f.SavedEditor);
+            await f.CallAsync("ResolveCheckpointAsync");
+            var receipt = (Sr5CareerKnowledgeSkillReceiptPage)f.Navigation.NavigationStack.Last();
+            int pops = 0;
+            ((NavigationProxy)receipt.Navigation).Inner = ResourcesDisclosureDependencyProxy.Create<INavigation>((method, _) =>
+            {
+                if (method == "get_NavigationStack") return f.Navigation.NavigationStack;
+                if (method == "get_ModalStack") return Array.Empty<Page>();
+                if (method == "PopToRootAsync") { pops++; return Task.CompletedTask; }
+                throw new InvalidOperationException("Unexpected knowledge receipt navigation: " + method);
+            });
+            f.Depart();
+            f.Admit(receipt);
+            var acknowledge = IssuedElements(receipt).OfType<Button>()
+                .Single(button => button.AutomationId == "sr5-career-knowledge-skill-receipt-acknowledge");
+            Require(acknowledge.IsVisible && acknowledge.IsEnabled, "The visible knowledge receipt was not admitted.");
+            string journal = f.Journal.Payload;
+            string character = f.CharacterState;
+            f.Depart(receipt);
+            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)acknowledge).SendClicked()));
+            Require(f.Presenter.Dispatches == 0 && f.Journal.Payload == journal
+                && f.CharacterState == character && pops == 0,
+                "A retained hidden Continue acknowledged its checkpoint, dispatched advancement or navigated.");
+
+            f.Admit(receipt);
+            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)acknowledge).SendClicked()));
+            Require(string.IsNullOrWhiteSpace(f.Journal.Payload) && pops == 1
+                && f.Presenter.Dispatches == 0 && f.CharacterState == character,
+                "The returned visible Continue did not acknowledge the saved receipt exactly once.");
+            f.Depart(receipt);
         }
     }
 
@@ -661,14 +740,24 @@ internal static partial class AfterRunAuthorityHarness
                 default: throw new InvalidOperationException(change);
             }
         }
-        private void Admit()
+        public void AllowSuccessfulApply()
         {
+            Presenter.Apply = () =>
+            {
+                SetRevision(SavedEditor.ContentRevision);
+                Presenter.Load = () => Task.FromResult<CareerKnowledgeSkillAdvanceEditorState?>(SavedEditor);
+                return Task.FromResult(true);
+            };
+        }
+        public void Admit(NativePageBase? page = null)
+        {
+            page ??= Page;
             var flags = BindingFlags.Instance | BindingFlags.NonPublic;
             var generation = typeof(NativePageBase).GetField("_appearanceGeneration", flags)!;
-            generation.SetValue(Page, (long)generation.GetValue(Page)! + 1);
-            typeof(NativePageBase).GetField("_subscribed", flags)!.SetValue(Page, 1);
+            generation.SetValue(page, (long)generation.GetValue(page)! + 1);
+            typeof(NativePageBase).GetField("_subscribed", flags)!.SetValue(page, 1);
         }
-        private void Depart() => typeof(NativePageBase).GetMethod("OnDisappearing", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(Page, null);
+        public void Depart(NativePageBase? page = null) => typeof(NativePageBase).GetMethod("OnDisappearing", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(page ?? Page, null);
         public void Dispose() { Depart(); _host.Dispose(); }
     }
 
@@ -707,10 +796,11 @@ internal static partial class AfterRunAuthorityHarness
     {
         public int Dispatches;
         public int Lookups;
+        public Func<Task<bool>>? Apply;
         public Func<Task<CareerKnowledgeSkillAdvanceEditorState?>> Load = () => Task.FromResult<CareerKnowledgeSkillAdvanceEditorState?>(null);
         public Sr5CareerRunnerBinding Binding => binding();
         public Task<CareerKnowledgeSkillAdvanceEditorState?> LoadKnowledgeSkillsAsync(CancellationToken token) { Lookups++; return Load(); }
         public Task<bool> ApplyAndSaveAsync(CareerKnowledgeSkillAdvanceRequest request, CancellationToken token)
-        { Dispatches++; throw new InvalidOperationException("Recovery must never dispatch advancement."); }
+        { Dispatches++; return Apply?.Invoke() ?? throw new InvalidOperationException("Recovery must never dispatch advancement."); }
     }
 }
