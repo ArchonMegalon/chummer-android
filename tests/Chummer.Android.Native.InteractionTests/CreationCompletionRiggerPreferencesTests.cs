@@ -320,8 +320,159 @@ internal static partial class AfterRunAuthorityHarness
             await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(timeout);
             RequireRejected();
         }
+        // Use the visible return and Creation entry, never rebind the retired inputs
+        // or carry a preference review across the real profile replacement.
+        var root = (BuildPage)page.Navigation.NavigationStack.First();
+        var window = page.Window!;
+        long rootAppearance = IssuedPageField<long>(root, "_appearanceGeneration");
+        var back = CompletionPageControl<Button>(page, "creation-completion-return");
+        Require(MinimalVisible(page).Contains(back) && back.IsEnabled
+            && !MinimalVisible(page).Any(control => control.AutomationId == "creation-completion-cancel"),
+            "The stale form must offer an enabled navigation-only return, not an inert Discard.");
+        await clickAsync(back).WaitAsync(timeout);
+        DepartIfSubscribed(page);
+        await JoinAppearanceAsync(root, rootAppearance);
+        Require(root.Navigation.NavigationStack.Count == 1 && ReferenceEquals(Shell.Current?.CurrentPage, root),
+            "Return must visibly reach Creation without discarding, applying or sending anything.");
+        // Creation discards its preference session on departure. Returning to the
+        // dashboard reads it once before enabling a new Starter suggestions entry.
+        int freshEntryPreferenceReads = preferenceReads + 1;
+        RequireNoEffects(freshEntryPreferenceReads);
+        var reopen = CompletionPageControl<Button>(root, "creation-completion-open");
+        Require(MinimalVisible(root).Contains(reopen) && reopen.IsEnabled,
+            "Creation must offer an explicit, enabled Starter suggestions entry after real refresh.");
+        await clickAsync(reopen).WaitAsync(timeout);
+        var fresh = (CreationCompletionPage)root.Navigation.NavigationStack.Last();
+        Require(!ReferenceEquals(fresh, page), "Explicit reopening must create a new suggestions page.");
+        DepartIfSubscribed(root);
+        try
+        {
+            using var freshAlerts = new IssuedPageAlerts(fresh, window, confirmation =>
+            {
+                Require(confirmation.Title == CreationCompletionPage.Copy("Ai.ConsentTitle", "Send this Finish request?"),
+                    "Reopened Rigger preferences must request fresh send consent.");
+                confirmation.SetResult(false); // Controlled decline: no hosted command is authorized.
+            });
+            await freshAlerts.PreflightAsync();
+            await JoinAppearanceAsync(fresh, 0);
+            var freshInputs = DraftPageField<CharacterCreationCompletionReviewInputs>(fresh, "_inputs");
+            var freshDisplay = DraftPageField<CharacterOverviewState>(fresh, "_display");
+            Require(!ReferenceEquals(freshInputs, inputs) && !ReferenceEquals(freshDisplay.Profile, editing.Profile)
+                && coordinator.IsCreationCompletionInputsCurrent(freshInputs)
+                && coordinator.IsCreationFinalizationDisplayCurrent(freshDisplay)
+                && freshDisplay.WorkspaceId == saved.Id && freshDisplay.DisplayOwnerContext == owner
+                && freshDisplay.Session.OwnerContext == owner && fixture.Owner.Capture() == owner
+                && coordinator.SaveFeedbackContext.Selection == selection
+                && DraftPageFieldOrNull<object>(fresh, "_vehiclePreferenceReview") is null
+                && freshAlerts.Titles.Count == 0,
+                "Reopening must issue current owner-bound inputs without transferring the retired review or consent.");
+            var archetype = CompletionPageControl<Picker>(fresh, "creation-completion-archetype");
+            archetype.SelectedIndex = archetype.ItemsSource.Cast<string>().ToList().IndexOf(
+                CreationCompletionPage.Copy("Archetype.Rigger", "Rigger"));
+            var freshRequest = CompletionPageControl<Button>(fresh, "creation-completion-ai-request");
+            Require(MinimalVisible(fresh).Contains(freshRequest) && freshRequest.IsEnabled,
+                "The freshly selected Rigger must offer an explicit request control.");
+            await clickAsync(freshRequest).WaitAsync(timeout);
+            T FreshField<T>(string id) where T : VisualElement => CompletionPageControl<T>(fresh, prefix + id);
+            var freshTransport = FreshField<Picker>("transport");
+            var freshDrones = FreshField<Picker>("drones");
+            var freshSeats = FreshField<Entry>("seats");
+            var freshPilot = FreshField<Entry>("pilot");
+            var freshPurchases = FreshField<Switch>("purchases");
+            var freshAccept = FreshField<Button>("continue");
+            Require(freshTransport.SelectedIndex == -1 && freshDrones.SelectedIndex == -1
+                && freshSeats.Text == "1" && freshPilot.Text == "1" && !freshPurchases.IsToggled
+                && !freshAccept.IsEnabled && freshAlerts.Titles.Count == 0
+                && new VisualElement[] { freshTransport, freshDrones, freshPurchases }
+                    .All(control => control.IsEnabled && MinimalVisible(fresh).Contains(control))
+                && oldControls.All(control => !IssuedElements(fresh).Any(element => ReferenceEquals(element, control))),
+                "The new editable form must start with unselected roles and defaults, without old controls or selections.");
+            RequireNoEffects(freshEntryPreferenceReads);
+            freshTransport.SelectedIndex = 1;
+            Require(!freshAccept.IsEnabled, "Choosing transport alone must still require an explicit drone role.");
+            freshDrones.SelectedIndex = 1;
+            Require(new VisualElement[] { freshSeats, freshPilot }.All(control =>
+                    control.IsEnabled && MinimalVisible(fresh).Contains(control)),
+                "Selecting both owned roles must expose editable native minimum fields.");
+            freshSeats.Text = "3";
+            freshPilot.Text = "";
+            Require(!freshAccept.IsEnabled, "The reopened form must validate edits to the visible Pilot field.");
+            freshPilot.Text = "1";
+            freshPurchases.IsToggled = true;
+            Require(freshAccept.IsEnabled && MinimalVisible(fresh).Contains(freshAccept)
+                && ReferenceEquals(freshAccept, FreshField<Button>("continue")) && freshAlerts.Titles.Count == 0,
+                "Re-entering both roles, three seats and Pilot 1 must enable the current visible form.");
+            RequireNoEffects(freshEntryPreferenceReads);
+            await clickAsync(freshAccept).WaitAsync(timeout);
+            await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(timeout);
+            Require(freshAlerts.Titles.Count == 1
+                && freshAlerts.Messages.Last().Contains("Minimum seats: 3", StringComparison.Ordinal)
+                && freshAlerts.Messages.Last().Contains("Minimum drone Pilot: 1", StringComparison.Ordinal)
+                && freshAlerts.Messages.Last().Contains("Allow vehicle and drone purchase suggestions: Yes", StringComparison.Ordinal)
+                && FreshField<Button>("continue").IsEnabled
+                && !ReferenceEquals(freshAccept, FreshField<Button>("continue"))
+                && FreshField<Picker>("transport").SelectedIndex == 1 && FreshField<Picker>("drones").SelectedIndex == 1
+                && FreshField<Entry>("seats").Text == "3" && FreshField<Entry>("pilot").Text == "1"
+                && FreshField<Switch>("purchases").IsToggled
+                && fresh.Suggestions.Pending is null && DraftPageField<object>(fresh, "_busy") is false
+                && DraftPageFieldOrNull<CompletionAssistantProposal>(fresh, "_proposal") is null
+                && DraftPageFieldOrNull<CharacterCreationCompletionDraftReview>(fresh, "_draftReview") is null,
+                "Fresh consent must describe the re-entered preferences and decline back to an editable form without a proposal.");
+            RequireNoEffects(freshEntryPreferenceReads + 1);
+            // Neither old-page controls nor the now-detached consent initiator can resend.
+            foreach (var stale in new[] { accept, skip, cancel, request, back, freshAccept, freshRequest })
+            {
+                ((IButtonController)stale).SendClicked();
+                await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(timeout);
+                Require(freshAlerts.Titles.Count == 1 && ReferenceEquals(Shell.Current?.CurrentPage, fresh)
+                    && FreshField<Button>("continue").IsEnabled,
+                    "Detached gestures must not request consent again or disturb the reopened form.");
+                RequireNoEffects(freshEntryPreferenceReads + 1);
+            }
+        }
+        finally
+        {
+            DepartIfSubscribed(fresh);
+            await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(timeout);
+        }
         ui.AssertHealthy();
-        Console.WriteLine("PASS real roster refresh while editing Rigger preferences: profile inputs retired, vehicle guidance visible, no settings/dispatch/custody consumption.");
+        Console.WriteLine("PASS real roster refresh: stale controls rejected, visible return/reopen, fresh Rigger 3-seat/Pilot 1 consent declined without dispatch, apply, writes or replay.");
+
+        async Task JoinAppearanceAsync(NativePageBase current, long previous)
+        {
+            await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(timeout);
+            if (IssuedPageField<long>(current, "_appearanceGeneration") == previous)
+                await ui.BeginAsyncVoid(() => IssuedPageLifecycle(current, "OnAppearing")).WaitAsync(timeout);
+            await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(timeout);
+            if (current is BuildPage) await current.JoinPageWorkAsync().WaitAsync(timeout);
+            Require(ReferenceEquals(Shell.Current?.CurrentPage, current)
+                && IssuedPageField<long>(current, "_appearanceGeneration") == previous + 1
+                && IssuedPageField<int>(current, "_subscribed") == 1
+                && IssuedPageField<int>(current, "_appearanceRefreshActive") == 0,
+                "Reopening must finish exactly one real page appearance.");
+        }
+
+        static void DepartIfSubscribed(NativePageBase current)
+        {
+            if (IssuedPageField<int>(current, "_subscribed") == 1)
+                IssuedPageLifecycle(current, "OnDisappearing");
+        }
+
+        void RequireNoEffects(int expectedPreferenceReads)
+        {
+            var actualCustodyFiles = CustodyFiles();
+            Require(fixture.StarterAiPreferenceReads == expectedPreferenceReads && alerts.Titles.Count == consentCount
+                && requests == 0 && fixture.CompletionRequests == 0 && peer.OpenCalls == 0 && peer.RoundCalls == 0
+                && peer.Reviews == 0 && peer.QualityConfirmCalls == 0
+                && service.DraftApplyCalls == 0 && service.ApplyCalls == 0
+                && !coordinator.TryGetPendingCreationCompletion(out _, out _, out _)
+                && !coordinator.IsCreationCompletionInputsCurrent(inputs)
+                && JsonSerializer.Serialize(runtime.CompletionCustody.ReadActiveRounds(), RoundTestJson) == custody
+                && actualCustodyFiles.Count == custodyFiles.Count && custodyFiles.All(pair =>
+                    actualCustodyFiles.TryGetValue(pair.Key, out string? digest) && digest == pair.Value),
+                "Return, reopen and declined fresh consent must not dispatch, apply, write custody or revive retired inputs.");
+            AssertCompletionFilesUnchanged(runtime, files);
+        }
 
         Dictionary<string, string> CustodyFiles()
             => Directory.EnumerateFiles(runtime.StateDirectory, "*", SearchOption.AllDirectories)
