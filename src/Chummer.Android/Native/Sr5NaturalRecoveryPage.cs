@@ -441,7 +441,7 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
                 if (screen.TransferPending is { } retained && _inspectionCandidate?.SameOriginal(retained) == true)
                 {
                     _body.Add(NativeTheme.Body(_inspectionRefused
-                        ? Text("Chummer could not rule out a save. The review is still pending.")
+                        ? Text("Chummer could not verify that this review can be dismissed. Check the original save result.")
                         : Text("Chummer can dismiss this review only if it verifies the save never reached storage. Live Play changes stay on this device.")));
                     AddButton(Text("Check and dismiss unsaved review"), "sr5-healing-dismiss-transfer", DismissTransferAsync);
                 }
@@ -1221,19 +1221,26 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
         {
             StartRecoveryProgress(generation, token);
             Refresh();
-            bool dismissed = await Coordinator.DismissUnpublishedConditionTransferAsync(screen,
+            var result = await Coordinator.DismissUnpublishedConditionTransferAsync(screen,
                 () => Current(generation) && ReferenceEquals(_transferAttempt, attempt), token);
             if (!Current(generation) || !ReferenceEquals(_transferAttempt, attempt)) return;
-            if (!dismissed)
+            if (result == NativeTransferDismissal.Refused)
             {
                 _inspectionRefused = true;
                 return;
             }
+
             _screen = null;
             _transferStatus = null;
             _inspectionCandidate = null;
-            _notice = Text("Unsaved review dismissed. Your live Play changes are ready to review again.");
+            _notice = null;
             await ReloadAsync(generation, token, refreshWhenComplete: false);
+            if (!Current(generation) || !ReferenceEquals(_transferAttempt, attempt)
+                || !Coordinator.IsNaturalRecoveryEntryCurrent(screen.Entry)) return;
+            if (result == NativeTransferDismissal.CleanupUnconfirmed)
+                _notice = Text("Chummer could not confirm dismissal. Check the current review before continuing.");
+            else if (_screen is { Pending: null, TransferPending: null, Session: { NeedsTransfer: true, Blocker: null } })
+                _notice = Text("Unsaved review dismissed. Your live Play changes are ready to review again.");
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {

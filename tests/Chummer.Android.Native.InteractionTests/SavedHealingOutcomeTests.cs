@@ -2279,8 +2279,42 @@ internal static partial class AfterRunAuthorityHarness
                 && File.ReadAllBytes(unknownPath).SequenceEqual(unknownBytes),
                 "An absence for another review must leave the exact original untouched.");
             probe.WrongAbsence = false;
+            probe.InspectionUnavailable = true;
             await TapAsync(dismiss);
-            Check(probe.AbsenceReads == 2 && probe.Submits == 4 && probe.Lookups == 6 && probe.Reviews == 5
+            probe.InspectionUnavailable = false;
+            CheckUnresolvedTransfer();
+            Check(OffersDismissal() && probe.AbsenceReads == 2 && probe.Submits == 4 && probe.Lookups == 6
+                && File.ReadAllBytes(unknownPath).SequenceEqual(unknownBytes),
+                "A failed proof read must retain the exact original.");
+
+            // Deletion can succeed before directory sync fails.
+            int syncs = 0;
+            var uncertainJournal = new Sr5NaturalRecoveryJournal(Path.GetDirectoryName(unknownPath)!, _ =>
+            {
+                syncs++;
+                throw new IOException("Synthetic directory sync failure after deletion.");
+            });
+            journalField.SetValue(runtime.Coordinator, uncertainJournal);
+            try { await TapAsync(dismiss); }
+            finally { journalField.SetValue(runtime.Coordinator, realJournal); }
+            const string cleanupNotice = "Chummer could not confirm dismissal. Check the current review before continuing.";
+            Check(syncs == 1 && probe.AbsenceReads == 3 && !File.Exists(unknownPath) && !OffersDismissal()
+                && screenField.GetValue(page) is NativeRecoveryScreen { TransferPending: null }
+                && IssuedElements(page).OfType<Label>().Any(l => l.Text == Sr5CareerFlowStrings.Text(cleanupNotice))
+                && probe.Submits == 4 && probe.Lookups == 6 && probe.NaturalSubmits == 0 && probe.NaturalLookups == 0,
+                "An uncertain directory sync must refresh the journal and show the uncertainty.");
+
+            // Simulate the original directory entry surviving a failed sync.
+            using (var restored = File.Open(unknownPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                restored.Write(unknownBytes);
+            await TapAsync("sr5-healing-reload");
+            CheckUnresolvedTransfer();
+            Check(!OffersDismissal(), "A restored journal still needs an explicit original check.");
+            await TapAsync("sr5-healing-condition-recover");
+            Check(OffersDismissal() && probe.AbsenceReads == 3, "Restored reviews must obtain a new proof.");
+            await TapAsync(dismiss);
+            Check(probe.AbsenceReads == 4 && probe.Submits == 4 && probe.Lookups == 7 && probe.Reviews == 5
+                && probe.NaturalSubmits == 0 && probe.NaturalLookups == 0
                 && journal.ReadTransfer(account.Owner.Capture(), runtime.Id) is null && !OffersDismissal()
                 && screenField.GetValue(page) is NativeRecoveryScreen
                     { Pending: null, TransferPending: null, Session: { NeedsTransfer: true, Blocker: null } }
@@ -2304,6 +2338,7 @@ internal static partial class AfterRunAuthorityHarness
         internal ISr5SessionRecoveryBridge Inner { get; set; } = null!;
         internal bool DropTransferResponse { get; set; }
         internal bool WrongAbsence { get; set; }
+        internal bool InspectionUnavailable { get; set; }
         internal int AbsenceReads { get; private set; }
         internal bool TransferUnavailable { get; set; }
         internal bool OriginalUnavailable { get; set; }
@@ -2329,6 +2364,7 @@ internal static partial class AfterRunAuthorityHarness
             if (method?.Name == nameof(ISr5SessionRecoveryBridge.InspectUnpublishedTransfer))
             {
                 AbsenceReads++;
+                if (InspectionUnavailable) throw new IOException("Synthetic inspection failure.");
                 if (WrongAbsence)
                 {
                     var requested = (SessionConditionTransferReview)args![2]!;

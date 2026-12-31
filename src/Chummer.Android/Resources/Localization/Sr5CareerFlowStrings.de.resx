@@ -5861,7 +5861,8 @@ Kosten {3} Karma · Erwarteter Rest {4} Karma</value></data>
   <data name="Lifestyle" xml:space="preserve"><value>Lebensstil</value></data>
   <data name="Source" xml:space="preserve"><value>Quelle</value></data>
   <data name="Save this SR5 runner to view recorded changes." xml:space="preserve"><value>Speichere diesen SR5-Runner, um erfasste Änderungen anzusehen.</value></data>
-  <data name="Chummer could not rule out a save. The review is still pending." xml:space="preserve"><value>Chummer kann nicht ausschließen, dass gespeichert wurde. Die Prüfung bleibt offen.</value></data>
+  <data name="Chummer could not verify that this review can be dismissed. Check the original save result." xml:space="preserve"><value>Chummer konnte nicht feststellen, ob du die Prüfung verwerfen kannst. Prüfe das ursprüngliche Speicherergebnis.</value></data>
+  <data name="Chummer could not confirm dismissal. Check the current review before continuing." xml:space="preserve"><value>Chummer konnte das Verwerfen nicht bestätigen. Prüfe den aktuellen Stand, bevor du fortfährst.</value></data>
   <data name="Chummer can dismiss this review only if it verifies the save never reached storage. Live Play changes stay on this device." xml:space="preserve"><value>Chummer kann die Prüfung nur verwerfen, wenn sicher nichts gespeichert wurde. Die Änderungen aus dem Spiel bleiben auf diesem Gerät.</value></data>
   <data name="Check and dismiss unsaved review" xml:space="preserve"><value>Prüfen und ungespeicherte Änderung verwerfen</value></data>
   <data name="Unsaved review dismissed. Your live Play changes are ready to review again." xml:space="preserve"><value>Die ungespeicherte Prüfung wurde verworfen. Du kannst die Änderungen aus dem Spiel erneut prüfen.</value></data>

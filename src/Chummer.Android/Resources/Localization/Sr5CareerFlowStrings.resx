@@ -5859,7 +5859,8 @@ Cost {3} Karma · Expected balance {4} Karma</value></data>
   <data name="Lifestyle" xml:space="preserve"><value>Lifestyle</value></data>
   <data name="Source" xml:space="preserve"><value>Source</value></data>
   <data name="Save this SR5 runner to view recorded changes." xml:space="preserve"><value>Save this SR5 runner to view recorded changes.</value></data>
-  <data name="Chummer could not rule out a save. The review is still pending." xml:space="preserve"><value>Chummer could not rule out a save. The review is still pending.</value></data>
+  <data name="Chummer could not verify that this review can be dismissed. Check the original save result." xml:space="preserve"><value>Chummer could not verify that this review can be dismissed. Check the original save result.</value></data>
+  <data name="Chummer could not confirm dismissal. Check the current review before continuing." xml:space="preserve"><value>Chummer could not confirm dismissal. Check the current review before continuing.</value></data>
   <data name="Chummer can dismiss this review only if it verifies the save never reached storage. Live Play changes stay on this device." xml:space="preserve"><value>Chummer can dismiss this review only if it verifies the save never reached storage. Live Play changes stay on this device.</value></data>
   <data name="Check and dismiss unsaved review" xml:space="preserve"><value>Check and dismiss unsaved review</value></data>
   <data name="Unsaved review dismissed. Your live Play changes are ready to review again." xml:space="preserve"><value>Unsaved review dismissed. Your live Play changes are ready to review again.</value></data>

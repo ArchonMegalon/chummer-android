@@ -13,6 +13,7 @@ internal sealed record NativeRecoveryScreen(CareerSocialEntry Entry, Sr5Recovery
     Sr5SessionRecoveryView? Session = null, Sr5ConditionTransferPending? TransferPending = null);
 internal sealed record NativeRecoveryReview(NativeRecoveryScreen Screen, Sr5RecoveryReview Review, SessionNaturalRecoveryReview? SessionReview = null);
 internal sealed record NativeConditionTransferReview(NativeRecoveryScreen Screen, SessionConditionTransferReview Review);
+internal enum NativeTransferDismissal { Refused, CleanupUnconfirmed, Dismissed }
 internal sealed record NativeConditionTransferResolution(CareerSocialEntry Entry, bool Pending)
 {
     // Only the journal can prove creation failed without an earlier retained original.
@@ -697,13 +698,13 @@ public sealed partial class RunnerSessionCoordinator
         return await ResolveRecoveryConditionTransferAsync(screen.Entry, pending, current, token, stageChanged);
     }, token);
 
-    internal Task<bool> DismissUnpublishedConditionTransferAsync(NativeRecoveryScreen screen,
-        Func<bool> current, CancellationToken token) => WithWorkspaceActivationGateAsync<bool>(async () =>
+    internal Task<NativeTransferDismissal> DismissUnpublishedConditionTransferAsync(NativeRecoveryScreen screen,
+        Func<NativeTransferDismissal> current, CancellationToken token) => WithWorkspaceActivationGateAsync<NativeTransferDismissal>(async () =>
     {
         if (!current() || !RecoveryScreenCurrent(screen) || screen.Pending is not null
-            || screen.TransferPending is not { IsValid: true } pending) return false;
+            || screen.TransferPending is not { IsValid: true } pending) return NativeTransferDismissal.Refused;
         var entry = screen.Entry;
-        if (pending.Review.Canonical.SavedRevision != entry.Runner.SavedRevision) return false;
+        if (pending.Review.Canonical.SavedRevision != entry.Runner.SavedRevision) return NativeTransferDismissal.Refused;
         try
         {
             return await Task.Run(() => WithRecoveryOwner(entry, true, lease =>
@@ -712,18 +713,27 @@ public sealed partial class RunnerSessionCoordinator
                     && pending.Matches(entry.Owner, entry.Runner.WorkspaceId)
                     && pending.SameOriginal(_naturalRecoveryJournal!.ReadTransfer(entry.Owner, entry.Runner.WorkspaceId))
                     && _naturalRecoveryJournal.Read(entry.Owner, entry.Runner.WorkspaceId) is null;
-                if (!OriginalCurrent()) return false;
+                if (!OriginalCurrent()) return NativeTransferDismissal.Refused;
                 var proof = _sessionRecovery?.InspectUnpublishedTransfer(entry.Owner, lease, pending.Review);
                 if (proof is not { IsImplemented: true, Failure: null, Payload: { } absent }
                     || absent.OperationId != pending.Review.OperationId || absent.ReviewDigest != pending.Review.Digest
-                    || !OriginalCurrent()) return false;
+                    || !OriginalCurrent()) return NativeTransferDismissal.Refused;
                 // Clear only the exact phone review. Neither the live operation
                 // ledger nor the saved runner is changed or redispatched.
-                _naturalRecoveryJournal!.ClearTransfer(pending);
-                return true;
+                try
+                {
+                    _naturalRecoveryJournal!.ClearTransfer(pending);
+                    return NativeTransferDismissal.Dismissed;
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    // A directory sync can fail after deletion. Only a fresh
+                    // read can say whether the phone still has this review.
+                    return NativeTransferDismissal.CleanupUnconfirmed;
+                }
             }), token);
         }
-        catch (Exception ex) when (ex is not OutOfMemoryException) { return false; }
+        catch (Exception ex) when (ex is not OutOfMemoryException) { return NativeTransferDismissal.Refused; }
     }, token);
 
     private async Task<NativeConditionTransferResolution> ResolveRecoveryConditionTransferAsync(CareerSocialEntry entry,
