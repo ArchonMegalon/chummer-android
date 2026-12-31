@@ -2318,8 +2318,14 @@ internal static partial class AfterRunAuthorityHarness
             using (var restored = File.Open(unknownPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
                 restored.Write(unknownBytes);
             await TapAsync("sr5-healing-reload");
+            Check(!IssuedElements(page).OfType<Label>().Any(l =>
+                    l.Text?.Contains(Sr5CareerFlowStrings.Text(cleanupNotice), StringComparison.Ordinal) == true),
+                "A restored original must replace the earlier dismissal warning.");
             CheckUnresolvedTransfer();
-            Check(!OffersDismissal(), "A restored journal still needs an explicit original check.");
+            Check(!OffersDismissal() && probe.Submits == 4 && probe.Lookups == 6 && probe.AbsenceReads == 3
+                && unknown.SameOriginal(((NativeRecoveryScreen)screenField.GetValue(page)!).TransferPending)
+                && File.ReadAllBytes(unknownPath).SequenceEqual(unknownBytes),
+                "Restoring the same journal must require an explicit check without changing or replaying it.");
             await TapAsync("sr5-healing-condition-recover");
             Check(OffersDismissal() && probe.AbsenceReads == 3, "Restored reviews must obtain a new proof.");
             await TapAsync(dismiss, expectDismissalRefresh: true);

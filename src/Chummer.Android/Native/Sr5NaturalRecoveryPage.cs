@@ -223,7 +223,12 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
                 // proven non-dispatch may be cleared by an authoritative empty read;
                 // losing an issued operation's journal cannot authorize another save.
                 if (screen is { TransferPending: { } transfer })
+                {
+                    // A directory sync can fail after deletion. If the journal returns,
+                    // its original request supersedes feedback from the earlier dismissal.
+                    _notice = null;
                     _transferStatus = new(screen.Entry, transfer.Review, TransferStage.Unresolved);
+                }
                 else if (screen is { Pending: null, TransferPending: null }
                     && _transferStatus is { Stage: TransferStage.NotDispatched })
                     _transferStatus = null;
