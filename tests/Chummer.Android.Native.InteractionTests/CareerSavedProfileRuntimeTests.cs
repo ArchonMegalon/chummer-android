@@ -305,6 +305,29 @@ internal static partial class AfterRunAuthorityHarness
                 await RequireIgnoredResumeAsync(alerts, before);
                 await navigation.PopAsync(false);
 
+                var proxy = (Microsoft.Maui.Controls.Internals.NavigationProxy)choose.Navigation;
+                var originalNavigation = proxy.Inner;
+                var modal = new ContentPage();
+                try
+                {
+                    proxy.Inner = new QualityResumeModalNavigation(navigation.Navigation.NavigationStack, modal);
+                    var stack = choose.Navigation.NavigationStack.ToArray();
+                    var modals = choose.Navigation.ModalStack.ToArray();
+                    Require(resume.IsEnabled && ReferenceEquals(navigation.CurrentPage, choose)
+                        && stack.Length > 0 && ReferenceEquals(stack[^1], choose)
+                        && modals.Length == 1 && ReferenceEquals(modals[0], modal),
+                        "SETUP: group Resume must have a top chooser covered by a modal.");
+                    await RequireIgnoredResumeAsync(alerts, before);
+                    Require(ReferenceEquals(navigation.CurrentPage, choose)
+                        && choose.Navigation.NavigationStack.SequenceEqual(stack)
+                        && choose.Navigation.ModalStack.SequenceEqual(modals),
+                        "A modal-covered group Resume changed its chooser or modal stack.");
+                }
+                finally
+                {
+                    proxy.Inner = originalNavigation;
+                }
+
                 await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)resume).SendClicked()));
                 Require(alerts.Titles.Count == 0 && navigation.CurrentPage is Sr5CareerSkillGroupReviewPage
                     && navigation.Navigation.NavigationStack.Count == 3 && backend.Read() == reviewed,
@@ -1077,6 +1100,32 @@ internal static partial class AfterRunAuthorityHarness
             Require(resume.IsEnabled && reviewed.Length != 0 && authority.Owns(checkpoint)
                 && checkpoint == CareerPageField<Sr5CareerDraftCheckpoint>(reviewPage, "_checkpoint"),
                 "SETUP: Resume must retain the same owned Reviewed checkpoint.");
+            var proxy = (Microsoft.Maui.Controls.Internals.NavigationProxy)choose.Navigation;
+            var originalNavigation = proxy.Inner;
+            var modal = new ContentPage();
+            try
+            {
+                proxy.Inner = new QualityResumeModalNavigation(navigation.Navigation.NavigationStack, modal);
+                var stack = choose.Navigation.NavigationStack.ToArray();
+                var modals = choose.Navigation.ModalStack.ToArray();
+                Require(resume.IsEnabled && ReferenceEquals(navigation.CurrentPage, choose)
+                    && stack.Length > 0 && ReferenceEquals(stack[^1], choose)
+                    && modals.Length == 1 && ReferenceEquals(modals[0], modal),
+                    "SETUP: skill Resume must have a top chooser covered by a modal.");
+                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)resume).SendClicked()));
+                Require(ReferenceEquals(navigation.CurrentPage, choose)
+                    && choose.Navigation.NavigationStack.SequenceEqual(stack)
+                    && choose.Navigation.ModalStack.SequenceEqual(modals)
+                    && alerts.Titles.Count == 0 && backend.Read() == reviewed
+                    && CareerPageField<Sr5CareerDraftCheckpoint>(choose, "_checkpoint") == checkpoint
+                    && authority.Owns(checkpoint),
+                    "A modal-covered skill Resume navigated, alerted or changed its still-owned review.");
+                RequireSameRewardDocument(before, store.Get(runtime.Id).Value!);
+            }
+            finally
+            {
+                proxy.Inner = originalNavigation;
+            }
             // Retain the real button callback while its chooser loses visibility.
             foreach (string change in new[] { "covered", "hidden", "departed" })
             {
