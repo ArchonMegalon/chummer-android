@@ -197,8 +197,9 @@ internal static partial class AfterRunAuthorityHarness
                     "Blocked-only family explanations must be opt-in.");
                 if (ai.Length > 0)
                 {
+                    // Rook toggles the disclosure synchronously, like the Back control.
                     var askBlocked = FindButton(page, blockedAskId);
-                    await Click(askBlocked);
+                    ((IButtonController)askBlocked).SendClicked();
                     var answer = MinimalVisible(page).OfType<VerticalStackLayout>()
                         .Single(view => view.AutomationId == blockedAnswerId);
                     Require(answer.Children.All(view => view is Label)
@@ -209,11 +210,11 @@ internal static partial class AfterRunAuthorityHarness
                             || ai.Any(option => view.AutomationId == LeafId(option.SelectionId)))
                         && Selection() == selection,
                         "Blocked-only families need read-only explanations without selectable rows or mutation.");
-                    await Click(askBlocked);
+                    ((IButtonController)askBlocked).SendClicked();
                     Require(!MinimalVisible(page).Any(view => view.AutomationId == blockedAnswerId),
                         "Blocked-family explanation did not close.");
                     MinimalRender(page);
-                    await Click(askBlocked);
+                    ((IButtonController)askBlocked).SendClicked();
                     Require(!MinimalVisible(page).Any(view => view.AutomationId == blockedAnswerId),
                         "An obsolete blocked-family callback displayed old facts.");
                 }
@@ -262,7 +263,7 @@ internal static partial class AfterRunAuthorityHarness
                 var ask = FindButton(page, askId);
                 Require(!MinimalVisible(page).Any(view => view.AutomationId == answerId),
                     "Heritage help should be opt-in.");
-                await Click(ask);
+                ((IButtonController)ask).SendClicked();
                 var explanation = MinimalVisible(page).OfType<VerticalStackLayout>()
                     .Single(view => view.AutomationId == answerId);
                 var lines = explanation.Children.OfType<Label>().Select(label => label.Text ?? string.Empty).ToArray();
@@ -274,11 +275,11 @@ internal static partial class AfterRunAuthorityHarness
                     Require(lines.Any(line => line.Contains(variant.MetavariantName!)
                         && !line.Contains(variant.SelectionId, StringComparison.Ordinal)),
                         "Missing or unredacted Rook variant explanation.");
-                await Click(ask);
+                ((IButtonController)ask).SendClicked();
                 Require(!MinimalVisible(page).Any(view => view.AutomationId == answerId),
                     "Rook disclosure did not close.");
                 MinimalRender(page);
-                await Click(ask);
+                ((IButtonController)ask).SendClicked();
                 Require(!MinimalVisible(page).Any(view => view.AutomationId == answerId),
                     "A stale Rook callback displayed an earlier draft.");
                 AssertElfNote(page, expected);
