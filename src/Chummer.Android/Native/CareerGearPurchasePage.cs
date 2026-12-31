@@ -101,13 +101,16 @@ public sealed class CareerGearPurchasePage : NativePageBase
         long render = ++_renderGeneration;
         long appearance = CaptureAppearanceGeneration();
         var entry = _entry;
-        bool Current() => IsCurrentAppearanceGeneration(appearance) && render == _renderGeneration
-            && Coordinator.IsCareerGearPurchaseIdentityCurrent(entry)
+        // A stale runner cannot authorize a catalog read, but its page must still allow Back.
+        bool CurrentPage() => IsCurrentAppearanceGeneration(appearance) && render == _renderGeneration
             && Navigation.ModalStack.Count == 0 && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this);
+        bool Current() => CurrentPage() && Coordinator.IsCareerGearPurchaseIdentityCurrent(entry);
         _body.Clear();
         if (Parent is not NavigationPage || !NavigationPage.GetHasNavigationBar(this))
             _body.Add(NativeTheme.Title(Title));
-        if (!Coordinator.IsCareerSocialEntryCurrent(_entry))
+        bool canReload = Coordinator.IsCareerGearPurchaseIdentityCurrent(entry)
+            && Coordinator.IsCareerSocialEntryCurrent(entry);
+        if (!canReload)
         {
             if (_review is { } stale) Coordinator.CancelCareerGearPurchase(stale);
             _review = null;
@@ -145,21 +148,34 @@ public sealed class CareerGearPurchasePage : NativePageBase
         else if (screen.Input is { } input) RenderOptions(screen, input, Current);
         else RenderCatalog(screen, catalog, Current);
 
+        if (canReload) AddReload(CurrentPage, entry);
+        AddBack(() => CurrentPage() && !_busy);
+    }
+
+    private void AddReload(Func<bool> currentPage, CareerSocialEntry entry)
+    {
+        bool CanRead() => currentPage() && Coordinator.IsCareerGearPurchaseIdentityCurrent(entry)
+            && Coordinator.IsCareerSocialEntryCurrent(entry);
         var reload = NativeTheme.SecondaryButton(Text(_completedPurchase?.Status == CareerGearPurchaseStatus.Saved
             ? "Shop for more gear" : "Reload catalog"));
         reload.AutomationId = "sr5-career-gear-reload";
         reload.Clicked += async (_, _) =>
         {
-            if (!Current() || _busy || _lifetime is not { } lifetime) return;
+            if (!currentPage() || _busy || _lifetime is not { } lifetime) return;
+            if (!CanRead())
+            {
+                Refresh();
+                return;
+            }
             await RunAsync(async () =>
             {
-                if (!Current() || !ReferenceEquals(lifetime, _lifetime)) return;
+                if (!CanRead() || !ReferenceEquals(lifetime, _lifetime)) return;
                 _busy = true;
                 try
                 {
                     if (_completedPurchase is not null) _notice = null;
                     ShowCatalogWait();
-                    await LoadAsync(Current, lifetime.Token);
+                    await LoadAsync(CanRead, lifetime.Token);
                 }
                 finally
                 {
@@ -168,7 +184,6 @@ public sealed class CareerGearPurchasePage : NativePageBase
             });
         };
         _body.Add(reload);
-        AddBack(() => Current() && !_busy);
     }
 
     private void AddBack(Func<bool> available)

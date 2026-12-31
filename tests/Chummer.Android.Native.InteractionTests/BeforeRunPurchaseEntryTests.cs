@@ -328,6 +328,33 @@ internal static partial class AfterRunAuthorityHarness
                     }
                     if (!linked)
                     {
+                        // A former activation or revision can no longer reload this catalog.
+                        // Leave the actual selection untouched and present the stale entries.
+                        var runner = originalEntry.Runner;
+                        foreach (var staleBinding in new[]
+                        {
+                            runner with { ActivationGeneration = runner.ActivationGeneration + 1 },
+                            runner with { ContentRevision = runner.ContentRevision + 1, SavedRevision = runner.SavedRevision + 1 }
+                        })
+                        {
+                            var expired = new CareerGearPurchasePage(runtime.Coordinator, originalEntry with { Runner = staleBinding });
+                            await navigation.PushAsync(expired);
+                            await Appear(expired);
+                            Require(Field(expired, "_screen") is null
+                                && IssuedElements(expired).Any(x => x.AutomationId == "sr5-career-gear-unavailable")
+                                && !IssuedElements(expired).Any(x => x.AutomationId is "sr5-career-gear-reload"
+                                    or "sr5-career-gear-preview" or "sr5-career-gear-confirm"),
+                                "A stale catalog entry must offer no reload or purchase.");
+                            var leave = Find(expired, "sr5-career-gear-back");
+                            await Click(leave);
+                            Require(ReferenceEquals(navigation.CurrentPage, shop),
+                                "Back must close an expired catalog even after the runner selection changes.");
+                            IssuedPageLifecycle(expired, "OnDisappearing");
+                            await Click(leave);
+                            Require(ReferenceEquals(navigation.CurrentPage, shop)
+                                && runtime.Coordinator.IsCareerSocialEntryCurrent(originalEntry),
+                                "A detached Back cannot pop the underlying page or change the runner.");
+                        }
                         await CancelReadWait(null);
                         await CancelReadWait("sr5-career-gear-reload");
                     }
