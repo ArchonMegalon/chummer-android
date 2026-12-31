@@ -124,7 +124,9 @@ public sealed class Sr5BeforeRunWeaponSwapPage : NativePageBase
         if (_message is not null) _body.Add(NativeTheme.Body(_message));
         if (!Coordinator.IsBeforeRunGearCurrent(_frame))
         {
-            InvalidateReview();
+            // Confirm consumes the review before saving. Its own revision update
+            // can repaint here before the result returns; keep that callback live.
+            if (_review is not null) InvalidateReview();
             _body.Add(NativeTheme.Body(Sr5CareerFlowStrings.Text("This runner has changed. Refresh gear before reviewing another change.")));
             AddButton(Sr5CareerFlowStrings.Text("Reload"), "weapon-swap-reload", ReloadAsync, requireRevision: false);
             return;
@@ -168,7 +170,8 @@ public sealed class Sr5BeforeRunWeaponSwapPage : NativePageBase
                 long version = _callbackVersion;
                 var result = await Coordinator.CommitBeforeRunGearAsync(_frame, command, PageToken,
                     () => version == _callbackVersion && CanUsePage());
-                if (!CanUsePage() || version != _callbackVersion) return;
+                if (!CanUsePage() || version != _callbackVersion
+                    || !Coordinator.IsBeforeRunGearCurrent(_frame, requireRevision: false)) return;
                 ShowResult(command, result);
                 await ReloadAsync();
             });
