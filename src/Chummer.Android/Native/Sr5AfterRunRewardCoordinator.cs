@@ -113,7 +113,23 @@ public sealed class Sr5AfterRunRewardCoordinator(
         {
             // Acquire before checkpoint execution leases, including duplicate
             // confirmations, so every mutation uses the same lock order.
-            using var admission = await AdmitMutationAsync(before, cancellationToken).ConfigureAwait(false);
+            IDisposable? lease;
+            try
+            {
+                lease = await AdmitMutationAsync(before, cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                // This call never entered preparation. Only an authoritative
+                // empty journal can release the phone's confirmed intent.
+                if (!_store.TryGet(before.OwnerId, before.WorkspaceId, command.OperationId,
+                        out var retained, out _))
+                    throw;
+                return retained is null
+                    ? Blocked("Confirmation was canceled before a reward intent was prepared.")
+                    : Blocked("Confirmation was canceled. Keep the original reward for recovery.", retained);
+            }
+            using var admission = lease;
             if (!_store.TryGet(before.OwnerId, before.WorkspaceId, command.OperationId,
                     out var existing, out string blocker)) return Blocked(blocker);
             if (existing is not null)
