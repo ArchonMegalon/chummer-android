@@ -858,6 +858,8 @@ if (args.Length == 3 && args[0] == "--before-run-contacts-cloned-local")
         if (args.Length == 1 && args[0] == "--settlement-review-result-check")
         {
             await AfterRunAuthorityHarness.RunSettlementReviewResultCheckAsync();
+            // The final case permanently fences preferences in this process.
+            await AfterRunAuthorityHarness.RunSettlementStorageFailureAsync();
             return;
         }
         if (args.Length == 1 && args[0] == "--native-action-departure")

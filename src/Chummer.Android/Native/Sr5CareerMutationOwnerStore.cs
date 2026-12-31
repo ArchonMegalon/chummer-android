@@ -72,7 +72,10 @@ internal sealed record Sr5CareerCheckpointScope(Guid OwnerId, string WorkspaceId
 internal static class Sr5DurablePreferences
 {
     private static readonly object Gate = new();
-    private static bool _uncertain;
+    // A view must be able to check this while a disk commit holds Gate.
+    // Once set, only a new process may trust the preferences again.
+    private static volatile bool _uncertain;
+    internal static bool RequiresRestart => _uncertain;
 
     public static string Get(string key, string defaultValue)
     {

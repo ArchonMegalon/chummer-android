@@ -79,6 +79,7 @@ internal static partial class AfterRunAuthorityHarness
         // implementation used as the failing negative control.
         disk.PersistSetup();
         var expected = Sr5AfterRunSettlementCheckpointCas.From(reviewed);
+        Require(!Sr5DurablePreferences.RequiresRestart, "Successful review unexpectedly blocked settlement.");
         if (mode is "owner-false" or "checkpoint-false" or "checkpoint-throw")
         {
             string failedKey = mode == "owner-false" ? OwnerKey : CheckpointKey;
@@ -87,6 +88,7 @@ internal static partial class AfterRunAuthorityHarness
             bool began = store.TryBeginApply(expected, out var applying, out blocker);
             if (began) await coordinator.ApplyAsync(draft, applying, store);
             Require(!began && dispatches == 0, "FAILED DISK FENCE ALLOWED PRE-DISPATCH ACCEPTANCE.");
+            Require(Sr5DurablePreferences.RequiresRestart, "Failed commit did not require process recovery.");
             int commits = disk.CommitCount;
             Require(!store.TryBeginApply(expected, out _, out _), "Failed cache write was accepted on retry.");
             Require(!Sr5CareerMutationOwnerStore.CreateDefault().TryRunWhenUnowned(() => (true, ""), out _),

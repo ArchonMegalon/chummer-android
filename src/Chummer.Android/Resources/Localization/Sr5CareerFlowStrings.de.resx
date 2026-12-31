@@ -387,6 +387,7 @@ Status: {4}</value></data>
   <data name="Reviewed checkpoint is durable. Applying reserves the shared Career mutation owner before calling Core." xml:space="preserve"><value>Der geprüfte Checkpoint ist dauerhaft. Applying reserviert den geteilten Karriere-Mutationsbesitzer, bevor Core aufgerufen wird.</value></data>
   <data name="Check the changes above, then confirm to save this run." xml:space="preserve"><value>Prüfe die Änderungen oben und bestätige, um den Run zu speichern.</value></data>
   <data name="Saving run settlement…" xml:space="preserve"><value>Run-Abrechnung wird gespeichert…</value></data>
+  <data name="The last save could not be verified. Restart Chummer and reopen After Run to check the original settlement." xml:space="preserve"><value>Der letzte Speichervorgang konnte nicht bestätigt werden. Starte Chummer neu und öffne „After Run“, um die ursprüngliche Abrechnung zu prüfen.</value></data>
   <data name="Confirm and settle once" xml:space="preserve"><value>Einmal bestätigen und abrechnen</value></data>
   <data name="The After Run receipt page requires the exact durable Applied checkpoint." xml:space="preserve"><value>Die After-Run-Belegseite erfordert den exakten dauerhaften Applied-Checkpoint.</value></data>
   <data name="Settlement receipt" xml:space="preserve"><value>Abrechnungsbeleg</value></data>

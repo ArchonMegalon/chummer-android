@@ -50,6 +50,36 @@ internal static partial class AfterRunAuthorityHarness
         });
     }
 
+    public static async Task RunSettlementStorageFailureAsync()
+    {
+        using var ui = new IssuedPageUiContext();
+        await ui.RunAsync(async () =>
+        {
+            using var f = new SettlementResultFixture(usePreferences: true);
+            var preferences = (RuntimePreferences)Preferences.Default;
+            preferences.FailSettlementWrite = true;
+            Require(f.Apply.IsEnabled && !Sr5DurablePreferences.RequiresRestart, "Reviewed settlement was unavailable.");
+            await f.ClickAsync(ui, f.Apply);
+            string owner = f.Page.OwnerBackend.Payload;
+            Require(Sr5DurablePreferences.RequiresRestart && preferences.RejectedWrites == 1
+                && !string.IsNullOrWhiteSpace(owner) && f.Presenter.Dispatches == 0,
+                "Failed Applying commit lost custody or dispatched the settlement.");
+            string message = Sr5CareerFlowStrings.Text(
+                "The last save could not be verified. Restart Chummer and reopen After Run to check the original settlement.");
+            foreach (bool refresh in new[] { false, true })
+            {
+                if (refresh) f.Refresh();
+                Require(!f.Apply.IsEnabled && !f.Resolve.IsEnabled && !f.Saving.IsRunning
+                    && f.Status.IsVisible && f.Status.Text == message,
+                    "Uncertain storage exposed stale confirmation or lost restart guidance.");
+                await f.ClickAsync(ui, f.Apply);
+            }
+            Require(preferences.RejectedWrites == 1 && f.Page.OwnerBackend.Payload == owner && f.Presenter.Dispatches == 0,
+                "The disabled settlement action wrote again, released custody or dispatched.");
+            Console.WriteLine("PASS failed Applying save disables stale confirmation and retains the original owner");
+        });
+    }
+
     private static async Task NativeSettlementAdmissionSeparatesRecoveryAndDispatchAsync()
     {
         using var f = new SettlementResultFixture();
@@ -560,7 +590,7 @@ internal static partial class AfterRunAuthorityHarness
         private readonly MethodInfo _setPreferences = typeof(Preferences).GetMethod("SetDefault",
             BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)!;
 
-        public SettlementResultFixture(ControlledLinkedOwner? receiptOwner = null)
+        public SettlementResultFixture(ControlledLinkedOwner? receiptOwner = null, bool usePreferences = false)
         {
             // The owner-bound wizard captures natural recovery during construction,
             // before the native settlement runtime is created.
@@ -573,7 +603,13 @@ internal static partial class AfterRunAuthorityHarness
                 Presenter = new(() => new RunnerSessionSr5AfterRunSettlementPresenter(Page.Coordinator).Binding,
                     Page.Checkpoint.Draft);
                 var authority = new Sr5AfterRunSettlementLiveCheckpointAuthority(Owner, Page.EditorState, () => Presenter.Binding);
-                Store = new(Page.Backend, authority, new Sr5CareerMutationOwnerStore(Page.OwnerBackend));
+                ISr5CareerCheckpointBackend backend = Page.Backend;
+                if (usePreferences)
+                {
+                    backend = new PreferencesSr5AfterRunSettlementCheckpointBackend();
+                    backend.Write(Page.Backend.Payload);
+                }
+                Store = new(backend, authority, new Sr5CareerMutationOwnerStore(Page.OwnerBackend));
                 Review = new(Page.Coordinator, Page.EditorState, Page.Checkpoint.Draft, Page.Checkpoint,
                     new(Presenter, Owner), Store, authority);
                 Navigation = new(Review);
