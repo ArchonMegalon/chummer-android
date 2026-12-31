@@ -466,6 +466,9 @@ internal static partial class AfterRunAuthorityHarness
                         await CancelReadWait(null);
                         await CancelReadWait("sr5-career-gear-reload");
 
+                        await Click(Find(shop, "sr5-career-gear-next"));
+                        Require((int)Field(shop, "_catalogPage")! == 1,
+                            "SETUP: an opening search must reset a real later catalog page.");
                         var activation = (SemaphoreSlim)Field(runtime.Coordinator, "_workspaceActivationGate")!;
                         await activation.WaitAsync();
                         Task loading;
@@ -486,6 +489,7 @@ internal static partial class AfterRunAuthorityHarness
                                 .Text == "no-such-gear-in-stock"
                             && IssuedElements(shop).Any(x => x.AutomationId == "sr5-career-gear-empty")
                             && Field(shop, "_catalogWait") is null && Field(shop, "_openingSearch") is null
+                            && (int)Field(shop, "_catalogPage")! == 0
                             && Field(shop, "_screen") is CareerGearPurchaseScreen { Input: null, Pending: null },
                             "The first verified catalog must apply the waiting filter without selecting or buying anything.");
                         Console.WriteLine("PASS gear search during catalog load and cancellation.");
@@ -496,6 +500,94 @@ internal static partial class AfterRunAuthorityHarness
                         "The real catalog must bind the original saved owner, runner and revision.");
                     if (!linked)
                     {
+                        var catalogRows = screen.CatalogResult!.Catalog!.Rows
+                            .OrderByDescending(row => CareerGearPurchaseScreen.CanSelect(row))
+                            .ThenBy(row => row.Name, StringComparer.CurrentCultureIgnoreCase)
+                            .ThenBy(row => row.SourceBook, StringComparer.CurrentCultureIgnoreCase).ToArray();
+                        Require(catalogRows.Length > 80, "SETUP: browse the actual full Core catalog across multiple pages.");
+                        void RequireCatalogPage(int page)
+                        {
+                            var buttons = IssuedElements(shop).OfType<Button>()
+                                .Where(button => button.AutomationId?.StartsWith("sr5-career-gear-select-", StringComparison.Ordinal) == true)
+                                .Select(button => button.AutomationId).ToArray();
+                            var expected = Enumerable.Range(page * 40, Math.Min(40, catalogRows.Length - page * 40))
+                                .Where(index => CareerGearPurchaseScreen.CanSelect(catalogRows[index]))
+                                .Select(index => "sr5-career-gear-select-" + index).ToArray();
+                            Require(buttons.Length <= 40 && buttons.SequenceEqual(expected)
+                                && (int)Field(shop, "_catalogPage")! == page,
+                                "Each page must render only its original sorted Core row indices, with at most forty choices.");
+                        }
+                        var storeBeforeBrowsing = new FileWorkspaceStore(runtime.StateDirectory);
+                        var beforeBrowsing = storeBeforeBrowsing.Get(runtime.Id).Value!;
+                        var versionBeforeBrowsing = screen.SelectionVersion;
+                        var search = IssuedElements(shop).OfType<Entry>().Single(x => x.AutomationId == "sr5-career-gear-search");
+                        Require(search.Text == "no-such-gear-in-stock", "SETUP: clear the real opening-search empty result.");
+                        search.Text = "";
+                        await Click(Find(shop, "sr5-career-gear-find"));
+                        RequireCatalogPage(0);
+                        Require(!IssuedElements(shop).Any(x => x.AutomationId == "sr5-career-gear-previous"),
+                            "The first page must not offer a previous page.");
+                        var firstChoice = IssuedElements(shop).OfType<Button>()
+                            .First(button => button.AutomationId?.StartsWith("sr5-career-gear-select-", StringComparison.Ordinal) == true);
+                        var next = Find(shop, "sr5-career-gear-next");
+                        var firstScroll = shop.Content;
+                        await Click(next);
+                        RequireCatalogPage(1);
+                        Require(ReferenceEquals(shop.Content, firstScroll)
+                            && Find(shop, "sr5-career-gear-previous").Text == Sr5CareerFlowStrings.Text("Previous results")
+                            && Find(shop, "sr5-career-gear-next").Text == Sr5CareerFlowStrings.Text("Next results"),
+                            "A result change must reuse the scroll container and offer localized controls.");
+                        await Click(firstChoice);
+                        await Click(next);
+                        RequireCatalogPage(1);
+                        Require(screen.Input is null && screen.SelectionVersion == versionBeforeBrowsing
+                            && ReferenceEquals(Field(shop, "_screen"), screen) && Field(shop, "_review") is null,
+                            "Retained row and paging buttons must not select, advance, reload, or review the catalog.");
+                        var laterChoice = IssuedElements(shop).OfType<Button>()
+                            .First(button => button.AutomationId?.StartsWith("sr5-career-gear-select-", StringComparison.Ordinal) == true);
+                        var previous = Find(shop, "sr5-career-gear-previous-bottom");
+                        await Click(previous);
+                        RequireCatalogPage(0);
+                        await Click(laterChoice);
+                        await Click(previous);
+                        RequireCatalogPage(0);
+                        Require(screen.Input is null && screen.SelectionVersion == versionBeforeBrowsing,
+                            "A retained later row and Previous button must remain stale on the first page.");
+                        RequireSameRewardDocument(beforeBrowsing, storeBeforeBrowsing.Get(runtime.Id).Value!);
+                        await Click(Find(shop, "sr5-career-gear-next-bottom"));
+                        int laterIndex = Enumerable.Range(40, 40).First(index => CareerGearPurchaseScreen.CanSelect(catalogRows[index]));
+                        await Click(Find(shop, "sr5-career-gear-select-" + laterIndex));
+                        Require(ReferenceEquals(screen.Input?.Row, catalogRows[laterIndex])
+                            && Field(shop, "_review") is null && screen.Pending is null,
+                            "A later-page button must select its exact Core row without reviewing or purchasing.");
+                        await Click(Find(shop, "sr5-career-gear-change-item"));
+                        RequireCatalogPage(1);
+                        IssuedElements(shop).OfType<Entry>().Single(x => x.AutomationId == "sr5-career-gear-search").Text = "no-such-gear-in-stock";
+                        await Click(Find(shop, "sr5-career-gear-find"));
+                        Require((int)Field(shop, "_catalogPage")! == 0
+                            && IssuedElements(shop).Any(x => x.AutomationId == "sr5-career-gear-empty")
+                            && !IssuedElements(shop).Any(x => x.AutomationId is "sr5-career-gear-next" or "sr5-career-gear-previous"),
+                            "Searching from a later page must reset empty results and remove paging controls.");
+                        IssuedElements(shop).OfType<Entry>().Single(x => x.AutomationId == "sr5-career-gear-search").Text = "";
+                        await Click(Find(shop, "sr5-career-gear-find"));
+                        RequireCatalogPage(0);
+                        // Exercise clamping when a refreshed result set no longer has the old page.
+                        typeof(CareerGearPurchasePage).GetField("_catalogPage", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(shop, int.MaxValue);
+                        typeof(CareerGearPurchasePage).GetMethod("Refresh", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(shop, null);
+                        RequireCatalogPage((catalogRows.Length - 1) / 40);
+                        Require(!IssuedElements(shop).Any(x => x.AutomationId == "sr5-career-gear-next"),
+                            "An out-of-range page must clamp to the last bounded result page.");
+                        typeof(CareerGearPurchasePage).GetField("_search", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(shop, "no-such-gear-in-stock");
+                        typeof(CareerGearPurchasePage).GetMethod("Refresh", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(shop, null);
+                        Require((int)Field(shop, "_catalogPage")! == 0
+                            && IssuedElements(shop).Any(x => x.AutomationId == "sr5-career-gear-empty")
+                            && !IssuedElements(shop).Any(x => x.AutomationId is "sr5-career-gear-next" or "sr5-career-gear-previous"),
+                            "A result set that shrinks without a search action must clamp the existing page to zero.");
+                        RequireSameRewardDocument(beforeBrowsing, storeBeforeBrowsing.Get(runtime.Id).Value!);
+                        Require(ReferenceEquals(Field(shop, "_screen"), screen) && screen.Input is null
+                            && screen.Pending is null && Field(shop, "_review") is null,
+                            "Browsing and clamping must reuse the catalog without a query, quote, or purchase.");
+                        Console.WriteLine("PASS Before Run gear catalog paging: forty-row bounds, next/previous, exact later Core selection, stale taps, search reset, clamp, unchanged workspace.");
                         var stock = screen.CatalogResult!.Catalog!.Rows.Single(row =>
                             row.Name == "Flashlight" && row.SourceBook == "SR5");
                         var variant = screen.CatalogResult.Catalog.Rows.Single(row =>
