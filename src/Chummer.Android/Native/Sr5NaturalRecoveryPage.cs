@@ -1119,6 +1119,7 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
             TransferStage.Saved => status.Original.AiCondition is not null
                 ? Text("Core and Home damage saved. Recovery is unavailable for this runner.")
                 : Text("Play condition saved. Review natural recovery below."),
+            _ when _busy => Text("Refreshing runner…"),
             _ => PendingPlaySaveNotice() + " " + (_screen?.TransferPending is not null
                 ? Text(RunnerSessionCoordinator.PendingPlayReadOnlyNotice)
                 : Text("Reload to check the original saved result."))
@@ -1308,11 +1309,28 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
             var result = recover
                 ? await Coordinator.RecoverRecoveryConditionTransferAsync(screen, () => Current(generation), token, StageChanged)
                 : await Coordinator.ConfirmRecoveryConditionTransferAsync(_transferReview!, () => Current(generation), token, StageChanged);
-            if (!Current(generation)) return;
+            if (!Current(generation) || !ReferenceEquals(_transferAttempt, attempt)) return;
             _transferReview = null; _screen = null;
             if (result is { NotDispatched: true })
             {
                 _transferStatus = new(screen.Entry, original, TransferStage.NotDispatched);
+                return;
+            }
+            if (recover && result is { Pending: true } && screen.TransferPending is { } retained)
+            {
+                // The explicit result belongs only to this retained original. Optional
+                // history/session reads cannot settle it or gate the next explicit check.
+                var retainedScreen = await Coordinator.LoadRetainedNaturalRecoveryCheckAsync(screen.Entry,
+                    () => Current(generation) && ReferenceEquals(_transferAttempt, attempt), token,
+                    checkedTransfer: retained);
+                if (!Current(generation) || !ReferenceEquals(_transferAttempt, attempt)) return;
+                _transferStatus = new(screen.Entry, original, TransferStage.Unresolved);
+                _savedOutcome = null; _notice = null; _recoveryAttempt = null;
+                _checkedReservation = null; _completionCheck = null;
+                if (!Coordinator.IsNaturalRecoveryEntryCurrent(screen.Entry)) return;
+                _screen = retainedScreen; _context = screen.Entry;
+                if (result.MayInspectUnpublished && retained.SameOriginal(retainedScreen?.TransferPending))
+                    _inspectionCandidate = retained;
                 return;
             }
             // Only the coordinator's exact original lookup and authoritative
@@ -1325,10 +1343,6 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
             }
             else _transferStatus = new(screen.Entry, original, TransferStage.Unresolved);
             await ReloadAsync(generation, token, refreshWhenComplete: false);
-            if (recover && result is { Pending: true, MayInspectUnpublished: true }
-                && Current(generation) && ReferenceEquals(_transferAttempt, attempt)
-                && screen.TransferPending is { } retained && retained.SameOriginal(_screen?.TransferPending))
-                _inspectionCandidate = retained;
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {

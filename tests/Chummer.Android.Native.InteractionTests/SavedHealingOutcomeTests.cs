@@ -1908,7 +1908,7 @@ internal static partial class AfterRunAuthorityHarness
             var watch = System.Diagnostics.Stopwatch.StartNew();
             bool transfer = id is "sr5-healing-condition-confirm" or "sr5-healing-condition-recover" or "sr5-healing-dismiss-transfer";
             int submits = probe.Submits, lookups = probe.Lookups, baselineLiveReads = probe.LiveReads;
-            var statuses = new List<(long Render, string? Text, string? Description, bool Visible, int Submits, int Lookups, int LiveReads)>();
+            var statuses = new List<(long Render, string? Text, string? Description, bool Visible, bool Busy, int Submits, int Lookups, int LiveReads)>();
             bool genericProgress = false;
             DamageSaveFeedbackTimer? issuedTimer = null;
             bool slowFeedback = false;
@@ -1918,7 +1918,7 @@ internal static partial class AfterRunAuthorityHarness
                 if (label.AutomationId == "sr5-healing-status") genericProgress = true;
                 if (label.AutomationId is "sr5-healing-condition-status" or "sr5-healing-ammunition-status")
                     statuses.Add(((long)renderField.GetValue(page)!, label.Text, SemanticProperties.GetDescription(label),
-                        label.IsVisible, probe.Submits, probe.Lookups, probe.LiveReads));
+                        label.IsVisible, busyField.GetValue(page) is true, probe.Submits, probe.Lookups, probe.LiveReads));
                 if (statuses.Count != 1 || issuedTimer is not null || label.AutomationId != "sr5-healing-condition-status") return;
                 issuedTimer = transferTimer;
                 if (issuedTimer is not { IsRunning: true }) return;
@@ -1978,6 +1978,9 @@ internal static partial class AfterRunAuthorityHarness
                         && statuses.GroupBy(status => status.Render).All(render => render.Count() == 1)
                         && !genericProgress && busyControlsDisabled,
                         "Each transfer render must keep one accessible status and the existing disabled busy controls.");
+                    Check(statuses.Where(status => status.Busy).All(status => status.Text?.Contains(
+                        Sr5CareerFlowStrings.Text("Reload to check the original saved result."), StringComparison.Ordinal) != true),
+                        "Busy transfer feedback must show progress rather than instructing an unavailable reload.");
                     if (id == "sr5-healing-dismiss-transfer")
                     {
                         string refreshing = Sr5CareerFlowStrings.Text("Refreshing runner…");
@@ -2292,17 +2295,59 @@ internal static partial class AfterRunAuthorityHarness
             const string dismiss = "sr5-healing-dismiss-transfer";
             bool OffersDismissal() => IssuedElements(page).OfType<Button>().Any(b => b.AutomationId == dismiss && b.IsEnabled);
             Check(!OffersDismissal(), "Unknown results must not offer dismissal.");
-            probe.OriginalUnavailable = false;
-            await TapAsync("sr5-healing-condition-recover");
+            async Task CheckPendingWithoutOptionalReadsAsync(bool unavailable, int expectedLookups)
+            {
+                var optionalRead = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                var releaseOptional = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                void BlockOptionalRead()
+                {
+                    optionalRead.TrySetResult();
+                    releaseOptional.Task.WaitAsync(TimeSpan.FromSeconds(30)).GetAwaiter().GetResult();
+                }
+                int beforeLive = probe.LiveReads, beforeHistory = probe.HistoryReads;
+                probe.OriginalUnavailable = unavailable;
+                probe.BeforeHistoryRead = BlockOptionalRead;
+                probe.BeforeLiveRead = BlockOptionalRead;
+                Task checking = TapAsync("sr5-healing-condition-recover", releaseOptional);
+                bool settledWithoutOptional;
+                using var deadline = new CancellationTokenSource();
+                try
+                {
+                    Task winner = await Task.WhenAny(checking, optionalRead.Task,
+                        Task.Delay(TimeSpan.FromSeconds(15), deadline.Token));
+                    settledWithoutOptional = winner == checking && !optionalRead.Task.IsCompleted;
+                }
+                finally
+                {
+                    deadline.Cancel();
+                    probe.BeforeHistoryRead = null;
+                    probe.BeforeLiveRead = null;
+                    releaseOptional.TrySetResult();
+                    await checking;
+                }
+                CheckUnresolvedTransfer();
+                Check(settledWithoutOptional && busyField.GetValue(page) is false
+                    && screenField.GetValue(page) is NativeRecoveryScreen { Session: null, TransferPending: { } reread }
+                    && unknown.SameOriginal(reread) && OffersDismissal() == !unavailable
+                    && probe.LiveReads == beforeLive && probe.HistoryReads == beforeHistory
+                    && probe.Submits == 4 && probe.Lookups == expectedLookups && probe.Reviews == 5
+                    && probe.AbsenceReads == 0 && probe.NaturalSubmits == 0 && probe.NaturalLookups == 0
+                    && File.ReadAllBytes(unknownPath).SequenceEqual(unknownBytes)
+                    && await SnapshotAsync() == hiddenSave && account.Requests == 0,
+                    "One explicit pending check must release controls using only its exact retained original; "
+                    + "blocked optional reads must not delay it, mutate anything or grant inspection without its result.");
+            }
+            await CheckPendingWithoutOptionalReadsAsync(unavailable: true, expectedLookups: 6);
+            await CheckPendingWithoutOptionalReadsAsync(unavailable: false, expectedLookups: 7);
             CheckUnresolvedTransfer();
-            Check(OffersDismissal() && probe.Submits == 4 && probe.Lookups == 6 && probe.AbsenceReads == 0
+            Check(OffersDismissal() && probe.Submits == 4 && probe.Lookups == 7 && probe.AbsenceReads == 0
                 && File.ReadAllBytes(unknownPath).SequenceEqual(unknownBytes),
                 "A missing intent only permits a separate check. It cannot itself clear the phone review.");
 
             probe.WrongAbsence = true;
             await TapAsync(dismiss);
             CheckUnresolvedTransfer();
-            Check(OffersDismissal() && probe.AbsenceReads == 1 && probe.Submits == 4 && probe.Lookups == 6
+            Check(OffersDismissal() && probe.AbsenceReads == 1 && probe.Submits == 4 && probe.Lookups == 7
                 && File.ReadAllBytes(unknownPath).SequenceEqual(unknownBytes),
                 "An absence for another review must leave the exact original untouched.");
             probe.WrongAbsence = false;
@@ -2310,7 +2355,7 @@ internal static partial class AfterRunAuthorityHarness
             await TapAsync(dismiss);
             probe.InspectionUnavailable = false;
             CheckUnresolvedTransfer();
-            Check(OffersDismissal() && probe.AbsenceReads == 2 && probe.Submits == 4 && probe.Lookups == 6
+            Check(OffersDismissal() && probe.AbsenceReads == 2 && probe.Submits == 4 && probe.Lookups == 7
                 && File.ReadAllBytes(unknownPath).SequenceEqual(unknownBytes),
                 "A failed proof read must retain the exact original.");
 
@@ -2328,7 +2373,7 @@ internal static partial class AfterRunAuthorityHarness
             Check(syncs == 1 && probe.AbsenceReads == 3 && !File.Exists(unknownPath) && !OffersDismissal()
                 && screenField.GetValue(page) is NativeRecoveryScreen { TransferPending: null }
                 && IssuedElements(page).OfType<Label>().Any(l => l.Text == Sr5CareerFlowStrings.Text(cleanupNotice))
-                && probe.Submits == 4 && probe.Lookups == 6 && probe.NaturalSubmits == 0 && probe.NaturalLookups == 0,
+                && probe.Submits == 4 && probe.Lookups == 7 && probe.NaturalSubmits == 0 && probe.NaturalLookups == 0,
                 "An uncertain directory sync must refresh the journal and show the uncertainty.");
 
             // Simulate the original directory entry surviving a failed sync.
@@ -2339,14 +2384,14 @@ internal static partial class AfterRunAuthorityHarness
                     l.Text?.Contains(Sr5CareerFlowStrings.Text(cleanupNotice), StringComparison.Ordinal) == true),
                 "A restored original must replace the earlier dismissal warning.");
             CheckUnresolvedTransfer();
-            Check(!OffersDismissal() && probe.Submits == 4 && probe.Lookups == 6 && probe.AbsenceReads == 3
+            Check(!OffersDismissal() && probe.Submits == 4 && probe.Lookups == 7 && probe.AbsenceReads == 3
                 && unknown.SameOriginal(((NativeRecoveryScreen)screenField.GetValue(page)!).TransferPending)
                 && File.ReadAllBytes(unknownPath).SequenceEqual(unknownBytes),
                 "Restoring the same journal must require an explicit check without changing or replaying it.");
             await TapAsync("sr5-healing-condition-recover");
             Check(OffersDismissal() && probe.AbsenceReads == 3, "Restored reviews must obtain a new proof.");
             await TapAsync(dismiss, expectDismissalRefresh: true);
-            Check(probe.AbsenceReads == 4 && probe.Submits == 4 && probe.Lookups == 7 && probe.Reviews == 5
+            Check(probe.AbsenceReads == 4 && probe.Submits == 4 && probe.Lookups == 8 && probe.Reviews == 5
                 && probe.NaturalSubmits == 0 && probe.NaturalLookups == 0
                 && journal.ReadTransfer(account.Owner.Capture(), runtime.Id) is null && !OffersDismissal()
                 && screenField.GetValue(page) is NativeRecoveryScreen
@@ -2376,6 +2421,7 @@ internal static partial class AfterRunAuthorityHarness
         internal bool TransferUnavailable { get; set; }
         internal bool OriginalUnavailable { get; set; }
         internal bool LiveUnavailable { get; set; }
+        internal Action? BeforeLiveRead { get; set; }
         internal Action? BeforeHistoryRead { get; set; }
         internal int Submits { get; private set; }
         internal int Lookups { get; private set; }
@@ -2415,6 +2461,7 @@ internal static partial class AfterRunAuthorityHarness
             if (method?.Name == nameof(ISr5SessionRecoveryBridge.Read))
             {
                 LiveReads++;
+                BeforeLiveRead?.Invoke();
                 if (LiveUnavailable) throw new IOException("Optional condition observation unavailable.");
             }
             if (method?.Name == nameof(ISr5SessionRecoveryBridge.ReadSavedOutcome))
@@ -4164,6 +4211,12 @@ internal static partial class AfterRunAuthorityHarness
                         "Manual reload must retain its current-condition path for a Play transfer.");
                     int history = probe.Reads, sessions = probe.SessionReads, plans = reader.Reads;
                     int transferChecks = probe.TransferLookups, submissions = probe.Submits;
+                    var otherTransfer = transfer with { OperationId = Guid.NewGuid().ToString("D"), Digest = "" };
+                    otherTransfer = otherTransfer with { Digest = SessionPlayEncoding.Digest(otherTransfer) };
+                    Require(await runtime.Coordinator.LoadRetainedNaturalRecoveryCheckAsync(entry, () => true,
+                            CancellationToken.None, checkedTransfer: new Sr5ConditionTransferPending(otherTransfer,
+                                entry.Owner.Owner.IsLocalSingleUser)) is null,
+                        "An explicit result for another original must not acquire the retained transfer screen.");
                     foreach (bool fail in new[] { false, true })
                     {
                         using var release = new ManualResetEventSlim();
@@ -4223,31 +4276,39 @@ internal static partial class AfterRunAuthorityHarness
                         entry with { Runner = entry.Runner with { SavedRevision = entry.Runner.SavedRevision + 1 } },
                         entry with { Runner = entry.Runner with { ActivationGeneration = entry.Runner.ActivationGeneration + 1 } }
                     })
-                        Require(await runtime.Coordinator.LoadRetainedNaturalRecoveryCheckAsync(stale, () => true,
-                                CancellationToken.None, openingPage: true) is null,
-                            "Retained transfers must reject another owner, session, runner, revision or activation.");
+                        foreach (bool opening in new[] { true, false })
+                            Require(await runtime.Coordinator.LoadRetainedNaturalRecoveryCheckAsync(stale, () => true,
+                                    CancellationToken.None, openingPage: opening,
+                                    checkedTransfer: opening ? null : transferPending) is null,
+                                "Opening and checked transfers must reject another owner, session, runner, revision or activation.");
 
                     // A conflicting durable recovery cannot borrow the transfer-only route.
                     try
                     {
                         File.WriteAllText(path, original);
-                        Require(await runtime.Coordinator.LoadRetainedNaturalRecoveryCheckAsync(entry, () => true,
-                                CancellationToken.None, openingPage: true) is null,
-                            "A transfer and a recovery original together must not admit a transfer-only screen.");
+                        foreach (bool opening in new[] { true, false })
+                            Require(await runtime.Coordinator.LoadRetainedNaturalRecoveryCheckAsync(entry, () => true,
+                                    CancellationToken.None, openingPage: opening,
+                                    checkedTransfer: opening ? null : transferPending) is null,
+                                "A transfer and a recovery original together must not admit a transfer-only screen.");
                     }
                     finally { File.Delete(path); }
 
-                    await activation.WaitAsync();
-                    current = true;
-                    try
+                    foreach (bool opening in new[] { true, false })
                     {
-                        queued = runtime.Coordinator.LoadRetainedNaturalRecoveryCheckAsync(entry, () => current,
-                            CancellationToken.None, openingPage: true);
-                        Require(!queued.IsCompleted, "A retained transfer must wait for the activation gate.");
-                        current = false;
+                        await activation.WaitAsync();
+                        current = true;
+                        try
+                        {
+                            queued = runtime.Coordinator.LoadRetainedNaturalRecoveryCheckAsync(entry, () => current,
+                                CancellationToken.None, openingPage: opening,
+                                checkedTransfer: opening ? null : transferPending);
+                            Require(!queued.IsCompleted, "A retained transfer must wait for the activation gate.");
+                            current = false;
+                        }
+                        finally { activation.Release(); }
+                        Require(await queued! is null, "A retired page must not receive a queued retained transfer.");
                     }
-                    finally { activation.Release(); }
-                    Require(await queued! is null, "A retired page must not receive a queued retained transfer.");
                     using (var cancelled = new CancellationTokenSource())
                     {
                         cancelled.Cancel();
