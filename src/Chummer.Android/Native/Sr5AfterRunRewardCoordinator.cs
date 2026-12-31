@@ -131,7 +131,10 @@ public sealed class Sr5AfterRunRewardCoordinator(
             }
             using var admission = lease;
             if (!_store.TryGet(before.OwnerId, before.WorkspaceId, command.OperationId,
-                    out var existing, out string blocker)) return Blocked(blocker);
+                    out var existing, out string blocker))
+                // An unreadable journal cannot prove that the original intent is absent.
+                // Keep the phone's exact confirmed command available for later lookup.
+                return new(Sr5AfterRunRewardResolutionStatus.OutcomeUnknown, null, blocker);
             if (existing is not null)
             {
                 if (existing.CommandDigest != command.CommandDigest()

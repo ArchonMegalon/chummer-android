@@ -31,7 +31,9 @@ internal static partial class RewardPhoneTests
         (nameof(PhoneChangedRunnerDuringRefreshCannotContinue), PhoneChangedRunnerDuringRefreshCannotContinue),
         (nameof(PhoneChangedRunnerDuringFreshReadCannotContinue), PhoneChangedRunnerDuringFreshReadCannotContinue),
         (nameof(PhoneHistoricalReceiptUsesCurrentSavedFacts), PhoneHistoricalReceiptUsesCurrentSavedFacts),
-        (nameof(PhoneCorruptJournalCannotStartNewReward), PhoneCorruptJournalCannotStartNewReward)
+        (nameof(PhoneCorruptJournalCannotStartNewReward), PhoneCorruptJournalCannotStartNewReward),
+        (nameof(ConfirmationReadFailureIsUnknownWithoutPreparingIntent), ConfirmationReadFailureIsUnknownWithoutPreparingIntent),
+        (nameof(PhoneConfirmationReadFailureRetainsExistingIntentForLookup), PhoneConfirmationReadFailureRetainsExistingIntentForLookup)
     ];
 
     private static async Task PhonePreparationCancellationPreservesStateAndAllowsReload()
@@ -667,5 +669,92 @@ internal static partial class RewardPhoneTests
             host.RefreshBinding();
             return Task.CompletedTask;
         }
+    }
+
+    private static async Task ConfirmationReadFailureIsUnknownWithoutPreparingIntent()
+    {
+        using var fixture = new RealAfterRunRewardFixture();
+        using var host = new Host(fixture);
+        var (model, _) = await PhoneReview(host);
+        int reads = 0;
+        host.Journal.BeforeRead = () =>
+        {
+            if (Interlocked.Increment(ref reads) == 1)
+                throw new IOException("Reward journal temporarily unavailable.");
+        };
+
+        var result = await host.Coordinator.ConfirmAsync(model.Review!);
+
+        Equal(Sr5AfterRunRewardResolutionStatus.OutcomeUnknown, result.Status);
+        Require(result.Checkpoint is null, "Read failure invented a persisted checkpoint.");
+        Equal(1, reads);
+        Equal(0, host.Journal.Writes);
+        Equal(0, host.Service.CommitCalls);
+        Equal(0, host.Service.LookupCalls);
+
+        host.Journal.BeforeRead = null;
+        using var cancel = new CancellationTokenSource();
+        cancel.Cancel();
+        var absent = await host.Coordinator.ConfirmAsync(model.Review!, cancel.Token);
+        Equal(Sr5AfterRunRewardResolutionStatus.Blocked, absent.Status);
+        Require(absent.Checkpoint is null, "Verified absence invented a checkpoint.");
+        Equal(0, host.Journal.Writes);
+        Equal(0, host.Service.CommitCalls);
+        Equal(0, host.Service.LookupCalls);
+    }
+
+    private static async Task PhoneConfirmationReadFailureRetainsExistingIntentForLookup()
+    {
+        using var fixture = new RealAfterRunRewardFixture();
+        using var host = new Host(fixture);
+        var (model, refresh) = await PhoneReview(host);
+        var review = model.Review!;
+        var original = review.Preview.Command with { ExplicitlyConfirmed = true };
+        host.Journal.AfterWrite = write => { if (write == 1) throw new IOException("Confirmed ack lost."); };
+        var pending = await host.Coordinator.ConfirmAsync(review);
+        Equal(Sr5AfterRunRewardResolutionStatus.OutcomeUnknown, pending.Status);
+        Equal(original, pending.Checkpoint!.Command);
+        Equal(1, host.Journal.Writes);
+        host.Journal.AfterWrite = null;
+        int reads = 0;
+        host.Journal.BeforeRead = () =>
+        {
+            if (Interlocked.Increment(ref reads) == 1)
+                throw new IOException("Reward journal temporarily unavailable.");
+        };
+
+        await model.ConfirmAsync();
+
+        Equal(Sr5AfterRunRewardPhoneStatus.OutcomeUnknown, model.Status);
+        Require(model.HasRetainedIntent && model.CanRecover && !model.CanEdit && !model.CanConfirm,
+            "Read failure discarded or unlocked the original confirmed intent.");
+        Require(model.Checkpoint is null, "Read failure invented a checkpoint before lookup.");
+        Equal(review, model.Review);
+        Equal(original.OperationId, model.OperationId);
+        Equal(original.RewardId, model.RewardId);
+        Require(!model.UpdateDraft(model.Draft with { Karma = "99" }), "Unreadable intent allowed an edit.");
+        Equal(1, reads);
+        Equal(1, host.Journal.Writes);
+        Equal(0, host.Service.CommitCalls);
+        Equal(0, host.Service.LookupCalls);
+        Equal(0, refresh.Calls);
+
+        host.Journal.BeforeRead = null;
+        await model.RecoverAsync();
+
+        Equal(original, model.Checkpoint!.Command);
+        Equal(pending.Checkpoint.CommandDigest, model.Checkpoint.CommandDigest);
+        Equal(original.OperationId, model.OperationId);
+        Equal(original.RewardId, model.RewardId);
+        Require(model.HasRetainedIntent && model.CanRetry && !model.CanEdit && !model.CanConfirm,
+            "Lookup failed to restore the existing intent without unlocking it.");
+        Equal(1, host.Service.LookupCalls);
+        Equal(0, host.Service.CommitCalls);
+        Equal(0, refresh.Calls);
+
+        await model.RetryAsync();
+        Equal(original, host.Service.Commands.Single());
+        Equal(1, host.Service.CommitCalls);
+        Require(model.CanContinue, "The recovered original command could not complete.");
     }
 }
