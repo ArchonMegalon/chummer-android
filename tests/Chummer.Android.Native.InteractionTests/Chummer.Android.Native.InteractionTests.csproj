@@ -8,6 +8,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="CollectionToggleLabelRuntimeTests.cs" />
+    <Compile Include="RookSubjectTests.cs" />
     <Compile Include="SpiritFetteredSaveFeedbackRuntimeTests.cs" />
     <Compile Include="CareerDurableSaveFeedbackTests.cs" />
     <Compile Include="CareerSpiritFetteringRuntimeTests.cs" />

@@ -205,7 +205,7 @@
   <data name="Priority.Choice.Changed" xml:space="preserve"><value>Dein Runner oder die Regeln haben sich geändert. Gehe zur Bauart zurück und öffne die Auswahl erneut.</value></data>
   <data name="Priority.Choice.Unavailable" xml:space="preserve"><value>Diese Auswahl ist mit deinen aktuellen Prioritäten nicht möglich.</value></data>
   <data name="Priority.Heritage.AiUnavailableNote" xml:space="preserve"><value>Data Trails führt A.I. unter Herkunft A, B und C auf. Dieser Assistent kann noch keine A.I.-Charaktere erstellen.</value></data>
-  <data name="Priority.Heritage.ElfVariantsUnavailableNote" xml:space="preserve"><value>Run Faster enthält Elfenvarianten. Dieser Assistent kann noch nicht alle ihre Eigenschaften anwenden, daher ist nur der Standardelf verfügbar.</value></data>
+  <data name="Priority.Heritage.ElfVariantsUnavailableNote" xml:space="preserve"><value>Standardelf ist verfügbar. Die aufgeführten Elfenvarianten sind in diesem Entwurf nicht verfügbar.</value></data>
   <data name="Finalization.BeforeFinish" xml:space="preserve"><value>Vor dem Abschluss</value></data>
   <data name="Creation.RouteUnavailable" xml:space="preserve"><value>Dieser Erschaffungsschritt ist noch nicht verfügbar.</value></data>
   <data name="Purchases.SavedReopen" xml:space="preserve"><value>Gespeichert. Öffne den Charakter erneut, um die Ansicht zu aktualisieren.</value></data>
@@ -2758,4 +2758,15 @@ Gemeinsames Budget nach dem Kauf: {1}</value></data>
   <data name="Completion.Quality.ReviewChanged" xml:space="preserve"><value>Die Prüfung der Vor- und Nachteile passt nicht mehr zu den aktuellen Regeln oder deiner Auswahl. Wähle „Charakter weiter prüfen“, um sie erneut zu prüfen.</value></data>
   <data name="Completion.Quality.NegativeConsentRequired" xml:space="preserve"><value>Prüfe die ausgewählten Nachteile. Akzeptiere jeden Nachteil, den du behalten möchtest, oder entferne ihn aus der Auswahl.</value></data>
   <data name="Completion.Quality.StatusUnavailable" xml:space="preserve"><value>Deine Vor- und Nachteile sind bestätigt. Die ursprüngliche Anfrage konnte nicht geprüft werden. Prüfe ihren Status erneut, bevor du fortfährst.</value></data>
+  <data name="Priority.Heritage.Rook.Ask" xml:space="preserve"><value>Rook fragen · Warum diese Auswahl?</value></data>
+  <data name="Priority.Heritage.Rook.Heading" xml:space="preserve"><value>Rook · Herkunft {0} · {1}</value></data>
+  <data name="Priority.Heritage.Rook.Available" xml:space="preserve"><value>Für diesen Rang verfügbar. Spezielle Attributspunkte {0} · Karma {1}</value></data>
+  <data name="Priority.Heritage.Rook.NoVariants" xml:space="preserve"><value>Dieser Entwurf enthält keine Varianten für diese Familie. Ob ein anderer Rang welche bietet, ist offen.</value></data>
+  <data name="Priority.Heritage.Rook.Unclear" xml:space="preserve"><value>Hier nicht verfügbar. Die aktuellen Regeln nennen keinen genauen Grund.</value></data>
+  <data name="Priority.Heritage.Rook.Duplicate" xml:space="preserve"><value>Die Auswahl ist nicht eindeutig. Öffne Herkunft vor der Auswahl erneut.</value></data>
+  <data name="Priority.Heritage.Rook.Half" xml:space="preserve"><value>Normale Attributspunkte werden halbiert.</value></data>
+  <data name="Priority.Heritage.Rook.Unnamed" xml:space="preserve"><value>Unbenannte Variante</value></data>
+  <data name="Priority.Heritage.Rook.BlockedFamilies" xml:space="preserve"><value>Rook fragen · Nicht verfügbare Familien erklären</value></data>
+  <data name="Priority.Heritage.Rook.UnknownRestriction" xml:space="preserve"><value>Die aktuellen Regeln nennen eine Einschränkung, die ich hier nicht erklären kann.</value></data>
+  <data name="Priority.Heritage.Rook.VariantGuidance" xml:space="preserve"><value>Öffne für Unterarten und Varianten in diesem Entwurf „{0}“ und dann „{1}“. Nutze in der gewünschten Familie „{2}“. Der Basiseintrag belegt weder die Verfügbarkeit einer Variante noch den Grund einer Sperre. Für Familien ohne verfügbare Auswahl nutze dort „{3}“.</value></data>
 </root>

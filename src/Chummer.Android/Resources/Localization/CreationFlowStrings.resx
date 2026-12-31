@@ -134,7 +134,7 @@
   <data name="Priority.Choice.Changed" xml:space="preserve"><value>Your runner or rules changed. Return to Build method and reopen the choices.</value></data>
   <data name="Priority.Choice.Unavailable" xml:space="preserve"><value>This choice is unavailable with your current priorities.</value></data>
   <data name="Priority.Heritage.AiUnavailableNote" xml:space="preserve"><value>Data Trails lists A.I. at Heritage A, B and C. This wizard cannot create A.I. characters yet.</value></data>
-  <data name="Priority.Heritage.ElfVariantsUnavailableNote" xml:space="preserve"><value>Run Faster includes Elf variants. This wizard cannot apply all their traits yet, so only standard Elf is available.</value></data>
+  <data name="Priority.Heritage.ElfVariantsUnavailableNote" xml:space="preserve"><value>Standard Elf is available. The listed Elf variants are unavailable in this draft.</value></data>
   <data name="Finalization.BeforeFinish" xml:space="preserve"><value>Before you can finish</value></data>
   <data name="Creation.RouteUnavailable" xml:space="preserve"><value>This creation step is not available yet.</value></data>
   <data name="Purchases.SavedReopen" xml:space="preserve"><value>Saved. Reopen the character to refresh this view.</value></data>
@@ -3982,4 +3982,15 @@ Shared funds after purchase: {1}</value></data>
   <data name="Completion.Quality.ReviewChanged" xml:space="preserve"><value>The quality review no longer matches the current rules or choices. Continue character review to check it again.</value></data>
   <data name="Completion.Quality.NegativeConsentRequired" xml:space="preserve"><value>Review the selected negative qualities. Accept each disadvantage you want to keep, or remove that quality.</value></data>
   <data name="Completion.Quality.StatusUnavailable" xml:space="preserve"><value>Your quality choices are confirmed. We couldn’t check the original request. Check its status again before continuing.</value></data>
+  <data name="Priority.Heritage.Rook.Ask" xml:space="preserve"><value>Ask Rook · Why these choices?</value></data>
+  <data name="Priority.Heritage.Rook.Heading" xml:space="preserve"><value>Rook · Heritage {0} · {1}</value></data>
+  <data name="Priority.Heritage.Rook.Available" xml:space="preserve"><value>Available for this rank. Special Attribute points {0} · Karma {1}</value></data>
+  <data name="Priority.Heritage.Rook.NoVariants" xml:space="preserve"><value>This draft lists no variants for this family. I can’t tell whether another rank would offer any.</value></data>
+  <data name="Priority.Heritage.Rook.Unclear" xml:space="preserve"><value>Unavailable here. The current rules give no specific reason.</value></data>
+  <data name="Priority.Heritage.Rook.Duplicate" xml:space="preserve"><value>I can’t identify this choice uniquely. Reopen Heritage before choosing.</value></data>
+  <data name="Priority.Heritage.Rook.Half" xml:space="preserve"><value>Normal Attribute points are halved.</value></data>
+  <data name="Priority.Heritage.Rook.Unnamed" xml:space="preserve"><value>Unnamed variant</value></data>
+  <data name="Priority.Heritage.Rook.BlockedFamilies" xml:space="preserve"><value>Ask Rook · Explain unavailable families</value></data>
+  <data name="Priority.Heritage.Rook.UnknownRestriction" xml:space="preserve"><value>The current rules supply a restriction that I can’t explain here.</value></data>
+  <data name="Priority.Heritage.Rook.VariantGuidance" xml:space="preserve"><value>For Heritage subtypes and variants, open {0} for this draft, then the Heritage family chooser ({1}) and use its {2}. A base Heritage row does not establish a variant's availability or why it is blocked. For families with no available choices, use {3} on that chooser.</value></data>
 </root>

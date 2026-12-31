@@ -123,6 +123,11 @@ internal static class Program
             return;
         }
 
+        if (args is ["--rook-subjects"])
+        {
+            RookSubjectTests.Run();
+            return;
+        }
         if (args is ["--collection-toggle-labels"])
         {
             CollectionToggleLabelRuntimeTests.Run();
@@ -871,6 +876,7 @@ if (args.Length == 3 && args[0] == "--before-run-contacts-cloned-local")
         }
         if (args.Length == 2 && args[0] == "--creation-heritage-choices-content-root")
         {
+            RookSubjectTests.Run();
             await AfterRunAuthorityHarness.RunPriorityChoiceGuidanceAsync(args[1]);
             return;
         }
