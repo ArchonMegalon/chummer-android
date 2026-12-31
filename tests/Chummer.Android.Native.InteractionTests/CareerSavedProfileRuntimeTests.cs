@@ -1064,6 +1064,51 @@ internal static partial class AfterRunAuthorityHarness
         }
         Require(navigation.CurrentPage is Sr5CareerActiveSkillReviewPage, "Skill review did not advance.");
         var reviewPage = (Sr5CareerActiveSkillReviewPage)navigation.CurrentPage;
+        IssuedPageLifecycle(choose, "OnDisappearing");
+        await navigation.PopAsync(false);
+        using (var alerts = new IssuedPageAlerts(choose, window))
+        {
+            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(choose, "OnAppearing")));
+            var resume = MinimalVisible(choose).OfType<Button>().Single(x => x.AutomationId == "sr5-career-active-skill-resume");
+            var backend = new PreferencesSr5CareerCheckpointBackend();
+            string reviewed = backend.Read();
+            var checkpoint = CareerPageField<Sr5CareerDraftCheckpoint>(choose, "_checkpoint");
+            var authority = CareerPageField<ISr5CareerReviewedCheckpointAuthority>(choose, "_reviewedAuthority");
+            Require(resume.IsEnabled && reviewed.Length != 0 && authority.Owns(checkpoint)
+                && checkpoint == CareerPageField<Sr5CareerDraftCheckpoint>(reviewPage, "_checkpoint"),
+                "SETUP: Resume must retain the same owned Reviewed checkpoint.");
+            // Retain the real button callback while its chooser loses visibility.
+            foreach (string change in new[] { "covered", "hidden", "departed" })
+            {
+                if (change == "covered") await navigation.PushAsync(new ContentPage(), false);
+                if (change == "hidden") IssuedPageLifecycle(choose, "OnDisappearing");
+                if (change == "departed") await navigation.PopAsync(false);
+                var current = navigation.CurrentPage;
+                var stack = choose.Navigation.NavigationStack.ToArray();
+                var modals = choose.Navigation.ModalStack.ToArray();
+                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)resume).SendClicked()));
+                Require(ReferenceEquals(navigation.CurrentPage, current)
+                    && choose.Navigation.NavigationStack.SequenceEqual(stack)
+                    && choose.Navigation.ModalStack.SequenceEqual(modals)
+                    && alerts.Titles.Count == 0 && backend.Read() == reviewed
+                    && CareerPageField<Sr5CareerDraftCheckpoint>(choose, "_checkpoint") == checkpoint
+                    && authority.Owns(checkpoint),
+                    $"A {change} skill Resume navigated, alerted or changed its still-owned review.");
+                RequireSameRewardDocument(before, store.Get(runtime.Id).Value!);
+                if (change == "covered") await navigation.PopAsync(false);
+            }
+            await navigation.PushAsync(choose, false);
+            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(choose, "OnAppearing")));
+            Require(resume.IsEnabled, "Rejected stale callbacks stranded the current skill Resume.");
+            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)resume).SendClicked()));
+            Require(alerts.Titles.Count == 0 && navigation.CurrentPage is Sr5CareerActiveSkillReviewPage resumed
+                && backend.Read() == reviewed
+                && CareerPageField<Sr5CareerDraftCheckpoint>(resumed, "_checkpoint") == checkpoint,
+                "The current skill Resume did not reopen the same Reviewed checkpoint.");
+            RequireSameRewardDocument(before, store.Get(runtime.Id).Value!);
+            reviewPage = (Sr5CareerActiveSkillReviewPage)navigation.CurrentPage;
+            IssuedPageLifecycle(choose, "OnDisappearing");
+        }
         RequireCareerDetailsModes(() => new Sr5CareerActiveSkillReviewPage(runtime.Coordinator,
                 CareerPageField<Sr5CareerActiveSkillDraft>(reviewPage, "_draft"),
                 CareerPageField<Sr5CareerDraftCheckpoint>(reviewPage, "_checkpoint"),
