@@ -291,14 +291,27 @@ internal static partial class AfterRunAuthorityHarness
                     {
                         busyRepaints++;
                         busyDisplaySafe &= IssuedElements(successPage).Any(x => x.AutomationId == "weapon-swap-progress")
-                            && !IssuedElements(successPage).Any(x => x is Picker or Button
+                            && !IssuedElements(successPage).Any(x => x is Picker or Microsoft.Maui.Controls.Button
                                 || x.AutomationId == "weapon-swap-confirmed-result");
                     }
                     else immediateRepaints++;
                 }
+                var body = (VerticalStackLayout)((ScrollView)successPage.Content!).Content!;
+                bool immediateFeedback = false;
+                void ObserveProgress(object? sender, ElementEventArgs args)
+                {
+                    if (args.Element is ActivityIndicator { AutomationId: "weapon-swap-progress", IsRunning: true }
+                        && gear.Commits == commitsBeforeSuccess) immediateFeedback = true;
+                }
+                body.ChildAdded += ObserveProgress;
                 runtime.Coordinator.Changed += RepaintDuringConfirm;
                 try { await Click(successPage, "confirm"); }
-                finally { runtime.Coordinator.Changed -= RepaintDuringConfirm; }
+                finally
+                {
+                    runtime.Coordinator.Changed -= RepaintDuringConfirm;
+                    body.ChildAdded -= ObserveProgress;
+                }
+                Require(immediateFeedback, "Confirm must show progress before committing the swap.");
                 await ui.DrainDispatchedAsyncVoidAsync();
                 Require(busyRepaints > 0 && busyDisplaySafe,
                     "The busy overview must show progress with no action or result while Confirm reloads the same runner.");

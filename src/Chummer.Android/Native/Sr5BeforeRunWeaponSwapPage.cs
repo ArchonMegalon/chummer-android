@@ -180,6 +180,7 @@ public sealed class Sr5BeforeRunWeaponSwapPage : NativePageBase
                 Sr5BeforeRunGearResolution result;
                 try
                 {
+                    Refresh();
                     result = await Coordinator.CommitBeforeRunGearAsync(_frame, command, PageToken,
                         () => version == _callbackVersion && CanUsePage());
                 }
