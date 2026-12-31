@@ -302,8 +302,11 @@ internal static partial class Program
         var oldAppearance = page.AppearanceRead;
         var initialNavigation = page.CompleteInitialNavigationAsync();
         var oldClose = AssertContactsLoading(page);
+        Check(!initialNavigation.IsCompleted, "the menu callback waits for the current Contacts read");
         await CloseContactsAsync(page, navigation, oldClose);
-        Check(!oldAppearance.IsCompleted, "coordinator fixture deliberately retains the canceled read");
+        await initialNavigation.WaitAsync(TimeSpan.FromSeconds(5));
+        Check(!oldRead.Task.IsCompleted && !oldAppearance.IsCompleted,
+            "Close releases the menu callback while the old coordinator read is still held");
 
         var currentRead = HoldContactsRead(coordinator, actionsRead, "Returning contact");
         await navigation.PushAsync(page, animated: false);
@@ -318,7 +321,7 @@ internal static partial class Program
 
         if (failure) oldRead.SetException(new IOException("private stale appearance error"));
         else oldRead.SetResult();
-        await Task.WhenAll(oldAppearance, initialNavigation).WaitAsync(TimeSpan.FromSeconds(5));
+        await oldAppearance.WaitAsync(TimeSpan.FromSeconds(5));
         Check(!currentAppearance.IsCompleted, "stale completion cannot complete the return read");
         Check(ReferenceEquals(currentClose, AssertContactsLoading(page)), "stale completion cannot replace current controls");
         Check(!VisibleText(page).Contains("Stale contact") && !VisibleText(page).Contains("private"),
