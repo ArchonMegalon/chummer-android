@@ -48,7 +48,11 @@ internal static class Program
             PickerActionsAreSingleUseAndPreserveNewerDrafts();
             PickerActionsRejectLockedAndUnboundSelections();
             PickerActionsExpireWhenCoreAuthorityChanges();
-            Console.WriteLine("SR5 Career vehicle workshop Android tests passed (21 scenarios).");
+            PickerWriteRejectsSelectionChangedAfterAdmission();
+            PickerWriteRejectsPreparationChangedAfterAdmission();
+            PickerWritePreservesLockedPurchases();
+            PickerWriteAcceptsCurrentSelectionAndReset();
+            Console.WriteLine("SR5 Career vehicle workshop Android tests passed (25 scenarios).");
             return 0;
         }
         catch (Exception exception)
@@ -149,6 +153,138 @@ internal static class Program
             && !new Sr5CareerVehicleWorkshopSelectionAction(changedRunner).TryUse(changedCatalog)
             && authority.CommitCalls == 0 && workspaces.Revision == 21,
             "a changed Core catalog and price require fresh picker controls without replaying a purchase");
+    }
+
+    private static void PickerWriteRejectsSelectionChangedAfterAdmission()
+    {
+        FakeAuthority authority = new();
+        FakeWorkspaceStore workspaces = new(CharacterXml(), 20);
+        FakeCheckpointStore checkpoints = new();
+        Sr5CareerVehicleWorkshopService service = new(
+            authority, new FakeSourceData(Catalog()), workspaces, checkpoints);
+        var displayed = service.Load(WorkspaceId);
+        var action = new Sr5CareerVehicleWorkshopSelectionAction(displayed);
+        Assert(action.TryUse(service.Load(WorkspaceId)), "picker passes its initial live check");
+
+        var newer = service.UpdateSelection(WorkspaceId, displayed.Selection with
+        {
+            ChassisSourceId = DroneId, CustomName = "Newer draft", WeaponMounts = [CompleteMount()]
+        });
+        var retained = checkpoints.Current;
+        int writes = checkpoints.WriteCalls;
+        var refused = service.UpdateSelection(displayed, displayed.Selection with
+        {
+            Modifications = [new(ModId, new CharacterVehicleModificationInstanceId(Guid.NewGuid()), 1)]
+        });
+        Assert(refused.Notice == Sr5CareerVehicleWorkshopNotices.ConfirmationExpired
+            && ReferenceEquals(retained, checkpoints.Current) && checkpoints.WriteCalls == writes
+            && checkpoints.ClearCalls == 0
+            && Sr5CareerVehicleWorkshopSelections.Equal(refused.Selection, newer.Selection),
+            "final service validation preserves a draft changed after the page admitted its callback");
+        Assert(!action.TryUse(newer) && authority.CommitCalls == 0 && authority.RecoverCalls == 0
+            && workspaces.WriteCalls == 0 && workspaces.Revision == 20,
+            "a refused picker remains single use and never mutates or recovers the runner");
+    }
+
+    private static void PickerWriteRejectsPreparationChangedAfterAdmission()
+    {
+        foreach (bool changeCatalog in new[] { false, true })
+        {
+            FakeAuthority authority = new();
+            FakeWorkspaceStore workspaces = new(CharacterXml(), 20);
+            FakeCheckpointStore checkpoints = new();
+            FakeSourceData source = new(Catalog());
+            Sr5CareerVehicleWorkshopService service = new(authority, source, workspaces, checkpoints);
+            var displayed = service.Load(WorkspaceId);
+            Assert(new Sr5CareerVehicleWorkshopSelectionAction(displayed).TryUse(service.Load(WorkspaceId)),
+                "the displayed preparation passes initial picker admission");
+            if (changeCatalog)
+                source.Catalog = Rehashed(source.Catalog with
+                {
+                    Chassis = source.Catalog.Chassis.Select(row => row with { Cost = row.Cost + 1m }).ToArray()
+                });
+            else
+                workspaces.ExternalReplace(CharacterXml().Replace("100000", "90000", StringComparison.Ordinal));
+
+            var retained = checkpoints.Current;
+            int writes = checkpoints.WriteCalls;
+            var refused = service.UpdateSelection(displayed, displayed.Selection with { ChassisSourceId = DroneId });
+            Assert(refused.Notice == Sr5CareerVehicleWorkshopNotices.ConfirmationExpired
+                && ReferenceEquals(retained, checkpoints.Current) && checkpoints.WriteCalls == writes
+                && checkpoints.ClearCalls == 0 && workspaces.WriteCalls == 0
+                && authority.CommitCalls == 0 && authority.RecoverCalls == 0,
+                "a changed runner or catalog after admission cannot trigger even a draft rebind write");
+
+            var refreshed = service.Load(WorkspaceId);
+            var accepted = service.UpdateSelection(refreshed, refreshed.Selection with { ChassisSourceId = DroneId });
+            Assert(accepted.CanEditSelection && accepted.Selection.ChassisSourceId == DroneId
+                && accepted.Notice != Sr5CareerVehicleWorkshopNotices.ConfirmationExpired,
+                "an explicit refresh permits a new selection against the changed preparation");
+        }
+    }
+
+    private static void PickerWritePreservesLockedPurchases()
+    {
+        foreach (var phase in new[] { Sr5CareerVehicleWorkshopPhase.Reviewed,
+                     Sr5CareerVehicleWorkshopPhase.Applying, Sr5CareerVehicleWorkshopPhase.RecoveryUnknown,
+                     Sr5CareerVehicleWorkshopPhase.Applied })
+        {
+            FakeAuthority authority = new();
+            FakeWorkspaceStore workspaces = new(CharacterXml(), 20);
+            FakeCheckpointStore checkpoints = new();
+            Sr5CareerVehicleWorkshopService service = new(
+                authority, new FakeSourceData(Catalog()), workspaces, checkpoints);
+            var displayed = service.Load(WorkspaceId);
+            Assert(new Sr5CareerVehicleWorkshopSelectionAction(displayed).TryUse(service.Load(WorkspaceId)),
+                "picker is admitted before the purchase is locked");
+            var reviewed = service.Review(WorkspaceId);
+            if (phase == Sr5CareerVehicleWorkshopPhase.Applied)
+                _ = service.Confirm(WorkspaceId);
+            else
+                checkpoints.Write(reviewed.Checkpoint! with { Phase = phase });
+            var retained = checkpoints.Current;
+            int writes = checkpoints.WriteCalls;
+            int workspaceWrites = workspaces.WriteCalls, commits = authority.CommitCalls,
+                recoveries = authority.RecoverCalls;
+            var refused = service.UpdateSelection(displayed, displayed.Selection with { ChassisSourceId = DroneId });
+            Assert(refused.Notice == Sr5CareerVehicleWorkshopNotices.ConfirmationExpired
+                && ReferenceEquals(retained, checkpoints.Current) && checkpoints.WriteCalls == writes
+                && checkpoints.ClearCalls == 0 && workspaces.WriteCalls == workspaceWrites
+                && authority.CommitCalls == commits && authority.RecoverCalls == recoveries,
+                $"a selection cannot write or invoke recovery after the purchase enters {phase}");
+        }
+    }
+
+    private static void PickerWriteAcceptsCurrentSelectionAndReset()
+    {
+        FakeWorkspaceStore workspaces = new(CharacterXml(), 20);
+        FakeCheckpointStore checkpoints = new();
+        Sr5CareerVehicleWorkshopService service = new(
+            new FakeAuthority(), new FakeSourceData(Catalog()), workspaces, checkpoints);
+        var displayed = service.Load(WorkspaceId);
+        var composed = service.UpdateSelection(displayed, displayed.Selection with
+        {
+            CustomName = "My vehicle",
+            Modifications = [new(ModId, new CharacterVehicleModificationInstanceId(Guid.NewGuid()), 1)],
+            WeaponMounts = [CompleteMount()]
+        });
+        Assert(composed.CanEditSelection && composed.Selection.Modifications.Count == 1
+            && composed.Selection.WeaponMounts.Count == 1, "current picker can compose a vehicle");
+        checkpoints.Reload();
+        int writes = checkpoints.WriteCalls;
+        var reset = service.UpdateSelection(composed, composed.Selection with
+        {
+            ChassisSourceId = DroneId, Modifications = [], WeaponMounts = []
+        });
+        Assert(reset.CanEditSelection && reset.Selection.ChassisSourceId == DroneId
+            && reset.Selection.CustomName == "My vehicle" && reset.Selection.Modifications.Count == 0
+            && reset.Selection.WeaponMounts.Count == 0
+            && reset.Selection.NewVehicleInstanceId == displayed.Selection.NewVehicleInstanceId
+            && checkpoints.WriteCalls == writes + 1,
+            "serialized current inputs authorize exactly one chassis change and composition reset");
+        var standalone = service.UpdateSelection(WorkspaceId, Sr5CareerVehicleWorkshopService.EmptySelection);
+        Assert(standalone.CanEditSelection && standalone.Selection.NewVehicleInstanceId.Value != Guid.Empty
+            && workspaces.WriteCalls == 0, "standalone reset retains its existing rebind behavior");
     }
 
     private static void FormNameIsReviewedAndRestored()
@@ -982,9 +1118,19 @@ internal static class Program
     private sealed class FakeCheckpointStore : ISr5CareerVehicleWorkshopCheckpointStore
     {
         public Sr5CareerVehicleWorkshopCheckpoint? Current { get; private set; }
+        public int WriteCalls { get; private set; }
+        public int ClearCalls { get; private set; }
         public Sr5CareerVehicleWorkshopCheckpoint? Read(CharacterWorkspaceId workspaceId) => Current;
-        public void Write(Sr5CareerVehicleWorkshopCheckpoint checkpoint) => Current = checkpoint;
-        public void Clear(CharacterWorkspaceId workspaceId) => Current = null;
+        public void Write(Sr5CareerVehicleWorkshopCheckpoint checkpoint)
+        {
+            WriteCalls++;
+            Current = checkpoint;
+        }
+        public void Clear(CharacterWorkspaceId workspaceId)
+        {
+            ClearCalls++;
+            Current = null;
+        }
         public void Reload() => Current = Restart().Current;
         public FakeCheckpointStore Restart() => new()
         {

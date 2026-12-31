@@ -98,8 +98,24 @@ class VehicleWorkshopCatalogSourceContractTests(unittest.TestCase):
         self.assertLess(selection.index("if (!exact || !CurrentResults()) return;"), selection.index("selectionPending = true"))
         self.assertLess(selection.index("selectionPending = true"), selection.index("await runSelectionAction"))
         self.assertLess(selection.index("if (!CurrentCatalog() || query != queryGeneration) return;"),
-                        selection.index("Coordinator.UpdateCareerVehicleWorkshopSelection"))
+                        selection.index("if (!updateSelection(snapshot.Selection with"))
+        self.assertLess(selection.index("})) return;"), selection.index("await Navigation.PopAsync();"))
         self.assertEqual(chassis.count("CaptureSelectionAction(snapshot)"), 1)
+
+    def test_selection_writes_carry_displayed_snapshot_and_page_guard_to_service(self) -> None:
+        pages = (NATIVE / "Sr5CareerVehicleWorkshopPages.cs").read_text(encoding="utf-8")
+        capture = self.block_after(pages, "CaptureSelectionAction(")
+        self.assertIn("new Sr5CareerVehicleWorkshopSelectionAction(snapshot)", capture)
+        self.assertIn("!admission.TryUse(Coordinator.LoadCareerVehicleWorkshop())", capture)
+        self.assertIn("Coordinator.UpdateCareerVehicleWorkshopSelection(snapshot, selection, entry, Current)", capture)
+        self.assertIn("await action(UpdateSelection)", capture)
+        self.assertNotIn("Coordinator.UpdateCareerVehicleWorkshopSelection(snapshot.Selection", pages)
+        coordinator = (NATIVE / "RunnerSessionCoordinator.cs").read_text(encoding="utf-8")
+        bound = coordinator.split("internal Sr5CareerVehicleWorkshopSnapshot UpdateCareerVehicleWorkshopSelection(", 1)[1]
+        bound = bound.split("public Sr5CareerVehicleWorkshopSnapshot ReviewCareerVehicleWorkshop()", 1)[0]
+        self.assertIn("ApplyCareerVehicleWorkshopForm(displayed, entry, currentPage,", bound)
+        self.assertIn("service => service.UpdateSelection(displayed, selection)", bound)
+        self.assertNotIn("Task.Run", capture + bound)
 
     def test_chassis_search_preserves_source_identity_disabled_rows_and_core_gm_selection(self) -> None:
         chassis = self.catalogs["chassis"]

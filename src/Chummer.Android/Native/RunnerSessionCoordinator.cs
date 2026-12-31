@@ -1099,6 +1099,12 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         return _careerVehicleWorkshopService!.UpdateSelection(workspaceId, selection);
     }
 
+    internal Sr5CareerVehicleWorkshopSnapshot UpdateCareerVehicleWorkshopSelection(
+        Sr5CareerVehicleWorkshopSnapshot displayed, CharacterVehicleWorkshopSelection selection,
+        CareerSocialEntry? entry, Func<bool> currentPage)
+        => ApplyCareerVehicleWorkshopForm(displayed, entry, currentPage,
+            service => service.UpdateSelection(displayed, selection));
+
     public Sr5CareerVehicleWorkshopSnapshot ReviewCareerVehicleWorkshop()
     {
         CharacterWorkspaceId workspaceId = RequireCareerVehicleWorkshopWorkspace();
