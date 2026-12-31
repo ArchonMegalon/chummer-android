@@ -13,6 +13,8 @@ public sealed class CareerGearPurchasePage : NativePageBase
     private readonly ActivityIndicator _openingProgress = NativeTheme.WithColors(
         new ActivityIndicator { AutomationId = "sr5-career-gear-opening-progress", Color = NativeTheme.Text, HeightRequest = 28 },
         ActivityIndicator.ColorProperty);
+    private NativePlayOpeningProgress? _catalogWait;
+    private Entry? _openingSearch;
     private CancellationTokenSource? _lifetime;
     private long _renderGeneration;
     private bool _busy;
@@ -38,13 +40,37 @@ public sealed class CareerGearPurchasePage : NativePageBase
         base.OnAppearing();
     }
 
-    private void ShowCatalogWait()
+    private void ShowCatalogWait(string? currentSearch = null)
     {
+        EndCatalogWait();
         _body.Clear();
         _openingProgress.IsRunning = true;
         _body.Add(_openingProgress);
-        Notice(Text("Loading the gear catalog…"), "sr5-career-gear-opening-status");
+        string message = Text("Loading the gear catalog…");
+        var status = NativeTheme.Body(message, NativeTheme.Muted);
+        status.AutomationId = "sr5-career-gear-opening-status";
+        SemanticProperties.SetDescription(status, message);
+        _body.Add(status);
+        // Only collect text. No items, prices or actions are available from an old catalog.
+        var search = _openingSearch = new Entry
+        {
+            Text = currentSearch,
+            Placeholder = Text("Find gear"),
+            AutomationId = "sr5-career-gear-opening-search"
+        };
+        _body.Add(search);
         AddBack(() => _openingProgress.IsRunning);
+        _catalogWait = new NativePlayOpeningProgress(TimeProvider.System, _body.Dispatcher.CreateTimer(),
+            () => ReferenceEquals(_openingSearch, search) && _openingProgress.IsRunning && _body.Children.Contains(status),
+            seconds => status.Text = message + "\n" + Sr5CareerFlowStrings.Format("Still working. {0} s elapsed.", seconds));
+    }
+
+    private void EndCatalogWait()
+    {
+        _catalogWait?.Dispose();
+        _catalogWait = null;
+        _openingSearch = null;
+        _openingProgress.IsRunning = false;
     }
 
     protected override async Task PrepareForAppearanceRefreshAsync(CancellationToken cancellationToken)
@@ -81,7 +107,7 @@ public sealed class CareerGearPurchasePage : NativePageBase
 
     protected override void OnDisappearing()
     {
-        _openingProgress.IsRunning = false;
+        EndCatalogWait();
         _lifetime?.Cancel();
         _lifetime?.Dispose();
         _lifetime = null;
@@ -97,7 +123,8 @@ public sealed class CareerGearPurchasePage : NativePageBase
 
     protected override void Refresh()
     {
-        _openingProgress.IsRunning = false;
+        string? openingSearch = _openingSearch?.Text;
+        EndCatalogWait();
         long render = ++_renderGeneration;
         long appearance = CaptureAppearanceGeneration();
         var entry = _entry;
@@ -146,7 +173,15 @@ public sealed class CareerGearPurchasePage : NativePageBase
             else Notice(CareerGearPurchaseCopy.Blocker(null, loadingCatalog: true), "sr5-career-gear-catalog-blocked");
         }
         else if (screen.Input is { } input) RenderOptions(screen, input, Current);
-        else RenderCatalog(screen, catalog, Current);
+        else
+        {
+            if (openingSearch is not null)
+            {
+                _search = openingSearch.Trim();
+                _visibleRows = 40;
+            }
+            RenderCatalog(screen, catalog, Current);
+        }
 
         if (canReload) AddReload(CurrentPage, entry);
         AddBack(() => CurrentPage() && !_busy);
@@ -174,7 +209,7 @@ public sealed class CareerGearPurchasePage : NativePageBase
                 try
                 {
                     if (_completedPurchase is not null) _notice = null;
-                    ShowCatalogWait();
+                    ShowCatalogWait(_search);
                     await LoadAsync(CanRead, lifetime.Token);
                 }
                 finally
