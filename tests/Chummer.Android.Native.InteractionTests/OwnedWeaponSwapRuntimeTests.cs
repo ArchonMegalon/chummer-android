@@ -260,7 +260,69 @@ internal static partial class AfterRunAuthorityHarness
                 RequireSameRewardDocument(after, new FileWorkspaceStore(runtime.StateDirectory).Get(runtime.Id).Value!);
                 Console.WriteLine("PASS real retained-rules Core journal confirm, single revision, unchanged costs, full records and page reopen");
                 IssuedPageLifecycle(reopened.Page, "OnDisappearing");
-                GC.KeepAlive(navigation); GC.KeepAlive(parentNavigation); GC.KeepAlive(reopened);
+
+                // Use the original eligible fixture; returning the previous weapon
+                // need not be allowed by every mount's incoming-model restrictions.
+                await runtime.LoadRunnerAsync(import.ToString(SaveOptions.DisableFormatting));
+                await runtime.Coordinator.SwitchWorkspaceAsync(runtime.Coordinator.State.OpenWorkspaces.Single(x => x.Id == runtime.Id));
+                var beforeSuccess = new FileWorkspaceStore(runtime.StateDirectory).Get(runtime.Id).Value!;
+                var successRoute = await Open();
+                var successPage = successRoute.Page;
+                var frameField = typeof(Sr5BeforeRunWeaponSwapPage).GetField("_frame", BindingFlags.Instance | BindingFlags.NonPublic)!;
+                var successFrame = (Sr5BeforeRunGearFrame)frameField.GetValue(successPage)!;
+                await Click(successPage, "review");
+                var successReview = (CharacterCareerGearEquipmentCommand)typeof(Sr5BeforeRunWeaponSwapPage)
+                    .GetField("_review", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(successPage)!;
+                var successPlan = successReview.WeaponSwap!;
+                var consumedConfirm = Button(successPage, "confirm");
+                int commitsBeforeSuccess = gear.Commits, readsBeforeSuccess = gear.Reads;
+                int immediateRepaints = 0;
+                void RepaintDuringConfirm(object? sender, EventArgs args)
+                {
+                    if (!runtime.Coordinator.IsBeforeRunGearCurrent(successFrame, requireRevision: false)
+                        || runtime.Coordinator.IsBeforeRunGearCurrent(successFrame)) return;
+                    // Run synchronously inside Changed, before Commit returns to
+                    // the real page's Confirm continuation, without dispatcher luck.
+                    immediateRepaints++;
+                    typeof(Sr5BeforeRunWeaponSwapPage).GetMethod("Refresh", BindingFlags.Instance | BindingFlags.NonPublic)!
+                        .Invoke(successPage, null);
+                }
+                runtime.Coordinator.Changed += RepaintDuringConfirm;
+                try { await Click(successPage, "confirm"); }
+                finally { runtime.Coordinator.Changed -= RepaintDuringConfirm; }
+                await ui.DrainDispatchedAsyncVoidAsync();
+                Require(immediateRepaints > 0, "SETUP: successful Confirm must repaint immediately after its own revision advances.");
+                Require(gear.Commits == commitsBeforeSuccess + 1 && gear.Reads == readsBeforeSuccess + 1,
+                    "Successful Confirm must commit once and automatically reload once without a Reload gesture.");
+                var successResult = IssuedElements(successPage).OfType<Label>()
+                    .Single(label => label.AutomationId == "weapon-swap-confirmed-result");
+                Require(successResult.Text.Contains(successPlan.Mounted.Name) && successResult.Text.Contains(successPlan.Inventory.Name),
+                    "Immediate Changed repaint must preserve the saved result and both reviewed weapon names.");
+                var refreshedFrame = (Sr5BeforeRunGearFrame)frameField.GetValue(successPage)!;
+                Require(refreshedFrame.Owner == successFrame.Owner && refreshedFrame.Selection.SameSelection(successFrame.Selection)
+                    && runtime.Coordinator.IsBeforeRunGearCurrent(refreshedFrame)
+                    && refreshedFrame.Retained is null && refreshedFrame.Blocker is null,
+                    "Automatic reload must retain the exact owner and runner at the newly saved revision.");
+                var refreshedSwaps = refreshedFrame.Catalog!.WeaponSwaps!;
+                Require(refreshedSwaps.Mounts.Single(m => m.VehicleId == successPlan.Mount.VehicleId && m.MountId == successPlan.Mount.MountId)
+                        .Weapons.Any(w => w.Id == successPlan.Inventory.Id)
+                    && refreshedSwaps.Inventory.Any(w => w.Id == successPlan.Mounted.Id),
+                    "Automatic reload must display the installed and returned owned records in their saved locations.");
+                Require(!IssuedElements(successPage).OfType<Button>().Any(b => b.AutomationId is "weapon-swap-reload" or "weapon-swap-confirm" or "weapon-swap-check")
+                    && !IssuedElements(successPage).OfType<Label>().Any(label =>
+                        label.Text == Sr5CareerFlowStrings.Text("Your equipment changed. Choose the weapon again to review this swap.")),
+                    "Successful Confirm must finish with its saved result, without stale-choice or manual-recovery guidance.");
+                var successfulSave = new FileWorkspaceStore(runtime.StateDirectory).Get(runtime.Id).Value!;
+                Require(successfulSave.ContentRevision == beforeSuccess.ContentRevision + 1 && successfulSave.SavedRevision == successfulSave.ContentRevision,
+                    "Successful Confirm must persist exactly one new saved revision.");
+                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)consumedConfirm).SendClicked()));
+                Require(gear.Commits == commitsBeforeSuccess + 1 && gear.Reads == readsBeforeSuccess + 1
+                    && IssuedElements(successPage).OfType<Label>().Any(label => label.AutomationId == "weapon-swap-confirmed-result"),
+                    "The consumed Confirm must not replay, reload or discard its saved result.");
+                RequireSameRewardDocument(successfulSave, new FileWorkspaceStore(runtime.StateDirectory).Get(runtime.Id).Value!);
+                Console.WriteLine("PASS immediate Changed during real Confirm preserves both names, exact runner, automatic reload and one saved swap");
+                IssuedPageLifecycle(successPage, "OnDisappearing");
+                GC.KeepAlive(navigation); GC.KeepAlive(parentNavigation); GC.KeepAlive(reopened); GC.KeepAlive(successRoute);
             }
             finally { Application.Current = previousApplication; }
         });
