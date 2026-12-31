@@ -21,7 +21,8 @@ public sealed class CareerGearPurchasePage : NativePageBase
     private string? _notice;
     private bool _catalogLoadFailed;
     private string _search = "";
-    private int _visibleRows = 40;
+    private const int CatalogPageSize = 40;
+    private int _catalogPage;
 
     internal CareerGearPurchasePage(RunnerSessionCoordinator coordinator, CareerSocialEntry entry) : base(coordinator)
     {
@@ -178,7 +179,7 @@ public sealed class CareerGearPurchasePage : NativePageBase
             if (openingSearch is not null)
             {
                 _search = openingSearch.Trim();
-                _visibleRows = 40;
+                _catalogPage = 0;
             }
             RenderCatalog(screen, catalog, Current);
         }
@@ -242,7 +243,7 @@ public sealed class CareerGearPurchasePage : NativePageBase
         var search = new Entry { Text = _search, Placeholder = Text("Find gear"), AutomationId = "sr5-career-gear-search" };
         _body.Add(search);
         Action("Find gear", "sr5-career-gear-find", currentPage, _ =>
-        { _search = search.Text?.Trim() ?? ""; _visibleRows = 40; return Task.CompletedTask; });
+        { _search = search.Text?.Trim() ?? ""; _catalogPage = 0; return Task.CompletedTask; });
         // A book variant can contain the entire name of the stock item.
         // Keep both entries and their original Core selections.
         const StringComparison comparison = StringComparison.CurrentCultureIgnoreCase;
@@ -255,8 +256,21 @@ public sealed class CareerGearPurchasePage : NativePageBase
             .ThenBy(item => item.Row.Name, StringComparer.CurrentCultureIgnoreCase)
             .ThenBy(item => item.Row.SourceBook, StringComparer.CurrentCultureIgnoreCase)
             .ToArray();
+        int lastPage = Math.Max(0, (rows.Length - 1) / CatalogPageSize);
+        _catalogPage = Math.Clamp(_catalogPage, 0, lastPage);
+        void AddPageNavigation(string suffix)
+        {
+            if (_catalogPage > 0)
+                Action("Previous results", "sr5-career-gear-previous" + suffix, currentPage,
+                    _ => { _catalogPage--; return Task.CompletedTask; });
+            if (_catalogPage < lastPage)
+                Action("Next results", "sr5-career-gear-next" + suffix, currentPage,
+                    _ => { _catalogPage++; return Task.CompletedTask; });
+        }
+        AddPageNavigation("");
         if (rows.Length == 0) Notice(Text("No gear matches this search."), "sr5-career-gear-empty");
-        for (int index = 0; index < Math.Min(rows.Length, _visibleRows); index++)
+        int first = _catalogPage * CatalogPageSize;
+        for (int index = first; index < Math.Min(rows.Length, first + CatalogPageSize); index++)
         {
             var (row, available) = rows[index];
             _body.Add(NativeTheme.FieldLabel(row.Name));
@@ -275,8 +289,10 @@ public sealed class CareerGearPurchasePage : NativePageBase
                     Notice(CareerGearPurchaseCopy.Blocker(blocker), "sr5-career-gear-item-blocked");
             }
         }
-        if (rows.Length > _visibleRows)
-            Action("Show more gear", "sr5-career-gear-more", currentPage, _ => { _visibleRows += 40; return Task.CompletedTask; });
+        // A page can be many screens tall. Let the runner continue at either end.
+        if (rows.Length - first > 5) AddPageNavigation("-bottom");
+        if (Content is ScrollView { Handler: not null, ScrollY: > 0 } scroll && currentPage())
+            _ = scroll.ScrollToAsync(0, 0, animated: false);
     }
 
     private void RenderOptions(CareerGearPurchaseScreen screen, CareerGearPurchaseInput input, Func<bool> currentPage)
