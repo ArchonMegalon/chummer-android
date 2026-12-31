@@ -390,8 +390,30 @@ public sealed class CareerGearPurchasePage : NativePageBase
         discount.CheckedChanged += (_, _) => Changed();
         Action("Review purchase", "sr5-career-gear-preview", currentPage, async token =>
         {
+            if (_review is { } old) Coordinator.CancelCareerGearPurchase(old);
+            _review = null;
+            long selectionVersion = screen.SelectionVersion;
             // The coordinator owns the workspace gate until the read finishes, even if we leave.
-            var result = await Coordinator.PreviewCareerGearPurchaseAsync(screen, currentPage, token).WaitAsync(token);
+            CareerGearPurchaseQuoteResult result;
+            try
+            {
+                result = await Coordinator.PreviewCareerGearPurchaseAsync(screen, currentPage, token).WaitAsync(token);
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { return; }
+            catch (Exception error) when (error is not OutOfMemoryException)
+            {
+                if (token.IsCancellationRequested || !currentPage()) return;
+                // A failed read dispatched no purchase. Keep only the still-current draft;
+                // retrying the price review or reloading the catalog remains explicit.
+                if (!ReferenceEquals(_screen, screen) || selectionVersion != screen.SelectionVersion
+                    || !Coordinator.IsCareerSocialEntryCurrent(screen.Entry))
+                {
+                    _screen = null;
+                    _notice = CareerGearPurchaseCopy.Blocker("gear_catalog_selection_stale");
+                }
+                else _notice = CareerGearPurchaseCopy.Blocker(null);
+                return;
+            }
             if (token.IsCancellationRequested || !currentPage())
             {
                 if (result.Review is { } stale) Coordinator.CancelCareerGearPurchase(stale);
