@@ -1973,9 +1973,25 @@ internal static partial class AfterRunAuthorityHarness
             "Receipt injury retry applied another reward or settlement.");
 
         var command = draft.ToCommand();
-        var replay = await runtime.Coordinator.SettleAfterRunAsync(command);
-        Require(replay?.Outcome == CharacterAfterRunSettlementServiceOutcome.Replayed,
-            "The actual native/Core duplicate did not resolve to its original receipt.");
+        // This runner has advanced. Only the original receipt lookup is valid now.
+        Require(settled.SavedRevision > command.ExpectedWorkspaceRevision,
+            "Settlement did not advance beyond the proposal revision.");
+        bool staleRefused = false;
+        try
+        {
+            await runtime.Coordinator.SettleAfterRunAsync(command);
+        }
+        catch (InvalidOperationException ex) when (ex.Message ==
+            "The atomic After Run command does not own this exact clean saved runner revision.")
+        {
+            staleRefused = true;
+        }
+        Require(staleRefused, "A stale settlement was admitted as a new mutation.");
+        RequireSameRewardDocument(settled, store.Get(runtime.Id).Value!);
+        var replay = await runtime.Coordinator.LookupAfterRunAsync(command);
+        Require(replay?.Outcome == CharacterAfterRunSettlementServiceOutcome.Replayed
+                && replay.TransactionId == command.TransactionId,
+            "The native lookup did not recover the original Core receipt.");
         var coldService = new CharacterAfterRunSettlementService(new WorkspaceCharacterAfterRunSettlementWorkspace(
             new FileWorkspaceStore(runtime.StateDirectory), coldSource, owners));
         Require(coldService.Settle(command).Outcome == CharacterAfterRunSettlementServiceOutcome.Replayed,
