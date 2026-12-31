@@ -12,6 +12,11 @@ internal static partial class RewardPhoneTests
     [
         (nameof(RealHostPartialReloadsCommittedRewardWithoutChangingSelection), RealHostPartialReloadsCommittedRewardWithoutChangingSelection),
         (nameof(RealHostPreparedRewardKeepsIdentityThroughSave), RealHostPreparedRewardKeepsIdentityThroughSave),
+        (nameof(RealHostAdmissionObservesBlockerPublishedWhileWaiting), RealHostAdmissionObservesBlockerPublishedWhileWaiting),
+        (nameof(RealHostBlockedOriginalCannotIssueNewReward), RealHostBlockedOriginalCannotIssueNewReward),
+        (nameof(RealHostAdmissionRejectsStaleAndCancelledWaiters), RealHostAdmissionRejectsStaleAndCancelledWaiters),
+        (nameof(RealHostAdmissionRequiresCurrentPersistenceOwner), RealHostAdmissionRequiresCurrentPersistenceOwner),
+        (nameof(RealHostPersistenceOwnerChangeWhileWaitingRetainsOriginalReward), RealHostPersistenceOwnerChangeWhileWaitingRetainsOriginalReward),
         (nameof(RealHostOwnerBoundRefreshKeepsOriginalContext), RealHostOwnerBoundRefreshKeepsOriginalContext),
         (nameof(RealHostReloadNeedsCurrentCareerEntry), RealHostReloadNeedsCurrentCareerEntry),
         (nameof(RealHostDisplayOwnerChangePreventsHandoff), RealHostDisplayOwnerChangePreventsHandoff),
@@ -44,6 +49,12 @@ internal static partial class RewardPhoneTests
         var adapter = new RunnerSessionSr5AfterRunRewardHost(session, owner);
         var before = adapter.Current;
         var model = await SessionReview(session, owner);
+        presenter.BeforeLoad = _ =>
+        {
+            Equal(1, session.RewardMutationAdmissions);
+            Equal(1, session.RewardMutationReleases);
+            return Task.CompletedTask;
+        };
         await model.ConfirmAsync();
         Require(model.CanContinue, "The real reward partial could not reload after Commit.");
         Equal(before.ActivationGeneration, adapter.Current.ActivationGeneration);
@@ -51,6 +62,285 @@ internal static partial class RewardPhoneTests
         Equal(1, presenter.Loads);
         Equal(1, session.Notifications);
         Equal(1, host.Service.CommitCalls);
+    }
+
+    private static async Task RealHostAdmissionObservesBlockerPublishedWhileWaiting()
+    {
+        using var fixture = new RealAfterRunRewardFixture();
+        using var host = new Host(fixture);
+        var context = new OwnerContextStamp(OwnerScope.LocalSingleUser, "reward-admission-test", 1);
+        using var session = RewardSession(host, out var presenter, out var owner, context);
+        var adapter = new RunnerSessionSr5AfterRunRewardHost(session, owner);
+        var coordinator = new Sr5AfterRunRewardCoordinator(host.Service, adapter, host.Store);
+        var preparation = await coordinator.PreviewAsync(Request(fixture));
+        Require(preparation.Review is not null, "Missing review before the transfer was published.");
+        var requested = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        session.BeforeRewardMutationAdmission = () => requested.TrySetResult();
+        await session.HoldActivationForTest();
+        Task<Sr5AfterRunRewardResolution> confirmation;
+        const string blocker = "The original Play save is still unconfirmed.";
+        try
+        {
+            confirmation = coordinator.ConfirmAsync(preparation.Review!);
+            await requested.Task.WaitAsync(TimeSpan.FromSeconds(15));
+            Require(!confirmation.IsCompleted, "Confirmation bypassed workspace admission.");
+            Equal(0, host.Journal.Writes);
+            Equal(0, host.Service.CommitCalls);
+            session.ConditionTransferBlocker = (expectedOwner, workspace) =>
+            {
+                Equal(context, expectedOwner!.Value);
+                Equal(fixture.WorkspaceId, workspace);
+                return blocker;
+            };
+        }
+        finally { session.ReleaseActivationForTest(); }
+        var result = await confirmation.WaitAsync(TimeSpan.FromSeconds(15));
+        Equal(Sr5AfterRunRewardResolutionStatus.Blocked, result.Status);
+        Equal(blocker, result.Message);
+        Require(result.Checkpoint is null, "A blocked fresh reward acquired durable intent.");
+        Equal(0, host.Journal.Writes);
+        Equal(string.Empty, host.OwnerBackend.Read());
+        Equal(0, host.Service.CommitCalls);
+        Equal(0, host.Service.LookupCalls);
+        Equal(0, presenter.Loads);
+        Equal(1, session.RewardMutationAdmissions);
+        Equal(1, session.RewardMutationReleases);
+    }
+
+    private static async Task RealHostBlockedOriginalCannotIssueNewReward()
+    {
+        using var fixture = new RealAfterRunRewardFixture();
+        using var host = new Host(fixture);
+        using var session = RewardSession(host, out _, out var owner);
+        var adapter = new RunnerSessionSr5AfterRunRewardHost(session, owner);
+        var coordinator = new Sr5AfterRunRewardCoordinator(host.Service, adapter, host.Store);
+        var original = (await coordinator.PreviewAsync(Request(fixture))).Review!;
+        var another = (await coordinator.PreviewAsync(Request(fixture))).Review!;
+        Require(original is not null && another is not null, "Missing independent pre-existing reviews.");
+        host.Service.BeforeCommit = _ => throw new IOException("Interrupted before Core received the original.");
+        Unknown(await coordinator.ConfirmAsync(original!));
+        host.Service.BeforeCommit = null;
+        var checkpoint = (await coordinator.ReadHistoryAsync()).Single();
+        Equal(Sr5AfterRunRewardCheckpointPhase.Applying, checkpoint.Phase);
+        string journal = host.Journal.Read();
+        int commits = host.Service.CommitCalls;
+        string sharedOwner = host.OwnerBackend.Read();
+        Require(sharedOwner.Length > 0, "The interrupted original lost shared custody.");
+        const string blocker = "Check the original Play save before another reward.";
+        session.ConditionTransferBlocker = (_, _) => blocker;
+
+        var retry = await coordinator.RetryAsync(checkpoint.Command.OperationId).WaitAsync(TimeSpan.FromSeconds(15));
+        Unknown(retry);
+        Equal(blocker, retry.Message);
+        Equal(checkpoint, retry.Checkpoint!);
+        // A duplicate Confirm uses the same admission and persisted command.
+        var duplicate = await coordinator.ConfirmAsync(original!).WaitAsync(TimeSpan.FromSeconds(15));
+        Unknown(duplicate);
+        Equal(blocker, duplicate.Message);
+        Equal(checkpoint, duplicate.Checkpoint!);
+        var replacement = await coordinator.ConfirmAsync(another!).WaitAsync(TimeSpan.FromSeconds(15));
+        Equal(Sr5AfterRunRewardResolutionStatus.Blocked, replacement.Status);
+        Require(replacement.Checkpoint is null, "Another review replaced the blocked original.");
+        // Explicit retries may re-acknowledge the same Applying bytes for
+        // durability; they must preserve the command and shared custody.
+        Equal(journal, host.Journal.Read());
+        Equal(sharedOwner, host.OwnerBackend.Read());
+        Equal(commits, host.Service.CommitCalls);
+        Equal(checkpoint, (await coordinator.ReadHistoryAsync()).Single());
+
+        int admissions = session.RewardMutationAdmissions;
+        int lookups = host.Service.LookupCalls;
+        int writes = host.Journal.Writes;
+        await session.HoldActivationForTest();
+        try
+        {
+            // Read-only inspection must remain possible while admission is held.
+            Unknown(await coordinator.RecoverAsync(checkpoint.Command.OperationId).WaitAsync(TimeSpan.FromSeconds(15)));
+        }
+        finally { session.ReleaseActivationForTest(); }
+        Equal(lookups + 1, host.Service.LookupCalls);
+        Equal(admissions, session.RewardMutationAdmissions);
+        Equal(writes, host.Journal.Writes);
+        Equal(sharedOwner, host.OwnerBackend.Read());
+        Equal(commits, host.Service.CommitCalls);
+        var entry = await session.PrepareAfterRunRewardEntryAsync(true, owner: owner);
+        Require(entry is not null && entry.HasRetainedIntent && !entry.CanEdit && entry.CanRecover,
+            "A blocked original exposed a new editable reward.");
+        Equal(checkpoint.Command.OperationId, entry!.OperationId);
+        Equal(checkpoint.Command.RewardId, entry.RewardId);
+        Equal(journal, host.Journal.Read());
+        Equal(sharedOwner, host.OwnerBackend.Read());
+        Equal(writes, host.Journal.Writes);
+        Equal(commits, host.Service.CommitCalls);
+
+        session.ConditionTransferBlocker = null;
+        var completed = await coordinator.RetryAsync(checkpoint.Command.OperationId).WaitAsync(TimeSpan.FromSeconds(15));
+        Recorded(completed);
+        Equal(checkpoint.Command, completed.Checkpoint!.Command);
+        Equal(commits + 1, host.Service.CommitCalls);
+        Require(host.Service.Commands.All(command => command == checkpoint.Command),
+            "Unblocking the original allocated a different reward command.");
+        Equal(38, fixture.Service.Read(fixture.WorkspaceId).Snapshot!.AvailableKarma);
+        Equal(string.Empty, host.OwnerBackend.Read());
+        Equal(session.RewardMutationAdmissions, session.RewardMutationReleases);
+    }
+
+    private static async Task RealHostAdmissionRejectsStaleAndCancelledWaiters()
+    {
+        using var fixture = new RealAfterRunRewardFixture();
+        using var host = new Host(fixture);
+        using var session = RewardSession(host, out _, out var owner);
+        var adapter = new RunnerSessionSr5AfterRunRewardHost(session, owner);
+        await session.HoldActivationForTest();
+        var stale = adapter.AdmitMutationAsync(adapter.Current, default);
+        Require(!stale.IsCompleted, "The admission did not wait for workspace activation.");
+        session.AdvanceSelectionForTest();
+        session.ReleaseActivationForTest();
+        await MustReject(async () => { using var lease = await stale.WaitAsync(TimeSpan.FromSeconds(15)); });
+        Equal(0, session.RewardMutationAdmissions);
+
+        using var cancellation = new CancellationTokenSource();
+        await session.HoldActivationForTest();
+        try
+        {
+            var canceled = adapter.AdmitMutationAsync(adapter.Current, cancellation.Token);
+            cancellation.Cancel();
+            try
+            {
+                using var lease = await canceled.WaitAsync(TimeSpan.FromSeconds(15));
+                throw new InvalidOperationException("Canceled admission returned a mutation lease.");
+            }
+            catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        }
+        finally { session.ReleaseActivationForTest(); }
+        using (await adapter.AdmitMutationAsync(adapter.Current, default).WaitAsync(TimeSpan.FromSeconds(15)))
+            Equal(1, session.RewardMutationAdmissions);
+        Equal(1, session.RewardMutationReleases);
+        Equal(0, host.Service.CommitCalls);
+        Equal(0, host.Journal.Writes);
+    }
+
+    private static async Task RealHostAdmissionRequiresCurrentPersistenceOwner()
+    {
+        using var fixture = new RealAfterRunRewardFixture();
+        using var host = new Host(fixture);
+        using var session = RewardSession(host, out var presenter, out var owner);
+        var adapter = new RunnerSessionSr5AfterRunRewardHost(session, owner);
+        var saved = presenter.State;
+        var context = saved.DisplayOwnerContext!.Value;
+        session.CurrentPersistenceOwner = null;
+        await MustReject(async () =>
+        {
+            using var lease = await adapter.AdmitMutationAsync(adapter.Current, default)
+                .WaitAsync(TimeSpan.FromSeconds(15));
+        });
+        foreach (var (display, persistence) in new (OwnerContextStamp?, OwnerContextStamp?)[]
+        {
+            (context, null),
+            (context, context with { TransitionRevision = context.TransitionRevision + 1 }),
+            (null, null),
+            (default(OwnerContextStamp), default(OwnerContextStamp))
+        })
+        {
+            presenter.Publish(saved with { DisplayOwnerContext = display, Session = new(display) });
+            session.CurrentPersistenceOwner = () => persistence;
+            Require(adapter.Current.IsCleanSavedSr5(), "The owner test lost its otherwise valid saved runner.");
+            await MustReject(async () =>
+            {
+                using var lease = await adapter.AdmitMutationAsync(adapter.Current, default)
+                    .WaitAsync(TimeSpan.FromSeconds(15));
+            });
+        }
+        Equal(0, session.RewardMutationAdmissions);
+        Equal(0, session.RewardMutationReleases);
+        presenter.Publish(saved);
+        session.CurrentPersistenceOwner = () => context;
+        // A valid acquisition proves every rejected attempt released the gate.
+        using (await adapter.AdmitMutationAsync(adapter.Current, default).WaitAsync(TimeSpan.FromSeconds(15)))
+        {
+            Equal(1, session.RewardMutationAdmissions);
+            Equal(0, session.RewardMutationReleases);
+        }
+        Equal(1, session.RewardMutationReleases);
+        Equal(0, host.Service.CommitCalls);
+        Equal(0, host.Service.LookupCalls);
+        Equal(0, host.Journal.Writes);
+        Equal(string.Empty, host.OwnerBackend.Read());
+        Equal(0, presenter.Loads);
+    }
+
+    private static async Task RealHostPersistenceOwnerChangeWhileWaitingRetainsOriginalReward()
+    {
+        using var fixture = new RealAfterRunRewardFixture();
+        using var host = new Host(fixture);
+        using var session = RewardSession(host, out var presenter, out var owner);
+        var adapter = new RunnerSessionSr5AfterRunRewardHost(session, owner);
+        var coordinator = new Sr5AfterRunRewardCoordinator(host.Service, adapter, host.Store);
+        var original = (await coordinator.PreviewAsync(Request(fixture))).Review!;
+        Require(original is not null, "Missing review before preparing retained reward evidence.");
+        host.Service.BeforeCommit = _ => throw new IOException("Interrupted before Core received the original.");
+        Unknown(await coordinator.ConfirmAsync(original!));
+        host.Service.BeforeCommit = null;
+        var checkpoint = (await coordinator.ReadHistoryAsync()).Single();
+        Equal(Sr5AfterRunRewardCheckpointPhase.Applying, checkpoint.Phase);
+        var displayed = presenter.State;
+        var before = adapter.Current;
+        var context = displayed.DisplayOwnerContext!.Value;
+        OwnerContextStamp? persistenceOwner = context;
+        session.CurrentPersistenceOwner = () => persistenceOwner;
+        string journal = host.Journal.Read();
+        string sharedOwner = host.OwnerBackend.Read();
+        Require(sharedOwner.Length > 0, "The original reward has no retained shared custody.");
+        int commits = host.Service.CommitCalls;
+        int lookups = host.Service.LookupCalls;
+        int writes = host.Journal.Writes;
+        int admissions = session.RewardMutationAdmissions;
+        Equal(admissions, session.RewardMutationReleases);
+        int karma = fixture.Service.Read(fixture.WorkspaceId).Snapshot!.AvailableKarma;
+        var requested = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        session.RewardMutationAdmissionQueued = requested;
+        await session.HoldActivationForTest();
+        Task<Sr5AfterRunRewardResolution> retry;
+        try
+        {
+            retry = coordinator.RetryAsync(checkpoint.Command.OperationId);
+            await requested.Task.WaitAsync(TimeSpan.FromSeconds(15));
+            Require(!retry.IsCompleted, "Retry bypassed workspace admission.");
+            persistenceOwner = context with { TransitionRevision = context.TransitionRevision + 1 };
+            Equal(displayed, presenter.State);
+            Equal(before, adapter.Current);
+        }
+        finally { session.ReleaseActivationForTest(); }
+        var rejected = await retry.WaitAsync(TimeSpan.FromSeconds(15));
+        Unknown(rejected);
+        Equal(checkpoint, rejected.Checkpoint!);
+        Equal(checkpoint, (await coordinator.ReadHistoryAsync()).Single());
+        Equal(journal, host.Journal.Read());
+        Equal(sharedOwner, host.OwnerBackend.Read());
+        Equal(writes, host.Journal.Writes);
+        Equal(commits, host.Service.CommitCalls);
+        Equal(lookups, host.Service.LookupCalls);
+        Equal(karma, fixture.Service.Read(fixture.WorkspaceId).Snapshot!.AvailableKarma);
+        Equal(0, presenter.Loads);
+        Equal(displayed, presenter.State);
+        Equal(before, adapter.Current);
+        Equal(admissions, session.RewardMutationAdmissions);
+        Equal(admissions, session.RewardMutationReleases);
+
+        // Restore only the test persistence owner. The same saved runner and
+        // durable command must succeed, proving rejection released the gate.
+        persistenceOwner = context;
+        var completed = await coordinator.RetryAsync(checkpoint.Command.OperationId)
+            .WaitAsync(TimeSpan.FromSeconds(15));
+        Recorded(completed);
+        Equal(checkpoint.Command, completed.Checkpoint!.Command);
+        Require(host.Service.Commands.All(command => command == checkpoint.Command),
+            "The valid control replaced the original reward command.");
+        Equal(commits + 1, host.Service.CommitCalls);
+        Equal(38, fixture.Service.Read(fixture.WorkspaceId).Snapshot!.AvailableKarma);
+        Equal(string.Empty, host.OwnerBackend.Read());
+        Equal(admissions + 1, session.RewardMutationAdmissions);
+        Equal(admissions + 1, session.RewardMutationReleases);
     }
 
     private static async Task RealHostPreparedRewardKeepsIdentityThroughSave()
@@ -336,6 +626,9 @@ internal static partial class RewardPhoneTests
         out RewardHostPresenterProbe presenter, out RewardHostOwner owner,
         OwnerContextStamp? displayOwner = null, IOwnerBoundWorkspaceRefreshObservationClient? observations = null)
     {
+        // Legacy host cases also need an explicitly current persistence owner;
+        // a missing owner must never serve as a successful admission fixture.
+        displayOwner ??= new OwnerContextStamp(OwnerScope.LocalSingleUser, "reward-host-test", 1);
         RewardHostTestState ReadSaved(CharacterWorkspaceId id)
         {
             var saved = host.Fixture.Store.Get(id).Value ?? throw new IOException("Missing saved runner.");
@@ -344,7 +637,8 @@ internal static partial class RewardPhoneTests
         }
         presenter = new(ReadSaved(host.Fixture.WorkspaceId), ReadSaved);
         owner = new() { CurrentOwnerId = host.Authority.Current.OwnerId };
-        return new(presenter, host.Service, host.Store, observations);
+        return new(presenter, host.Service, host.Store, observations)
+        { CurrentPersistenceOwner = () => displayOwner };
     }
 
     private static async Task EntryRecoveryCannotBeHiddenByAnAvailableCatalog()

@@ -99,6 +99,14 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
     internal Func<CancellationToken, Task<Guid?>>? PreparedRunRewardId;
     internal Func<OwnerContextStamp?>? CurrentPersistenceOwner;
     internal Func<CareerSocialEntry?>? CurrentCareerNavigation { get; set; }
+    // Explicit test inputs for the production adapter's admission contract.
+    // Admission mirrors the production predicate; its owner lookup and transfer
+    // blocker remain test doubles, not the real persistence guard or journal.
+    internal Action? BeforeRewardMutationAdmission;
+    internal TaskCompletionSource? RewardMutationAdmissionQueued;
+    internal Func<OwnerContextStamp?, CharacterWorkspaceId, string?>? ConditionTransferBlocker;
+    internal int RewardMutationAdmissions;
+    internal int RewardMutationReleases;
     private CareerSocialEntry? CaptureSr5CareerWizardNavigation() => CurrentCareerNavigation?.Invoke();
 
     internal RunnerSessionCoordinator(RewardHostPresenterProbe presenter,
@@ -122,6 +130,46 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
     private bool IsNativePersistenceOwnerCurrent(OwnerContextStamp? expectedOwner)
         => expectedOwner is { IsValid: true } && CurrentPersistenceOwner is not null
             && CurrentPersistenceOwner() == expectedOwner;
+
+    internal string? ReadAfterRunConditionTransferBlocker(OwnerContextStamp? owner,
+        CharacterWorkspaceId workspace) => ConditionTransferBlocker?.Invoke(owner, workspace);
+
+    internal async Task<IDisposable> AdmitAfterRunRewardMutationAsync(
+        Sr5AfterRunRewardRunnerBinding expected, CancellationToken token)
+    {
+        var owner = State.DisplayOwnerContext;
+        BeforeRewardMutationAdmission?.Invoke();
+        var pendingAdmission = _workspaceActivationGate.WaitAsync(token);
+        // Signal only after WaitAsync has actually queued behind the held gate.
+        if (!pendingAdmission.IsCompleted) RewardMutationAdmissionQueued?.TrySetResult();
+        await pendingAdmission.ConfigureAwait(false);
+        try
+        {
+            token.ThrowIfCancellationRequested();
+            if (CaptureAfterRunRewardBinding(expected.OwnerId) != expected
+                || State.DisplayOwnerContext != owner || !IsNativePersistenceOwnerCurrent(owner))
+                throw new InvalidOperationException("The test admission no longer owns this runner.");
+            Interlocked.Increment(ref RewardMutationAdmissions);
+            return new RewardMutationLease(this);
+        }
+        catch
+        {
+            _workspaceActivationGate.Release();
+            throw;
+        }
+    }
+
+    private sealed class RewardMutationLease(RunnerSessionCoordinator session) : IDisposable
+    {
+        private int _released;
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _released, 1) != 0) return;
+            Interlocked.Increment(ref session.RewardMutationReleases);
+            session._workspaceActivationGate.Release();
+        }
+    }
 
     private Task SyncShellAsync(CancellationToken cancellationToken)
     {
