@@ -1,5 +1,6 @@
 using System.Globalization;
 using Chummer.Android.Native;
+using Chummer.Application.Characters;
 using Chummer.Contracts.Characters;
 using Chummer.Contracts.Workspaces;
 using Chummer.Android.Sr5AfterRunReward.Tests;
@@ -10,6 +11,8 @@ internal static partial class RewardPhoneTests
     [
         (nameof(PhonePreparationCancellationPreservesStateAndAllowsReload), PhonePreparationCancellationPreservesStateAndAllowsReload),
         (nameof(PhonePreCancelledConfirmationPreservesReview), PhonePreCancelledConfirmationPreservesReview),
+        (nameof(PhoneCancellationDuringAdmissionAllowsFreshReview), PhoneCancellationDuringAdmissionAllowsFreshReview),
+        (nameof(PhoneCancellationDuringAdmissionRetainsMatchingConfirmedIntent), PhoneCancellationDuringAdmissionRetainsMatchingConfirmedIntent),
         (nameof(PhoneCancellationDuringPreCommitReadDoesNotInventPendingIntent), PhoneCancellationDuringPreCommitReadDoesNotInventPendingIntent),
         (nameof(CanceledDuplicateConfirmationRetainsExistingJournal), CanceledDuplicateConfirmationRetainsExistingJournal),
         (nameof(PhoneCancellationAfterJournalDoesNotDiscardIntent), PhoneCancellationAfterJournalDoesNotDiscardIntent),
@@ -129,6 +132,107 @@ internal static partial class RewardPhoneTests
         await model.ConfirmAsync();
         Equal(1, host.Service.CommitCalls);
         Require(model.CanContinue, "A later explicit confirmation could not complete.");
+    }
+
+    private static async Task PhoneCancellationDuringAdmissionAllowsFreshReview()
+    {
+        using var fixture = new RealAfterRunRewardFixture();
+        using var host = new Host(fixture);
+        var admission = new ControlledRewardAdmissionHost(host);
+        var (model, refresh) = await PhoneReview(host, admission);
+        var saved = fixture.Store.Get(fixture.WorkspaceId).Value!;
+        var (operation, reward, draft) = (model.OperationId, model.RewardId, model.Draft);
+        using var cancel = new CancellationTokenSource();
+
+        Task confirming = model.ConfirmAsync(cancel.Token);
+        await admission.Entered.Task.WaitAsync(TimeSpan.FromSeconds(15));
+        Require(!confirming.IsCompleted && model.IsBusy && !model.CanConfirm,
+            "Phone confirmation did not wait for asynchronous admission.");
+        cancel.Cancel();
+        await confirming.WaitAsync(TimeSpan.FromSeconds(15));
+
+        Require(admission.CancellationObserved, "Admission did not observe cancellation while awaiting its lease.");
+        Equal(0, host.Service.CommitCalls);
+        Equal(0, host.Service.LookupCalls);
+        Equal(0, host.Journal.Writes);
+        Equal(0, refresh.Calls);
+        Equal(string.Empty, host.OwnerBackend.Read());
+        Equal(Sr5AfterRunRewardPhoneStatus.ReviewUnavailable, model.Status);
+        Require(!model.IsBusy && !model.HasRetainedIntent && model.Checkpoint is null
+            && model.CanEdit && !model.CanConfirm && !model.CanRecover && model.Review is null,
+            "Canceled admission stranded an intent instead of allowing an explicit fresh review.");
+        Equal(operation, model.OperationId);
+        Equal(reward, model.RewardId);
+        Equal(draft, model.Draft);
+        var unchanged = fixture.Store.Get(fixture.WorkspaceId).Value!;
+        Equal(saved.ContentRevision, unchanged.ContentRevision);
+        Equal(saved.SavedRevision, unchanged.SavedRevision);
+        Equal(saved.Document, unchanged.Document);
+
+        admission.Release();
+        await model.PreviewAsync(CultureInfo.InvariantCulture);
+        Require(model.CanConfirm, "Fresh review after canceled admission was unavailable.");
+        Equal(operation, model.Review!.Preview.Command.OperationId);
+        Equal(reward, model.Review.Preview.Command.RewardId);
+        Equal(0, host.Service.CommitCalls);
+        Equal(0, host.Journal.Writes);
+        await model.ConfirmAsync();
+        Equal(1, host.Service.CommitCalls);
+        Require(model.CanContinue, "Explicit confirmation after a fresh review could not complete.");
+    }
+
+    private static async Task PhoneCancellationDuringAdmissionRetainsMatchingConfirmedIntent()
+    {
+        using var fixture = new RealAfterRunRewardFixture();
+        using var host = new Host(fixture);
+        var admission = new ControlledRewardAdmissionHost(host);
+        var (model, refresh) = await PhoneReview(host, admission);
+        var command = model.Review!.Preview.Command with { ExplicitlyConfirmed = true };
+        var confirmed = new Sr5AfterRunRewardCheckpoint(1, 1, host.Authority.Current.OwnerId,
+            Sr5AfterRunRewardCheckpointPhase.Confirmed, command, command.CommandDigest());
+        Require(host.Store.TryPrepare(confirmed, () => true, out string blocker, out bool writeUnknown), blocker);
+        Require(!writeUnknown, "Existing confirmed intent was not durably prepared.");
+        string journal = host.Journal.Read();
+        string owner = host.OwnerBackend.Read();
+        var saved = fixture.Store.Get(fixture.WorkspaceId).Value!;
+        using var cancel = new CancellationTokenSource();
+
+        Task confirming = model.ConfirmAsync(cancel.Token);
+        await admission.Entered.Task.WaitAsync(TimeSpan.FromSeconds(15));
+        Require(!confirming.IsCompleted && model.IsBusy && !model.CanConfirm,
+            "Phone duplicate confirmation did not wait for asynchronous admission.");
+        cancel.Cancel();
+        await confirming.WaitAsync(TimeSpan.FromSeconds(15));
+
+        Require(admission.CancellationObserved, "Duplicate admission did not observe cancellation while awaiting its lease.");
+        Equal(0, host.Service.CommitCalls);
+        Equal(0, host.Service.LookupCalls);
+        Equal(1, host.Journal.Writes);
+        Equal(journal, host.Journal.Read());
+        Equal(owner, host.OwnerBackend.Read());
+        Equal(0, refresh.Calls);
+        Equal(confirmed, model.Checkpoint);
+        Equal(command.OperationId, model.OperationId);
+        Equal(command.RewardId, model.RewardId);
+        Require(!model.IsBusy && model.HasRetainedIntent && model.CanRecover && model.CanRetry
+            && !model.CanEdit && !model.CanConfirm && !model.CanContinue,
+            "Canceled admission discarded the existing confirmed intent or unlocked another award.");
+        var unchanged = fixture.Store.Get(fixture.WorkspaceId).Value!;
+        Equal(saved.ContentRevision, unchanged.ContentRevision);
+        Equal(saved.SavedRevision, unchanged.SavedRevision);
+        Equal(saved.Document, unchanged.Document);
+
+        admission.Release();
+        await model.RecoverAsync();
+        Equal(1, host.Service.LookupCalls);
+        Equal(0, host.Service.CommitCalls);
+        Equal(confirmed, model.Checkpoint);
+        Equal(command.OperationId, model.OperationId);
+        Require(model.CanRetry && !model.CanEdit, "Recovery did not preserve the original retry boundary.");
+        await model.RetryAsync();
+        Equal(1, host.Service.CommitCalls);
+        Equal(command, host.Service.Commands.Single());
+        Require(model.CanContinue, "The original confirmed intent could not complete after explicit recovery and retry.");
     }
 
     private static async Task PhoneCancellationDuringPreCommitReadDoesNotInventPendingIntent()
@@ -490,16 +594,20 @@ internal static partial class RewardPhoneTests
         Equal(0, host.Service.CommitCalls);
     }
 
-    private static Sr5AfterRunRewardPhoneModel NewPhone(Host host, out PhoneRefresh refresh)
+    private static Sr5AfterRunRewardPhoneModel NewPhone(Host host, out PhoneRefresh refresh,
+        ControlledRewardAdmissionHost? admission = null)
     {
         refresh = new(host);
-        return new(host.Coordinator, host.Authority, refresh,
+        ISr5AfterRunRewardRunnerAuthority authority = admission is null ? host.Authority : admission;
+        var coordinator = admission is null ? host.Coordinator : new Sr5AfterRunRewardCoordinator(host.Service, authority, host.Store);
+        return new(coordinator, authority, refresh,
             new DateTime(2078, 9, 6, 18, 30, 0, DateTimeKind.Local));
     }
 
-    private static async Task<(Sr5AfterRunRewardPhoneModel Model, PhoneRefresh Refresh)> PhoneReview(Host host)
+    private static async Task<(Sr5AfterRunRewardPhoneModel Model, PhoneRefresh Refresh)> PhoneReview(Host host,
+        ControlledRewardAdmissionHost? admission = null)
     {
-        var model = NewPhone(host, out var refresh);
+        var model = NewPhone(host, out var refresh, admission);
         await model.InitializeAsync();
         Require(model.UpdateDraft(model.Draft with { Karma = "8", Nuyen = "12500", Reason = "Local reward" }),
             "Model did not admit local draft.");
@@ -507,6 +615,37 @@ internal static partial class RewardPhoneTests
         Require(model.CanConfirm, "Core review was not available.");
         Equal(DateTimeKind.Unspecified, model.Review!.Preview.Command.ExpenseDateLocal.Kind);
         return (model, refresh);
+    }
+
+    private sealed class ControlledRewardAdmissionHost(Host host)
+        : ISr5AfterRunRewardRunnerAuthority, ISr5AfterRunRewardMutationAdmission
+    {
+        internal readonly TaskCompletionSource Entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _released = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal bool CancellationObserved;
+        public Sr5AfterRunRewardRunnerBinding Current => host.Authority.Current;
+        internal void Release() => _released.TrySetResult();
+
+        public async Task<IDisposable> AdmitMutationAsync(Sr5AfterRunRewardRunnerBinding expected, CancellationToken token)
+        {
+            Equal(Current, expected);
+            Task waiting = _released.Task.WaitAsync(token);
+            Entered.TrySetResult();
+            try { await waiting; }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+                CancellationObserved = true;
+                throw;
+            }
+            return new AdmissionLease();
+        }
+
+        public string? ReadMutationBlocker(Sr5AfterRunRewardRunnerBinding expected) => null;
+
+        private sealed class AdmissionLease : IDisposable
+        {
+            public void Dispose() { }
+        }
     }
 
     // Only the native presenter reload seam is substituted. Every reward read,
