@@ -226,7 +226,11 @@ internal static partial class RewardPhoneTests
         await model.RecoverAsync();
         Equal(1, host.Service.LookupCalls);
         Equal(0, host.Service.CommitCalls);
-        Equal(confirmed, model.Checkpoint);
+        // An explicit lookup first claims the confirmed operation for recovery.
+        // Only its journal phase/version advance. Core still has no new award.
+        var applying = confirmed with { Version = 2, Phase = Sr5AfterRunRewardCheckpointPhase.Applying };
+        Equal(applying, model.Checkpoint);
+        Equal(applying, (await host.Coordinator.ReadHistoryAsync()).Single());
         Equal(command.OperationId, model.OperationId);
         Require(model.CanRetry && !model.CanEdit, "Recovery did not preserve the original retry boundary.");
         await model.RetryAsync();
