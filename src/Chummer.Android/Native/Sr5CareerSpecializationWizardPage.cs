@@ -37,6 +37,7 @@ public sealed class Sr5CareerSpecializationWizardPage : NativePageBase
     private bool _locked;
     private CancellationTokenSource? _operation;
     private Func<bool>? _catalogRetryContext;
+    private bool _navigationObserved;
 
     private sealed record JournalRead(bool Readable, SpecializationJournalEntry? Saved, string Blocker,
         Sr5CareerSpecializationCheckpoint? Legacy);
@@ -112,32 +113,51 @@ public sealed class Sr5CareerSpecializationWizardPage : NativePageBase
         string? progressText = null)
     {
         var button = NativeTheme.PrimaryButton(title); button.AutomationId = automationId;
-        button.Clicked += async (_, _) => await RunAsync(async () =>
+        button.Clicked += async (_, _) =>
         {
-            if (_busy) return;
             long appearance = CaptureAppearanceGeneration();
+            // The durable coordinator also invokes this predicate off the UI thread.
             bool Current() => IsCurrentAppearanceGeneration(appearance);
-            if (!Current() || _authority?.IsCurrent != true) return;
-            _busy = true;
-            using var operation = new CancellationTokenSource();
-            _operation = operation;
-            string previousStatus = _status.Text;
-            if (progressText is not null) _status.Text = progressText;
-            Refresh();
-            try { await action(Current, operation.Token); }
-            finally
+            if (_busy || !IsCurrentPresentation(Current) || _authority?.IsCurrent != true) return;
+            await RunAsync(async () =>
             {
-                if (ReferenceEquals(_operation, operation)) _operation = null;
-                if (Current())
+                if (_busy || !IsCurrentPresentation(Current) || _authority?.IsCurrent != true) return;
+                _busy = true;
+                using var operation = new CancellationTokenSource();
+                _operation = operation;
+                string previousStatus = _status.Text;
+                if (progressText is not null) _status.Text = progressText;
+                Refresh();
+                try { await action(Current, operation.Token); }
+                finally
                 {
-                    _busy = false;
-                    // Keep verified outcomes/errors; retire only this action's pending copy.
-                    if (progressText is not null && _status.Text == progressText) _status.Text = previousStatus;
-                    Refresh();
+                    if (ReferenceEquals(_operation, operation)) _operation = null;
+                    if (Current())
+                    {
+                        _busy = false;
+                        if (IsCurrentPresentation(Current))
+                        {
+                            // Keep verified outcomes/errors; retire only this action's pending copy.
+                            if (progressText is not null && _status.Text == progressText) _status.Text = previousStatus;
+                            Refresh();
+                        }
+                    }
                 }
-            }
-        });
+            });
+        };
         return button;
+    }
+
+    // UI continuations check navigation separately from the thread-safe durable predicate.
+    private bool IsCurrentPresentation(Func<bool> current)
+    {
+        if (!current()) return false;
+        var stack = Navigation.NavigationStack;
+        // The stack may be empty before presentation. Once attached, a page
+        // that loses its stack has been removed and cannot act again.
+        if (stack.Count > 0) _navigationObserved = true;
+        return Navigation.ModalStack.Count == 0
+            && (stack.Count == 0 ? !_navigationObserved : ReferenceEquals(stack[^1], this));
     }
 
     protected override void OnDisappearing()
@@ -156,21 +176,23 @@ public sealed class Sr5CareerSpecializationWizardPage : NativePageBase
         Coordinator.Changed -= OnCurrentViewBindingChanged;
         Coordinator.Changed += OnCurrentViewBindingChanged;
         long appearance = CaptureAppearanceGeneration();
+        bool Current() => IsCurrentAppearanceGeneration(appearance);
+        if (!IsCurrentPresentation(Current)) return;
         if (_authority is null) { _status.Text = Text("Specialization purchases are unavailable in this build."); return; }
         _busy = true; ClearCatalog(); Refresh();
         try
         {
             var loaded = await ReadJournalAsync(token);
-            if (token.IsCancellationRequested || !IsCurrentAppearanceGeneration(appearance) || !_authority.IsCurrent) return;
+            if (token.IsCancellationRequested || !IsCurrentPresentation(Current) || !_authority.IsCurrent) return;
             if (!RestoreJournalState(loaded)) return;
             if (_locked)
             {
                 _status.Text = Text("Checking saved purchase…");
-                var outcome = await _authority.ResolveAsync(token, () => IsCurrentAppearanceGeneration(appearance));
-                if (IsCurrentAppearanceGeneration(appearance) && _authority.IsCurrent) ShowOutcome(outcome);
+                var outcome = await _authority.ResolveAsync(token, Current);
+                if (!token.IsCancellationRequested && IsCurrentPresentation(Current) && _authority.IsCurrent) ShowOutcome(outcome);
                 return;
             }
-            await ReadCatalogAsync(() => IsCurrentAppearanceGeneration(appearance), token);
+            await ReadCatalogAsync(Current, token);
         }
         finally
         {
@@ -212,9 +234,9 @@ public sealed class Sr5CareerSpecializationWizardPage : NativePageBase
 
     private async Task<bool> RevalidateCatalogJournalAsync(Func<bool> current, CancellationToken token)
     {
-        if (token.IsCancellationRequested || !current() || _authority?.IsCurrent != true) return false;
+        if (token.IsCancellationRequested || !IsCurrentPresentation(current) || _authority?.IsCurrent != true) return false;
         var loaded = await ReadJournalAsync(token);
-        if (token.IsCancellationRequested || !current() || _authority?.IsCurrent != true) return false;
+        if (token.IsCancellationRequested || !IsCurrentPresentation(current) || _authority?.IsCurrent != true) return false;
         if (!RestoreJournalState(loaded)) return false;
         if (!_locked) return true;
         _status.Text = Text("The result is still pending. Do not buy this specialization again. Check the result later.");
@@ -234,7 +256,7 @@ public sealed class Sr5CareerSpecializationWizardPage : NativePageBase
         _catalogRetryContext = null;
         var context = CaptureCatalogContext();
         bool Current() => current() && context();
-        if (token.IsCancellationRequested || !Current()) return;
+        if (token.IsCancellationRequested || !IsCurrentPresentation(Current)) return;
         CharacterCareerSpecializationCatalog? catalog;
         try { catalog = await _authority!.ReadAsync(token); }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { return; }
@@ -368,6 +390,7 @@ public sealed class Sr5CareerSpecializationWizardPage : NativePageBase
     {
         if (_loading is null) return;
         bool appeared = IsCurrentAppearanceGeneration(CaptureAppearanceGeneration());
+        if (appeared && !IsCurrentPresentation(() => appeared)) return;
         bool bound = appeared && _authority?.IsCurrent == true;
         if (!bound && (_locked || _outcome is not null)) RetireDisplayedResult();
         if (_catalog is not null && _authority?.IsCatalogCurrent(_catalog) != true) ClearCatalog();
@@ -419,7 +442,7 @@ public sealed class Sr5CareerSpecializationWizardPage : NativePageBase
         if (selection is null) return;
         long selectionRevision = _selectionRevision;
         var preview = await _authority!.PreviewAsync(_catalog, skill.Identity, selection, token);
-        if (token.IsCancellationRequested || !current() || !_authority.IsCurrent || selectionRevision != _selectionRevision) return;
+        if (token.IsCancellationRequested || !IsCurrentPresentation(current) || !_authority.IsCurrent || selectionRevision != _selectionRevision) return;
         _preview = preview;
         if (preview is null) { _status.Text = Text("This purchase is unavailable or the runner changed. Reload the choices."); return; }
         var q = preview.Quote;
@@ -431,43 +454,44 @@ public sealed class Sr5CareerSpecializationWizardPage : NativePageBase
     }
     private async Task ConfirmAsync(Func<bool> current, CancellationToken token)
     {
-        if (_preview is null || !current()) return;
+        if (_preview is null || !IsCurrentPresentation(current)) return;
         var preview = _preview; _preview = null;
         var outcome = await _authority!.ConfirmAndCommitAsync(preview, current, token);
-        if (current() && _authority.IsCurrent) ShowOutcome(outcome);
+        if (!token.IsCancellationRequested && IsCurrentPresentation(current) && _authority.IsCurrent) ShowOutcome(outcome);
     }
     private async Task ResolveAsync(Func<bool> current, CancellationToken token)
     {
         var outcome = await _authority!.ResolveAsync(token, current);
-        if (current() && _authority.IsCurrent) ShowOutcome(outcome);
+        if (!token.IsCancellationRequested && IsCurrentPresentation(current) && _authority.IsCurrent) ShowOutcome(outcome);
     }
     private async Task ExcludeAsync(Func<bool> current, CancellationToken token)
     {
         bool cancel = await DisplayAlertAsync(Text("Cancel this purchase?"),
             Text("Chummer will cancel only if it can safely prevent the original purchase from being submitted. Otherwise its saved result will be checked."), Text("Check and cancel"), Text("Keep"));
-        if (!cancel || !current() || !_authority!.IsCurrent) return;
+        if (!cancel || token.IsCancellationRequested || !IsCurrentPresentation(current) || !_authority!.IsCurrent) return;
         var outcome = await _authority.ExcludeUnadmittedAsync(current, token);
-        if (current() && _authority.IsCurrent) ShowOutcome(outcome);
+        if (!token.IsCancellationRequested && IsCurrentPresentation(current) && _authority.IsCurrent) ShowOutcome(outcome);
     }
     private async Task AcknowledgeAsync(Func<bool> current, CancellationToken token)
     {
-        if (await _authority!.AcknowledgeAsync(current, token) && current() && _authority.IsCurrent)
+        if (await _authority!.AcknowledgeAsync(current, token) && !token.IsCancellationRequested
+            && IsCurrentPresentation(current) && _authority.IsCurrent)
         {
             await Coordinator.NotifySpecializationAcknowledgedAsync(_authority);
-            if (current() && _authority.IsCurrent) await Navigation.PopAsync();
+            if (!token.IsCancellationRequested && IsCurrentPresentation(current) && _authority.IsCurrent) await Navigation.PopAsync();
         }
-        else if (current()) _status.Text = Text("Could not close this result. Reopen this runner and check the result.");
+        else if (!token.IsCancellationRequested && IsCurrentPresentation(current)) _status.Text = Text("Could not close this result. Reopen this runner and check the result.");
     }
     private async Task AbandonAsync(Func<bool> current, CancellationToken token)
     {
         var legacy = _legacy;
         bool abandon = await DisplayAlertAsync(Text("Abandon earlier review?"), Text("No purchase will be submitted. You will need to choose and review a new quote."), Text("Abandon"), Text("Keep"));
-        if (!abandon || !current() || legacy is null) return;
+        if (!abandon || token.IsCancellationRequested || !IsCurrentPresentation(current) || legacy is null) return;
         if (await _authority!.AbandonLegacyReviewAsync(legacy, current))
         {
-            if (current() && _authority.IsCurrent) await Navigation.PopAsync();
+            if (!token.IsCancellationRequested && IsCurrentPresentation(current) && _authority.IsCurrent) await Navigation.PopAsync();
         }
-        else if (current()) _status.Text = Text("Review kept. Open the original runner and save any changes before discarding it.");
+        else if (!token.IsCancellationRequested && IsCurrentPresentation(current)) _status.Text = Text("Review kept. Open the original runner and save any changes before discarding it.");
     }
     internal static bool HasVerifiedResult(SpecializationNativeOutcome outcome)
         => outcome.CanAcknowledge && outcome.Journal is { } journal && outcome.Authority is { } authority

@@ -42,8 +42,10 @@ internal static partial class AfterRunAuthorityHarness
             await VerifySpecializationSelectionAsync(ui, runtime, host);
             await VerifySpecializationSelectionAsync(ui, runtime, host, sameNameSkills: true);
             RequireSameRewardDocument(saved, files.Get(runtime.Id).Value!);
-            foreach (var scenario in new[] { "retry", "depart", "journal-before", "journal-during", "receipt", "pending", "owner" })
+            foreach (var scenario in new[] { "retry", "depart", "journal-before", "journal-during", "receipt",
+                "receipt-covered", "receipt-retired", "receipt-pop-race", "receipt-notify-pop-race", "pending", "owner" })
             {
+                bool receipt = scenario.StartsWith("receipt", StringComparison.Ordinal);
                 var store = new MemoryBackend();
                 var journal = new Sr5CareerSpecializationJournal(store, new MemoryBackend(), new MemoryBackend(),
                     new Sr5CareerMutationOwnerStore(new MemoryBackend()));
@@ -98,7 +100,7 @@ internal static partial class AfterRunAuthorityHarness
                         "A retry must never dispatch a purchase or recover a previous one.");
                     Require(!retry.IsVisible && !retry.IsEnabled && !Control<Button>("apply").IsEnabled,
                         "The retry or confirmation stayed active after completion.");
-                    if (scenario is "receipt" or "pending")
+                    if (receipt || scenario == "pending")
                     {
                         // Recover a saved purchase on the real page, without performing a purchase.
                         var catalog = service.Catalog!;
@@ -150,12 +152,21 @@ internal static partial class AfterRunAuthorityHarness
                                 + Sr5CareerFlowStrings.Format("Karma cost: {0}", quote.KarmaCost.ToString(System.Globalization.CultureInfo.InvariantCulture))
                             : Sr5CareerFlowStrings.Format("{0}: {1}\nKarma spent: {2} (charged once)", quote.SkillName,
                                 quote.Selection.Name, quote.KarmaCost.ToString(System.Globalization.CultureInfo.InvariantCulture));
-                        Require(done.IsVisible == (scenario == "receipt") && done.IsEnabled == (scenario == "receipt")
+                        Require(done.IsVisible == receipt && done.IsEnabled == receipt
                             && review.Text == expectedReview && service.Lookups == 1 && retained is not null,
                             "The original review or verified receipt was missing or claimed an unverified charge.");
                         Require(!Control<VerticalStackLayout>("choices").IsVisible && !Control<Button>("quote").IsVisible
                             && !Control<Button>("apply").IsVisible && string.IsNullOrEmpty(Control<Label>("current").Text),
                             "An original purchase showed unrelated current choices.");
+                        if (scenario.StartsWith("receipt-", StringComparison.Ordinal))
+                        {
+                            await VerifySpecializationReceiptNavigationAsync(ui, page, navigation, done, service, store,
+                                journal, coordinator, scenario);
+                            host.Recovering = false;
+                            RequireSameRewardDocument(saved, files.Get(runtime.Id).Value!);
+                            Console.WriteLine($"PASS specialization {scenario}: verified receipt navigation admission and late-pop guard.");
+                            continue;
+                        }
                         if (scenario == "pending")
                             Require(store.Read() == beforeLookup && resolve.IsEnabled && Control<Button>("cancel-unadmitted").IsEnabled,
                                 "Pending review changed the journal or lost recovery/cancellation authority.");
@@ -522,6 +533,108 @@ internal static partial class AfterRunAuthorityHarness
             await ui.DrainDispatchedAsyncVoidAsync();
         }
         Console.WriteLine($"PASS specialization Core recovery (lost response={loseCommitResponse}): stale choices and late outcomes retired; purchase charged once; later-revision retries and stale owner never replay.");
+    }
+
+    private static async Task VerifySpecializationReceiptNavigationAsync(IssuedPageUiContext ui,
+        Sr5CareerSpecializationWizardPage page, NavigationPage navigation, Button done,
+        DelayedSpecializationRead service, MemoryBackend store, Sr5CareerSpecializationJournal journal,
+        RunnerSessionCoordinator coordinator, string scenario)
+    {
+        string? retained = store.Read();
+        int lookups = service.Lookups, reads = service.Reads, mutations = service.OtherCalls;
+        long appearance = IssuedPageField<long>(page, "_appearanceGeneration");
+        var root = navigation.Navigation.NavigationStack[0];
+        var overlay = new ContentPage();
+        Task ClickAsync() => JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)done).SendClicked()));
+        void RequireStillAppeared() => Require(IssuedPageField<int>(page, "_subscribed") != 0
+            && IssuedPageField<long>(page, "_appearanceGeneration") == appearance,
+            "The navigation regression must keep the original appearance active.");
+        void RequireNoDispatch() => Require(store.Read() == retained && service.Lookups == lookups
+            && service.Reads == reads && service.OtherCalls == mutations,
+            "A covered or retired Done changed the journal or dispatched a service call.");
+
+        Task? pending = null;
+        EventHandler? coverOnAcknowledgement = null;
+        try
+        {
+            Require(done.IsVisible && done.IsEnabled, "Navigation regression requires a verified, actionable receipt.");
+            if (scenario == "receipt-retired")
+            {
+                await navigation.PushAsync(overlay, false);
+                navigation.Navigation.RemovePage(page);
+                RequireStillAppeared();
+                await ClickAsync();
+                RequireNoDispatch();
+                Require(navigation.Navigation.NavigationStack.Count == 2
+                    && ReferenceEquals(navigation.Navigation.NavigationStack[0], root)
+                    && ReferenceEquals(navigation.Navigation.NavigationStack[^1], overlay),
+                    "A retired Done changed the remaining navigation stack.");
+                return;
+            }
+            if (scenario is "receipt-pop-race" or "receipt-notify-pop-race")
+            {
+                Task? cover = null;
+                if (scenario == "receipt-notify-pop-race")
+                {
+                    coverOnAcknowledgement = (_, _) =>
+                    {
+                        if (cover is not null || !journal.TryRead(out var entry, out _)
+                            || entry is not { Phase: SpecializationJournalPhase.Acknowledged }) return;
+                        Require(ReferenceEquals(SynchronizationContext.Current, ui),
+                            "Acknowledgement navigation must run on the managed UI pump.");
+                        cover = navigation.PushAsync(overlay, false);
+                        Require(cover.IsCompletedSuccessfully, "The stack-only overlay push must finish before the pop check.");
+                    };
+                    coordinator.Changed += coverOnAcknowledgement;
+                }
+                service.LookupEntered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                service.LookupRelease = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                pending = ClickAsync();
+                await service.LookupEntered.Task.WaitAsync(TimeSpan.FromSeconds(20));
+                if (scenario == "receipt-pop-race") await navigation.PushAsync(overlay, false);
+                RequireStillAppeared();
+                string review = IssuedElements(page).OfType<Label>()
+                    .Single(label => label.AutomationId == "sr5-career-specialization-review-status").Text;
+                service.LookupRelease.TrySetResult();
+                await pending;
+                pending = null;
+                RequireStillAppeared();
+                if (scenario == "receipt-notify-pop-race")
+                    Require(cover is { IsCompletedSuccessfully: true }, "The acknowledgement notification did not install the overlay.");
+                // This acknowledgement was admitted while uncovered. Only its late UI work is retired.
+                Require(service.Lookups == lookups + 1 && service.Reads == reads && service.OtherCalls == mutations
+                    && journal.TryRead(out var acknowledged, out _) && acknowledged is { Phase: SpecializationJournalPhase.Acknowledged },
+                    "An admitted Done lost its acknowledgement or dispatched extra work.");
+                Require(navigation.Navigation.NavigationStack.Count == 3
+                    && ReferenceEquals(navigation.Navigation.NavigationStack[^1], overlay)
+                    && IssuedElements(page).OfType<Label>()
+                        .Single(label => label.AutomationId == "sr5-career-specialization-review-status").Text == review,
+                    "A late Done popped the covering page or presented a different result.");
+                return;
+            }
+
+            await navigation.PushAsync(overlay, false);
+            RequireStillAppeared();
+            await ClickAsync();
+            RequireNoDispatch();
+            Require(navigation.Navigation.NavigationStack.Count == 3
+                && ReferenceEquals(navigation.Navigation.NavigationStack[^1], overlay),
+                "A covered Done popped the overlay.");
+            await navigation.PopAsync(false);
+            RequireStillAppeared();
+            await ClickAsync();
+            Require(service.Lookups == lookups + 1 && service.Reads == reads && service.OtherCalls == mutations
+                && journal.TryRead(out var saved, out _) && saved is { Phase: SpecializationJournalPhase.Acknowledged }
+                && navigation.Navigation.NavigationStack.Count == 1
+                && ReferenceEquals(navigation.Navigation.NavigationStack[0], root),
+                "The uncovered control did not acknowledge exactly once and close only the specialization page.");
+        }
+        finally
+        {
+            if (coverOnAcknowledgement is not null) coordinator.Changed -= coverOnAcknowledgement;
+            service.LookupRelease?.TrySetResult();
+            if (pending is not null) await pending;
+        }
     }
 
     private static async Task VerifySpecializationDepartedDialogAsync(IssuedPageUiContext ui,
