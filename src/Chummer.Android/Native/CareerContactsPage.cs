@@ -56,8 +56,22 @@ public sealed partial class CareerContactsPage : NativePageBase
     {
         long appearance = _initialNavigationAppearance;
         if (!IsCurrentAppearanceGeneration(appearance)) return;
-        await EnsureAppearanceReadAsync(appearance);
-        if (IsCurrentAppearanceGeneration(appearance) && IsTopPage()
+        // The Career menu holds its action gate until this callback returns.
+        // On Close, release that waiter even if Core is still finishing its read.
+        var token = ContactsToken;
+        var read = EnsureAppearanceReadAsync(appearance);
+        try
+        {
+            await read.WaitAsync(token);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            _ = read.ContinueWith(static failed => { _ = failed.Exception; },
+                CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
+            return;
+        }
+        if (!token.IsCancellationRequested && IsCurrentAppearanceGeneration(appearance) && IsTopPage()
             && Coordinator.IsCareerSocialEntryCurrent(_entry))
             await RefreshAfterBackgroundReadAsync(appearance);
     }

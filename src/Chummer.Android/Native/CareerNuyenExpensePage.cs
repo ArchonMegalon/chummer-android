@@ -20,7 +20,7 @@ public sealed class CareerNuyenExpensePage : NativePageBase
     private readonly Button _save = null!;
     private readonly Button _options = null!;
     private readonly VerticalStackLayout _optionsBody = null!;
-    private readonly ActivityIndicator _progress = null!;
+    private readonly ActivityIndicator? _progress;
     private CharacterCareerNuyenExpenseEntry? _selected;
     private bool _attempted;
     private bool _saving;
@@ -47,7 +47,7 @@ public sealed class CareerNuyenExpensePage : NativePageBase
         if (!MatchesRunner())
         {
             _selected = null;
-            RefreshEnabledState();
+            ShowUnavailable();
             return;
         }
 
@@ -210,20 +210,33 @@ public sealed class CareerNuyenExpensePage : NativePageBase
            && Coordinator.State.WorkspaceId == _editor.WorkspaceId
            && Coordinator.State.ContentRevision == _editor.ContentRevision;
 
-    private void RefreshEnabledState()
+    private void ShowUnavailable()
     {
-        bool matches = MatchesRunner();
-        _progress.IsRunning = _saving && matches;
-        _progress.IsVisible = _progress.IsRunning;
-        if (!matches)
+        string message = Text("Reopen the runner and check the balance before trying again.");
+        if (_progress is not null)
         {
+            _progress.IsRunning = false;
+            _progress.IsVisible = false;
             _save.IsEnabled = false;
             _options.IsEnabled = false;
-            _saveStatus.Text = Text("Reopen the runner and check the balance before trying again.");
+            _saveStatus.Text = message;
             _saveStatus.IsVisible = true;
-            Content = NativeTheme.Body(_saveStatus.Text, NativeTheme.Muted);
+        }
+        Content = NativeTheme.Body(message, NativeTheme.Muted);
+    }
+
+    private void RefreshEnabledState()
+    {
+        if (!MatchesRunner())
+        {
+            ShowUnavailable();
             return;
         }
+
+        // History without an editor still receives appearance and runner changes.
+        if (_progress is null) return;
+        _progress.IsRunning = _saving;
+        _progress.IsVisible = _saving;
         bool current = !_attempted && !IsPageActionRunning;
         bool valid = _selected is not null
             && TryReadEdit(_selected, out decimal amount, out DateTime localDate)
