@@ -1316,20 +1316,20 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
                 _transferStatus = new(screen.Entry, original, TransferStage.NotDispatched);
                 return;
             }
-            if (recover && result is { Pending: true } && screen.TransferPending is { } retained)
+            if (result is { Pending: true })
             {
-                // The explicit result belongs only to this retained original. Optional
+                // The explicit result belongs only to this confirmed/checked original. Optional
                 // history/session reads cannot settle it or gate the next explicit check.
                 var retainedScreen = await Coordinator.LoadRetainedNaturalRecoveryCheckAsync(screen.Entry,
                     () => Current(generation) && ReferenceEquals(_transferAttempt, attempt), token,
-                    checkedTransfer: retained);
+                    checkedTransfer: screen.TransferPending, checkedTransferReview: recover ? null : original);
                 if (!Current(generation) || !ReferenceEquals(_transferAttempt, attempt)) return;
                 _transferStatus = new(screen.Entry, original, TransferStage.Unresolved);
                 _savedOutcome = null; _notice = null; _recoveryAttempt = null;
                 _checkedReservation = null; _completionCheck = null;
                 if (!Coordinator.IsNaturalRecoveryEntryCurrent(screen.Entry)) return;
                 _screen = retainedScreen; _context = screen.Entry;
-                if (result.MayInspectUnpublished && retained.SameOriginal(retainedScreen?.TransferPending))
+                if (recover && result.MayInspectUnpublished && retainedScreen?.TransferPending is { } retained)
                     _inspectionCandidate = retained;
                 return;
             }

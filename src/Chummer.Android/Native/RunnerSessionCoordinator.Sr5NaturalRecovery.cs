@@ -212,7 +212,7 @@ public sealed partial class RunnerSessionCoordinator
 
     internal Task<NativeRecoveryScreen?> LoadRetainedNaturalRecoveryCheckAsync(CareerSocialEntry entry,
         Func<bool> current, CancellationToken token, Sr5RecoveryCommand? attemptedCommand = null, bool openingPage = false,
-        Sr5ConditionTransferPending? checkedTransfer = null)
+        Sr5ConditionTransferPending? checkedTransfer = null, SessionConditionTransferReview? checkedTransferReview = null)
         => WithWorkspaceActivationGateAsync<NativeRecoveryScreen?>(async () =>
     {
         if (!current() || !IsNaturalRecoveryEntryCurrent(entry) || _naturalRecovery is null
@@ -225,19 +225,22 @@ public sealed partial class RunnerSessionCoordinator
             var pending = _naturalRecoveryJournal.Read(entry.Owner, entry.Runner.WorkspaceId);
             if (transfer is not null)
             {
-                // Opening or an explicit unresolved check needs only the durable original.
-                // A completed check may reread only the exact original it inspected.
+                // Opening or an unresolved confirmation/check needs only the durable original.
+                // Compare a fresh confirmation's review with the actual journal; do not
+                // manufacture a pending record from the page's proposed selections.
                 // Its reviewed revision may precede a committed save's reply; it
                 // cannot establish current condition, eligibility or save authority.
-                if ((!openingPage && checkedTransfer is null)
+                if ((!openingPage && checkedTransfer is null && checkedTransferReview is null)
                     || (checkedTransfer is not null && !checkedTransfer.SameOriginal(transfer))
+                    || (checkedTransferReview is not null
+                        && SessionPlayEncoding.Digest(checkedTransferReview) != SessionPlayEncoding.Digest(transfer.Review))
                     || attemptedCommand is not null || pending is not null
                     || !transfer.IsValid || !transfer.Matches(entry.Owner, entry.Runner.WorkspaceId)) return null;
                 var lookup = new Sr5RecoveryScreen(entry.Runner.WorkspaceId, entry.Runner.SavedRevision,
                     "", "", [], [], [], PendingPlayReadOnlyNotice);
                 return new NativeRecoveryScreen(entry, lookup, null, TransferPending: transfer);
             }
-            if (checkedTransfer is not null
+            if (checkedTransfer is not null || checkedTransferReview is not null
                 || pending is not { IsValid: true, SessionReview: not null, OriginalReview: { Activity: not null } }
                 || !pending.Matches(entry.Owner, entry.Runner.WorkspaceId)
                 || !CanCheckRetainedRecovery(pending, entry.Runner.SavedRevision, attemptedCommand, openingPage)) return null;
