@@ -2509,6 +2509,18 @@ internal static partial class AfterRunAuthorityHarness
                     await checking;
                 }
                 CheckUnresolvedTransfer(checkedWithoutResult: unavailable);
+                // Check original must finish from its journal alone. The following
+                // user-initiated Reload is a separate read of history and live state.
+                Check(settledWithoutOptional && busyField.GetValue(page) is false
+                    && screenField.GetValue(page) is NativeRecoveryScreen { Session: null, TransferPending: { } reread }
+                    && unknown.SameOriginal(reread) && OffersDismissal() == !unavailable
+                    && probe.LiveReads == beforeLive && probe.HistoryReads == beforeHistory
+                    && probe.Submits == 4 && probe.Lookups == expectedLookups && probe.Reviews == 5
+                    && probe.AbsenceReads == 0 && probe.NaturalSubmits == 0 && probe.NaturalLookups == 0
+                    && File.ReadAllBytes(unknownPath).SequenceEqual(unknownBytes)
+                    && await SnapshotAsync() == hiddenSave && account.Requests == 0,
+                    "One explicit pending check must release controls using only its exact retained original; "
+                    + "blocked optional reads must not delay it, mutate anything or grant inspection without its result.");
                 if (unavailable)
                 {
                     transferClock.Advance(180);
@@ -2517,6 +2529,15 @@ internal static partial class AfterRunAuthorityHarness
                     CheckUnresolvedTransfer(checkedWithoutResult: true);
                     await TapAsync("sr5-healing-reload");
                     CheckUnresolvedTransfer(checkedWithoutResult: true);
+                    Check(busyField.GetValue(page) is false
+                        && screenField.GetValue(page) is NativeRecoveryScreen { TransferPending: { } refreshed }
+                        && unknown.SameOriginal(refreshed) && !OffersDismissal()
+                        && probe.LiveReads == beforeLive + 1 && probe.HistoryReads == beforeHistory + 1
+                        && probe.Submits == 4 && probe.Lookups == expectedLookups && probe.Reviews == 5
+                        && probe.AbsenceReads == 0 && probe.NaturalSubmits == 0 && probe.NaturalLookups == 0
+                        && File.ReadAllBytes(unknownPath).SequenceEqual(unknownBytes)
+                        && await SnapshotAsync() == hiddenSave && account.Requests == 0,
+                        "Manual reload must read current history and condition once, retaining the exact unresolved review without dispatch.");
                     var noticeField = typeof(Sr5NaturalRecoveryPage).GetField("_notice", BindingFlags.Instance | BindingFlags.NonPublic)!;
                     string strongerNotice = Sr5CareerFlowStrings.Text("Chummer could not confirm dismissal. Check the current review before continuing.");
                     noticeField.SetValue(page, strongerNotice);
@@ -2529,16 +2550,6 @@ internal static partial class AfterRunAuthorityHarness
                     Check(transferTimer is { IsRunning: false } && !OffersDismissal(),
                         "An unknown result must persist on the same page after time, render and reload, without authorizing dismissal.");
                 }
-                Check(settledWithoutOptional && busyField.GetValue(page) is false
-                    && screenField.GetValue(page) is NativeRecoveryScreen { Session: null, TransferPending: { } reread }
-                    && unknown.SameOriginal(reread) && OffersDismissal() == !unavailable
-                    && probe.LiveReads == beforeLive && probe.HistoryReads == beforeHistory
-                    && probe.Submits == 4 && probe.Lookups == expectedLookups && probe.Reviews == 5
-                    && probe.AbsenceReads == 0 && probe.NaturalSubmits == 0 && probe.NaturalLookups == 0
-                    && File.ReadAllBytes(unknownPath).SequenceEqual(unknownBytes)
-                    && await SnapshotAsync() == hiddenSave && account.Requests == 0,
-                    "One explicit pending check must release controls using only its exact retained original; "
-                    + "blocked optional reads must not delay it, mutate anything or grant inspection without its result.");
             }
             await CheckPendingWithoutOptionalReadsAsync(unavailable: true, expectedLookups: 6);
             await CheckPendingWithoutOptionalReadsAsync(unavailable: false, expectedLookups: 7);
