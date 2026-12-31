@@ -22,6 +22,8 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
     private RecoveryAttempt? _recoveryAttempt;
     private sealed record TransferAttempt(CareerSocialEntry Entry, long Generation);
     private TransferAttempt? _transferAttempt;
+    private sealed record UnverifiedTransferCheck(CareerSocialEntry Entry, Sr5ConditionTransferPending Pending, long Generation);
+    private UnverifiedTransferCheck? _unverifiedTransferCheck;
     private enum TransferStage { Saving, Checking, Refreshing, NotDispatched, Unresolved, Saved }
     private sealed record TransferStatus(CareerSocialEntry Entry, SessionConditionTransferReview Original, TransferStage Stage);
     private Sr5ConditionTransferPending? _inspectionCandidate;
@@ -65,6 +67,7 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
     }
     protected override async Task PrepareForAppearanceRefreshAsync(CancellationToken cancellationToken)
     {
+        _unverifiedTransferCheck = null;
         _transferAttempt = null;
         _transferStatus = null;
         _completionCheck = null;
@@ -106,6 +109,7 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
     }
     protected override void OnDisappearing()
     {
+        _unverifiedTransferCheck = null;
         _transferAttempt = null;
         _transferStatus = null;
         StopRecoveryProgress();
@@ -290,6 +294,11 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
         if (_transferStatus is { } status && (!Coordinator.IsNaturalRecoverySelectionCurrent(status.Entry)
             || status.Stage == TransferStage.Saved && !Coordinator.IsNaturalRecoveryEntryCurrent(status.Entry)))
             _transferStatus = null;
+        if (_unverifiedTransferCheck is { } checkedTransfer && (!Current(checkedTransfer.Generation)
+            || !Coordinator.IsNaturalRecoveryEntryCurrent(checkedTransfer.Entry)
+            || _screen is { } checkedScreen && (checkedScreen.Entry != checkedTransfer.Entry
+                || !checkedTransfer.Pending.SameOriginal(checkedScreen.TransferPending))))
+            _unverifiedTransferCheck = null;
         // Reopening reconstructs the unresolved status from the retained original,
         // never from live wounds or a previous page's success message.
         var transferStatus = _transferStatus;
@@ -1120,6 +1129,11 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
                 ? Text("Core and Home damage saved. Recovery is unavailable for this runner.")
                 : Text("Play condition saved. Review natural recovery below."),
             _ when _busy => Text("Refreshing runner…"),
+            TransferStage.Unresolved when _notice is null && _unverifiedTransferCheck is { } check
+                && _screen is { TransferPending: { } pending } screen && screen.Entry == check.Entry
+                && check.Pending.SameOriginal(pending)
+                => Text("The check couldn't confirm your Play save. Your review is still here. Do not save these changes again.")
+                    + " " + Text(RunnerSessionCoordinator.PendingPlayReadOnlyNotice),
             _ => PendingPlaySaveNotice() + " " + (_screen?.TransferPending is not null
                 ? Text(RunnerSessionCoordinator.PendingPlayReadOnlyNotice)
                 : Text("Reload to check the original saved result."))
@@ -1233,6 +1247,7 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
         long generation = _generation;
         var token = _lifetime.Token;
         var attempt = new TransferAttempt(screen.Entry, generation);
+        _unverifiedTransferCheck = null;
         _transferAttempt = attempt;
         _transferStatus = new(screen.Entry, pending.Review, TransferStage.Checking);
         _busy = true;
@@ -1290,6 +1305,7 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
         if (original is null) return;
         long generation = _generation; var token = _lifetime.Token;
         var attempt = new TransferAttempt(screen.Entry, generation);
+        _unverifiedTransferCheck = null;
         _inspectionCandidate = null; _inspectionRefused = false;
         _transferAttempt = attempt;
         _transferStatus = new(screen.Entry, original, recover ? TransferStage.Checking : TransferStage.Saving);
@@ -1329,6 +1345,13 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
                 _checkedReservation = null; _completionCheck = null;
                 if (!Coordinator.IsNaturalRecoveryEntryCurrent(screen.Entry)) return;
                 _screen = retainedScreen; _context = screen.Entry;
+                // A click or a rejected callback is not evidence that an original was checked.
+                // Keep this feedback only for the admitted, still-matching unresolved result.
+                if (recover && !result.MayInspectUnpublished && result.Entry == screen.Entry
+                    && screen.TransferPending is { } checkedOriginal
+                    && retainedScreen is { TransferPending: { } checkedPending } && retainedScreen.Entry == screen.Entry
+                    && checkedOriginal.SameOriginal(checkedPending))
+                    _unverifiedTransferCheck = new(screen.Entry, checkedOriginal, generation);
                 if (recover && result.MayInspectUnpublished && retainedScreen?.TransferPending is { } retained)
                     _inspectionCandidate = retained;
                 return;

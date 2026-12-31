@@ -5808,6 +5808,7 @@ Cost {3} Karma · Expected balance {4} Karma</value></data>
   <data name="You can go back and reopen Qualities to check the saved result. Checking does not apply the change again." xml:space="preserve"><value>You can go back and reopen Qualities to check the saved result. Checking does not apply the change again.</value></data>
   <data name="Back to Qualities" xml:space="preserve"><value>Back to Qualities</value></data>
   <data name="Check the original calendar save" xml:space="preserve"><value>Check the original calendar save</value></data>
+  <data name="The check couldn't confirm your Play save. Your review is still here. Do not save these changes again." xml:space="preserve"><value>The check couldn't confirm your Play save. Your review is still here. Do not save these changes again.</value></data>
   <data name="Your Play save is unconfirmed. Check the original result. Do not save these changes again." xml:space="preserve"><value>Your Play save is unconfirmed. Check the original result. Do not save these changes again.</value></data>
   <data name="Play condition saved. Review natural recovery below." xml:space="preserve"><value>Play condition saved. Review natural recovery below.</value></data>
   <data name="Core and Home damage saved. Recovery is unavailable for this runner." xml:space="preserve"><value>Core and Home damage saved. Recovery is unavailable for this runner.</value></data>
