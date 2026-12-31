@@ -1,5 +1,8 @@
 using System.Reflection;
 using System.Text.Json;
+using System.Text.Json.Nodes;
+using Chummer.Application.Characters;
+using Chummer.Application.Workspaces;
 using Chummer.Android.Native;
 using Chummer.Application.Owners;
 using Chummer.Application.Session;
@@ -212,6 +215,11 @@ internal static partial class AfterRunAuthorityHarness
                     string openingLedger = Ledger();
                     string openingWorkspace = WorkspaceBytes();
                     var openingWorkspaceFiles = OpeningWorkspaceFiles();
+                    var continuation = (IWorkspaceContinuationReadCapability)store;
+                    var openingTarget = continuation.ReadContinuationStorageTarget(owner.Owner, new(workspace));
+                    Require(openingTarget.Success && openingTarget.Value is not null,
+                        "Opening Play requires the actual local storage target.");
+                    var beforeTarget = openingTarget.Value!;
                     var openAll = IssuedElements(play).OfType<Button>()
                         .Single(b => b.AutomationId == "sr5-local-play-open-all-actions");
                     Require(openAll.IsEnabled && openAll.IsVisible, "Open all Play actions must be available.");
@@ -242,12 +250,31 @@ internal static partial class AfterRunAuthorityHarness
                     string openingLedgerAfter = Ledger();
                     string openingWorkspaceAfter = WorkspaceBytes();
                     var openingWorkspaceFilesAfter = OpeningWorkspaceFiles();
+                    var openedTarget = continuation.ReadContinuationStorageTarget(owner.Owner, new(workspace));
+                    Require(openedTarget.Success && openedTarget.Value is not null
+                        && account.Owner.Capture() == owner,
+                        "Opening Play lost its owner or local storage target.");
+                    var afterTarget = openedTarget.Value!;
                     bool noOpeningRequests = openingRequestCount == 0;
                     bool openingLedgerUnchanged = openingLedgerAfter == openingLedger;
                     bool openingWorkspaceTextUnchanged = openingWorkspaceAfter == openingWorkspace;
                     var openingFileChanges = CompareOpeningWorkspaceFiles(openingWorkspaceFiles, openingWorkspaceFilesAfter);
                     bool openingFileNamesUnchanged = openingFileChanges.Added == 0 && openingFileChanges.Removed == 0;
                     bool openingFileBytesUnchanged = openingFileChanges.Changed == 0;
+                    bool initialCapture = false;
+                    if (!restoredFixture && openingFileNamesUnchanged && openingFileChanges.Changed == 1
+                        && beforeTarget.OwnerId == owner.Owner.NormalizedValue
+                        && beforeTarget.WorkspaceId == new CharacterWorkspaceId(workspace)
+                        && continuation.IsLocalCaptureSuccessor(owner.Owner, beforeTarget, afterTarget))
+                    {
+                        var changed = openingWorkspaceFiles.Single(file =>
+                            !file.Value.AsSpan().SequenceEqual(openingWorkspaceFilesAfter[file.Key]));
+                        initialCapture = IsInitialPlayCaptureDelta(changed.Value, openingWorkspaceFilesAfter[changed.Key],
+                            beforeTarget, afterTarget);
+                        if (initialCapture)
+                            VerifyInitialPlayCaptureDeltaGuards(changed.Value, openingWorkspaceFilesAfter[changed.Key],
+                                beforeTarget, afterTarget);
+                    }
                     long openingLedgerLengthDelta = (long)openingLedgerAfter.Length - openingLedger.Length;
                     long openingWorkspaceTextLengthDelta = (long)openingWorkspaceAfter.Length - openingWorkspace.Length;
                     string openingFileDiagnostic = $"added={openingFileChanges.Added}, removed={openingFileChanges.Removed}, "
@@ -256,12 +283,15 @@ internal static partial class AfterRunAuthorityHarness
                         "Opening all Play actions issued a patch request.");
                     Require(openingLedgerUnchanged,
                         $"Open all Play actions changed ledger serialization (lengthDelta={openingLedgerLengthDelta}).");
-                    Require(openingWorkspaceTextUnchanged,
+                    Require(openingWorkspaceTextUnchanged || initialCapture,
                         $"Open all Play actions changed WorkspaceBytes text (lengthDelta={openingWorkspaceTextLengthDelta}, {openingFileDiagnostic}).");
                     Require(openingFileNamesUnchanged,
                         $"Open all Play actions changed the top-level workspace JSON filename set ({openingFileDiagnostic}).");
-                    Require(openingFileBytesUnchanged,
+                    Require(openingFileBytesUnchanged || initialCapture,
                         $"Open all Play actions changed underlying workspace JSON bytes ({openingFileDiagnostic}).");
+                    Progress(initialCapture
+                        ? "Opening Play: one authenticated initial source capture; exact record delta checked"
+                        : "Opening Play: workspace bytes unchanged");
                 }
                 Require(CurrentFrame() && projections == initialProjections + 1 && account.Owner.Capture() == owner,
                     "Same-owner return did not load exactly one current projection after draining.");
@@ -1141,6 +1171,117 @@ internal static partial class AfterRunAuthorityHarness
                 foreach (var alert in alerts) alert.Dispose();
             }
         });
+    }
+
+    // This checks the record delta only. The caller must independently obtain Core's
+    // live, owner-scoped IsLocalCaptureSuccessor proof for these exact observations.
+    private static bool IsInitialPlayCaptureDelta(byte[] beforeBytes, byte[] afterBytes,
+        WorkspaceContinuationRestoreTarget before, WorkspaceContinuationRestoreTarget after)
+    {
+        if (!before.Exists || !after.Exists || before.OwnerId != after.OwnerId
+            || before.WorkspaceId != after.WorkspaceId || before.SlotGeneration != after.SlotGeneration
+            || before.IncarnationId == after.IncarnationId || before.ContentRevision <= 0
+            || before.ContentRevision != before.SavedRevision || before.ContentRevision != after.ContentRevision
+            || before.SavedRevision != after.SavedRevision) return false;
+        try
+        {
+            var expected = JsonNode.Parse(beforeBytes)!.AsObject();
+            var actual = JsonNode.Parse(afterBytes)!.AsObject();
+            // The fresh fixture starts as an ordinary local save. An existing retained
+            // manifest, imported history, or any other transition must remain byte-identical.
+            var history = expected["LocalHistory"]!.AsObject();
+            if (expected["RecordSchemaVersion"]?.GetValue<int>() != 4
+                || expected.ContainsKey("RetainedRuleSources")
+                || expected["Envelope"]?["RulesetId"]?.GetValue<string>() != "sr5"
+                || expected["ContentRevision"]?.GetValue<long>() != before.ContentRevision
+                || expected["SavedRevision"]?.GetValue<long>() != before.SavedRevision
+                || history["IncarnationId"]?.GetValue<string>() != before.IncarnationId
+                || history["ImportedThroughRevision"]?.GetValue<long>() != 0
+                || history["ImportedSnapshotDigest"] is not null || history["LastRestore"] is not null
+                || history["LocalAdoption"] is not null) return false;
+            var finalized = expected["AuxiliaryState"]?["CharacterCreationFinalizationReceipts"]?.AsArray();
+            if (finalized is not { Count: 1 }
+                || finalized[0]?["Receipt"]?["CharacterCreated"]?.GetValue<bool>() != true
+                || finalized[0]?["Receipt"]?["WorkspaceId"]?.Deserialize<CharacterWorkspaceId>() != before.WorkspaceId)
+                return false;
+
+            var manifest = actual["RetainedRuleSources"]!.AsObject();
+            var receipt = manifest["RestoreReceipts"]![0]!.Deserialize<WorkspaceContinuationRestoreReceipt>()!;
+            var environment = manifest["CurrentEnvironment"]!.Deserialize<WorkspaceCurrentRuleEnvironmentBinding>()!;
+            var binding = manifest["ActivatedClosureBinding"]!.Deserialize<WorkspacePrivateRuleSourceClosureBinding>()!;
+            var reference = manifest["References"]![0]!.Deserialize<CharacterCreationRetainedRuleSourceReference>()!;
+            var proof = manifest["RestoreEvidence"]![0]!["LocalCaptureDigest"]?.GetValue<string>();
+            if (receipt.IncarnationId != after.IncarnationId || receipt.ContentRevision != before.ContentRevision
+                || receipt.SavedRevision != before.SavedRevision || receipt.SnapshotDigest != before.SnapshotDigest
+                || environment.OwnerId != before.OwnerId || environment.WorkspaceId != before.WorkspaceId
+                || environment.ContentRevision != before.ContentRevision || environment.SavedRevision != before.SavedRevision
+                || string.IsNullOrEmpty(environment.ExecutionProfile) || string.IsNullOrEmpty(environment.ExecutionProfileFingerprint)
+                || binding.OwnerId != before.OwnerId || binding.WorkspaceId != before.WorkspaceId
+                || binding.ContentRevision != before.ContentRevision || binding.SavedRevision != before.SavedRevision
+                || binding.Schema != WorkspacePrivateRuleSourceClosureBinding.SchemaV2 || binding.ArchiveCount != 1
+                || binding.CampaignCount != 0 || binding.ArchiveBytes != reference.ByteLength
+                || binding.ClosureDigest != receipt.SourceDigest || binding.ContinuationDigest != receipt.SnapshotDigest
+                || reference.SchemaVersion != 1 || reference.IncarnationId != after.IncarnationId
+                || reference.WorkspaceId != before.WorkspaceId.Value || string.IsNullOrEmpty(reference.OwnerBinding)
+                || reference.ByteLength <= 0 || reference.CaptureDigest != environment.CaptureDigest
+                || string.IsNullOrWhiteSpace(proof)) return false;
+
+            // Core proves the actual owner binding and local capture digest under the store lease.
+            // Reconstruct only this fixture's single-reference, single-receipt manifest.
+            expected["RecordSchemaVersion"] = 5;
+            expected["RetainedRuleSources"] = JsonSerializer.SerializeToNode(new
+            {
+                SchemaVersion = 1, before.OwnerId, WorkspaceId = before.WorkspaceId.Value, after.IncarnationId,
+                References = new[] { reference }, Uses = Array.Empty<object>(),
+                CurrentEnvironment = environment, ActivatedClosureBinding = binding,
+                RestoreReceipts = new[] { receipt },
+                RestoreEvidence = new[] { new { Kind = "chummer.private-closure-restore/v1",
+                    Receipt = receipt, LocalCaptureDigest = proof } }
+            });
+            history["IncarnationId"] = after.IncarnationId;
+            history["ImportedThroughRevision"] = before.ContentRevision;
+            history["ImportedSnapshotDigest"] = receipt.SnapshotDigest;
+            history["LastRestore"] = JsonSerializer.SerializeToNode(receipt);
+            // No other top-level, document, auxiliary, history or manifest field is exempt.
+            return JsonNode.DeepEquals(expected, actual);
+        }
+        catch (Exception error) when (error is JsonException or InvalidOperationException
+            or ArgumentException or NullReferenceException or FormatException or OverflowException or IndexOutOfRangeException)
+        {
+            return false;
+        }
+    }
+
+    private static void VerifyInitialPlayCaptureDeltaGuards(byte[] beforeBytes, byte[] afterBytes,
+        WorkspaceContinuationRestoreTarget before, WorkspaceContinuationRestoreTarget after)
+    {
+        void Reject(Action<JsonObject> change)
+        {
+            var altered = JsonNode.Parse(afterBytes)!.AsObject();
+            change(altered);
+            Require(!IsInitialPlayCaptureDelta(beforeBytes, JsonSerializer.SerializeToUtf8Bytes(altered), before, after),
+                "Initial Play capture guard accepted an unrelated or malformed delta.");
+        }
+        // Exercise the guard against the actual admitted record, without changing storage.
+        foreach (var name in JsonNode.Parse(afterBytes)!.AsObject().Select(field => field.Key))
+            Reject(record => record[name] = new JsonObject { ["unexpected"] = true });
+        Reject(record => record["unexpected"] = true);
+        Reject(record => record["LocalHistory"]!["unexpected"] = true);
+        Reject(record => record["LocalHistory"]!["LastRestore"]!["SnapshotDigest"] = "unexpected");
+        Reject(record => record["RetainedRuleSources"]!["unexpected"] = true);
+        Reject(record => record["RetainedRuleSources"]!["CurrentEnvironment"]!["unexpected"] = true);
+        Reject(record => record["RetainedRuleSources"]!["ActivatedClosureBinding"]!["unexpected"] = true);
+        Reject(record => record["RetainedRuleSources"]!["References"]![0]!["ByteLength"] = -1);
+        Reject(record => record["RetainedRuleSources"]!["RestoreEvidence"]![0]!["Kind"] = "unexpected");
+        Reject(record => record["RetainedRuleSources"]!["RestoreReceipts"]!.AsArray().Add(
+            record["RetainedRuleSources"]!["RestoreReceipts"]![0]!.DeepClone()));
+        Require(!IsInitialPlayCaptureDelta(beforeBytes, afterBytes, before, after with { OwnerId = "unexpected" })
+            && !IsInitialPlayCaptureDelta(beforeBytes, afterBytes, before, after with { WorkspaceId = new("unexpected") })
+            && !IsInitialPlayCaptureDelta(beforeBytes, afterBytes, before, after with { SlotGeneration = "unexpected" })
+            && !IsInitialPlayCaptureDelta(beforeBytes, afterBytes, before, after with { IncarnationId = before.IncarnationId })
+            && !IsInitialPlayCaptureDelta(beforeBytes, afterBytes, before, after with { ContentRevision = after.ContentRevision + 1 })
+            && !IsInitialPlayCaptureDelta(afterBytes, afterBytes, after, after),
+            "Initial Play capture guard accepted another identity, revision or repeated capture.");
     }
 
     private static (int Added, int Removed, int Changed, long LengthDelta) CompareOpeningWorkspaceFiles(
