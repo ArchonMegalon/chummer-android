@@ -75,7 +75,13 @@ internal static partial class AfterRunAuthorityHarness
                             "The second read must show progress with no actions enabled.");
                         ((IButtonController)retry).SendClicked();
                         if (scenario == "journal-during") store.Write("unreadable pending record");
-                        if (scenario == "depart") IssuedPageLifecycle(page, "OnDisappearing");
+                        if (scenario == "depart")
+                        {
+                            IssuedPageLifecycle(page, "OnDisappearing");
+                            await pending.WaitAsync(TimeSpan.FromSeconds(5));
+                            Require(!service.ReadUnblocked.Task.IsCompleted && !picker.IsEnabled && !retry.IsEnabled,
+                                "Leaving must retire the retry callback while the old catalog read is still held.");
+                        }
                         if (scenario == "owner")
                         {
                             owners.Set(new OwnerScope("different-specialist"));
@@ -83,6 +89,9 @@ internal static partial class AfterRunAuthorityHarness
                         }
                     }
                     service.Release.TrySetResult();
+                    if (scenario == "depart")
+                        Require(await service.ReadUnblocked.Task.WaitAsync(TimeSpan.FromSeconds(5)),
+                            "The catalog read must exit its wait by explicit release, not timeout.");
                     await JoinIssuedPageAsync(pending);
                     pending = null;
                     Require(service.Reads == (scenario == "journal-before" ? 1 : 2) && service.OtherCalls == 0,
@@ -753,6 +762,43 @@ internal static partial class AfterRunAuthorityHarness
                 Require(service.Reads == 2 && service.OtherCalls == 0 && string.IsNullOrEmpty(store.Read()),
                     "Reviewing reordered same-name skills dispatched or persisted a purchase.");
             }
+            else
+            {
+                // A new appearance must be usable even while the old synchronous preview is blocked.
+                int previews = service.Previews;
+                skills.SelectedIndex = 1;
+                custom.Text = "Alleys";
+                service.PreviewEntered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                var held = service.PreviewRelease = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                var unblocked = service.PreviewUnblocked = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                try
+                {
+                    pending = ui.BeginAsyncVoid(() => ((IButtonController)quote).SendClicked());
+                    await service.PreviewEntered.Task.WaitAsync(TimeSpan.FromSeconds(20));
+                    IssuedPageLifecycle(page, "OnDisappearing");
+                    await pending.WaitAsync(TimeSpan.FromSeconds(5));
+                    pending = null;
+                    service.PreviewEntered = service.PreviewRelease = null;
+                    service.PreviewUnblocked = null;
+                    await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+                    RequireNoReview("Reopening restored a preview from the previous appearance.");
+                    skills.SelectedIndex = 2;
+                    custom.Text = "Rooftops";
+                    await ReviewAsync();
+                    string currentReview = review.Text;
+                    Require(!unblocked.Task.IsCompleted && service.Previews == previews + 2 && service.Reads == 2,
+                        "The previous preview blocked the new appearance or caused an extra read.");
+                    held.TrySetResult();
+                    Require(await unblocked.Task.WaitAsync(TimeSpan.FromSeconds(5)),
+                        "The old preview must exit its wait by explicit release, not timeout.");
+                    await ui.DrainDispatchedAsyncVoidAsync();
+                    Require(apply.IsEnabled && review.Text == currentReview && custom.Text == "Rooftops"
+                        && service.OtherCalls == 0 && string.IsNullOrEmpty(store.Read()),
+                        "A retired preview replaced the current review or persisted a purchase.");
+                    Console.WriteLine("PASS specialization reopens and reviews a new choice while an earlier preview is held.");
+                }
+                finally { held.TrySetResult(); }
+            }
         }
         finally
         {
@@ -971,13 +1017,17 @@ internal static partial class AfterRunAuthorityHarness
         internal int Previews;
         internal CharacterCareerSpecializationCommand? LastPreview;
         internal TaskCompletionSource? PreviewEntered, PreviewRelease;
+        internal readonly TaskCompletionSource<bool> ReadUnblocked = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource<bool>? PreviewUnblocked;
 
         public CharacterCareerSpecializationReadResult Read(OwnerContextStamp owner, CharacterWorkspaceId workspace)
         {
             if (Interlocked.Increment(ref Reads) == 1 && !SelectionChoices)
                 return new(CharacterCareerSpecializationOutcome.Unavailable);
             Entered.TrySetResult();
-            if (!Release.Task.Wait(TimeSpan.FromSeconds(30))) throw new TimeoutException();
+            bool released = Release.Task.Wait(TimeSpan.FromSeconds(30));
+            ReadUnblocked.TrySetResult(released);
+            if (!released) throw new TimeoutException();
             string digest = new('a', 64), generation = Guid.NewGuid().ToString("N");
             var binding = new CharacterCareerSpecializationBinding(owner.Owner.NormalizedValue, owner.Owner.IsLocalSingleUser,
                 workspace, revision, revision, digest, digest, digest, digest, generation, generation)
@@ -1034,8 +1084,15 @@ internal static partial class AfterRunAuthorityHarness
                 "The selection fixture needs an available quote.");
             var command = new CharacterCareerSpecializationCommand(request, displayed, quote);
             LastPreview = command;
+            var release = PreviewRelease;
+            var unblocked = PreviewUnblocked;
             PreviewEntered?.TrySetResult();
-            if (PreviewRelease is { } release && !release.Task.Wait(TimeSpan.FromSeconds(30))) throw new TimeoutException();
+            if (release is not null)
+            {
+                bool released = release.Task.Wait(TimeSpan.FromSeconds(30));
+                unblocked?.TrySetResult(released);
+                if (!released) throw new TimeoutException();
+            }
             return new(CharacterCareerSpecializationOutcome.Available, command);
         }
         public CharacterCareerSpecializationCommand Confirm(CharacterCareerSpecializationCommand preview) => throw Unexpected();
