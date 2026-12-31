@@ -6,11 +6,10 @@ internal sealed partial class Sr5LocalPlayPanel
 {
     private void RenderDrugDoseEntry()
     {
-        var entry = coordinator.CaptureCareerSocialEntry();
         var button = NativeTheme.SecondaryButton(Sr5CareerFlowStrings.Text("Saved doses"));
         button.AutomationId = "sr5-local-play-drug-dose";
         button.IsEnabled = false;
-        if (entry is not null && openDrugDoseReview is { } open)
+        if (!_working && coordinator.CaptureCareerSocialEntry() is { } entry && openDrugDoseReview is { } open)
         {
             long appearance = _appearance;
             bool IsCurrent() => _visible && appearance == _appearance && coordinator.IsDrugDoseCurrent(entry);
@@ -24,9 +23,9 @@ internal sealed partial class Sr5LocalPlayPanel
                 finally
                 {
                     _working = false;
-                    if (_visible && appearance == _appearance)
+                    if (_visible)
                     {
-                        if (body.Contains(button)) button.IsEnabled = IsCurrent();
+                        if (appearance == _appearance && body.Contains(button)) button.IsEnabled = IsCurrent();
                         else Render();
                     }
                 }

@@ -33,14 +33,19 @@ internal static partial class AfterRunAuthorityHarness
             using var account = new ActualAccountFixture();
             var client = DispatchProxy.Create<ISessionClient, RestartPlaySessionObserver>();
             var session = (RestartPlaySessionObserver)client;
+            var delayedClient = DispatchProxy.Create<ISessionClient, HotReentryProjectionObservation>();
+            var projectionObservation = (HotReentryProjectionObservation)delayedClient;
+            projectionObservation.Inner = client;
+            projectionObservation.Owner = account.Owner;
             int projections = 0;
             session.BeforeProjection = () => { Interlocked.Increment(ref projections); return Task.CompletedTask; };
             await using var runtime = new NativeRewardRuntime(contentRoot, retainedRuleSources: true,
                 retainedStateDirectory: Path.Combine(output, "state"), durablePlay: true, beforeRunGear: true,
+                runContacts: true, localRosterMetadata: true,
                 creationFinalization: true, accountService: account.Account, linkedOwners: account.Owner,
                 preferenceStore: new RestartPlayPreferences(Path.Combine(output, "preferences.json")),
-                localPlayClientDecorator: inner => { session.Inner = inner; return client; });
-            Require(session.Inner.SupportsDurableLocalPlay && client.SupportsDurableLocalPlay,
+                localPlayClientDecorator: inner => { session.Inner = inner; return delayedClient; });
+            Require(session.Inner.SupportsDurableLocalPlay && client.SupportsDurableLocalPlay && delayedClient.SupportsDurableLocalPlay,
                 "Both the real session client and its projection observer must support durable local Play.");
             await runtime.Coordinator.InitializeAsync();
             await AccountStartupTask(runtime.Coordinator).WaitAsync(TimeSpan.FromSeconds(15));
@@ -77,7 +82,7 @@ internal static partial class AfterRunAuthorityHarness
             // real Android owner lease. The result is never synthesized, and
             // the delay deliberately ignores page cancellation, like a running
             // synchronous Core read. Only this fixture's coordinator is wrapped.
-            var display = DispatchProxy.Create<IAfterRunCalendarProjectionClient, HotReentryObservation>();
+            var display = DispatchProxy.Create<IHotReentryDisplayClient, HotReentryObservation>();
             var observation = (HotReentryObservation)display;
             observation.Inner = runtime.Client;
             observation.Owner = account.Owner;
@@ -85,6 +90,10 @@ internal static partial class AfterRunAuthorityHarness
                 "The fixture requires real nested display observations.");
             Require(display is IOwnerBoundWorkspaceDisplayObservationClient { SupportsNestedDisplayObservations: true },
                 "The installed display observer must retain the real client's nested observation capability.");
+            Require(runtime.Client is IOwnerBoundWorkspaceWeaponsDisplayClient { SupportsCurrentWeaponsDisplay: true }
+                && runtime.Client is IOwnerBoundWorkspaceWeaponsSnapshotDisplayClient { SupportsCurrentWeaponsSnapshot: false }
+                && display.SupportsCurrentWeaponsDisplay && !display.SupportsCurrentWeaponsSnapshot,
+                "The observer must preserve weapons display without enabling paired reads outside their scope.");
             typeof(RunnerSessionCoordinator).GetField("_client", BindingFlags.Instance | BindingFlags.NonPublic)!
                 .SetValue(runtime.Coordinator, display);
             using var first = new HotReentryReadDelay();
@@ -93,8 +102,10 @@ internal static partial class AfterRunAuthorityHarness
             var navigation = new NavigationPage(root);
             application.Window.Page = navigation;
             var alerts = new List<IssuedPageAlerts>();
+            var attached = new HashSet<Page>();
             void Attach(Page page)
             {
+                if (!attached.Add(page)) return;
                 foreach (var scroll in IssuedElements(page).OfType<ScrollView>())
                     scroll.ScrollToRequested += (_, _) => scroll.SendScrollFinished();
                 alerts.Add(new IssuedPageAlerts(page, application.Window));
@@ -114,6 +125,7 @@ internal static partial class AfterRunAuthorityHarness
             var route = Sr5CareerWizardPhoneCatalog.Actions.Single(a => a.ActionId == Sr5CareerWizardActionIds.Playtime);
             var family = Sr5CareerWizardPhoneCatalog.Families.Single(f => f.FamilyId == route.FamilyId);
             await Click(career, family.RouteId);
+            var playFamily = (Sr5CareerActionFamilyPage)navigation.CurrentPage;
             observation.Next = first;
             await Click(navigation.CurrentPage, route.AutomationId);
             var play = (Sr5TableWizardPage)navigation.CurrentPage;
@@ -241,11 +253,29 @@ internal static partial class AfterRunAuthorityHarness
                         "Compact Play did not preserve the current tracker and physical/overflow split: " + id);
                 }
                 Require(compactFrame.Snapshot.Play!.Weapons.Count == 0
+                    && Field(panel, "_quickWeapons") is null
                     && Field(panel, "_quickWeaponsContext") is null
+                    && Field(panel, "_equipmentLifetime") is null && ((Task)Field(panel, "_equipmentRead")!).IsCompleted
+                    && IssuedElements(play).OfType<Label>().Single(e =>
+                        e.AutomationId == "sr5-local-play-overview-ammo-unavailable").IsVisible
+                    && !IssuedElements(play).Any(e => e.AutomationId == "sr5-local-play-overview-no-ammo"
+                        || e.AutomationId?.StartsWith("sr5-local-play-overview-ammo-", StringComparison.Ordinal) == true
+                            && e.AutomationId != "sr5-local-play-overview-ammo-unavailable"),
+                    "Unrequested equipment must remain unavailable without inventing an empty inventory or ammunition totals.");
+                Require(observation.SnapshotReads == 0, "Opening Play must not request the optional equipment snapshot.");
+                await Click(play, "sr5-local-play-equipment-load");
+                Require(observation.SnapshotReads == 1 && observation.ScopedSnapshotReads == 1
+                    && !display.SupportsCurrentWeaponsSnapshot,
+                    "The explicit load must request one owner-bound snapshot and retire its observation.");
+                Require(ReferenceEquals(Presenter().Screen.Frame, compactFrame) && Presenter().IsCurrent(compactFrame)
+                    && Field(panel, "_quickWeapons") is CharacterWeaponsSection { Weapons.Count: 0 }
+                    && Equals(Field(panel, "_quickWeaponsContext"), compactFrame.Context)
+                    && Field(panel, "_equipmentLifetime") is null && ((Task)Field(panel, "_equipmentRead")!).IsCompleted
                     && IssuedElements(play).Count(e => e.AutomationId == "sr5-local-play-overview-no-ammo") == 1
                     && !IssuedElements(play).Any(e => e.AutomationId?.StartsWith(
-                        "sr5-local-play-overview-ammo-", StringComparison.Ordinal) == true),
-                    "The unarmed runner needs an empty ammunition state with no equipment read or reload prompt.");
+                        "sr5-local-play-overview-ammo-", StringComparison.Ordinal) == true)
+                    && Ledger() == compactLedger && WorkspaceBytes() == compactWorkspace,
+                    "The explicit equipment read must join with a current empty inventory, no ammunition totals and unchanged saved bytes/ledger.");
                 var pools = IssuedElements(play).OfType<Button>()
                     .Where(e => e.AutomationId?.StartsWith("sr5-local-play-overview-pool-", StringComparison.Ordinal) == true).ToArray();
                 Require(pools.Length is > 0 and <= 4 && pools.All(p => p.MinimumHeightRequest >= 48),
@@ -299,6 +329,25 @@ internal static partial class AfterRunAuthorityHarness
                     && Ledger() == compactLedger && WorkspaceBytes() == compactWorkspace,
                     "Read-only working Play interaction changed source data or admitted a retired expansion control.");
                 Progress("working Play: bounded current trackers/ammo/pools, inline source review, expansion and stale controls");
+
+                // Same runner, revision and epoch. Reload still replaces the frame,
+                // so the previous explicit empty equipment result must disappear.
+                int beforeManualReload = projections;
+                var beforeReloadEpoch = Field(panel, "_quickObservationEpoch");
+                await Click(play, "sr5-local-play-reload");
+                await Until(() => !(bool)Field(injuries, "_loading")!);
+                Require(projections == beforeManualReload + 1 && CurrentFrame()
+                    && Presenter().Screen.Frame is { } refreshedFrame && !ReferenceEquals(refreshedFrame, compactFrame)
+                    && refreshedFrame.Context == compactFrame.Context
+                    && Equals(beforeReloadEpoch, runtime.Coordinator.EquipmentWorkspaceEpoch)
+                    && observation.SnapshotReads == 1 && Field(panel, "_quickWeapons") is null
+                    && Field(panel, "_quickWeaponsContext") is null && Field(panel, "_quickObservationEpoch") is null
+                    && IssuedElements(play).OfType<Label>().Single(e =>
+                        e.AutomationId == "sr5-local-play-overview-ammo-unavailable").IsVisible
+                    && !IssuedElements(play).Any(e => e.AutomationId == "sr5-local-play-overview-no-ammo")
+                    && Ledger() == compactLedger && WorkspaceBytes() == compactWorkspace,
+                    "Reload retained retired equipment, read it without a tap, or changed saved data.");
+                Progress("manual reload retires equipment on the same runner without an extra equipment read");
 
                 // Use the real favorite control, then hold full projection at
                 // its client boundary. The opening must already contain one
@@ -577,6 +626,36 @@ internal static partial class AfterRunAuthorityHarness
                             && observation.WorkspaceReads == beforeWorkspace + workspaceReads
                             && previewStore.Inspections == beforeInspection + inspections, failure);
                     }
+                    // Damage a separate synthetic journal only. Neither display
+                    // shortcut may recover, repair or ignore an unreadable intent.
+                    var journalField = typeof(RunnerSessionCoordinator).GetField("_localPlayJournal",
+                        BindingFlags.Instance | BindingFlags.NonPublic)!;
+                    var actualJournal = journalField.GetValue(runtime.Coordinator);
+                    Require(actualJournal is Sr5LocalPlayJournal, "The fixture needs real pending-request storage.");
+                    var isolatedRoot = Path.Combine(output, "isolated-damaged-play-" + Guid.NewGuid().ToString("N"));
+                    var isolatedJournal = new Sr5LocalPlayJournal(isolatedRoot);
+                    var snap = compactFrame.Snapshot;
+                    var actor = owner.Owner.NormalizedValue;
+                    var note = new SessionPatchRequest(snap.OverlayId, snap.BaseCharacterVersion,
+                        [new("fixture-note", snap.OverlayId, snap.BaseCharacterVersion, "fixture", actor, 1,
+                            SessionEventTypes.NoteAppend, new Dictionary<string, Chummer.Contracts.Rulesets.RulesetCapabilityValue>(),
+                            DateTimeOffset.UnixEpoch)]) { OperationId = Guid.NewGuid().ToString("N") };
+                    var corruptIntent = isolatedJournal.Prepare(actor, workspace, note);
+                    var file = Directory.GetFiles(isolatedRoot, "*.intent.json", SearchOption.AllDirectories).Single();
+                    var damaged = JsonSerializer.SerializeToUtf8Bytes(corruptIntent with { RequestSha256 = "damaged" });
+                    File.WriteAllBytes(file, damaged);
+                    int recoveries = session.Recoveries.Count;
+                    journalField.SetValue(runtime.Coordinator, isolatedJournal);
+                    try
+                    {
+                        await CheckPreviewAsync(false, 0, 0, "A damaged intent admitted a saved-injury preview.");
+                        Require(await runtime.Coordinator.ReadInitialPlayEdgeAsync(previewContext, default) is null,
+                            "A damaged intent admitted the compact Edge card.");
+                        Require(damaged.SequenceEqual(File.ReadAllBytes(file)) && session.Recoveries.Count == recoveries
+                            && Directory.GetFiles(isolatedRoot, "*.result.json", SearchOption.AllDirectories).Length == 0,
+                            "Preview changed or attempted to settle a damaged intent.");
+                    }
+                    finally { journalField.SetValue(runtime.Coordinator, actualJournal); }
                     await CheckPreviewAsync(true, 1, 2,
                         "An absent origin must allow the real saved-workspace preview without creating an origin.");
                     previewStore.Origin = originalOrigin;
@@ -755,6 +834,190 @@ internal static partial class AfterRunAuthorityHarness
                 Require(!await preview.LoadOpeningAsync(previewLifetime.Token) && preview.Children.Count == 0
                         && observation.ConditionReads == readsBeforePending,
                     "A canceled opening displayed cached tracks or issued a read.");
+                // Hold a real projection result and the real owner lease. The
+                // synchronous refresh/Back calls must return before either gate
+                // opens. Completion gates, not sleeps, order these regressions.
+                async Task VerifyHeldProjectionAsync(bool opening, bool leaveAndReturn, bool reselect = false)
+                {
+                    using var held = new HotReentryReadDelay();
+                    projectionObservation.Next = held;
+                    session.BeforeProjection = () => { Interlocked.Increment(ref projections); return Task.CompletedTask; };
+                    int beforeProjections = projections;
+                    string beforeLedger = Ledger();
+                    string beforeWorkspace = WorkspaceBytes();
+                    Task pending;
+                    Button? retainedReload = null;
+                    Button? retainedOpeningBack = null;
+                    if (opening)
+                    {
+                        Leave();
+                        pending = ui.BeginAsyncVoid(() => IssuedPageLifecycle(play, "OnAppearing"));
+                    }
+                    else
+                    {
+                        var reload = IssuedElements(play).OfType<Button>().Single(b => b.AutomationId == "sr5-local-play-reload");
+                        retainedReload = reload;
+                        pending = ui.BeginAsyncVoid(() => ((IButtonController)reload).SendClicked());
+                    }
+                    try
+                    {
+                        await held.Held.Task.WaitAsync(TimeSpan.FromSeconds(30));
+                        var retiredPresenter = Presenter();
+                        var readToken = projectionObservation.Token;
+                        Require(readToken.CanBeCanceled && !readToken.IsCancellationRequested && !pending.IsCompleted,
+                            "Opening and manual reload must pass a live cancellable token to the real projection.");
+                        var feedback = Field(play, "_openingFeedback");
+                        typeof(Sr5TableWizardPage).GetMethod("Refresh", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(play, null);
+                        panel.Render();
+                        Require(!held.Release.IsSet && !pending.IsCompleted && projections == beforeProjections + 1
+                            && !panel.CanRefreshSavedDamage
+                            && !IssuedElements(play).Any(e => e.AutomationId == "sr5-local-play-overview")
+                            && IssuedElements(play).Any(e => e.AutomationId is "sr5-table-opening-status" or "sr5-local-play-progress"),
+                            "A busy refresh must return with progress before the owner lease is released, without admitting controls or another read.");
+                        if (opening)
+                            Require(feedback is not null && ReferenceEquals(feedback, Field(play, "_openingFeedback")),
+                                "A delayed opening refresh retired elapsed feedback.");
+                        if (retainedReload is { } duplicateReload)
+                        {
+                            Require(!duplicateReload.IsEnabled, "An active reload must disable its original button.");
+                            _ = ui.AttachAsyncVoid(pending, () => SendRetainedPlayClick(duplicateReload));
+                            Require(!pending.IsCompleted && projections == beforeProjections + 1,
+                                "A retained reload callback must not start a second projection.");
+                        }
+                        if (leaveAndReturn)
+                        {
+                            if (opening)
+                            {
+                                retainedOpeningBack = IssuedElements(play).OfType<Button>()
+                                    .Single(b => b.AutomationId == "sr5-table-opening-back");
+                                Require(retainedOpeningBack.IsEnabled && retainedOpeningBack.IsVisible,
+                                    "Opening Back must be available while the first projection is held.");
+                                _ = ui.AttachAsyncVoid(pending, () => ((IButtonController)retainedOpeningBack).SendClicked());
+                                await Until(() => ReferenceEquals(navigation.CurrentPage, playFamily));
+                                Require(!held.Release.IsSet && !pending.IsCompleted && projections == beforeProjections + 1,
+                                    "Opening Back must return to the original action family before projection release.");
+                            }
+                            // The managed navigation host can require an explicit disappearance.
+                            if (!opening || !readToken.IsCancellationRequested) Leave();
+                            Require(readToken.IsCancellationRequested && !pending.IsCompleted,
+                                "Back must cancel the read without claiming that its noncooperative producer joined.");
+                            if (opening)
+                                await navigation.PushAsync(play, animated: false);
+                            _ = ui.AttachAsyncVoid(pending, () => IssuedPageLifecycle(play, "OnAppearing"));
+                            Require(Field(panel, "_openingPlay") is true && Field(panel, "_admission") is null
+                                && Field(panel, "_presenter") is null && !pending.IsCompleted
+                                && projections == beforeProjections + 1 && !held.Release.IsSet,
+                                "Return must show progress before capture and wait for the retired producer.");
+                            if (opening)
+                            {
+                                _ = ui.AttachAsyncVoid(pending, () => SendRetainedPlayClick(retainedOpeningBack!));
+                                await Task.Yield();
+                                Require(ReferenceEquals(navigation.CurrentPage, play) && !held.Release.IsSet
+                                    && !pending.IsCompleted && projections == beforeProjections + 1,
+                                    "A retained opening Back must not pop the next appearance or start another projection.");
+                                // Cancel the successor too. Its completion must
+                                // retain the original producer in the drain chain.
+                                Leave();
+                                _ = ui.AttachAsyncVoid(pending, () => IssuedPageLifecycle(play, "OnAppearing"));
+                                Require(Field(panel, "_openingPlay") is true && Field(panel, "_admission") is null
+                                    && Field(panel, "_presenter") is null && !pending.IsCompleted
+                                    && projections == beforeProjections + 1,
+                                    "A third appearance must still join the original noncooperative projection.");
+                            }
+                        }
+                        held.Release.Set();
+                        await held.LeaseReleased.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                        Require(!pending.IsCompleted && projections == beforeProjections + 1,
+                            "Releasing the lease must not substitute for joining the late result.");
+                        if (leaveAndReturn)
+                            Require(Field(panel, "_admission") is null && Field(panel, "_presenter") is null,
+                                "A late-result wait must not capture or replace the retired presenter early.");
+                        if (reselect)
+                        {
+                            Require(leaveAndReturn && panel.IsOpeningViewCurrent(),
+                                "Waiting Play view did not retain the original selection.");
+                            // Exercise the real selection generation even when owner,
+                            // workspace ID and revision match again on return.
+                            typeof(RunnerSessionCoordinator).GetMethod("AdvanceAfterRunRewardSelection",
+                                BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(runtime.Coordinator, null);
+                            Require(account.Owner.Capture() == owner && !panel.IsOpeningViewCurrent(),
+                                "A same-account reselection kept the previous loading view current.");
+                        }
+                        held.Deliver.TrySetResult();
+                        await JoinIssuedPageAsync(pending);
+                        await ui.DrainDispatchedAsyncVoidAsync();
+                        if (reselect)
+                        {
+                            Require(projections == beforeProjections + 1 && Field(panel, "_admission") is null
+                                && Field(panel, "_presenter") is null && session.Requests.Count == 0
+                                && Ledger() == beforeLedger && WorkspaceBytes() == beforeWorkspace,
+                                "A late opening crossed a runner selection or replayed work.");
+                            Leave();
+                            await Return();
+                            await ui.DrainDispatchedAsyncVoidAsync();
+                        }
+                        Require(CurrentFrame() && projections == beforeProjections + (leaveAndReturn ? 2 : 1)
+                            && (leaveAndReturn ? !ReferenceEquals(Presenter(), retiredPresenter) : ReferenceEquals(Presenter(), retiredPresenter))
+                            && !IssuedElements(play).Any(e => e.AutomationId is "sr5-table-opening-status" or "sr5-local-play-progress")
+                            && session.Requests.Count == 0 && Ledger() == beforeLedger && WorkspaceBytes() == beforeWorkspace,
+                            "A joined read must restore one current frame, suppress the retired result and preserve saved bytes without replay.");
+                        if (opening)
+                            Require(!IssuedElements(play).Any(e => e.AutomationId == "sr5-table-opening-back"),
+                                "Opening Back must be gone after full Play admission.");
+                    }
+                    finally
+                    {
+                        projectionObservation.Next = null;
+                        held.Release.Set();
+                        held.Deliver.TrySetResult();
+                        await JoinIssuedPageAsync(pending);
+                        await ui.DrainDispatchedAsyncVoidAsync();
+                    }
+                }
+                await VerifyHeldProjectionAsync(opening: false, leaveAndReturn: false);
+                await VerifyHeldProjectionAsync(opening: false, leaveAndReturn: true);
+                await VerifyHeldProjectionAsync(opening: true, leaveAndReturn: true);
+                await VerifyHeldProjectionAsync(opening: true, leaveAndReturn: true, reselect: true);
+                Progress("busy refresh, cancellable reload and late opening/reload results joined without replay");
+                // Reselecting the same runner advances the activation generation.
+                // The old injuries view stays bound to its original selection.
+                var retiredInjuries = injuries;
+                int readsBeforeReselection = observation.ConditionReads;
+                var retiredLifetime = (CancellationToken)Field(play, "_playDamageLifetime")!;
+                Require(!retiredLifetime.IsCancellationRequested && !(bool)Field(retiredInjuries, "_loading")!,
+                    "The stale view must be idle and visible for the selection check.");
+                await retiredInjuries.LoadAsync(retiredLifetime).WaitAsync(TimeSpan.FromSeconds(30));
+                Require(observation.ConditionReads == readsBeforeReselection
+                    && Field(retiredInjuries, "_entry") is null && Field(retiredInjuries, "_monitor") is null,
+                    "An old injuries view read or exposed a different runner selection.");
+
+                // Open a new Play page through the same family route. A normal
+                // appearance alone cannot rebind the retired injuries view.
+                Require(ReferenceEquals(await navigation.PopAsync(false), play), "Play was not the active page.");
+                await ui.DrainDispatchedAsyncVoidAsync();
+                // The old action family intentionally refuses a new activation too.
+                // Return to the runner and issue a new Career navigation entry.
+                Require(navigation.CurrentPage is Sr5CareerActionFamilyPage
+                    && !IssuedElements(navigation.CurrentPage).OfType<Button>().Any(b =>
+                        b.AutomationId == route.AutomationId && b.IsVisible && b.IsEnabled),
+                    "A retired action family still offered Play for the new selection.");
+                await navigation.PopAsync(false);
+                await ui.DrainDispatchedAsyncVoidAsync();
+                Require(ReferenceEquals(navigation.CurrentPage, career), "Expected the original Career page.");
+                await navigation.PopAsync(false);
+                await ui.DrainDispatchedAsyncVoidAsync();
+                Require(ReferenceEquals(navigation.CurrentPage, root), "Expected the active runner.");
+                await Click(root, "build-sr5-career-wizard");
+                await Click(navigation.CurrentPage, family.RouteId);
+                await Click(navigation.CurrentPage, route.AutomationId);
+                play = (Sr5TableWizardPage)navigation.CurrentPage;
+                panel = (Sr5LocalPlayPanel)Field(play, "_durablePlay")!;
+                injuries = (Sr5AfterRunInjuriesView)Field(play, "_playDamageEntry")!;
+                Require(!ReferenceEquals(injuries, retiredInjuries) && CurrentFrame()
+                    && observation.ConditionReads == readsBeforeReselection + 1
+                    && Field(injuries, "_monitor") is not null && panel.CanReviewSavedDamage,
+                    "Fresh Play did not read the reselected runner's saved injuries exactly once.");
+                Progress("Retired injuries refused reselection and fresh Play restored the current monitor");
                 await TogglePerceptionPin(false); // Restore the ordinary hot-return case below.
                 Require(await account.Owner.RunReadAsync(owner, SavedWithSources, default) == savedBefore,
                     "The read-only pinned preview changed saved runner bytes.");
@@ -801,6 +1064,8 @@ internal static partial class AfterRunAuthorityHarness
                 File.WriteAllText(Path.Combine(output, "result.json"), JsonSerializer.Serialize(new
                 { passed = true, projections, mutations = session.Requests.Count, firstEntry = true,
                     quickReturn = true, crossViewDrain = true, canceledWait = true, changedOwnerSuppressed = true,
+                    busyRefreshResponsive = true, manualReloadCanceled = true, manualReloadRetiresEquipment = true, lateProjectionJoined = true, reselectedRunnerSuppressed = true,
+                    retiredInjuriesSuppressed = true, freshInjuriesAdmitted = true,
                     pinnedPreviewBeforeProjection = true, singleObservation = true, readOnlyOpening = true,
                     boundedOpeningScope = true, unsupportedNestedFallback = true, declinedOuterSuppressed = true,
                     failedOuterSuppressed = true, canceledOuterDrained = true, lateOuterSuppressed = true,
@@ -860,6 +1125,45 @@ internal sealed class HotReentryPreviewJournal(ISessionPlayStore inner) : ISessi
     }
 }
 
+// Delay only delivery of a genuine Core result, including after cancellation.
+// No frame, owner, successful response or mutation is synthesized by this proxy.
+public class HotReentryProjectionObservation : DispatchProxy
+{
+    public ISessionClient Inner = null!;
+    public AndroidAccountOwnerContextAccessor Owner = null!;
+    public HotReentryReadDelay? Next;
+    public CancellationToken Token;
+
+    protected override object? Invoke(MethodInfo? method, object?[]? args)
+    {
+        var result = method!.Invoke(Inner, args);
+        if (method.Name != "GetLocalCharacterProjectionAsync" || Interlocked.Exchange(ref Next, null) is not { } delay)
+            return result;
+        Token = args!.OfType<CancellationToken>().Single();
+        return DelayAsync((Task<SessionApiResult<SessionDashboardProjection>>)result!, (OwnerContextStamp)args[0]!, delay);
+    }
+
+    private async Task<SessionApiResult<SessionDashboardProjection>> DelayAsync(
+        Task<SessionApiResult<SessionDashboardProjection>> read, OwnerContextStamp owner, HotReentryReadDelay delay)
+    {
+        var result = await read;
+        await Owner.RunReadAsync(owner, () =>
+        {
+            if (!Owner.TryAcquire(owner, out var lease)) throw new InvalidOperationException("Fixture owner lease unavailable.");
+            using (lease)
+            {
+                delay.Held.TrySetResult();
+                if (!delay.Release.Wait(TimeSpan.FromSeconds(5)))
+                    throw new TimeoutException("Busy refresh or Back waited for the live projection lease.");
+            }
+            return true;
+        }, default);
+        delay.LeaseReleased.TrySetResult();
+        await delay.Deliver.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        return result;
+    }
+}
+
 public sealed class HotReentryReadDelay : IDisposable
 {
     public readonly ManualResetEventSlim Release = new();
@@ -869,11 +1173,18 @@ public sealed class HotReentryReadDelay : IDisposable
     public void Dispose() { Release.Set(); Deliver.TrySetResult(); }
 }
 
+// DispatchProxy exposes only its selected interfaces. Keep the optional inventory
+// routes visible so this journey exercises the same read as the installed app.
+public interface IHotReentryDisplayClient : IAfterRunCalendarProjectionClient,
+    IOwnerBoundWorkspaceWeaponsDisplayClient, IOwnerBoundWorkspaceWeaponsSnapshotDisplayClient { }
+
 public class HotReentryObservation : DispatchProxy
 {
     public IChummerClient Inner = null!;
     public AndroidAccountOwnerContextAccessor Owner = null!;
     public HotReentryReadDelay? Next;
+    public int SnapshotReads;
+    public int ScopedSnapshotReads;
     public int ConditionReads;
     public int WorkspaceReads;
     public bool Nested = true;
@@ -893,7 +1204,13 @@ public class HotReentryObservation : DispatchProxy
     // DispatchProxy must generate that implementation and route it through Invoke.
     protected override object? Invoke(MethodInfo? method, object?[]? args)
     {
-        if (method!.Name == "GetWorkspaceAsync") Interlocked.Increment(ref WorkspaceReads);
+        if (method!.Name == nameof(IOwnerBoundWorkspaceWeaponsSnapshotDisplayClient.GetCurrentWeaponsSnapshotAsync))
+        {
+            Interlocked.Increment(ref SnapshotReads);
+            if (Inner is IOwnerBoundWorkspaceWeaponsSnapshotDisplayClient { SupportsCurrentWeaponsSnapshot: true })
+                Interlocked.Increment(ref ScopedSnapshotReads);
+        }
+        if (method.Name == "GetWorkspaceAsync") Interlocked.Increment(ref WorkspaceReads);
         if (method!.Name == "get_SupportsNestedDisplayObservations")
             return CanObserveNestedReads;
         if (method.Name == "ObserveWorkspaceDisplayAsync" && method.GetGenericArguments().Single() == typeof(bool))

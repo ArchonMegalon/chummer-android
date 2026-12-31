@@ -39,6 +39,28 @@ internal static partial class AfterRunAuthorityHarness
     internal const string CompletionQualityApplyExpiryFlag = "--expire-before-apply";
     internal const string CompletionQualityPreparationExpiryFlag = "--expire-during-preparation";
 
+    private enum NativeCompletionRole { Face, Mage, StreetSamurai, Adept, Technomancer }
+
+    internal static Task RunCompletionQualityFaceAsync(string contentRoot)
+        => RunCompletionQualitySynchronized8539Async(contentRoot, verifyDiagnostics: false,
+            profileSources: false, equipped: true, role: NativeCompletionRole.Face);
+
+    internal static Task RunCompletionQualityMageAsync(string contentRoot)
+        => RunCompletionQualitySynchronized8539Async(contentRoot, verifyDiagnostics: false,
+            profileSources: false, equipped: true, role: NativeCompletionRole.Mage);
+
+    internal static Task RunCompletionQualitySamuraiAsync(string contentRoot)
+        => RunCompletionQualitySynchronized8539Async(contentRoot, verifyDiagnostics: false,
+            profileSources: false, equipped: true, role: NativeCompletionRole.StreetSamurai);
+
+    internal static Task RunCompletionQualityAdeptAsync(string contentRoot)
+        => RunCompletionQualitySynchronized8539Async(contentRoot, verifyDiagnostics: false,
+            profileSources: false, equipped: true, role: NativeCompletionRole.Adept);
+
+    internal static Task RunCompletionQualityTechnomancerAsync(string contentRoot)
+        => RunCompletionQualitySynchronized8539Async(contentRoot, verifyDiagnostics: false,
+            profileSources: false, equipped: true, role: NativeCompletionRole.Technomancer);
+
     private sealed class NativeQualityExpiryClock(DateTimeOffset now) : TimeProvider
     {
         private long ticks = now.UtcTicks;
@@ -85,10 +107,16 @@ internal static partial class AfterRunAuthorityHarness
 
     private static async Task RunCompletionQualitySynchronized8539Async(string contentRoot, bool verifyDiagnostics,
         bool profileSources, bool equipped, bool recoverDuringDraftHydration = false, bool expireBeforeApply = false,
-        bool expireDuringPreparation = false)
+        bool expireDuringPreparation = false, NativeCompletionRole? role = null)
     {
+        bool verifyFace = role == NativeCompletionRole.Face;
+        bool verifyMage = role == NativeCompletionRole.Mage;
+        bool verifySpecialist = role is NativeCompletionRole.Adept or NativeCompletionRole.Technomancer;
+        Require(role is null || equipped && !profileSources && !recoverDuringDraftHydration
+            && !expireBeforeApply && !expireDuringPreparation, "SETUP role requires the complete equipped Quality journey.");
+        bool verifySavedIdentity = role is not null;
         Console.WriteLine("START actual native Complete V5 Quality " + (equipped ? "equipped" : "unarmed")
-            + " journey (synthetic peer/advice)");
+            + (role is null ? string.Empty : " " + role) + " journey (synthetic peer/advice)");
         // Actual coordinator, account signing, Complete V5 Core, durable custody
         // and native save/reopen services. The HTTP peer and advice are synthetic;
         // this ready fixture does not qualify provider quality or a physical UI.
@@ -133,7 +161,14 @@ internal static partial class AfterRunAuthorityHarness
             ruleEnvironmentsFactory: services => ruleEnvironments = new WorkspaceRuleEnvironmentClient(
                 services.GetRequiredService<IWorkspaceStore>(), services.GetRequiredService<IOwnerContextAccessor>(),
                 services.GetRequiredService<ICharacterSourceDataResolver>(), services.GetRequiredService<ICharacterFileQueries>()));
-        var before = PrepareActualFinalizationReadyContext(runtime, stopBeforeAttributes: false);
+        NativeMageFoundation? mageFoundation = null;
+        NativeCompletionMagicFoundation? specialistFoundation = null;
+        var before = verifyMage ? PrepareNativeMageContext(runtime, out mageFoundation)
+            : verifySpecialist ? PrepareNativeSpecialistContext(runtime,
+                role == NativeCompletionRole.Adept ? "Adept" : "Technomancer", out specialistFoundation)
+            : PrepareActualFinalizationReadyContext(runtime, stopBeforeAttributes: false,
+                stopBeforeGear: role is NativeCompletionRole.Face or NativeCompletionRole.StreetSamurai,
+                omitSkillsBeforeGear: role is NativeCompletionRole.Face or NativeCompletionRole.StreetSamurai);
         CloneFinalizationRecordFixture(runtime, fixture.Owner.Capture().Owner, before);
         await runtime.Shell.InitializeAsync(default);
         await runtime.Presenter.InitializeAsync(default);
@@ -161,6 +196,13 @@ internal static partial class AfterRunAuthorityHarness
             "SETUP real result inputs unavailable: " + string.Join(",", loaded.Blockers));
         var inputs = loaded.Value!;
         Console.WriteLine("INFO native8539 real Core inputs loaded");
+        var skillRequest = role is NativeCompletionRole.Face or NativeCompletionRole.StreetSamurai
+            ? NativeSkillRoleRequestFromSources(inputs, role.Value) : null;
+        var mageTradition = verifyMage ? NativeMageTraditionFromSources(inputs) : null;
+        var specialistChoices = verifySpecialist ? NativeSpecialistChoicesFromSources(inputs, specialistFoundation!) : null;
+        if (verifyMage)
+            Require(inputs.Magic.Authority.PrerequisiteAuthorityDigest == mageFoundation!.AuthorityDigest,
+                "Mage completion inputs lost the actual priorities source authority.");
         // Authorize equipment before preparation, within the already confirmed resources.
         // The unarmed fixture deliberately retains its original zero-spend request.
         decimal purchaseLimit = equipped ? 5000m : 0m;
@@ -170,14 +212,53 @@ internal static partial class AfterRunAuthorityHarness
                 && resourceDraft.Budget.Blockers.Count == 0
                 && resourceDraft.Budget.RemainingNuyen >= purchaseLimit,
                 "SETUP equipped journey requires sufficient confirmed resources without more Karma investment.");
-        var intent = new CompletionAssistantIntent(owner, inputs.SnapshotDigest, CompletionAssistantRules.GeneralSurvivor, new([], []), new())
+        var intent = new CompletionAssistantIntent(owner, inputs.SnapshotDigest,
+            skillRequest?.ArchetypeId ?? (verifyMage ? CompletionAssistantRules.Mage
+                : verifySpecialist ? NativeSpecialistArchetype(specialistFoundation!)
+                : CompletionAssistantRules.GeneralSurvivor), new([], []), new())
         { MaximumAdditionalPurchaseSpend = purchaseLimit, MaximumAdditionalPowerPointKarmaSpend = 0 };
+        if (skillRequest is not null)
+            intent = intent with
+            {
+                NativeLanguageSourceId = skillRequest.NativeLanguageSourceId,
+                RolePriority = new(CompletionRolePriorityKind.PrimarySkill, skillRequest.SkillSourceId)
+            };
+        if (mageTradition is not null)
+        {
+            var language = inputs.Skills.Authority.KnowledgeSkills.Where(row => row.CanBeNativeLanguage)
+                .OrderBy(row => row.SourceSkillId, StringComparer.Ordinal).First();
+            // The input projection already includes both priority skill grants.
+            // Neither is a purchased level or a choice of native language.
+            Require(inputs.Skills.Allocations.Count == 2 && mageFoundation!.Grants.All(grant =>
+                    inputs.Skills.Allocations.Count(row => row.Kind == CharacterCreationSkillKinds.Active
+                        && row.SourceSkillId == grant.SourceId && row.Rating == grant.BaseRating
+                        && !row.IsNativeLanguage && row.SpecializationOptionId is null) == 1)
+                && inputs.Skills.Authority.KnowledgeSkills.Count(row => row.SourceSkillId == language.SourceSkillId) == 1,
+                "SETUP Mage requires its two priority grants and an unambiguous, still missing native language.");
+            intent = intent with { PreferredTradition = mageTradition.Identity, NativeLanguageSourceId = language.SourceSkillId };
+        }
+        if (specialistChoices is not null)
+            intent = intent with
+            {
+                NativeLanguageSourceId = specialistChoices.NativeLanguageSourceId,
+                PreferredStream = specialistChoices.Stream
+            };
         var files = CompletionFiles(runtime);
         using var costs = new NativeReviewCost8541(journeyClock);
         string? confirmedCustodyDigest = null;
         var peer = InstallNativeQualityPeer(fixture, runtime, inputs, suggestNewQuality: false,
             onPrepared: local =>
             {
+                if (skillRequest is not null) AssertNativeSkillRolePreparation(local, skillRequest);
+                if (specialistChoices is not null)
+                    AssertNativeSpecialistPreparation(local, specialistFoundation!, specialistChoices);
+                if (mageTradition is not null)
+                    Require(local.Intent.ArchetypeId == CompletionAssistantRules.Mage
+                        && local.Intent.PreferredTradition == mageTradition.Identity
+                        && local.Intent.NativeLanguageSourceId == intent.NativeLanguageSourceId
+                        && local.AuthorizedBaseline.Skills.NativeLanguageSourceId == intent.NativeLanguageSourceId
+                        && NativeMageTraditionFromSources(local.Inputs).Identity == mageTradition.Identity,
+                        "Mage ResultExecutionV5 preparation lost its source-backed intent/tradition or empty original Magic.");
                 if (verifyDiagnostics) VerifyCompletionDiagnosticReuse8541(local);
                 Console.WriteLine("INFO native8539 exact local/transported preparation ready");
             },
@@ -196,7 +277,8 @@ internal static partial class AfterRunAuthorityHarness
                 }
             },
             onQualityMutation: confirm => Console.WriteLine("INFO native8539 validated Quality reply confirmed=" + confirm
-                + " elapsed_ms=" + journeyClock.ElapsedMilliseconds), equipCandidate: equipped);
+                + " elapsed_ms=" + journeyClock.ElapsedMilliseconds), equipCandidate: equipped, skillRequest: skillRequest,
+            specialistChoices: specialistChoices);
 
         CharacterCreationFoundationResult<CompletionAssistantProposal> built;
         using var trace = new NativePreparationReturn1621();
@@ -218,14 +300,21 @@ internal static partial class AfterRunAuthorityHarness
         }
         finally { runtime.Coordinator.ObserveNativeIntentRoundtrip1480 = null; }
         Require(built.Value is null && built.Blockers.Contains(RunnerSessionCoordinator.QualityReviewRequired),
-            "Native handoff failed: " + string.Join(",", built.Blockers));
+            (skillRequest is not null ? "Role missing-Skills ResultExecutionV5 preparation/handoff failed: "
+                : verifySpecialist ? "Specialist unfinished-Magic ResultExecutionV5 preparation/handoff failed: "
+                : verifyMage ? "Mage unfinished-Magic ResultExecutionV5 preparation/handoff failed: " : "Native handoff failed: ")
+                + string.Join(",", built.Blockers));
         var snapshot = runtime.Coordinator.CreationCompletionQualitySnapshot();
         Require(snapshot is { PendingCommand: false, Status.Quote: not null }
             && peer.RoundCalls == 2 && peer.QualityReads == 1 && peer.Reviews == 0 && peer.QualityConfirmCalls == 0,
             "Initial unquoted reply did not become a read-only editable Quality review.");
         AssertCompletionFilesUnchanged(runtime, files);
         Console.WriteLine("PASS actual Complete V5 native handoff fetches initial quote once without paid replay or character mutation");
-        Require(snapshot!.Status.Quote!.CanConfirm, "Fixture is not complete: " + string.Join(",", snapshot.Status.Quote.Blockers));
+        Require(snapshot!.Status.Quote!.CanConfirm,
+            (skillRequest is not null ? "Role missing-Skills candidate failed fresh Complete Core quote: "
+                : verifySpecialist ? "Specialist candidate failed fresh Complete Core quote: "
+                : verifyMage ? "Mage candidate failed fresh Complete Core quote: " : "Fixture is not complete: ")
+                + string.Join(",", snapshot.Status.Quote.Blockers));
         expiryClock = expireBeforeApply || expireDuringPreparation
             ? new NativeQualityExpiryClock(snapshot.Status.ExpiresUtc.AddTicks(-1)) : null;
         if (expiryClock is not null) runtime.Coordinator.NativeCompletionQualityClock = expiryClock;
@@ -303,6 +392,23 @@ internal static partial class AfterRunAuthorityHarness
             "Confirmation repeated paid work or left obsolete editor state.");
         AssertCompletionFilesUnchanged(runtime, files);
         var proposal = confirmed.Value!;
+        if (verifySpecialist)
+        {
+            var quote = snapshot.Status.Quote!;
+            var accepted = proposal.RemoteQualityAdvice;
+            var active = runtime.CompletionCustody.ReadActiveRounds().Single();
+            Require(quote.Blockers.Count == 0 && CharacterCreationFinalizationDigest.IsCanonical(quote.ReviewDigest)
+                && quote.ReviewDigest == CharacterCreationFinalizationDigest.Compute(quote with { ReviewDigest = string.Empty })
+                && quote.InputsSnapshotDigest == inputs.SnapshotDigest
+                && quote.CandidateDigest == snapshot.Status.Selection!.CandidateDigest
+                && accepted is { RetainedCandidateRound: 1, SelectionRound: 2 } && accepted.QualityReviewDigest == quote.ReviewDigest
+                && active.Quality is { Confirmed: true, PendingCommand: null }
+                && CreationCompletionCustodyJournal.ConfirmedQualityCommand(active) is not null
+                && CharacterCreationFinalizationDigest.Compute(active.Quality.Selection)
+                    == CharacterCreationFinalizationDigest.Compute(snapshot.Status.Selection)
+                && CharacterCreationFinalizationDigest.Compute(active) == confirmedCustodyDigest,
+                "Specialist final proposal must retain the first confirmable Core quote and exact accepted selection.");
+        }
         if (recoverDuringDraftHydration)
         {
             await AssertRecoveredQualityDraftHydrationAsync(runtime, fixture, peer, recoveredDraftService!, recoveredDraftUi!);
@@ -354,6 +460,14 @@ internal static partial class AfterRunAuthorityHarness
         Require(projection.NativeLoadout1432 is { Created: true,
                 StockLoadout3478: { WeaponOwners: 1, ArmorOwners: 1, CapacityComplete: true } },
             "Career review lost the source-backed weapon/armor capacity: " + reviewDiagnostic);
+        // Skill-role fixtures start without Skills. Require the requested active
+        // allocation in the actual Core review and projected bytes before Apply.
+        var roleSkills = skillRequest is not null
+            ? ReviewedNativeRoleSkills(inputs, proposal, projection, skillRequest) : [];
+        var mageSpells = mageTradition is not null
+            ? ReviewedNativeMageSpells(inputs, proposal, projection, mageTradition, mageFoundation!) : [];
+        if (specialistChoices is not null)
+            AssertReviewedNativeSpecialist(inputs, proposal, projection, specialistFoundation!, specialistChoices);
         AssertCompletionFilesUnchanged(runtime, files);
         Require(runtime.Coordinator.State.Profile?.Created == false
             && !runtime.Coordinator.TryGetPendingCreationCompletion(out _, out _, out _)
@@ -450,6 +564,8 @@ internal static partial class AfterRunAuthorityHarness
         int readsAtSave = -1;
         bool stillInCreation = false;
         Dictionary<string, string>? confirmedFiles = null;
+        CharacterCreationFinalizationReceipt? receiptAtSave = null;
+        int applyObservationsAtSave = -1;
         var applied = await runtime.Coordinator.ApplyCreationCompletionAsync(career.Value!, key,
             explicitlyConfirmed: true, cancellationToken: default, isCurrentPage: () => true,
             onSaveConfirmed: async () =>
@@ -463,12 +579,32 @@ internal static partial class AfterRunAuthorityHarness
                     && pending.CareerRound is { } link && link.OpenId == active.Original.OpenId
                     && link.CustodyDigest == CharacterCreationFinalizationDigest.Compute(active))
                     savedRound = link;
+                if (verifySavedIdentity)
+                {
+                    // Capture Core's durable receipt before interrupting the notification.
+                    // Assertions stay outside this callback: production isolates its failures.
+                    var committed = runtime.Services.GetRequiredService<IWorkspaceStore>().Get(owner.Owner, runtime.Id);
+                    if (committed.Success && committed.Value?.Document.AuxiliaryState
+                        .CharacterCreationFinalizationReceipts?.ToArray() is { Length: 1 } committedReceipts)
+                        receiptAtSave = committedReceipts[0].Receipt;
+                    applyObservationsAtSave = phases.Count(phase => phase == CharacterCreationCampaignPhase.Apply);
+                }
                 readsAtSave = Volatile.Read(ref rosterReads);
                 Phase("career-apply", "saved-before-reopen");
                 await Task.Yield();
                 // A failed display callback must not lose the save or trigger another Apply.
                 throw new InvalidOperationException("Synthetic notification failure.");
             });
+        // Observe the first saved-character read after the failed notification;
+        // never call Apply again to obtain a receipt or to repair this observation.
+        WorkspaceStoredDocument? firstSavedRead = null;
+        if (verifySavedIdentity)
+        {
+            var first = runtime.Services.GetRequiredService<IWorkspaceStore>().Get(owner.Owner, runtime.Id);
+            Require(first.Success && first.Value is not null,
+                "First read after interrupted notification failed; no Apply retry is permitted.");
+            firstSavedRead = first.Value;
+        }
         string applyDiagnostic = Phase("career-apply", "returned", applied.Outcome, applied.Blockers);
         Require(applied is { Outcome: CharacterCreationFoundationOutcomes.Success,
                 Value.CharacterCreated: true, Blockers.Count: 0 } && runtime.Coordinator.State.Profile?.Created == true
@@ -478,6 +614,24 @@ internal static partial class AfterRunAuthorityHarness
         Require(readsAtSave >= 0 && Volatile.Read(ref rosterReads) == readsAtSave + 1,
             "The confirmed Career save must refresh the roster exactly once during reopen.");
         var receipt = applied.Value!;
+        if (verifySavedIdentity)
+        {
+            Require(receiptAtSave is not null && receiptAtSave.ReceiptDigest == receipt.ReceiptDigest
+                && receiptAtSave.IdempotencyKeyDigest == CharacterCreationFinalizationDigest.ComputeIdempotencyKeyDigest(key)
+                && applyObservationsAtSave > 0
+                && phases.Count(phase => phase == CharacterCreationCampaignPhase.Apply) == applyObservationsAtSave,
+                "Notification recovery lost the original saved receipt/key or entered another Apply phase.");
+            if (skillRequest is not null)
+                AssertSavedNativeSkillRole(firstSavedRead!, projection.CharacterXml, roleSkills, key, receipt, skillRequest);
+            if (role == NativeCompletionRole.StreetSamurai)
+                VerifySavedEquipment8552(firstSavedRead!, runtime.Services.GetRequiredService<ICharacterSourceDataResolver>(),
+                    receipt.RawCharacterXmlDigest);
+            if (verifyMage) AssertSavedNativeMage(firstSavedRead!, projection.CharacterXml, mageSpells,
+                mageTradition!, mageFoundation!, key, receipt);
+            if (specialistChoices is not null)
+                AssertSavedNativeSpecialist(firstSavedRead!, projection.CharacterXml, inputs,
+                    specialistFoundation!, specialistChoices, key, receipt);
+        }
         Require(receipt.PreviousContentRevision == projection.Binding.ContentRevision
             && receipt.ContentRevision == projection.Binding.ContentRevision + 1
             && receipt.SavedRevision == receipt.ContentRevision
@@ -510,8 +664,22 @@ internal static partial class AfterRunAuthorityHarness
         var resolver = runtime.Services.GetRequiredService<ICharacterSourceDataResolver>();
         var saved = runtime.Services.GetRequiredService<IWorkspaceStore>().Get(owner.Owner, runtime.Id);
         Require(saved.Success && saved.Value is not null, "Saved equipped Career character could not be read back.");
-        VerifySavedEquipment8552(saved.Value!, resolver, receipt.RawCharacterXmlDigest);
+        // This equipment entry point accepts Priority proof only. Specialist
+        // abilities must still pass its real physical-sheet admission; do not
+        // suppress missing-ability authority diagnostics or retry a saved Apply.
+        VerifySavedEquipment8552(saved.Value!, resolver, receipt.RawCharacterXmlDigest,
+            verifyMage || verifySpecialist ? CaptureSavedNativePriority((FileWorkspaceStore)runtime.Services.GetRequiredService<IWorkspaceStore>(),
+                owner, saved.Value!, resolver) : null);
+        if (skillRequest is not null)
+            AssertSavedNativeSkillRole(saved.Value!, projection.CharacterXml, roleSkills, key, receipt, skillRequest);
+        if (verifyMage) AssertSavedNativeMage(saved.Value!, projection.CharacterXml, mageSpells,
+            mageTradition!, mageFoundation!, key, receipt);
+        if (specialistChoices is not null)
+            AssertSavedNativeSpecialist(saved.Value!, projection.CharacterXml, inputs,
+                specialistFoundation!, specialistChoices, key, receipt);
         Phase("cold-reopen", "start");
+        int requestsBeforeCold = fixture.CompletionRequests;
+        int continuationsBeforeCold = fixture.ContinuationRequests;
         // A new store must reopen the installation's existing no-backup custody.
         // Using the default root here would provision a second identity during this read.
         var coldStore = FileWorkspaceStore.CreateWithRetainedRuleSources(runtime.StateDirectory,
@@ -522,12 +690,731 @@ internal static partial class AfterRunAuthorityHarness
         var cold = coldStore.Get(owner.Owner, runtime.Id);
         Require(cold.Success && cold.Value is not null && runtime.Services.GetRequiredService<ICharacterFileQueries>()
             .ParseSummary(new(cold.Value!.Document.Content)).Created, "Cold stored character lost Career state.");
-        VerifySavedEquipment8552(cold.Value!, resolver, receipt.RawCharacterXmlDigest);
+        VerifySavedEquipment8552(cold.Value!, resolver, receipt.RawCharacterXmlDigest,
+            verifyMage || verifySpecialist ? CaptureSavedNativePriority(coldStore,
+                owner, cold.Value!, resolver) : null);
+        if (verifySavedIdentity)
+        {
+            if (skillRequest is not null)
+                AssertSavedNativeSkillRole(cold.Value!, projection.CharacterXml, roleSkills, key, receipt, skillRequest);
+            if (verifyMage) AssertSavedNativeMage(cold.Value!, projection.CharacterXml, mageSpells,
+                mageTradition!, mageFoundation!, key, receipt);
+            if (specialistChoices is not null)
+                AssertSavedNativeSpecialist(cold.Value!, projection.CharacterXml, inputs,
+                    specialistFoundation!, specialistChoices, key, receipt);
+            Require(phases.Count(phase => phase == CharacterCreationCampaignPhase.Apply) == applyObservationsAtSave
+                && saveNotices == 1 && fixture.CompletionRequests == requestsBeforeCold
+                && fixture.ContinuationRequests == continuationsBeforeCold,
+                "Cold recovery repeated Apply, the save notification or a remote request.");
+        }
+        if (verifyMage)
+        {
+            AssertNativeMageRetainedSources(coldStore, owner, cold.Value!, inputs,
+                plan.Review.Request.RuleSourceCaptureDigest!, mageSpells, mageTradition!, mageFoundation!);
+            Require(fixture.CompletionRequests == requestsBeforeCold && fixture.ContinuationRequests == continuationsBeforeCold,
+                "Mage fresh retained-source reopen must be offline.");
+        }
+        if (specialistChoices is not null)
+        {
+            AssertNativeSpecialistRetainedSources(coldStore, owner, cold.Value!, inputs,
+                plan.Review.Request.RuleSourceCaptureDigest!, specialistFoundation!, specialistChoices);
+            Require(fixture.CompletionRequests == requestsBeforeCold && fixture.ContinuationRequests == continuationsBeforeCold,
+                "Specialist fresh retained-source reopen must be offline.");
+        }
         Require(cold.Value!.ContentRevision == receipt.ContentRevision && cold.Value.SavedRevision == receipt.SavedRevision,
             "Cold equipment reopen lost the exact committed revision.");
         AssertCompletionFilesUnchanged(runtime, savedFiles);
         Phase("cold-reopen", "verified");
+        if (verifyFace)
+            Console.WriteLine("PASS Face source-backed social allocation survives one reviewed Apply, interrupted notification, first saved read and cold reopen with the original receipt/key (synthetic peer/advice)");
+        if (role == NativeCompletionRole.StreetSamurai)
+            Console.WriteLine("PASS Street Samurai paid source-backed firearm skill, adequate weapon and conserved ammunition survive one reviewed Apply, interrupted notification and offline cold reopen with the original receipt/key (synthetic peer/advice)");
+        if (verifyMage)
+            Console.WriteLine("PASS Full Magician B: seven new source-backed spells and one tradition survive reviewed Apply, interrupted notification and offline cold reopen with the original receipt/key (synthetic peer/advice)");
+        if (verifySpecialist)
+            Console.WriteLine("PASS " + role + " C source-backed language, free grants and complete abilities survive one reviewed Apply, interrupted notification and offline cold reopen with the original receipt/key (synthetic peer/advice)");
         Console.WriteLine("PASS equipped Quality confirmation, current draft cash without fallback, fresh Career review, confirmed atomic save and exact live/cold weapon, armor and ammunition custody");
+    }
+
+    private sealed record NativeMageFoundation(string PrioritiesDigest, string AuthorityDigest,
+        IReadOnlyList<CharacterCreationTalentActiveSkillGrantPlanEntry> Grants);
+
+    private static WorkspaceStoredDocument PrepareNativeMageContext(NativeRewardRuntime runtime,
+        out NativeMageFoundation foundation)
+    {
+        PrepareActualFinalizationReadyContext(runtime, stopBeforeAttributes: true,
+            attributeTalent: "Magician", attributeTalentRank: "B", completionMagic: true);
+        ConfirmActualFinalizationResources(runtime);
+        var loaded = runtime.Services.GetRequiredService<ICharacterCreationPrerequisiteService>().Load(new(runtime.Id));
+        Require(loaded.Value?.PendingDraft is not null,
+            "SETUP Mage actual Priority draft unavailable: " + string.Join(",", loaded.Blockers));
+        var state = loaded.Value!;
+        var draft = state.PendingDraft!;
+        var ranks = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            [CharacterCreationPriorityCategoryIds.Heritage] = "E",
+            [CharacterCreationPriorityCategoryIds.Talent] = "B",
+            [CharacterCreationPriorityCategoryIds.Attributes] = "A",
+            [CharacterCreationPriorityCategoryIds.Skills] = "C",
+            [CharacterCreationPriorityCategoryIds.Resources] = "D"
+        };
+        Require(draft.BuildMethod == CharacterCreationBuildMethods.Priority
+            && draft.Assignments.Count == ranks.Count
+            && ranks.All(rank => draft.Assignments.Count(row => row.CategoryId == rank.Key && row.Rank == rank.Value) == 1)
+            && draft.HeritageSelection is { MetatypeName: "Human", MetavariantSourceId: null }
+            && draft.AuthorityDigest == state.Authority.AuthorityDigest
+            && CharacterCreationPrerequisiteAuthorityDigest.IsCanonical(state.Authority.RawPrioritiesXmlDigest),
+            "SETUP Mage requires real source-digested Human E / Talent B / Attributes A / Skills C / Resources D.");
+        var rankB = state.Authority.Options.Single(row => row.CategoryId == CharacterCreationPriorityCategoryIds.Talent && row.Rank == "B");
+        var talent = rankB.TalentOptions.Single(row => row.SelectionId == draft.TalentSelection!.SelectionId);
+        Require(talent is { IsEnabled: true, Value: "Magician", Magic: 4, ActiveSkillGrant.Quantity: 2 }
+            && draft.TalentSelection!.GrantPlan is { ActiveSkills.Count: 2, SkillGroups.Count: 0 }
+            && CreationPrerequisitePhoneAuthority.TalentSelectionMatchesOption(draft.TalentSelection, talent, rankB.SourceId),
+            "SETUP Mage requires source-backed Full Magician B, MAG 4 and its two genuine magical skill grants.");
+        foundation = new(state.Authority.RawPrioritiesXmlDigest, state.Authority.AuthorityDigest,
+            draft.TalentSelection!.GrantPlan!.ActiveSkills.ToArray());
+        var stored = new FileWorkspaceStore(runtime.StateDirectory).Get(runtime.Id);
+        Require(stored.Success && stored.Value is not null, "SETUP Mage confirmed Resources checkpoint unavailable.");
+        return stored.Value!;
+    }
+
+    private static CharacterCreationMagicResonanceCatalogOption NativeMageTraditionFromSources(
+        CharacterCreationCompletionReviewInputs inputs)
+    {
+        var magic = inputs.Magic;
+        Require(magic.SelectedTalent is { Kind: CharacterCreationMagicResonanceKinds.Magician, Magic: 4, SpellBudget: 7, IsEnabled: true }
+            && magic.Authority.MysticAdeptPowerPointPolicy?.UsesSeparateMagicAttribute != true
+            && magic.Selections.Tradition is null && magic.Selections.Stream is null
+            && magic.Selections.Spells.Count == 0 && magic.Selections.ComplexForms.Count == 0
+            && magic.Selections.AdeptPowers.Count == 0 && magic.Selections.MysticAdeptPowerPoints == 0,
+            "SETUP Mage requires unfinished Full Magician B Magic: MAG 4, seven spells, no powers or split MAG.");
+        var original = XElement.Parse(inputs.OriginalCharacter!.RawCharacterXml);
+        Require(!original.Elements("spells").Elements("spell").Any()
+            && !original.Elements("tradition").Elements("sourceid").Any(id => !string.IsNullOrWhiteSpace(id.Value))
+            && !original.Elements("powers").Elements("power").Any(),
+            "SETUP Mage original XML must not preseed the requested Magic changes.");
+        var choices = CompletionRecommendationBuilder.GetMagicIdentityChoices(inputs, CharacterCreationMagicResonanceKinds.Tradition)
+            .Select(row => row.Identity).ToHashSet();
+        var tradition = magic.Authority.Traditions.Where(row => choices.Contains(row.Identity)
+                && CharacterCreationMagicResonanceFinalizationRules.HasValidOptionPayload(row))
+            .OrderBy(row => row.Identity.SourceId, StringComparer.Ordinal).FirstOrDefault();
+        Require(tradition is not null && magic.Authority.Spells.Count(
+                CharacterCreationMagicResonanceFinalizationRules.HasValidOptionPayload) >= 7,
+            "SETUP Mage missing contract: an explicitly selectable source-backed tradition and seven available spells are required.");
+        return tradition!;
+    }
+
+    // The request specifies a tradition and language. This synthetic peer
+    // must supply actual spell advice for the missing part of the build.
+    private static CharacterCreationMagicResonanceOptionIdentity[] NativeMageSpellAdvice(
+        CharacterCreationCompletionReviewInputs inputs)
+    {
+        string[] names = ["Heal", "Stunbolt", "Improved Invisibility", "Levitate", "Physical Barrier",
+            "Increase Reflexes", "Detect Life, Extended", "Mana Barrier", "Analyze Device", "Magic Fingers",
+            "Armor", "Silence", "Combat Sense", "Clairvoyance"];
+        var spells = inputs.Magic.Authority.Spells.Where(row => row.Identity.Kind == CharacterCreationMagicResonanceKinds.Spell
+                && row.IsEnabled && row.Blockers is { Count: 0 } && row.SourceAnchorIds.Count > 0
+                && CharacterCreationMagicResonanceFinalizationRules.HasValidOptionPayload(row))
+            .GroupBy(row => row.Identity).Where(group => group.Count() == 1).Select(group => group.Single())
+            .Where(row => names.Contains(row.Name, StringComparer.Ordinal))
+            .OrderBy(row => Array.IndexOf(names, row.Name)).ThenBy(row => row.Identity.SourceId, StringComparer.Ordinal)
+            .Select(row => row.Identity).Take(7).ToArray();
+        Require(spells.Length == 7, "SETUP Mage requires seven distinct, admitted spells from the active sources.");
+        return spells;
+    }
+
+    private static CharacterCreationMagicResonanceCatalogOption[] ReviewedNativeMageSpells(
+        CharacterCreationCompletionReviewInputs inputs, CompletionAssistantProposal proposal,
+        CharacterCreationCompletionFinalizationProjection projection, CharacterCreationMagicResonanceCatalogOption tradition,
+        NativeMageFoundation foundation)
+    {
+        Require(proposal.Intent.ArchetypeId == CompletionAssistantRules.Mage
+            && proposal.Intent.PreferredTradition == tradition.Identity
+            && proposal.Evaluation is { Outcome: CharacterCreationFoundationOutcomes.Success, Blockers.Count: 0, Value: not null }
+            && proposal.Evaluation.Value.Review.Blockers.Count == 0
+            && proposal.Evaluation.Value.Magic is { IsMagicComplete: true },
+            "Mage requires genuine Core evaluation/Complete with the explicit source-backed tradition; no Apply is allowed.");
+        var selected = proposal.Evaluation.Value!.Selections.MagicSelections;
+        foreach (var grant in foundation.Grants)
+            Require(projection.OrderedDeltas.Count(delta => delta.Kind == CharacterCreationFinalizationDeltaKinds.Skill
+                && delta.TargetId == grant.SourceId && delta.TargetName == grant.CanonicalName
+                && delta.AfterValue == grant.BaseRating.ToString(System.Globalization.CultureInfo.InvariantCulture)) == 1,
+                "Mage Career review lost a granted skill or counted it twice.");
+        var languages = proposal.Evaluation.Value.Review.Request.Selections.SkillAllocations
+            .Where(row => row.IsNativeLanguage).ToArray();
+        Require(languages is [{ Kind: CharacterCreationSkillKinds.Knowledge, Rating: null, SpecializationOptionId: null }]
+            && languages[0].SourceSkillId == proposal.Intent.NativeLanguageSourceId
+            && NativeMageSpellAdvice(inputs).ToHashSet().SetEquals(selected.Spells),
+            "Mage must review the same native language and all seven spells proposed by the peer.");
+        Require(selected.Tradition == tradition.Identity && selected.Tradition != inputs.Magic.Selections.Tradition
+            && selected.Spells.Count == 7 && selected.Spells.Distinct().Count() == 7
+            && selected.Spells.All(identity => !inputs.Magic.Selections.Spells.Contains(identity))
+            && selected.Stream is null && selected.ComplexForms.Count == 0
+            && selected.AdeptPowers.Count == 0 && selected.MysticAdeptPowerPoints == 0,
+            "Mage missing contract: Complete must create seven distinct new spells and one tradition, with zero adept powers or split MAG.");
+        var spells = selected.Spells.Select(identity => inputs.Magic.Authority.Spells.Single(row => row.Identity == identity)).ToArray();
+        foreach (var option in spells.Append(tradition))
+        {
+            // Catalog presence alone is insufficient: the real successful Core
+            // evaluation above must admit these exact selections as complete.
+            Require(!string.IsNullOrWhiteSpace(option.Name)
+                && CharacterCreationMagicResonanceFinalizationRules.HasValidOptionPayload(option),
+                "Mage Core review selected an invalid source identity/payload.");
+            var source = XElement.Parse(option.CanonicalSourceXml);
+            Require(string.Equals(source.Element("id")?.Value, option.Identity.SourceId, StringComparison.OrdinalIgnoreCase)
+                && source.Element("name")?.Value == option.Name
+                && projection.OrderedDeltas.Count(delta => delta.Kind == CharacterCreationFinalizationDeltaKinds.MagicResonance
+                    && delta.TargetId == option.Identity.SourceId && delta.TargetName == option.Name
+                    && delta.BeforeValue != delta.AfterValue) == 1,
+                "Mage Career review must bind each newly changed spell/tradition identity and name to its actual source.");
+        }
+        AssertNativeMageXml(projection.CharacterXml, spells, tradition, foundation);
+        return spells;
+    }
+
+    private static void AssertNativeMageXml(string xml, IReadOnlyList<CharacterCreationMagicResonanceCatalogOption> spells,
+        CharacterCreationMagicResonanceCatalogOption tradition, NativeMageFoundation foundation)
+    {
+        var root = XElement.Parse(xml);
+        var savedSpells = root.Elements("spells").Elements("spell").ToArray();
+        Require(CharacterCreationPrerequisiteAuthorityDigest.IsCanonical(foundation.PrioritiesDigest)
+            && bool.TryParse(root.Element("magician")?.Value, out bool magician) && magician
+            && bool.TryParse(root.Element("magenabled")?.Value, out bool magicEnabled) && magicEnabled
+            && (!bool.TryParse(root.Element("adept")?.Value, out bool adept) || !adept)
+            && spells.Count == 7 && savedSpells.Length == 7
+            && root.Elements("tradition").Count() == 1
+            && !root.Elements("powers").Elements("power").Any()
+            && !root.Elements("complexforms").Elements("complexform").Any()
+            && ((int?)root.Element("magsplitadept") is null or 0),
+            "Mage XML lost its seven spells/one tradition or gained adept/Resonance selections.");
+        foreach (var option in spells.Append(tradition))
+        {
+            var nodes = option.Identity == tradition.Identity ? root.Elements("tradition") : savedSpells;
+            Require(nodes.Count(node => node.Element("sourceid")?.Value == option.Identity.SourceId
+                && node.Element("name")?.Value == option.Name) == 1,
+                "Mage XML changed a reviewed spell/tradition source identity or canonical name.");
+        }
+        var attributes = root.Elements("attributes").Elements("attribute").ToArray();
+        Require(attributes.Count(row => row.Element("name")?.Value == "MAG" && (int?)row.Element("totalvalue") == 4) == 1
+            && !attributes.Any(row => row.Element("name")?.Value == "MAGAdept" && (int?)row.Element("totalvalue") is > 0),
+            "Mage XML must retain MAG 4 without a split adept Magic attribute.");
+        var skills = root.Elements("newskills").Elements("skills").Elements("skill").ToArray();
+        Require(foundation.Grants.Count == 2 && foundation.Grants.Select(grant => grant.SourceId).Distinct().Count() == 2,
+            "Mage persistence requires two distinct actual priority skill grants.");
+        foreach (var grant in foundation.Grants)
+        {
+            // Active-skill base and Karma are personal levels. The actual
+            // priority grant is the separate Heritage SkillBase improvement.
+            var grantRows = root.Elements("improvements").Elements("improvement").Where(row =>
+                row.Element("improvementttype")?.Value == "SkillBase"
+                && row.Element("improvementsource")?.Value == "Heritage"
+                && row.Element("improvedname")?.Value == grant.CanonicalName).ToArray();
+            Require(grant.BaseRating > 0 && grantRows.Length == 1
+                && (int?)grantRows[0].Element("val") == grant.BaseRating
+                && (int?)grantRows[0].Element("enabled") == 1
+                && skills.Count(skill => skill.Element("suid")?.Value == grant.SourceId
+                    && skill.Element("skillcategory")?.Value == grant.Category
+                    && (int?)skill.Element("base") == 0 && (int?)skill.Element("karma") == 0) == 1,
+                "Mage XML lost or double-counted a source-backed magical skill grant.");
+        }
+    }
+
+    private static void AssertSavedNativeMage(WorkspaceStoredDocument stored, string reviewedXml,
+        IReadOnlyList<CharacterCreationMagicResonanceCatalogOption> spells, CharacterCreationMagicResonanceCatalogOption tradition,
+        NativeMageFoundation foundation, string originalKey, CharacterCreationFinalizationReceipt receipt)
+    {
+        var receipts = stored.Document.AuxiliaryState.CharacterCreationFinalizationReceipts?.ToArray();
+        Require(stored.Document.Content == reviewedXml && stored.ContentRevision == receipt.ContentRevision
+            && stored.SavedRevision == receipt.SavedRevision && receipts is { Length: 1 }
+            && receipts[0].Receipt.ReceiptDigest == receipt.ReceiptDigest
+            && receipts[0].Receipt.IdempotencyKeyDigest == CharacterCreationFinalizationDigest.ComputeIdempotencyKeyDigest(originalKey)
+            && receipt.IdempotencyKeyDigest == CharacterCreationFinalizationDigest.ComputeIdempotencyKeyDigest(originalKey),
+            "Mage reopen lost exact reviewed XML, the single committed revision or the original receipt/key.");
+        AssertNativeMageXml(stored.Document.Content, spells, tradition, foundation);
+    }
+
+    // XML alone cannot authorize a Priority talent's Magic range. Request
+    // the same proof as CharacterSheetDerivedQuery.Parse(saved, ...), using
+    // the original archive each time, including on cold reopen.
+    private static object CaptureSavedNativePriority(FileWorkspaceStore store, OwnerContextStamp owner,
+        WorkspaceStoredDocument saved, ICharacterSourceDataResolver resolver)
+    {
+        const BindingFlags files = BindingFlags.Instance | BindingFlags.NonPublic;
+        var path = (string)typeof(FileWorkspaceStore).GetMethod("TryGetPath", files)!
+            .Invoke(store, [owner.Owner, saved.Id])!;
+        using var recovery = (IDisposable?)typeof(FileWorkspaceStore).GetMethod("OpenSavedRuleSources", files)!
+            .Invoke(store, [owner.Owner, saved.Id, path, saved, false])
+            ?? throw new InvalidOperationException("Saved talent has no retained rule source workspace.");
+        var proof = typeof(CharacterCreationCompletionPlanner).Assembly.GetType(
+            "Chummer.Application.Characters.CharacterCreationPriorityGrantAuthority3563", true)!;
+        return proof.GetMethod("Capture", BindingFlags.Static | BindingFlags.NonPublic, null,
+            [typeof(WorkspaceStoredDocument), typeof(ICharacterSourceDataResolver), typeof(ICharacterCreationRuleSourceRecovery)], null)!
+            .Invoke(null, [saved, resolver, recovery])
+            ?? throw new InvalidOperationException("Saved talent has no confirmed Priority history.");
+    }
+
+    private static void AssertNativeMageRetainedSources(FileWorkspaceStore store, OwnerContextStamp owner,
+        WorkspaceStoredDocument stored, CharacterCreationCompletionReviewInputs inputs, string captureDigest,
+        IReadOnlyList<CharacterCreationMagicResonanceCatalogOption> spells, CharacterCreationMagicResonanceCatalogOption tradition,
+        NativeMageFoundation foundation)
+    {
+        // Restore only the immutable capture retained by this exact Apply. No live
+        // resolver, service request, source re-export or second Apply can repair it.
+        Require(stored.LocalHistory is not null && CharacterCreationFinalizationDigest.IsCanonical(captureDigest),
+            "Mage missing contract: reviewed Apply must retain its exact rule-source capture.");
+        string path = (string)typeof(FileWorkspaceStore).GetMethod("TryGetPath", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(store, [owner.Owner, stored.Id])!;
+        string artifact = Path.Combine(Path.GetDirectoryName(path)!, ".retained-rule-sources", stored.Id.Value,
+            stored.LocalHistory!.IncarnationId, captureDigest[7..] + ".bin");
+        Require(File.Exists(artifact), "Mage offline reopen is missing the reviewed immutable rule-source capture.");
+        Require(Chummer.Infrastructure.Xml.FileSystemCharacterSourceDataResolver.TryRestoreRuleSourceCapture(
+                File.ReadAllBytes(artifact), captureDigest, out var capture) && capture is not null && capture.IntegrityDigest == captureDigest,
+            "Mage offline reopen could not restore the exact retained source bytes.");
+        var resolution = capture!.CreateExecutionResolution(CharacterCreationCompletionReviewSchemas.RuleSourceExecutionV4)
+            ?? throw new InvalidOperationException("Mage retained source execution contract unavailable.");
+        Require(resolution.EnablePurchaseSourceExecution() && resolution.EnableCompleteSkillCapSourceExecution()
+            && resolution.EnableCandidateSourcebookSelection(), "Mage retained source execution refused.");
+        var context = resolution.Resolver.TryCreateContext(inputs.OriginalCharacter!.RawCharacterXml);
+        if (context is null || !context.TryResolveCreationMagicResonanceAuthority(out var authority))
+            throw new InvalidOperationException("Mage retained Magic source authority unavailable offline.");
+        Require(authority.PrerequisiteAuthorityDigest == foundation.AuthorityDigest,
+            "Mage offline sources changed the actual priorities authority.");
+        foreach (var expected in spells.Append(tradition))
+        {
+            var options = expected.Identity == tradition.Identity ? authority.Traditions : authority.Spells;
+            Require(options.Count(option => option.Identity == expected.Identity && option.Name == expected.Name
+                && option.SourceNodeDigest == expected.SourceNodeDigest
+                && option.CanonicalSourceXml == expected.CanonicalSourceXml
+                && CharacterCreationMagicResonanceFinalizationRules.HasValidOptionPayload(option)) == 1,
+                "Mage offline sources lost a reviewed spell/tradition identity or exact definition.");
+        }
+    }
+
+    private static string NativeSpecialistArchetype(NativeCompletionMagicFoundation foundation)
+        => foundation.Talent switch
+        {
+            "Adept" => CharacterCreationMagicResonanceKinds.Adept,
+            "Technomancer" => CharacterCreationMagicResonanceKinds.Technomancer,
+            _ => throw new InvalidOperationException("SETUP unsupported specialist talent.")
+        };
+
+    private static void AssertNativeSpecialistPreparation(CompletionOodaPreparedContext prepared,
+        NativeCompletionMagicFoundation foundation, NativeSpecialistChoices choices)
+    {
+        Require(prepared.Intent.ArchetypeId == NativeSpecialistArchetype(foundation)
+            && prepared.Intent.NativeLanguageSourceId == choices.NativeLanguageSourceId
+            && prepared.Intent.PreferredStream == choices.Stream && prepared.Intent.PreferredTradition is null
+            && prepared.Intent.MaximumAdditionalPowerPointKarmaSpend == 0
+            && prepared.AuthorizedBaseline.Skills.NativeLanguageSourceId == choices.NativeLanguageSourceId
+            && CharacterCreationFinalizationDigest.Compute(NativeSpecialistChoicesFromSources(prepared.Inputs, foundation))
+                == CharacterCreationFinalizationDigest.Compute(choices),
+            "Specialist V5 preparation changed the source-backed language, stream, talent, grants or ability choices.");
+    }
+
+    private static void AssertNativeSpecialistRequest(CharacterCreationCompletionPlanRequest request,
+        NativeSpecialistChoices choices)
+    {
+        Require(request.Skills.NativeLanguageSourceId == choices.NativeLanguageSourceId
+            && request.Magic.RankedTraditions.Count == 0 && request.Magic.RankedSpells.Count == 0
+            && request.Magic.RankedStreams.SequenceEqual(choices.Stream is { } stream ? new[] { stream } : [])
+            && request.Magic.RankedComplexForms.SequenceEqual(choices.ComplexForms)
+            && request.Magic.RankedAdeptPowers.SequenceEqual(choices.AdeptPowers.Select(power => power.Identity))
+            && request.Magic.DesiredTotalMysticAdeptPowerPoints == 0,
+            "Specialist advice/request lost its explicit source identities or language, or crossed talent families.");
+    }
+
+    private static CharacterCreationMagicResonanceCatalogOption[] NativeSpecialistOptions(
+        IEnumerable<CharacterCreationMagicResonanceCatalogOption> catalog, NativeSpecialistChoices choices)
+        => choices.ComplexForms.Concat(choices.AdeptPowers.Select(power => power.Identity))
+            .Concat(choices.Stream is { } stream ? new[] { stream } : [])
+            .Select(identity => catalog.Single(row => row.Identity == identity)).ToArray();
+
+    private static void AssertNativeSpecialistGrantReview(IReadOnlyList<CharacterCreationSkillProjection> reviewed,
+        NativeCompletionMagicFoundation foundation)
+    {
+        Require(foundation.Grants.Count == (foundation.Talent == "Technomancer" ? 3 : 1)
+            && foundation.Grants.Select(grant => grant.SourceId).Distinct(StringComparer.Ordinal).Count() == foundation.Grants.Count
+            && reviewed.Count(row => row.GrantedRating > 0) == foundation.Grants.Count,
+            "Specialist grant review requires the exact distinct confirmed Priority C grant identities.");
+        foreach (var grant in foundation.Grants)
+        {
+            var matches = reviewed.Where(row => row.SourceSkillId == grant.SourceId).ToArray();
+            Require(matches.Length == 1 && matches[0].Kind == CharacterCreationSkillKinds.Active
+                && matches[0].Name == grant.CanonicalName && !matches[0].IsNativeLanguage
+                && matches[0].Rating == grant.BaseRating && matches[0].GrantedRating == grant.BaseRating
+                && matches[0].EffectiveRating == grant.BaseRating && matches[0].SpecializationOptionId is null
+                && matches[0].PointCost == 0 && matches[0].KarmaCost == 0 && matches[0].KarmaLevels == 0,
+                "Specialist Core review lost, duplicated, substituted or charged for a confirmed free skill.");
+        }
+    }
+
+    private static void VerifyNativeSpecialistGrantReviewGuards(IReadOnlyList<CharacterCreationSkillProjection> reviewed,
+        NativeCompletionMagicFoundation foundation)
+    {
+        var grant = reviewed.Single(row => row.SourceSkillId == foundation.Grants[0].SourceId);
+        var others = reviewed.Where(row => row.SourceSkillId != grant.SourceSkillId).ToArray();
+        List<IReadOnlyList<CharacterCreationSkillProjection>> corruptions =
+        [
+            others, [.. reviewed, grant], [.. reviewed, grant with { SourceSkillId = "invented-grant" }]
+        ];
+        foreach (var changed in new[]
+        {
+            grant with { SourceSkillId = "invented-skill" },
+            grant with { Kind = CharacterCreationSkillKinds.Knowledge },
+            grant with { GrantedRating = 0 },
+            grant with { PointCost = 1 },
+            grant with { KarmaCost = 1 }
+        }) corruptions.Add([.. others, changed]);
+        foreach (var corrupted in corruptions)
+        {
+            bool rejected = false;
+            try { AssertNativeSpecialistGrantReview(corrupted, foundation); }
+            catch (InvalidOperationException) { rejected = true; }
+            Require(rejected, "Specialist regression accepted a missing/duplicate/substituted grant or a point/Karma charge.");
+        }
+    }
+
+    private static void AssertReviewedNativeSpecialist(CharacterCreationCompletionReviewInputs inputs,
+        CompletionAssistantProposal proposal, CharacterCreationCompletionFinalizationProjection projection,
+        NativeCompletionMagicFoundation foundation, NativeSpecialistChoices choices)
+    {
+        Require(proposal.Intent.ArchetypeId == NativeSpecialistArchetype(foundation)
+            && proposal.Intent.NativeLanguageSourceId == choices.NativeLanguageSourceId
+            && proposal.Intent.PreferredStream == choices.Stream && proposal.Intent.PreferredTradition is null
+            && proposal.Intent.MaximumAdditionalPowerPointKarmaSpend == 0
+            && proposal.Evaluation is { Outcome: CharacterCreationFoundationOutcomes.Success, Blockers.Count: 0, Value: not null }
+            && proposal.Evaluation.Value.Review.Blockers.Count == 0
+            && proposal.Evaluation.Value.Review.Skills is not null
+            && proposal.Evaluation.Value.Magic is { IsMagicComplete: true },
+            "Specialist requires genuine successful Core review and complete Magic before the first Apply.");
+        AssertNativeSpecialistRequest(proposal.Request, choices);
+        var plan = proposal.Evaluation.Value!;
+        var selected = plan.Selections.MagicSelections;
+        Require(selected.Tradition is null && selected.Spells.Count == 0 && selected.MysticAdeptPowerPoints == 0
+            && selected.Stream == choices.Stream
+            && selected.ComplexForms.Count == choices.ComplexForms.Count
+            && selected.ComplexForms.Distinct().Count() == choices.ComplexForms.Count
+            && selected.ComplexForms.ToHashSet().SetEquals(choices.ComplexForms)
+            && selected.AdeptPowers.Count == choices.AdeptPowers.Count
+            && selected.AdeptPowers.Select(row => row.Identity).Distinct().Count() == choices.AdeptPowers.Count
+            && selected.AdeptPowers.ToHashSet().SetEquals(choices.AdeptPowers)
+            && CharacterCreationMagicResonanceDigest.Compute(selected)
+                == CharacterCreationMagicResonanceDigest.Compute(plan.Review.Request.Selections.MagicSelections),
+            "Specialist Complete must review every proposed ability/level and stream exactly once without cross-family selections.");
+        var reviewedSkills = plan.Review.Skills!.Skills;
+        AssertNativeSpecialistGrantReview(reviewedSkills, foundation);
+        VerifyNativeSpecialistGrantReviewGuards(reviewedSkills, foundation);
+        var allocations = plan.Review.Request.Selections.SkillAllocations;
+        Require(CharacterCreationFinalizationDigest.Compute(allocations)
+                == CharacterCreationFinalizationDigest.Compute(plan.Selections.SkillAllocations)
+            && foundation.Grants.All(grant => allocations.Count(row => row.Kind == CharacterCreationSkillKinds.Active
+                && row.SourceSkillId == grant.SourceId && row.Rating == grant.BaseRating
+                && !row.IsNativeLanguage && row.SpecializationOptionId is null) == 1),
+            "Specialist final selections lost the reviewed free skill identities or ratings.");
+        var languages = allocations.Where(row => row.IsNativeLanguage).ToArray();
+        Require(languages is [{ Kind: CharacterCreationSkillKinds.Knowledge, Rating: null, SpecializationOptionId: null }]
+            && languages[0].SourceSkillId == choices.NativeLanguageSourceId
+            && reviewedSkills.Count(row => row.IsNativeLanguage) == 1
+            && reviewedSkills.Count(row => row.IsNativeLanguage && row.SourceSkillId == choices.NativeLanguageSourceId
+                && row.Kind == CharacterCreationSkillKinds.Knowledge && row.PointCost == 0 && row.KarmaCost == 0) == 1,
+            "Specialist review must select exactly the explicitly requested free native language.");
+        foreach (var grant in foundation.Grants)
+        {
+            var changes = projection.OrderedDeltas.Where(delta => delta.Kind == CharacterCreationFinalizationDeltaKinds.Skill
+                && delta.TargetId == grant.SourceId).ToArray();
+            Require(changes.Length == 1 && changes[0].TargetName == grant.CanonicalName
+                && changes[0].AfterValue == grant.BaseRating.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                && changes[0].KarmaCost == 0 && changes[0].NuyenCost == 0,
+                "Specialist Career review lost, duplicated or charged for a free skill delta.");
+        }
+        var catalog = inputs.Magic.Authority;
+        var options = NativeSpecialistOptions(catalog.Streams.Concat(catalog.ComplexForms).Concat(catalog.AdeptPowers), choices);
+        Require(options.Length == 4 && options.Select(row => row.Identity).Distinct().Count() == 4
+            && (foundation.Talent == "Technomancer"
+                ? choices.Stream is not null && choices.ComplexForms.Count == 3 && choices.AdeptPowers.Count == 0
+                : choices.Stream is null && choices.ComplexForms.Count == 0 && choices.AdeptPowers.Count == 4
+                    && choices.AdeptPowers.Sum(power => options.Single(row => row.Identity == power.Identity).PointCost * power.Levels) == 4m),
+            "Specialist review must fill its source RES 3 / three-form budget or exactly four pure-Adept PP without Karma purchase.");
+        foreach (var option in options)
+        {
+            Require(option.IsEnabled && option.Blockers.Count == 0 && option.SourceAnchorIds.Count > 0
+                && CharacterCreationMagicResonanceFinalizationRules.HasValidOptionPayload(option),
+                "Specialist Core review selected an unavailable or invalid ability/stream source payload.");
+            var source = XElement.Parse(option.CanonicalSourceXml);
+            var changes = projection.OrderedDeltas.Where(delta => delta.Kind == CharacterCreationFinalizationDeltaKinds.MagicResonance
+                && delta.TargetId == option.Identity.SourceId).ToArray();
+            Require(string.Equals(source.Element("id")?.Value, option.Identity.SourceId, StringComparison.OrdinalIgnoreCase)
+                && source.Element("name")?.Value == option.Name
+                && changes.Length == 1 && changes[0].DeltaId == option.Identity.Kind + ":" + option.Identity.SourceId
+                && changes[0].TargetName == option.Name && changes[0].BeforeValue != changes[0].AfterValue
+                && changes[0].KarmaCost == 0 && changes[0].NuyenCost == 0
+                && option.SourceAnchorIds.All(anchor => changes[0].SourceAnchorIds.Contains(anchor)),
+                "Specialist Career review must bind each new ability/stream delta to its exact source, canonical name and zero Karma/nuyen cost.");
+            if (option.Identity.Kind == CharacterCreationMagicResonanceKinds.AdeptPower)
+            {
+                int levels = choices.AdeptPowers.Single(power => power.Identity == option.Identity).Levels;
+                // The review delta names the power. The XML checks below also verify its numeric rating.
+                string expectedSelection = levels == 1
+                    ? option.Name
+                    : option.Name + " × " + levels.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                Require(option.PointCost > 0 && levels > 0 && levels <= option.MaximumLevels && levels <= 4
+                    && changes[0].BeforeValue is null && changes[0].AfterValue == expectedSelection,
+                    "Pure Adept review changed a legal source-priced power level or used a split-Magic budget.");
+            }
+        }
+        AssertNativeSpecialistXml(projection.CharacterXml, inputs, foundation, choices);
+    }
+
+    private static void AssertSavedNativeSpecialist(WorkspaceStoredDocument stored, string reviewedXml,
+        CharacterCreationCompletionReviewInputs inputs, NativeCompletionMagicFoundation foundation,
+        NativeSpecialistChoices choices, string originalKey, CharacterCreationFinalizationReceipt receipt)
+    {
+        var receipts = stored.Document.AuxiliaryState.CharacterCreationFinalizationReceipts?.ToArray();
+        Require(stored.Document.Content == reviewedXml && stored.ContentRevision == receipt.ContentRevision
+            && stored.SavedRevision == receipt.SavedRevision && receipts is { Length: 1 }
+            && receipts[0].Receipt.ReceiptDigest == receipt.ReceiptDigest
+            && receipts[0].Receipt.RawCharacterXmlDigest == receipt.RawCharacterXmlDigest
+            && receipt.RawCharacterXmlDigest == CharacterCreationFinalizationProjector.ComputeRawCharacterXmlDigest(reviewedXml)
+            && receipts[0].Receipt.IdempotencyKeyDigest == CharacterCreationFinalizationDigest.ComputeIdempotencyKeyDigest(originalKey)
+            && receipt.IdempotencyKeyDigest == CharacterCreationFinalizationDigest.ComputeIdempotencyKeyDigest(originalKey),
+            "Specialist reopen lost exact reviewed bytes, the single committed revision or the original receipt/key.");
+        AssertNativeSpecialistXml(stored.Document.Content, inputs, foundation, choices);
+    }
+
+    private static void AssertNativeSpecialistRetainedSources(FileWorkspaceStore store, OwnerContextStamp owner,
+        WorkspaceStoredDocument stored, CharacterCreationCompletionReviewInputs inputs, string captureDigest,
+        NativeCompletionMagicFoundation foundation, NativeSpecialistChoices choices)
+    {
+        Require(stored.LocalHistory is not null && CharacterCreationFinalizationDigest.IsCanonical(captureDigest),
+            "Specialist reviewed Apply must retain its exact rule-source capture.");
+        string path = (string)typeof(FileWorkspaceStore).GetMethod("TryGetPath", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(store, [owner.Owner, stored.Id])!;
+        string artifact = Path.Combine(Path.GetDirectoryName(path)!, ".retained-rule-sources", stored.Id.Value,
+            stored.LocalHistory!.IncarnationId, captureDigest[7..] + ".bin");
+        Require(File.Exists(artifact), "Specialist cold reopen is missing its immutable reviewed rule-source capture.");
+        Require(Chummer.Infrastructure.Xml.FileSystemCharacterSourceDataResolver.TryRestoreRuleSourceCapture(
+                File.ReadAllBytes(artifact), captureDigest, out var capture) && capture is not null && capture.IntegrityDigest == captureDigest,
+            "Specialist offline reopen could not restore the exact retained source bytes.");
+        var resolution = capture!.CreateExecutionResolution(CharacterCreationCompletionReviewSchemas.RuleSourceExecutionV4)
+            ?? throw new InvalidOperationException("Specialist retained source execution contract unavailable.");
+        Require(resolution.EnablePurchaseSourceExecution() && resolution.EnableCompleteSkillCapSourceExecution()
+            && resolution.EnableCandidateSourcebookSelection(), "Specialist retained source execution refused.");
+        var context = resolution.Resolver.TryCreateContext(inputs.OriginalCharacter!.RawCharacterXml);
+        if (context is null || !context.TryResolveCreationMagicResonanceAuthority(out var authority))
+            throw new InvalidOperationException("Specialist retained Magic source authority unavailable offline.");
+        Require(authority.PrerequisiteAuthorityDigest == foundation.AuthorityDigest,
+            "Specialist offline sources changed the confirmed talent/grant Priority authority.");
+        var restored = NativeSpecialistOptions(authority.Streams.Concat(authority.ComplexForms).Concat(authority.AdeptPowers), choices);
+        var original = inputs.Magic.Authority;
+        foreach (var expected in NativeSpecialistOptions(original.Streams.Concat(original.ComplexForms).Concat(original.AdeptPowers), choices))
+            Require(restored.Count(option => option.Identity == expected.Identity && option.Name == expected.Name
+                && option.SourceNodeDigest == expected.SourceNodeDigest && option.CanonicalSourceXml == expected.CanonicalSourceXml
+                && option.PointCost == expected.PointCost && option.MaximumLevels == expected.MaximumLevels
+                && option.SourceAnchorIds.SequenceEqual(expected.SourceAnchorIds)
+                && CharacterCreationMagicResonanceFinalizationRules.HasValidOptionPayload(option)) == 1,
+                "Specialist offline sources lost a reviewed ability/stream identity, exact definition, cost or level cap.");
+    }
+
+    private sealed record NativePistolSource(string OptionId, string SourceId, string SourceNodeXml);
+    private sealed record NativeSamuraiEquipment(NativePistolSource Weapon, string AmmunitionSourceId);
+
+    private static bool NativeSamuraiPistolIsAdequate(string sourceXml)
+    {
+        var source = XElement.Parse(sourceXml);
+        string damage = source.Element("damage")?.Value ?? string.Empty;
+        return source.Element("category")?.Value == "Light Pistols"
+            && (source.Element("useskill")?.Value is null or "" or "Pistols")
+            && damage.EndsWith("P", StringComparison.Ordinal)
+            && int.TryParse(damage[..^1], System.Globalization.NumberStyles.None,
+                System.Globalization.CultureInfo.InvariantCulture, out int rating) && rating >= 6;
+    }
+
+    private static NativePistolSource NativeQualityPistolFromSources(CharacterCreationCompletionReviewInputs inputs,
+        NativeCompletionRole? role)
+    {
+        var weapon = inputs.Loadout?.Authority.Options.Where(row => row.IsSelectable
+                && CharacterCreationLoadoutRules.IsValidOption(row) && row.PricingIsExact && row.AvailabilityIsExact
+                && row.Blockers.Count == 0 && row.UnitCost > 0m && row.Kind == CharacterCreationLoadoutKinds.Weapon
+                && row.Category == "Light Pistols" && !XElement.Parse(row.SourceNodeXml).Elements("accessories").Any()
+                && (role != NativeCompletionRole.StreetSamurai || NativeSamuraiPistolIsAdequate(row.SourceNodeXml)))
+            .OrderBy(row => row.UnitCost).ThenBy(row => row.OptionId, StringComparer.Ordinal).FirstOrDefault();
+        Require(weapon is not null, "SETUP no exact selectable light pistol; Samurai requires a compatible firearm with at least 6P damage.");
+        return new(weapon!.OptionId, weapon.SourceId.ToString(), weapon.SourceNodeXml);
+    }
+
+    private sealed record NativeSkillRoleRequest(NativeCompletionRole Role, string NativeLanguageSourceId,
+        string SkillSourceId, string SkillName, NativeSamuraiEquipment? Equipment)
+    {
+        internal string ArchetypeId => Role == NativeCompletionRole.Face
+            ? CompletionAssistantRules.Face : CompletionAssistantRules.StreetSamurai;
+        internal CharacterCreationSkillCompletionRatingTarget Target
+            => new(CharacterCreationSkillKinds.Active, SkillSourceId, 1);
+    }
+
+    private static NativeSkillRoleRequest NativeSkillRoleRequestFromSources(CharacterCreationCompletionReviewInputs inputs,
+        NativeCompletionRole role)
+    {
+        Require(role is NativeCompletionRole.Face or NativeCompletionRole.StreetSamurai, "SETUP unsupported skill role.");
+        Require(inputs.Skills.Allocations.Count == 0 && inputs.Skills.GroupAllocations.Count == 0,
+            "SETUP skill role requires missing Skills; no purchased skill or native language may be preseeded.");
+        var native = inputs.Skills.Authority.KnowledgeSkills.Where(source => source.CanBeNativeLanguage)
+            .OrderBy(source => source.SourceSkillId, StringComparer.Ordinal).FirstOrDefault();
+        string archetype = role == NativeCompletionRole.Face ? CompletionAssistantRules.Face : CompletionAssistantRules.StreetSamurai;
+        var equipment = role == NativeCompletionRole.StreetSamurai
+            ? new NativeSamuraiEquipment(NativeQualityPistolFromSources(inputs, role),
+                inputs.Lifestyles.Gear.State.Authority.Options.Single(row => row.Name == "Ammo: Regular Ammo"
+                    && row.IsSelectable && row.PricingIsExact && row.AvailabilityIsExact
+                    && row.Blockers.Count == 0 && row.PackageCost > 0m).SourceId.ToString()) : null;
+        var roleIds = CompletionOodaRoleGoals.ForArchetype(archetype)
+            .SelectMany(goal => goal.AlternativeSkillIds).ToHashSet(StringComparer.Ordinal);
+        // Use the same role/source availability intersection as the native primary-skill picker.
+        var skill = inputs.Skills.Authority.ActiveSkills.Where(source =>
+                (role == NativeCompletionRole.Face ? source.Name is "Con" or "Etiquette" or "Negotiation"
+                    : source.Name == "Pistols")
+                && roleIds.Contains(source.SourceSkillId)
+                && CharacterCreationSkillsAccessRules.IsSkillAvailable(inputs.Skills.Authority, source.SourceSkillId)
+                && (!source.RequiresGroundMovement || inputs.Skills.MovementCapability.Ground)
+                && (!source.RequiresSwimMovement || inputs.Skills.MovementCapability.Swim)
+                && (!source.RequiresFlyMovement || inputs.Skills.MovementCapability.Fly))
+            .OrderBy(source => source.Name == "Negotiation" ? 0 : 1)
+            .ThenBy(source => source.SourceSkillId, StringComparer.Ordinal).FirstOrDefault();
+        Require(native is not null && skill is not null,
+            "SETUP role requires an offered language and available role-goal/source skill; Samurai requires Pistols for its light pistol.");
+        Require(inputs.Skills.Authority.KnowledgeSkills.Count(source => source.SourceSkillId == native!.SourceSkillId) == 1
+            && inputs.Skills.Authority.ActiveSkills.Count(source => source.SourceSkillId == skill!.SourceSkillId) == 1,
+            "SETUP Role source identities must be unambiguous.");
+        return new(role, native!.SourceSkillId, skill!.SourceSkillId, skill!.Name, equipment);
+    }
+
+    private static void AssertNativeSkillRolePreparation(CompletionOodaPreparedContext prepared, NativeSkillRoleRequest request)
+    {
+        Require(NativeSkillRoleRequestFromSources(prepared.Inputs, request.Role) == request
+            && prepared.Intent.ArchetypeId == request.ArchetypeId
+            && prepared.Intent.RolePriority is { Kind: CompletionRolePriorityKind.PrimarySkill } priority
+            && priority.SourceSkillId == request.SkillSourceId
+            && prepared.Intent.NativeLanguageSourceId == request.NativeLanguageSourceId
+            && prepared.AuthorizedBaseline.Skills.NativeLanguageSourceId == request.NativeLanguageSourceId,
+            "Role missing-only preparation lost the source-backed language or primary skill request.");
+    }
+
+    private sealed record NativeReviewedRoleSkill(string SourceSkillId, string Name, string Category, int Rating);
+
+    private static NativeReviewedRoleSkill[] ReviewedNativeRoleSkills(CharacterCreationCompletionReviewInputs inputs,
+        CompletionAssistantProposal proposal, CharacterCreationCompletionFinalizationProjection projection, NativeSkillRoleRequest request)
+    {
+        Require(proposal.Intent.ArchetypeId == request.ArchetypeId
+            && proposal.Intent.RolePriority is { Kind: CompletionRolePriorityKind.PrimarySkill } priority
+            && priority.SourceSkillId == request.SkillSourceId
+            && proposal.Intent.NativeLanguageSourceId == request.NativeLanguageSourceId
+            && proposal.Request.Skills.Targets.Contains(request.Target),
+            "Role route lost its source-backed language, primary active skill or positive target before Core review.");
+        Require(proposal.Evaluation is { Outcome: CharacterCreationFoundationOutcomes.Success, Blockers.Count: 0, Value: not null }
+            && proposal.Evaluation.Value.Review.Blockers.Count == 0,
+            "Role requires a successful real Core evaluation, not an archetype label or advice target.");
+        var allocations = proposal.Evaluation.Value!.Review.Request.Selections.SkillAllocations;
+        Require(allocations.Count(allocation => allocation.IsNativeLanguage) == 1
+            && allocations.Any(allocation => allocation.SourceSkillId == request.NativeLanguageSourceId
+                && allocation.Kind == CharacterCreationSkillKinds.Knowledge && allocation.IsNativeLanguage
+                && allocation.Rating is null && allocation.SpecializationOptionId is null),
+            "Role Core review lost the requested source-backed native language.");
+        var skills = allocations
+            .Where(allocation => allocation.Kind == CharacterCreationSkillKinds.Active && allocation.Rating > 0)
+            .Join(inputs.Skills.Authority.ActiveSkills.Where(source => request.Role == NativeCompletionRole.Face
+                    ? source.Name is "Con" or "Etiquette" or "Negotiation" : source.SourceSkillId == request.SkillSourceId),
+                allocation => allocation.SourceSkillId, source => source.SourceSkillId,
+                (allocation, source) => new NativeReviewedRoleSkill(source.SourceSkillId, source.Name, source.Category, allocation.Rating!.Value),
+                StringComparer.Ordinal).ToArray();
+        Require(skills.Any(skill => skill.SourceSkillId == request.SkillSourceId && skill.Name == request.SkillName),
+            "Role regression: real Core review did not allocate the requested source-backed active skill. "
+            + "Missing-only ResultExecutionV5 must authorize and evaluate the positive Skills advice target; no Apply is allowed.");
+        Require(skills.Select(skill => skill.SourceSkillId).Distinct(StringComparer.Ordinal).Count() == skills.Length,
+            "Role review contains ambiguous active skill source identities.");
+        foreach (var skill in skills)
+        {
+            // Priority stores active skill identity by source GUID. Core binds
+            // the name and final rating in the same reviewed skill delta.
+            var changes = projection.OrderedDeltas.Where(delta => delta.Kind == CharacterCreationFinalizationDeltaKinds.Skill
+                && delta.TargetId == skill.SourceSkillId).ToArray();
+            Require(changes.Length == 1 && changes[0].TargetName == skill.Name
+                && changes[0].AfterValue == skill.Rating.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                "Role review must bind each requested active skill's canonical name, source and exact active rating.");
+        }
+        if (request.Role == NativeCompletionRole.StreetSamurai)
+        {
+            Require(proposal.Request.Skills.Targets.SequenceEqual(new[] { request.Target })
+                && skills is [{ Rating: 1 }] && skills[0].SourceSkillId == request.SkillSourceId
+                && allocations.Count(row => row.Kind == CharacterCreationSkillKinds.Active && row.Rating > 0) == 1,
+                "Samurai requires exactly its positive paid firearm-skill target in real Core review.");
+            AssertNativeSamuraiEquipment(projection.CharacterXml, request);
+            var review = proposal.Evaluation.Value.Review;
+            Require(review.Loadout?.Lines.Count(line => line.Kind == CharacterCreationLoadoutKinds.Weapon
+                    && line.SourceId.ToString() == request.Equipment!.Weapon.SourceId) == 1
+                && review.Ammunition is { IsReady: true } ammunition
+                && ammunition.Weapons.Count == 1 && ammunition.Weapons[0].LoadedRounds == 1
+                && ammunition.Ammunition.Count == 1 && ammunition.Ammunition[0].TotalRounds == 30
+                && ammunition.Ammunition[0].AvailableRounds == 29
+                && ammunition.Ammunition[0].DamageModifier == 0 && ammunition.Ammunition[0].ArmorPenetrationModifier == 0,
+                "Samurai Core review must conserve 30 matching regular rounds: one loaded and 29 available.");
+        }
+        AssertNativeRoleSkills(projection.CharacterXml, skills);
+        return skills;
+    }
+
+    private static void AssertNativeRoleSkills(string xml, IReadOnlyList<NativeReviewedRoleSkill> reviewed)
+    {
+        var skills = XElement.Parse(xml).Element("newskills")?.Element("skills")?.Elements("skill").ToArray() ?? [];
+        Require(reviewed.Count > 0, "Role persistence requires a concrete reviewed active allocation.");
+        foreach (var expected in reviewed)
+        {
+            Require(Guid.TryParseExact(expected.SourceSkillId, "D", out Guid source) && source != Guid.Empty,
+                "Role review lacks a canonical source identity.");
+            var matches = skills.Where(skill => skill.Elements("suid").Any(id =>
+                Guid.TryParse(id.Value, out Guid candidate) && candidate == source)).ToArray();
+            Require(matches.Length == 1
+                && matches[0].Elements("suid").Single().Value == source.ToString("D")
+                && matches[0].Elements("isknowledge").Single().Value == "false"
+                && matches[0].Elements("skillcategory").Single().Value == expected.Category
+                && !matches[0].Elements("name").Any()
+                && matches[0].Elements("base").Count() == 1 && matches[0].Elements("karma").Count() == 1
+                && int.TryParse(matches[0].Element("base")?.Value, System.Globalization.NumberStyles.Integer,
+                    System.Globalization.CultureInfo.InvariantCulture, out int baseRating) && baseRating >= 0
+                && int.TryParse(matches[0].Element("karma")?.Value, System.Globalization.NumberStyles.Integer,
+                    System.Globalization.CultureInfo.InvariantCulture, out int karmaRating) && karmaRating >= 0
+                && (long)baseRating + karmaRating == expected.Rating,
+                "Role reviewed source identity and exact active rating are absent from the Career XML.");
+        }
+    }
+
+    private static void AssertNativeSamuraiEquipment(string xml, NativeSkillRoleRequest request)
+    {
+        Require(request.Equipment is not null && request.SkillName == "Pistols",
+            "Samurai requires the source-backed skill matching its committed firearm.");
+        var equipment = request.Equipment!;
+        var root = XElement.Parse(xml);
+        var weapons = root.Element("weapons")?.Elements("weapon").ToArray() ?? [];
+        var ammunition = root.Element("gears")?.Elements("gear").Where(row =>
+            row.Element("sourceid")?.Value == equipment.AmmunitionSourceId).ToArray() ?? [];
+        Require(weapons.Length == 1 && weapons[0].Element("sourceid")?.Value == equipment.Weapon.SourceId
+            && weapons[0].Element("name")?.Value == XElement.Parse(equipment.Weapon.SourceNodeXml).Element("name")?.Value
+            && NativeSamuraiPistolIsAdequate(weapons[0].ToString(SaveOptions.DisableFormatting))
+            && ammunition.Length == 1 && ammunition[0].Element("name")?.Value == "Ammo: Regular Ammo",
+            "Samurai review/reopen lost its adequate Pistols firearm or matching ammunition source identity.");
+    }
+
+    private static void AssertSavedNativeSkillRole(WorkspaceStoredDocument stored, string reviewedXml,
+        IReadOnlyList<NativeReviewedRoleSkill> reviewed, string originalKey, CharacterCreationFinalizationReceipt receipt,
+        NativeSkillRoleRequest request)
+    {
+        var receipts = stored.Document.AuxiliaryState.CharacterCreationFinalizationReceipts?.ToArray();
+        Require(stored.Document.Content == reviewedXml && stored.ContentRevision == receipt.ContentRevision
+            && stored.SavedRevision == receipt.SavedRevision && receipts is { Length: 1 }
+            && receipts[0].Receipt.ReceiptDigest == receipt.ReceiptDigest
+            && receipts[0].Receipt.IdempotencyKeyDigest == CharacterCreationFinalizationDigest.ComputeIdempotencyKeyDigest(originalKey)
+            && receipt.IdempotencyKeyDigest == CharacterCreationFinalizationDigest.ComputeIdempotencyKeyDigest(originalKey),
+            "Role reopen lost exact reviewed bytes, the single committed revision or the original receipt/key.");
+        AssertNativeRoleSkills(stored.Document.Content, reviewed);
+        if (request.Role == NativeCompletionRole.StreetSamurai)
+            AssertNativeSamuraiEquipment(stored.Document.Content, request);
     }
 
     private static string CompletionQualityResult8539(string outcome, IReadOnlyList<string> blockers)
@@ -1343,8 +2230,13 @@ internal static partial class AfterRunAuthorityHarness
         NativeRewardRuntime runtime, CharacterCreationCompletionReviewInputs inputs, bool suggestNewQuality,
         Action<CompletionOodaPreparedContext>? onPrepared = null,
         Action<string, CompletionRoundResponse?>? onRoute = null, Action<bool>? onQualityMutation = null,
-        bool keepAnotherQuality = false, bool equipCandidate = false)
+        bool keepAnotherQuality = false, bool equipCandidate = false, NativeSkillRoleRequest? skillRequest = null,
+        NativeSpecialistChoices? specialistChoices = null)
     {
+        Require(skillRequest is null || equipCandidate && !suggestNewQuality,
+            "SETUP skill-role advice belongs only to the equipped missing-Skills journey.");
+        Require(specialistChoices is null || equipCandidate && !suggestNewQuality && skillRequest is null,
+            "SETUP specialist advice belongs only to its complete equipped Quality journey.");
         bool useHostedAdvice = suggestNewQuality || equipCandidate;
         var owner = fixture.Owner.Capture();
         var exporter = new WorkspaceContinuationExportService(runtime.Services.GetRequiredService<IWorkspaceStore>(), fixture.Owner);
@@ -1384,8 +2276,16 @@ internal static partial class AfterRunAuthorityHarness
             {
                 Require(CompletionOodaScopeIdentity.Compute(prepared.Inputs, intent, prepared.AuthorizedBaseline,
                     scope, prepared.RequestSemantics) == scopeDigest, "SETUP hosted advice lost the actual request scope.");
-                Require(CompletionOodaRuntime.ValidateAdviceCandidate(inputs, intent, prepared.AuthorizedBaseline,
-                    scope, parsed!) is null, "SETUP hosted advice exceeded the actual request's edit permissions.");
+                var refusal = CompletionOodaRuntime.ValidateAdviceCandidate(inputs, intent, prepared.AuthorizedBaseline,
+                    scope, parsed!);
+                Require(refusal is null, skillRequest is null
+                    ? "SETUP hosted advice exceeded the actual request's edit permissions."
+                    : "Role missing-Skills candidate failed ResultExecutionV5 ValidateAdviceCandidate permission validation.");
+                if (skillRequest is not null)
+                    Require(parsed!.Request.Skills.Targets.SequenceEqual(new[] { skillRequest.Target })
+                        && parsed.Request.Skills.NativeLanguageSourceId == skillRequest.NativeLanguageSourceId,
+                        "Role advice reader lost the positive active target or source-backed language.");
+                if (specialistChoices is not null) AssertNativeSpecialistRequest(parsed!.Request, specialistChoices);
             }
             return parsed!.Request;
         }
@@ -1496,7 +2396,7 @@ internal static partial class AfterRunAuthorityHarness
                 Require(command.Round == 2 && counters.RoundCalls == 2, "Extra paid dispatch or replay.");
                 var row = runtime.CompletionCustody.ReadActiveRounds().Single();
                 decision = useHostedAdvice
-                    ? HostedDraftQualityDecision(prepared!, row.ScopeDigest, [])
+                    ? HostedDraftQualityDecision(prepared!, row.ScopeDigest, [], skillRequest, specialistChoices)
                     : Native577Decision(row.ScopeDigest, inputs);
                 candidate = ReadCandidate(decision, row.ScopeDigest);
                 // Match the real server's first terminal projection: NO quote.
@@ -1563,7 +2463,8 @@ internal static partial class AfterRunAuthorityHarness
     }
 
     private static string HostedDraftQualityDecision(CompletionOodaPreparedContext prepared,
-        string scopeDigest, IReadOnlyList<string> additionalQualityOptionIds)
+        string scopeDigest, IReadOnlyList<string> additionalQualityOptionIds, NativeSkillRoleRequest? skillRequest = null,
+        NativeSpecialistChoices? specialistChoices = null)
     {
         // Keep the observed request's selectors/defaults. In particular, do not
         // replace its language/lifestyle or invent targets for saved allocations
@@ -1576,14 +2477,37 @@ internal static partial class AfterRunAuthorityHarness
         choices["attributeTargets"] = JsonSerializer.SerializeToNode(baseline.Attributes.Targets, RoundTestJson);
         choices["attributeKarmaTargets"] = JsonSerializer.SerializeToNode(baseline.Attributes.KarmaTargets ?? [], RoundTestJson);
         choices["skillTargets"] = JsonSerializer.SerializeToNode(baseline.Skills.Targets, RoundTestJson);
+        if (skillRequest is not null)
+        {
+            AssertNativeSkillRolePreparation(prepared, skillRequest);
+            // Explicit synthetic advice for missing Skills, not a preseeded purchase.
+            // ReadCandidate must authorize it; fresh Core quote/review must prove legality.
+            choices["skillTargets"] = JsonSerializer.SerializeToNode(new[] { skillRequest.Target }, RoundTestJson);
+        }
         choices["nativeLanguageSourceId"] = JsonSerializer.SerializeToNode(baseline.Skills.NativeLanguageSourceId, RoundTestJson);
         choices["rankedTraditions"] = JsonSerializer.SerializeToNode(baseline.Magic.RankedTraditions, RoundTestJson);
         choices["rankedStreams"] = JsonSerializer.SerializeToNode(baseline.Magic.RankedStreams, RoundTestJson);
-        choices["rankedSpells"] = JsonSerializer.SerializeToNode(baseline.Magic.RankedSpells, RoundTestJson);
+        var rankedSpells = prepared.Intent.ArchetypeId == CompletionAssistantRules.Mage
+            ? NativeMageSpellAdvice(prepared.Inputs) : baseline.Magic.RankedSpells;
+        choices["rankedSpells"] = JsonSerializer.SerializeToNode(rankedSpells, RoundTestJson);
         choices["rankedComplexForms"] = JsonSerializer.SerializeToNode(baseline.Magic.RankedComplexForms, RoundTestJson);
         choices["rankedAdeptPowers"] = JsonSerializer.SerializeToNode(baseline.Magic.RankedAdeptPowers, RoundTestJson);
         choices["desiredTotalMysticAdeptPowerPoints"] = JsonSerializer.SerializeToNode(
             baseline.Magic.DesiredTotalMysticAdeptPowerPoints, RoundTestJson);
+        if (specialistChoices is not null)
+        {
+            // Explicit synthetic advice from the confirmed C fixture's source choices.
+            // The request reader, fresh Core quote and final review must each admit it.
+            choices["nativeLanguageSourceId"] = JsonSerializer.SerializeToNode(specialistChoices.NativeLanguageSourceId, RoundTestJson);
+            choices["rankedTraditions"] = new JsonArray();
+            choices["rankedSpells"] = new JsonArray();
+            choices["rankedStreams"] = JsonSerializer.SerializeToNode(
+                specialistChoices.Stream is { } stream ? new[] { stream } : [], RoundTestJson);
+            choices["rankedComplexForms"] = JsonSerializer.SerializeToNode(specialistChoices.ComplexForms, RoundTestJson);
+            choices["rankedAdeptPowers"] = JsonSerializer.SerializeToNode(
+                specialistChoices.AdeptPowers.Select(power => power.Identity).ToArray(), RoundTestJson);
+            choices["desiredTotalMysticAdeptPowerPoints"] = 0;
+        }
         choices["totalKarmaInvestment"] = baseline.TotalKarmaInvestment;
         choices["startingLifestyleId"] = JsonSerializer.SerializeToNode(baseline.StartingLifestyleId, RoundTestJson);
         choices["additionalQualityOptionIds"] = JsonSerializer.SerializeToNode(additionalQualityOptionIds, RoundTestJson);
@@ -1593,16 +2517,16 @@ internal static partial class AfterRunAuthorityHarness
             ?? throw new InvalidOperationException("SETUP hosted draft has no loadout catalog.")).Authority.Options
             .Where(row => row.IsSelectable && CharacterCreationLoadoutRules.IsValidOption(row)
                 && row.PricingIsExact && row.AvailabilityIsExact && row.Blockers.Count == 0 && row.UnitCost > 0m);
-        var weapon = loadout.Where(row => row.Kind == CharacterCreationLoadoutKinds.Weapon
-                && row.Category == "Light Pistols" && !XElement.Parse(row.SourceNodeXml).Elements("accessories").Any())
-            .OrderBy(row => row.UnitCost).ThenBy(row => row.OptionId, StringComparer.Ordinal).FirstOrDefault()
-            ?? throw new InvalidOperationException("SETUP hosted draft has no exact selectable light pistol without accessories.");
+        var weapon = NativeQualityPistolFromSources(prepared.Inputs, skillRequest?.Role);
         var armor = loadout.Where(row => row.Kind == CharacterCreationLoadoutKinds.Armor
                 && int.TryParse(XElement.Parse(row.SourceNodeXml).Element("armor")?.Value, out int rating) && rating >= 6)
             .OrderBy(row => row.UnitCost).ThenBy(row => row.OptionId, StringComparer.Ordinal).FirstOrDefault()
             ?? throw new InvalidOperationException("SETUP hosted draft has no exact selectable armor with rating at least six.");
         var ammunition = prepared.Inputs.Lifestyles.Gear.State.Authority.Options.Single(row => row.Name == "Ammo: Regular Ammo"
             && row.IsSelectable && row.PricingIsExact && row.AvailabilityIsExact && row.Blockers.Count == 0 && row.PackageCost > 0m);
+        if (skillRequest?.Equipment is { } equipment)
+            Require(weapon == equipment.Weapon && ammunition.SourceId.ToString() == equipment.AmmunitionSourceId,
+                "Samurai advice changed the role-compatible firearm or ammunition source selected from actual inputs.");
         choices["purchaseTargets"] = JsonSerializer.SerializeToNode(new object[]
         {
             new { weapon = new { optionId = weapon.OptionId } },

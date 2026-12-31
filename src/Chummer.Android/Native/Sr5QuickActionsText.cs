@@ -18,6 +18,14 @@ internal static class Sr5QuickActionsText
             "Checking dice pool…" => ("Würfelpool wird geprüft…", "Comprobando la reserva de dados…"),
             "Checking dice pool… {0} s" => ("Würfelpool wird geprüft… {0} s", "Comprobando la reserva de dados… {0} s"),
             "Equipment could not be loaded. Try again." => ("Ausrüstung konnte nicht geladen werden. Versuche es erneut.", "No se pudo cargar el equipo. Vuelve a intentarlo."),
+            "Show equipped weapons" => ("Ausgerüstete Waffen anzeigen", "Mostrar armas equipadas"),
+            "Loading equipped weapons…" => ("Ausgerüstete Waffen werden geladen…", "Cargando armas equipadas…"),
+            "Equipment could not be loaded. Tap Show equipped weapons to try again." =>
+                ("Ausrüstung konnte nicht geladen werden. Tippe auf „Ausgerüstete Waffen anzeigen“, um es erneut zu versuchen.",
+                 "No se pudo cargar el equipo. Pulsa «Mostrar armas equipadas» para volver a intentarlo."),
+            "Equipped weapons have not been loaded. Tap Show equipped weapons." =>
+                ("Die ausgerüsteten Waffen wurden noch nicht geladen. Tippe auf „Ausgerüstete Waffen anzeigen“.",
+                 "Aún no se han cargado las armas equipadas. Pulsa «Mostrar armas equipadas»."),
             "No equipped weapons available." => ("Keine Waffen ausgerüstet.", "No hay armas equipadas."),
             "Done" => ("Fertig", "Listo"),
             "Pin {0}" => ("{0} anheften", "Fijar {0}"),
@@ -97,6 +105,10 @@ internal static class Sr5QuickActionsText
             _ => source
         };
     }
+
+    public static string EquipmentHint(bool attempted) => Text(attempted
+        ? "Equipment could not be loaded. Tap Show equipped weapons to try again."
+        : "Equipped weapons have not been loaded. Tap Show equipped weapons.");
 
     public static string Block(string source)
     {

@@ -7982,6 +7982,19 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         }
     }
 
+    private void InvalidateWorkspaceObservation()
+    {
+        lock (_workspaceAuthoritySync)
+        {
+            unchecked
+            {
+                _workspaceAuthorityEpoch++;
+            }
+            _workspaceAuthority = null;
+            _workspaceAuthorityOptInGeneration = 0;
+        }
+    }
+
     private void ClearWorkspaceAuthority()
     {
         lock (_workspaceAuthoritySync)
@@ -8888,15 +8901,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         }
         RetireSpecializationAcknowledgementNotice();
         ObserveAfterRunRewardSelection();
-        lock (_workspaceAuthoritySync)
-        {
-            unchecked
-            {
-                _workspaceAuthorityEpoch++;
-            }
-            _workspaceAuthority = null;
-            _workspaceAuthorityOptInGeneration = 0;
-        }
+        InvalidateWorkspaceObservation();
         if (IsWorkspaceOwnerInitialized()) PersistCharacterSettingsCatalog();
         RefreshSurface();
         NotifySaveFeedbackProgress();
@@ -9022,15 +9027,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         TabletInspectorDrafts.Clear();
         AdvanceAfterRunRewardSelection();
         _lifetime.Cancel();
-        lock (_workspaceAuthoritySync)
-        {
-            unchecked
-            {
-                _workspaceAuthorityEpoch++;
-            }
-            _workspaceAuthority = null;
-            _workspaceAuthorityOptInGeneration = 0;
-        }
+        InvalidateWorkspaceObservation();
         _presenter.StateChanged -= OnPresenterStateChanged;
         _shellPresenter.StateChanged -= OnShellStateChanged;
         if (_continuationRoaming is not null) _continuationRoaming.ProgressChanged -= OnContinuationSyncProgressChanged;

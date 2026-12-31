@@ -13,10 +13,22 @@ using Microsoft.Extensions.DependencyInjection;
 
 internal static partial class AfterRunAuthorityHarness
 {
-    private static T ObserveEquipmentApply8577<T>(Func<T> apply)
+    private static T ObserveVerifiedArchiveApply4807<T>(Func<T> apply, out int successfulReads)
     {
-        using var stages = new EquipmentApplyStages8577();
-        return apply();
+        var type = typeof(CharacterCreationCompletionTransaction).Assembly.GetType(
+            "Chummer.Application.Characters.CharacterCreationCompletionCost3340", true)!;
+        var begin = type.GetMethod("BeginVerifiedArchiveReads4807", BindingFlags.Static | BindingFlags.NonPublic)
+            ?? throw new InvalidOperationException("SETUP verified archive read scope unavailable.");
+        using var reads = (IDisposable)begin.Invoke(null, null)!;
+        var count = reads.GetType().GetProperty("SuccessfulReads", BindingFlags.Instance | BindingFlags.NonPublic)
+            ?? throw new InvalidOperationException("SETUP verified archive read count unavailable.");
+        Require(count.PropertyType == typeof(int) && (int)count.GetValue(reads)! == 0,
+            "Confirmed Apply inherited verified archive reads from outside its scope.");
+        // This scope is thread-local. Invoke only the confirmed synchronous Apply;
+        // Review, rejected commands and later saved reads must remain outside it.
+        var result = apply();
+        successfulReads = (int)count.GetValue(reads)!;
+        return result;
     }
 
     // Numeric phases and elapsed time only: no input, owner, source, path,
@@ -25,7 +37,9 @@ internal static partial class AfterRunAuthorityHarness
     {
         private readonly System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
         private readonly System.Diagnostics.ActivityListener activities;
+        private readonly int observingThread = Environment.CurrentManagedThreadId;
         private bool disposed;
+        internal int SelectedReplays { get; private set; }
 
         internal EquipmentApplyStages8577()
         {
@@ -33,6 +47,8 @@ internal static partial class AfterRunAuthorityHarness
             {
                 ShouldListenTo = source => source.Name == "Chummer.Application.CharacterCreation.Completion",
                 Sample = (ref System.Diagnostics.ActivityCreationOptions<System.Diagnostics.ActivityContext> _) =>
+                    System.Diagnostics.ActivitySamplingResult.AllData,
+                SampleUsingParentId = (ref System.Diagnostics.ActivityCreationOptions<string> _) =>
                     System.Diagnostics.ActivitySamplingResult.AllData,
                 ActivityStarted = activity => Span(activity, false),
                 ActivityStopped = activity => Span(activity, true)
@@ -42,8 +58,10 @@ internal static partial class AfterRunAuthorityHarness
 
         private void Span(System.Diagnostics.Activity activity, bool ended)
         {
-            if (activity.OperationName is not ("Review" or "SelectedReplay")) return;
-            Console.WriteLine("INFO equipment Apply span=" + activity.OperationName
+            if (Environment.CurrentManagedThreadId != observingThread ||
+                activity.OperationName is not ("Review" or "SelectedReplay")) return;
+            if (!ended && activity.OperationName == "SelectedReplay") SelectedReplays++;
+            Console.WriteLine("INFO equipment span=" + activity.OperationName
                 + " event=" + (ended ? "end" : "start") + " elapsed_ms=" + clock.ElapsedMilliseconds
                 + (ended ? " duration_ms=" + (long)activity.Duration.TotalMilliseconds : string.Empty));
         }
@@ -97,9 +115,11 @@ internal static partial class AfterRunAuthorityHarness
     // repeats finalization or the separate-process reopen regression.
     private static async Task RunCompletionAmmunition8547Async(string contentRoot, NativeRewardRuntime runtime,
         IOwnerContextLeaseAccessor owners, bool verifyCareer, bool verifyApply,
-        Func<CharacterWeaponFireState, Task>? verifyPlay = null)
+        Func<CharacterWeaponFireState, Task>? verifyPlay = null, bool useReviewedApply = false)
     {
         Require(verifyPlay is null || verifyApply, "Armed Play requires an actual saved completion transaction.");
+        Require(!useReviewedApply || verifyApply && verifyPlay is not null,
+            "Reviewed armed Play requires the complete saved-stock and Play journey.");
         VerifyArchiveCancellation8567();
         Console.WriteLine("START actual Complete Core ammunition preview; synthetic campaign, no provider or mutation");
         VerifyAmmunitionDiagnosticClassification8549();
@@ -171,6 +191,14 @@ internal static partial class AfterRunAuthorityHarness
                     using var profileLoadoutProbe8572 = new ProfileLoadoutProbe8572(inputs.Skills.Binding.RawCharacterXmlDigest);
                     var result = CompletionOodaPlannerExecution.Plan(inputs, request, sources, timeout.Token,
                         campaign, prepared.OriginalReviewAdmission);
+                    if (useReviewedApply)
+                        Console.WriteLine("INFO armed-play stage=reviewed-plan; complete-v4="
+                            + (result.Value?.Review.Request is { PolicyRequirement: CharacterCreationPolicyRequirement.Complete,
+                                RuleSourceExecutionSchema: CharacterCreationCompletionReviewSchemas.RuleSourceExecutionV4 })
+                            + " unresolved=" + (result.Value?.Review.CompleteAssessment?.Obligations.Count(row => row.Coverage is not
+                                (CharacterCreationCompleteCoverage.Evaluated or CharacterCreationCompleteCoverage.ProvenInactive)) ?? -1)
+                            + " codes=[" + string.Join(",", result.Blockers.Concat(result.Value?.Blockers ?? [])
+                                .Select(ArmedPlayDiagnosticCode).Distinct().Order().Take(12)) + "]");
                     Require(result.Value is not null, "Actual Complete equipment plan unavailable: " + string.Join(",", result.Blockers));
                     var plan = result.Value!;
                     profileLoadoutProbe8572.Verify(inputs.Loadout.Authority, sourceContext!);
@@ -273,7 +301,7 @@ internal static partial class AfterRunAuthorityHarness
         {
             Require(accepted is not null && (owners is not ControlledLinkedOwner controlledOwner || controlledOwner.ActiveLeases == 0),
                 "Planning observation or owner lease escaped its callback.");
-            await ApplyEquipmentCareer8552Async(contentRoot, runtime, owners, owner, before, accepted!, verifyPlay);
+            await ApplyEquipmentCareer8552Async(contentRoot, runtime, owners, owner, before, accepted!, verifyPlay, useReviewedApply);
             return;
         }
         Console.WriteLine("PASS Core ammunition preview does not mutate the character or perform a provider request; full native Apply remains untested");
@@ -326,6 +354,121 @@ internal static partial class AfterRunAuthorityHarness
         CharacterCreationStartingCashChoice Cash, CharacterCreationCampaignBinding Binding,
         CharacterCreationRuleSourceExecutionContext Sources);
     private const string EquipmentCareerKey8552 = "equipment-career8552";
+
+    // Each synthetic admission has the same owner predicate as the existing
+    // fixture, plus a bounded lifetime. Like the production coordinator, retire
+    // Prepare's Review admission before obtaining Complete's fresh admission,
+    // then obtain a separate Apply admission. No owner lease crosses these calls.
+    private sealed class EquipmentCareerCampaignAdmission : IDisposable
+    {
+        private bool active = true;
+        internal CharacterCreationCampaignExecutionContext Context { get; }
+
+        internal EquipmentCareerCampaignAdmission(IOwnerContextLeaseAccessor owners, OwnerContextStamp owner,
+            CharacterCreationCampaignBinding binding, CharacterCreationCampaignPhase phase, CancellationToken token)
+        {
+            Context = CharacterCreationCampaignExecutionContext.Capture(new NativeQualityPeerCampaign8539(
+                binding, phase, () => active && owners.Capture() == owner), phase, token);
+        }
+
+        public void Dispose() => active = false;
+    }
+
+    private static bool IsReviewedEquipmentProposal(CharacterCreationCompletionReviewRequest proposal,
+        CharacterCreationCampaignBinding binding)
+        => proposal.PolicyRequirement == CharacterCreationPolicyRequirement.Complete
+            && proposal.RuleSourceExecutionSchema == CharacterCreationCompletionReviewSchemas.RuleSourceExecutionV4
+            && proposal.CampaignAuthority == binding;
+
+    private static void VerifyReviewedEquipmentRoute(EquipmentCareerApply8552 accepted)
+    {
+        // Detached eligibility cases never enter Core or register a review.
+        Require(IsReviewedEquipmentProposal(accepted.Proposal, accepted.Binding)
+            && !IsReviewedEquipmentProposal(accepted.Proposal with { PolicyRequirement = CharacterCreationPolicyRequirement.None }, accepted.Binding)
+            && !IsReviewedEquipmentProposal(accepted.Proposal with
+                { RuleSourceExecutionSchema = CharacterCreationCompletionReviewSchemas.RuleSourceExecutionV1 }, accepted.Binding)
+            && !IsReviewedEquipmentProposal(accepted.Proposal with { CampaignAuthority = null }, accepted.Binding),
+            "Reviewed Apply must require the actual Complete/V4 campaign proposal; no promotion or fallback.");
+        foreach (var phase in new[] { CharacterCreationCampaignPhase.Review, CharacterCreationCampaignPhase.Apply })
+        {
+            var owners = new ControlledLinkedOwner();
+            owners.Set(ContactsOwnerA);
+            var owner = owners.Capture();
+            using var retired = new EquipmentCareerCampaignAdmission(owners, owner, accepted.Binding, phase, default);
+            Require(retired.Context.Revalidate(accepted.Binding).State == CharacterCreationCampaignState.AuthenticatedAbsence,
+                "A fresh synthetic campaign admission must observe its current owner.");
+            retired.Dispose();
+            Require(retired.Context.Revalidate(accepted.Binding).State == CharacterCreationCampaignState.Denied,
+                "An expired synthetic campaign admission must not authorize Review or Apply.");
+            using var fresh = new EquipmentCareerCampaignAdmission(owners, owner, accepted.Binding, phase, default);
+            Require(!ReferenceEquals(retired.Context, fresh.Context) && fresh.Context.Phase == phase
+                && fresh.Context.Revalidate(accepted.Binding).State == CharacterCreationCampaignState.AuthenticatedAbsence,
+                "Fresh admission must create a distinct live context for its exact phase.");
+            using var canceled = new CancellationTokenSource();
+            canceled.Cancel();
+            bool refused = false;
+            try { fresh.Context.Revalidate(accepted.Binding, canceled.Token); }
+            catch (OperationCanceledException error) when (error.CancellationToken == canceled.Token) { refused = true; }
+            Require(refused, "Canceled campaign revalidation must not retain Review or Apply authority.");
+            owners.Set(ContactsOwnerB);
+            Require(fresh.Context.Revalidate(accepted.Binding).State == CharacterCreationCampaignState.Denied
+                && owners.ActiveLeases == 0,
+                "Review and Apply admissions must reobserve their owner and refuse an owner transition.");
+        }
+        Console.WriteLine("PASS reviewed equipment route eligibility, fresh admission, retirement, owner transition and cancellation; detached regressions only");
+    }
+
+    private static CharacterCreationFoundationResult<CharacterCreationCompletionApplyReview> ReviewEquipmentCareerWithFreshAdmission(
+        NativeRewardRuntime runtime, IOwnerContextLeaseAccessor owners, OwnerContextStamp owner, EquipmentCareerApply8552 accepted,
+        IOwnerBoundCharacterCreationCompletionService service, IReadOnlyDictionary<string, string> files, CancellationToken token)
+    {
+        if (!IsReviewedEquipmentProposal(accepted.Proposal, accepted.Binding))
+        {
+            Console.WriteLine("INFO armed-play stage=reviewed-route; code=complete-v4-campaign-required");
+            throw new InvalidOperationException("SETUP: actual planner proposal is not eligible for reviewed Complete/V4 Apply.");
+        }
+        if (service is not ICharacterCreationCampaignReviewCalculation split || service is not ICharacterCreationCampaignReviewedApply)
+        {
+            Console.WriteLine("INFO armed-play stage=reviewed-route; code=split-reviewed-service-required");
+            throw new InvalidOperationException("SETUP: split Review and reviewed Apply services are required.");
+        }
+        VerifyReviewedEquipmentRoute(accepted);
+        CharacterCreationFoundationResult<CharacterCreationCompletionReviewComputation> prepared;
+        using (var admission = new EquipmentCareerCampaignAdmission(owners, owner, accepted.Binding,
+            CharacterCreationCampaignPhase.Review, token))
+            prepared = split.PrepareCompletionReviewWithCampaign(owner, runtime.Id, accepted.Proposal, accepted.Cash,
+                admission.Context, token);
+        Console.WriteLine("INFO armed-play stage=split-review-prepared; codes=["
+            + string.Join(",", prepared.Blockers.Select(ArmedPlayDiagnosticCode).Distinct().Order().Take(12)) + "]");
+        AssertCompletionFilesUnchanged(runtime, files);
+        token.ThrowIfCancellationRequested();
+        Require(owners.Capture() == owner, "SETUP: equipment owner changed between split Review calls.");
+        if (prepared.Outcome != CharacterCreationFoundationOutcomes.Success || prepared.Value is null || prepared.Blockers.Count != 0)
+            return new(prepared.Outcome, null, prepared.Blockers);
+
+        CharacterCreationFoundationResult<CharacterCreationCompletionApplyReview> completed;
+        using (var admission = new EquipmentCareerCampaignAdmission(owners, owner, accepted.Binding,
+            CharacterCreationCampaignPhase.Review, token))
+            completed = split.CompleteCompletionReviewWithCampaign(owner, runtime.Id, accepted.Proposal, accepted.Cash,
+                prepared.Value, admission.Context, token);
+        Console.WriteLine("INFO armed-play stage=split-review-completed; codes=["
+            + string.Join(",", completed.Blockers.Select(ArmedPlayDiagnosticCode).Distinct().Order().Take(12)) + "]");
+        AssertCompletionFilesUnchanged(runtime, files);
+        if (completed.Value is { } review)
+            Require(completed.Outcome == CharacterCreationFoundationOutcomes.Success && completed.Blockers.Count == 0
+                && IsReviewedEquipmentProposal(review.Proposal, accepted.Binding)
+                && CharacterCreationFinalizationDigest.Compute(review.Proposal) == CharacterCreationFinalizationDigest.Compute(accepted.Proposal)
+                && review.Projection.Binding.WorkspaceId == runtime.Id
+                && review.Projection.Binding.ContentRevision == accepted.Binding.RetainedIdentity.ContentRevision
+                && review.Projection.Binding.SavedRevision == accepted.Binding.RetainedIdentity.SavedRevision
+                && review.Projection.InputsSnapshotDigest == accepted.Proposal.InputsSnapshotDigest
+                && review.Projection.StartingCash.Choice == accepted.Cash
+                && review.Projection.ProjectionDigest == CharacterCreationCompletionFinalizationRules.ComputeProjectionDigest(review.Projection),
+                "Split Review must publish the exact full V4 proposal and approved cash with its real projection.");
+        // Preserve the actual registered object; a copy cannot carry Core's
+        // private one-use reviewed Apply capability.
+        return completed;
+    }
 
     private sealed class ReputationReviewCounter8562 : System.Diagnostics.Tracing.EventListener
     {
@@ -445,7 +588,7 @@ internal static partial class AfterRunAuthorityHarness
 
     private static async Task ApplyEquipmentCareer8552Async(string contentRoot, NativeRewardRuntime runtime,
         IOwnerContextLeaseAccessor owners, OwnerContextStamp owner, WorkspaceStoredDocument original, EquipmentCareerApply8552 accepted,
-        Func<CharacterWeaponFireState, Task>? verifyPlay = null)
+        Func<CharacterWeaponFireState, Task>? verifyPlay = null, bool useReviewedApply = false)
     {
         // The prior callback has ended. These services must independently acquire
         // their own fresh owner/source admission, not borrow the planner's lease.
@@ -482,10 +625,13 @@ internal static partial class AfterRunAuthorityHarness
         CharacterCreationCampaignExecutionContext Campaign(CharacterCreationCampaignPhase phase)
             => CharacterCreationCampaignExecutionContext.Capture(new NativeQualityPeerCampaign8539(
                 accepted.Binding, phase, () => owners.Capture() == owner), phase, timeout.Token);
-        Console.WriteLine("START actual owner-bound equipment Career Review");
+        Console.WriteLine(useReviewedApply ? "START actual owner-bound equipment Career split Review"
+            : "START actual owner-bound equipment Career Review");
         long reviewStarted = transactionClock.ElapsedMilliseconds;
-        var review = service.ReviewWithCampaign(owner, runtime.Id, accepted.Proposal, accepted.Cash,
-            Campaign(CharacterCreationCampaignPhase.Review), timeout.Token);
+        var review = useReviewedApply
+            ? ReviewEquipmentCareerWithFreshAdmission(runtime, owners, owner, accepted, service, files, timeout.Token)
+            : service.ReviewWithCampaign(owner, runtime.Id, accepted.Proposal, accepted.Cash,
+                Campaign(CharacterCreationCampaignPhase.Review), timeout.Token);
         if (verifyPlay is not null)
             Console.WriteLine("INFO armed-play stage=stock-review; codes=["
                 + string.Join(",", review.Blockers.Select(ArmedPlayDiagnosticCode).Distinct().Order().Take(12)) + "]");
@@ -512,6 +658,8 @@ internal static partial class AfterRunAuthorityHarness
         AssertCompletionFilesUnchanged(runtime, files);
         var command = new CharacterCreationCompletionApplyRequest(projected.Binding, review.Value.Proposal,
             projected.ReviewDigest, accepted.Cash, projected.ProjectionDigest, EquipmentCareerKey8552, true);
+        // These existing early cold-path refusals do not consume the private
+        // one-use published review. Dispatch that exact object only once below.
         var unconfirmed = service.ApplyWithCampaign(owner, command with { ExplicitlyConfirmed = false },
             Campaign(CharacterCreationCampaignPhase.Apply), timeout.Token);
         Require(unconfirmed.Value is null && unconfirmed.Blockers.Contains(CharacterCreationFinalizationBlockers.ExplicitConfirmationRequired),
@@ -522,15 +670,42 @@ internal static partial class AfterRunAuthorityHarness
             "Stale owner completion reached a commit.");
         AssertCompletionFilesUnchanged(runtime, files);
         Console.WriteLine("PASS actual owner-bound Review is read-only; unconfirmed and stale-owner Apply refused without mutation");
-        Console.WriteLine("START actual owner-bound equipment Career Apply");
-        var applied = ObserveEquipmentApply8577(() => service.ApplyWithCampaign(owner, command,
-            Campaign(CharacterCreationCampaignPhase.Apply), timeout.Token));
+        Console.WriteLine(useReviewedApply ? "START actual owner-bound equipment Career reviewed Apply"
+            : "START actual owner-bound equipment Career Apply");
+        int verifiedArchiveReads4807 = 0;
+        CharacterCreationFoundationResult<CharacterCreationFinalizationReceipt> ApplyConfirmed()
+        {
+            if (useReviewedApply)
+            {
+                using var admission = new EquipmentCareerCampaignAdmission(owners, owner, accepted.Binding,
+                    CharacterCreationCampaignPhase.Apply, timeout.Token);
+                return ObserveVerifiedArchiveApply4807(() => ((ICharacterCreationCampaignReviewedApply)service)
+                    .ApplyReviewedWithCampaign(owner, review.Value!, command, admission.Context, timeout.Token),
+                    out verifiedArchiveReads4807);
+            }
+            var campaign = Campaign(CharacterCreationCampaignPhase.Apply);
+            return ObserveVerifiedArchiveApply4807(() => service.ApplyWithCampaign(owner, command, campaign, timeout.Token),
+                out verifiedArchiveReads4807);
+        }
+        int reputationReuseBeforeApply8562 = reputationReads.Hits;
+        int archiveReuseBeforeApply8568 = reputationReads.ArchiveHits8568;
+        // Observe the entire synchronous confirmation, including the stages before
+        // rename. The following independent cold read proves the listener is live.
+        using var applyStages = new EquipmentApplyStages8577();
+        long applyStarted = transactionClock.ElapsedMilliseconds;
+        var applied = ApplyConfirmed();
         if (verifyPlay is not null)
             Console.WriteLine("INFO armed-play stage=stock-apply; codes=["
                 + string.Join(",", applied.Blockers.Select(ArmedPlayDiagnosticCode).Distinct().Order().Take(12)) + "]");
         Console.WriteLine("INFO equipment Apply returned elapsed_ms=" + transactionClock.ElapsedMilliseconds
             + " canceled=" + timeout.IsCancellationRequested + " outcome=" + applied.Outcome
-            + " archive_reputation_reuse=" + reputationReads.ArchiveHits8568);
+            + " apply_only_ms=" + (transactionClock.ElapsedMilliseconds - applyStarted)
+            + " selected_replays=" + applyStages.SelectedReplays
+            + " archive_reputation_reuse=" + reputationReads.ArchiveHits8568
+            + " reviewed_apply=" + useReviewedApply
+            + " verified_archive_projection_reads=" + verifiedArchiveReads4807
+            + " apply_reputation_reuse=" + (reputationReads.Hits - reputationReuseBeforeApply8562)
+            + " apply_archive_reputation_reuse=" + (reputationReads.ArchiveHits8568 - archiveReuseBeforeApply8568));
         if (applied.Value is null && timeout.IsCancellationRequested)
         {
             AssertCanceledCompletionWorkspaceUnchanged8570(runtime, store, owner, original, files,
@@ -539,24 +714,44 @@ internal static partial class AfterRunAuthorityHarness
         Require(applied.Value is { CharacterCreated: true } && applied.Blockers.Count == 0,
             "Owner-bound equipment Career Apply failed: " + string.Join(",", applied.Blockers));
         int archiveReuseAtCommit8568 = reputationReads.ArchiveHits8568;
-        Require(archiveReuseAtCommit8568 > 0,
-            "Successful Apply never exercised guarded reputation reuse inside its new candidate archive replay.");
+        if (useReviewedApply)
+        {
+            Require(applyStages.SelectedReplays == 0,
+                "The confirmed reviewed Apply repeated its selected calculation.");
+            Require(verifiedArchiveReads4807 > 0,
+                "Successful reviewed Apply never read a verified candidate archive projection.");
+            Require(reputationReads.Hits == reputationReuseBeforeApply8562
+                && archiveReuseAtCommit8568 == archiveReuseBeforeApply8568,
+                "Successful reviewed Apply unexpectedly reused reputation instead of its verified projection.");
+        }
+        else
+        {
+            Require(archiveReuseAtCommit8568 > 0,
+                "Successful Apply never exercised guarded reputation reuse inside its new candidate archive replay.");
+        }
         var receipt = applied.Value!;
         Require(receipt.PreviousContentRevision == original.ContentRevision
             && receipt.ContentRevision == original.ContentRevision + 1 && receipt.SavedRevision == receipt.ContentRevision
             && receipt.RawCharacterXmlDigest == projected.ExpectedResultRawCharacterXmlDigest,
             "Completion was not one exact atomic saved revision.");
         var saved = ReadOriginalOwner();
+        Console.WriteLine("INFO equipment cold read elapsed_ms=" + transactionClock.ElapsedMilliseconds
+            + " selected_replays=" + applyStages.SelectedReplays);
+        if (useReviewedApply)
+            Require(applyStages.SelectedReplays > 0, "Cold read did not independently verify the selected calculation.");
+        applyStages.Dispose();
         Require(saved.Success && saved.Value is not null, "Applied equipment character could not be read back: " + saved.Outcome);
         var savedWeapon = VerifySavedEquipment8552(saved.Value!, runtime.Services.GetRequiredService<ICharacterSourceDataResolver>(), receipt.RawCharacterXmlDigest);
         var savedFiles = CompletionFiles(runtime);
         var finalization = runtime.Services.GetRequiredService<IOwnerBoundCharacterCreationFinalizationService>();
         var recovered = finalization.LookupReceipt(owner, new(runtime.Id, EquipmentCareerKey8552));
+        Console.WriteLine("INFO equipment receipt lookup elapsed_ms=" + transactionClock.ElapsedMilliseconds);
         Require(recovered.Value?.ReceiptDigest == receipt.ReceiptDigest, "Exact completion receipt could not be recovered read-only.");
         Require(reputationReads.ArchiveHits8568 == archiveReuseAtCommit8568,
             "Ordinary saved read/receipt recovery borrowed a live candidate archive review.");
         AssertCompletionFilesUnchanged(runtime, savedFiles);
         await HydrateEquipmentCompletion8552Async(runtime, owners, saved.Value!, expectedCreated: true);
+        Console.WriteLine("INFO equipment coordinator reopen elapsed_ms=" + transactionClock.ElapsedMilliseconds);
         Console.WriteLine("PASS atomic equipment Apply, exact saved stock/rounds, read-only receipt recovery and native coordinator reopen");
         if (verifyPlay is not null)
         {
@@ -570,7 +765,8 @@ internal static partial class AfterRunAuthorityHarness
         Console.WriteLine("PASS separate-process equipment Career reopen preserves the exact saved character and receipt without mutation; synthetic campaign, no provider or physical-device claim");
     }
 
-    private static CharacterWeaponFireState VerifySavedEquipment8552(WorkspaceStoredDocument stored, ICharacterSourceDataResolver resolver, string expectedRaw)
+    private static CharacterWeaponFireState VerifySavedEquipment8552(WorkspaceStoredDocument stored, ICharacterSourceDataResolver resolver, string expectedRaw,
+        object? priorityGrants = null)
     {
         string xml = stored.Document.Content;
         var root = XElement.Parse(xml);
@@ -580,7 +776,7 @@ internal static partial class AfterRunAuthorityHarness
             && root.Element("armors")?.Elements("armor").Count() == 1,
             "Saved equipment graph differs from the exact committed Career result.");
         var diagnostics = new List<SessionPlayDiagnostic>();
-        object?[] arguments = [root, xml, resolver, diagnostics, null, null];
+        object?[] arguments = [root, xml, resolver, diagnostics, null, priorityGrants];
         var method = typeof(CharacterCreationCompletionPlanner).Assembly.GetType(
             "Chummer.Application.Session.SessionPlayWeaponAuthority", true)!
             .GetMethod("ResolveForPhysicalRoutine3828", BindingFlags.Static | BindingFlags.NonPublic)!;

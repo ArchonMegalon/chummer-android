@@ -20,7 +20,7 @@ internal sealed partial class Sr5LocalPlayPanel
         var actions = frame.Actions.Where(a => (a.EventType is SessionEventTypes.ResourceSpend or SessionEventTypes.ResourceRestore)
             && a.Payload.TryGetValue("trackerId", out var tracker) && tracker.StringValue == "edge").Take(2).ToList();
         if (play.Condition5412 is { Current.Health: not SessionPlayCrashHealth.Conscious }
-            || _quickWeaponsContext != frame.Context || _quickWeapons is null) return actions;
+            || !HasEquipmentObservation(frame) || _quickWeapons is null) return actions;
         var primary = WorkingPlayFavorites(frame)?.PrimaryWeaponId;
         var visible = new Sr5QuickActionsSource(frame, _quickWeapons).EquippedAmmunition(primary)
             .Take(3).Select(w => w.Identity.WeaponId).ToHashSet();
@@ -56,11 +56,16 @@ internal sealed partial class Sr5LocalPlayPanel
         }
         overview.Add(NativeTheme.Eyebrow(PlayText("Equipped ammunition")));
         var favorites = WorkingPlayFavorites(frame);
-        var equipment = _quickWeaponsContext == frame.Context ? _quickWeapons : null;
+        bool observed = HasEquipmentObservation(frame);
+        var equipment = observed ? _quickWeapons : null;
         var ammunition = new Sr5QuickActionsSource(frame, equipment)
             .EquippedAmmunition(favorites?.PrimaryWeaponId);
-        if (play.Weapons.Count > 0 && equipment is null)
-            overview.Add(NativeTheme.Body(PlayText("Equipped ammunition is unavailable. Reload Play."), NativeTheme.Muted));
+        if (equipment is null)
+        {
+            var unavailable = NativeTheme.Body(Sr5QuickActionsText.EquipmentHint(observed), NativeTheme.Muted);
+            unavailable.AutomationId = "sr5-local-play-overview-ammo-unavailable";
+            overview.Add(unavailable);
+        }
         else if (ammunition.Count == 0)
         {
             var empty = NativeTheme.Body(PlayText("No equipped weapon has a current ammunition total."), NativeTheme.Muted);
@@ -79,6 +84,7 @@ internal sealed partial class Sr5LocalPlayPanel
             if (ammunition.Count > 3)
                 overview.Add(NativeTheme.Body(PlayText("Open all Play actions for more ammunition and pools."), NativeTheme.Muted));
         }
+        overview.Add(EquipmentOverviewButton(presenter, frame));
         overview.Add(NativeTheme.Eyebrow(PlayText("Current skill pools · tap for source details")));
         // A pinned Perception card already exposes this pool and its existing
         // review. Keep that action in Favorites instead of adding it twice.

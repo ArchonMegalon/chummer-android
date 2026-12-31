@@ -143,14 +143,34 @@ internal static class Program
             await AfterRunAuthorityHarness.RunModularMountReviewAsync(args[1]);
             return;
         }
+        if (args is ["--local-play-ammunition-departure"])
+        {
+            await AfterRunAuthorityHarness.RunAmmunitionPreviewDepartureAsync();
+            return;
+        }
         if (args is ["--local-play-armed-native", _])
         {
             await AfterRunAuthorityHarness.RunLocalNativeArmedPlayAsync(args[1]);
             return;
         }
+        if (args is ["--local-play-armed-reviewed", _])
+        {
+            await AfterRunAuthorityHarness.RunLocalReviewedArmedPlayAsync(args[1]);
+            return;
+        }
+        if (args is ["--local-play-armed-cancel-preview", _])
+        {
+            await AfterRunAuthorityHarness.RunLocalArmedCancelPreviewAsync(args[1]);
+            return;
+        }
         if (args is ["--local-play-armed-manual", _])
         {
             await AfterRunAuthorityHarness.RunLocalManualArmedPlayAsync(args[1]);
+            return;
+        }
+        if (args is ["--local-play-armed-mixed", _])
+        {
+            await AfterRunAuthorityHarness.RunLocalManualArmedPlayAsync(args[1], mixedGear: true);
             return;
         }
         if (args is ["--local-play-armed-import-refusal", _, _])
@@ -498,6 +518,36 @@ if (args.Length == 3 && args[0] == "--before-run-contacts-cloned-local")
         if (args.Length == 1 && args[0] == "--completion-identity-preservation")
         {
             AfterRunAuthorityHarness.RunIdentityPreservation8546();
+            return;
+        }
+        if (args is ["--completion-face-native-content-root", var faceRoot])
+        {
+            await AfterRunAuthorityHarness.RunCompletionQualityFaceAsync(faceRoot);
+            return;
+        }
+        if (args is ["--completion-grants-native-content-root", var grantsRoot])
+        {
+            await AfterRunAuthorityHarness.RunCompletionMagicFoundationCasesAsync(grantsRoot);
+            return;
+        }
+        if (args is ["--completion-samurai-native-content-root", var samuraiRoot])
+        {
+            await AfterRunAuthorityHarness.RunCompletionQualitySamuraiAsync(samuraiRoot);
+            return;
+        }
+        if (args is ["--completion-mage-native-content-root", var mageRoot])
+        {
+            await AfterRunAuthorityHarness.RunCompletionQualityMageAsync(mageRoot);
+            return;
+        }
+        if (args is ["--completion-adept-native-content-root", var adeptRoot])
+        {
+            await AfterRunAuthorityHarness.RunCompletionQualityAdeptAsync(adeptRoot);
+            return;
+        }
+        if (args is ["--completion-technomancer-native-content-root", var technomancerRoot])
+        {
+            await AfterRunAuthorityHarness.RunCompletionQualityTechnomancerAsync(technomancerRoot);
             return;
         }
         if (args is ["--completion-quality-native-content-root", var qualityRoot, var qualityCase] &&
