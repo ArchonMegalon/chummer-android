@@ -1829,31 +1829,72 @@ internal static partial class AfterRunAuthorityHarness
                 && editor.Candidates[0].Quote.CanSettle && editor.Candidates[0].Quote.KarmaBefore == 38,
             "The real Core service did not quote the registered proposal against the rewarded character.");
         var navigation = new NavigationPage(rewardPage);
+        // Join real lifecycle callbacks before exercising appearance-guarded review actions.
+        async Task AppearReviewPageAsync(NativePageBase page, string stage)
+        {
+            Require(ReferenceEquals(SynchronizationContext.Current, ui) && !ui.IsDispatchRequired,
+                "Review lifecycle left the managed UI context: " + stage);
+            await ui.DrainDispatchedAsyncVoidAsync();
+            Require(navigation.Navigation.ModalStack.Count == 0
+                    && ReferenceEquals(navigation.Navigation.NavigationStack.LastOrDefault(), page),
+                "Review page is not the active navigation top: " + stage);
+            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+            await ui.DrainDispatchedAsyncVoidAsync();
+            Require(IssuedPageField<int>(page, "_subscribed") != 0,
+                "Review page has no live appearance: " + stage);
+        }
+        async Task AdvanceReviewPageAsync(NativePageBase page, string action, string stage)
+        {
+            Require(ReferenceEquals(SynchronizationContext.Current, ui) && !ui.IsDispatchRequired,
+                "Review action left the managed UI context: " + stage);
+            try
+            {
+                await InvokePageActionAsync(page, action);
+                await ui.DrainDispatchedAsyncVoidAsync();
+                Require(!ReferenceEquals(navigation.CurrentPage, page),
+                    "Native review did not advance after " + action + ": " + stage);
+            }
+            finally
+            {
+                IssuedPageLifecycle(page, "OnDisappearing");
+                await ui.DrainDispatchedAsyncVoidAsync();
+            }
+        }
         await rewardPage.OpenConsequencesAsync(default);
         Require(navigation.CurrentPage is Sr5AfterRunSettlementWizardPage, "No governed proposal page.");
+        var proposalPage = (Sr5AfterRunSettlementWizardPage)navigation.CurrentPage;
+        await AppearReviewPageAsync(proposalPage, "proposal");
         Require(PageButton(navigation.CurrentPage, "sr5-after-run-open-rewards").IsEnabled,
             "The exact available proposal cannot be selected.");
-        await InvokePageActionAsync(navigation.CurrentPage, "OpenRewardsAsync");
+        Require((bool)typeof(Sr5AfterRunSettlementWizardPage)
+                .GetMethod("CanOpenReview", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(proposalPage, null)!,
+            "The live proposal failed review admission; check current owner and captured review origin.");
+        await AdvanceReviewPageAsync(proposalPage, "OpenRewardsAsync", "proposal");
         bool claimedSigned = DescendantLabels(((ScrollView)((ContentPage)navigation.CurrentPage).Content!).Content)
             .Any(label => label.Text?.Contains("signed run context", StringComparison.Ordinal) == true);
         foreach (string stage in new[] { "rewards", "consequences", "contacts", "gm", "owner" })
         {
             Require(navigation.CurrentPage is Sr5AfterRunSettlementStagePage,
                 "Missing native review stage: " + stage);
+            var stagePage = (Sr5AfterRunSettlementStagePage)navigation.CurrentPage;
+            await AppearReviewPageAsync(stagePage, stage);
             var button = ((VerticalStackLayout)((ScrollView)((ContentPage)navigation.CurrentPage).Content!).Content).Children
                 .OfType<Button>().Single(control => control.AutomationId?.StartsWith("sr5-after-run-acknowledge-", StringComparison.Ordinal) == true);
+            string stageToken = stage switch { "gm" => "gm-review", "owner" => "owner-review", _ => stage };
+            Require(button.AutomationId == "sr5-after-run-acknowledge-" + stageToken,
+                "Unexpected native review stage: " + stage + " (" + button.AutomationId + ")");
             Require(button.IsEnabled, "Exact governed review is disabled: " + stage);
             RequireSameRewardDocument(rewarded, store.Get(runtime.Id).Value!);
-            await InvokePageActionAsync(navigation.CurrentPage, "ContinueAsync");
+            await AdvanceReviewPageAsync(stagePage, "ContinueAsync", stage);
         }
         Require(navigation.CurrentPage is Sr5AfterRunSettlementReviewPage, "The six acknowledgements did not lead to final review.");
         var reviewPage = (Sr5AfterRunSettlementReviewPage)navigation.CurrentPage;
+        await AppearReviewPageAsync(reviewPage, "final review");
         var draft = (Sr5AfterRunSettlementDraft)typeof(Sr5AfterRunSettlementReviewPage)
             .GetField("_draft", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(reviewPage)!;
         Require(draft.Acknowledgements.AllReviewed && draft.IsExact(), "Final review lost typed acknowledgements or plan identity.");
         Require(PageButton(reviewPage, "sr5-after-run-confirm").IsEnabled, "Exact final review is not confirmable.");
         RequireSameRewardDocument(rewarded, store.Get(runtime.Id).Value!);
-        await ui.BeginAsyncVoid(() => IssuedPageLifecycle(reviewPage, "OnAppearing"));
         try
         {
             await CheckPendingTransferSettlementAdmissionAsync(runtime, reward, draft, reviewPage);
