@@ -7,6 +7,7 @@ using Chummer.Contracts.Owners;
 using Chummer.Infrastructure.Workspaces;
 using Chummer.Presentation.Overview;
 using Microsoft.Maui.Controls;
+using Microsoft.Maui.Controls.Internals;
 
 internal static partial class AfterRunAuthorityHarness
 {
@@ -969,7 +970,10 @@ internal static partial class AfterRunAuthorityHarness
         Sr5CareerQualityCoordinator authority, Sr5CareerQualityCheckpointStore journal,
         ISr5CareerQualityCheckpointAuthority live)
     {
-        var page = new Sr5CareerQualityWizardPage(runtime.Coordinator, editor, authority, journal, live);
+        var presenter = new RunnerSessionSr5CareerQualityPresenter(runtime.Coordinator);
+        var observed = new DelayedCareerQualityReviewPresenter(presenter);
+        var resumeAuthority = new Sr5CareerQualityCoordinator(observed, presenter);
+        var page = new Sr5CareerQualityWizardPage(runtime.Coordinator, editor, resumeAuthority, journal, live);
         var navigation = new NavigationPage(new ContentPage());
         await navigation.PushAsync(page, false);
         var window = new Window(navigation);
@@ -993,14 +997,77 @@ internal static partial class AfterRunAuthorityHarness
             "A checkpointed review admitted a late search callback.");
         var resume = MinimalVisible(page).OfType<Button>().Single(x => x.AutomationId == "sr5-career-quality-resume");
         Require(resume.IsEnabled, "Full-catalog exact review cannot resume after an empty search.");
+        var files = new FileWorkspaceStore(runtime.StateDirectory);
+        byte[] before = JsonSerializer.SerializeToUtf8Bytes(files.Get(runtime.Id).Value);
+        string retained = JsonSerializer.Serialize(checkpoint);
+        foreach (string cover in new[] { "page", "modal", "retired" })
+        {
+            var covering = new ContentPage();
+            long appearance = IssuedPageField<long>(page, "_appearanceGeneration");
+            var proxy = (NavigationProxy)page.Navigation;
+            var originalNavigation = proxy.Inner;
+            // Delay Disappearing for stack covers: a queued click must also
+            // check actual presentation while the old appearance is still live.
+            if (cover == "page") await navigation.PushAsync(covering, false);
+            else if (cover == "modal")
+                proxy.Inner = new QualityResumeModalNavigation(navigation.Navigation.NavigationStack, covering);
+            else IssuedPageLifecycle(page, "OnDisappearing");
+            Require(cover == "retired" || IssuedPageField<int>(page, "_subscribed") != 0
+                && IssuedPageField<long>(page, "_appearanceGeneration") == appearance,
+                "Stack coverage must retain the accepted appearance to exercise navigation guards.");
+            var stack = navigation.Navigation.NavigationStack.ToArray();
+            var modals = page.Navigation.ModalStack.ToArray();
+            resume.IsEnabled = true; // An already queued click may outlive its enabled state.
+            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)resume).SendClicked()));
+            Require(navigation.Navigation.NavigationStack.SequenceEqual(stack)
+                && page.Navigation.ModalStack.SequenceEqual(modals)
+                && ReferenceEquals(navigation.CurrentPage, stack[^1])
+                && journal.TryRead(out var held, out blocker) && JsonSerializer.Serialize(held) == retained
+                && before.SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(files.Get(runtime.Id).Value))
+                && ReferenceEquals(SelectedCareerQualityQuote(page), restored)
+                && observed.ReviewCalls == 0 && observed.ConfirmCalls == 0 && observed.CorrectionCalls == 0
+                && alerts.Titles.Count == 0,
+                $"A {cover}-covered stale Resume changed the stack, retained review, receipts or runner, or dispatched.");
+            if (cover == "page") await navigation.PopAsync(false);
+            else if (cover == "modal") proxy.Inner = originalNavigation;
+            if (cover != "retired") IssuedPageLifecycle(page, "OnDisappearing");
+            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+            restored = SelectedCareerQualityQuote(page);
+            Require(resume.IsEnabled, "Re-entry lost the retained review's normal Resume action.");
+        }
         await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)resume).SendClicked()));
         Require(navigation.CurrentPage is Sr5CareerQualityReviewPage resumed
             && Sr5CareerQualityCheckpoint.QuotesMatch(((Sr5CareerQualityDraft)typeof(Sr5CareerQualityReviewPage)
                 .GetField("_draft", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(resumed)!).Review.Quote, selected),
             "Resume navigated with a different level or operation.");
+        Require(journal.TryRead(out var resumedCheckpoint, out blocker)
+            && JsonSerializer.Serialize(resumedCheckpoint) == retained
+            && before.SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(files.Get(runtime.Id).Value))
+            && observed.ReviewCalls == 0 && observed.ConfirmCalls == 0 && observed.CorrectionCalls == 0,
+            "Visible Resume changed the retained review, receipts or runner, or dispatched a new operation.");
         Require(journal.TryDeleteReviewed(Sr5CareerQualityCheckpointCas.From(checkpoint), out blocker), blocker);
         foreach (var openPage in navigation.Navigation.NavigationStack.OfType<NativePageBase>())
             IssuedPageLifecycle(openPage, "OnDisappearing");
+    }
+
+    // Supply only modal presence to the isolated UI fixture; stale callbacks
+    // must not request navigation or depend on a platform modal transport.
+    private sealed class QualityResumeModalNavigation(IReadOnlyList<Page> stack, Page modal) : INavigation
+    {
+        public IReadOnlyList<Page> NavigationStack => stack;
+        public IReadOnlyList<Page> ModalStack => [modal];
+        public void InsertPageBefore(Page page, Page before) => throw new NotSupportedException();
+        public void RemovePage(Page page) => throw new NotSupportedException();
+        public Task<Page> PopAsync() => throw new NotSupportedException();
+        public Task<Page> PopAsync(bool animated) => throw new NotSupportedException();
+        public Task<Page> PopModalAsync() => throw new NotSupportedException();
+        public Task<Page> PopModalAsync(bool animated) => throw new NotSupportedException();
+        public Task PopToRootAsync() => throw new NotSupportedException();
+        public Task PopToRootAsync(bool animated) => throw new NotSupportedException();
+        public Task PushAsync(Page page) => throw new NotSupportedException();
+        public Task PushAsync(Page page, bool animated) => throw new NotSupportedException();
+        public Task PushModalAsync(Page page) => throw new NotSupportedException();
+        public Task PushModalAsync(Page page, bool animated) => throw new NotSupportedException();
     }
 
     private static async Task AssertCareerQualityRecoveryDisplayAsync(IssuedPageUiContext ui,
