@@ -131,10 +131,15 @@ public sealed partial class Sr5DowntimeTrainingCompletionPage
         await RecoverSkillGroupAsync(completingApply: true);
     }
 
-    private async Task RecoverSkillGroupAsync(bool completingApply)
+    private async Task RecoverSkillGroupAsync(bool completingApply, CancellationToken token = default)
     {
-        if (!await ReadTrainingPlanAsync(completingApply: completingApply)) return;
+        if (!await ReadTrainingPlanAsync(token, completingApply)) return;
         if (_plan.SkillGroupAdvancement is not { } link || _groupCareer is null) return;
+        var plan = _plan;
+        var career = _groupCareer;
+        var checkpoints = _groupCheckpoints;
+        bool Current() => completingApply || (!token.IsCancellationRequested && ReferenceEquals(_plan, plan)
+            && ReferenceEquals(_groupCareer, career) && ReferenceEquals(_groupCheckpoints, checkpoints));
         if (link.Receipt is not null)
         {
             AcknowledgeSkillGroupReceipt(link);
@@ -158,7 +163,8 @@ public sealed partial class Sr5DowntimeTrainingCompletionPage
         if (!retained)
         {
             _attempted = true;
-            var saved = await _groupCareer.LookupTrainingReceiptAsync(link.Checkpoint);
+            var saved = await career.LookupTrainingReceiptAsync(link.Checkpoint, token);
+            if (!Current()) return;
             RequireEntry();
             if (saved is not null)
             {
@@ -170,7 +176,8 @@ public sealed partial class Sr5DowntimeTrainingCompletionPage
             _status.Text = Text("The original skill-group checkpoint is missing or different. Core recovery requires its durable checkpoint. Preserve the plan and resolve the original Career operation; no action will be replayed.");
             return;
         }
-        var resolution = await _groupCareer.ResolveAsync(checkpoint, _groupCheckpoints!);
+        var resolution = await career.ResolveAsync(checkpoint, checkpoints!, token);
+        if (!Current()) return;
         RequireEntry();
         if (resolution.Status == Sr5CareerSkillGroupRecoveryStatus.OutcomeUnknown)
         { _attempted = true; _status.Text = Text(resolution.Message); return; }

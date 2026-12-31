@@ -1393,6 +1393,7 @@ internal static partial class AfterRunAuthorityHarness
                     && (saved.Document.AuxiliaryState.CharacterCareerReputationReceipts?.Count ?? 0) == 0,
                 "Appearance recovery wrote the character.");
             await NativeReputationPreviewCancellationAsync(runtime, model, gate);
+            await NativeReputationHeldPreviewCancellationAsync(runtime, model, gate);
         }
         finally
         {
@@ -1400,6 +1401,7 @@ internal static partial class AfterRunAuthorityHarness
             try { await first; } catch (OperationCanceledException) { }
             if (second is not null) try { await second; } catch (OperationCanceledException) { }
             gate?.Release.Dispose();
+            gate?.PreviewRelease.Dispose();
         }
         Console.WriteLine("PASS overlapping native reputation appearances drain old read and freshly enable the returning page");
     }
@@ -1449,11 +1451,94 @@ internal static partial class AfterRunAuthorityHarness
         Console.WriteLine("PASS canceled reputation preview stops after read without preview, commit or state changes");
     }
 
+    private static async Task NativeReputationHeldPreviewCancellationAsync(NativeRewardRuntime runtime,
+        Sr5CareerReputationPhoneModel model, BlockingNativeReputationRead gate)
+    {
+        var page = new Sr5CareerReputationWizardPage(runtime.Coordinator, model);
+        using var firstLifetime = InstallManagedReputationLifetime(page);
+        await InvokeTokenPageActionAsync(page, "PrepareForAppearanceRefreshAsync", firstLifetime.Token);
+        Require(model.UpdateDraft(new("1", "", "", "Held canceled preview")), "Held preview draft is unavailable.");
+        var draft = model.Draft;
+        var snapshot = model.Snapshot;
+        Guid operation = model.OperationId;
+        var presenter = runtime.Presenter.State;
+        var store = new FileWorkspaceStore(runtime.StateDirectory);
+        var original = store.Get(runtime.Id).Value!;
+        string journal = ReputationJournalBytes(runtime);
+        int reads = gate.Reads, previews = gate.Previews, commits = gate.Commits, lookups = gate.Lookups;
+        Task? preview = null, returning = null;
+        try
+        {
+            // Hold a valid Core result, not the preceding read. Cancellation cannot stop Core itself.
+            gate.ArmNextPreview();
+            preview = model.PreviewAsync(culture: CultureInfo.InvariantCulture, token: firstLifetime.Token);
+            await gate.PreviewEntered.Task.WaitAsync(TimeSpan.FromSeconds(15));
+            Require(gate.LastPreviewOutcome == CharacterCareerReputationOutcome.Available,
+                "SETUP: held Core preview did not produce an available result.");
+            typeof(Sr5CareerReputationWizardPage).GetMethod("OnDisappearing", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .Invoke(page, null);
+            Require(firstLifetime.IsCancellationRequested, "Departure did not cancel the held preview.");
+            var nextLifetime = InstallManagedReputationLifetime(page);
+            returning = InvokeTokenPageActionAsync(page, "PrepareForAppearanceRefreshAsync", nextLifetime.Token);
+            Require(!returning.IsCompleted && !ReputationButton(page, "preview").IsEnabled,
+                "Reentry accepted a busy preview as successful appearance preparation.");
+
+            // Keep the new observation held while the old presenter callback returns.
+            gate.ArmNextRead();
+            gate.PreviewRelease.Set();
+            await preview.WaitAsync(TimeSpan.FromSeconds(15));
+            await gate.Entered.Task.WaitAsync(TimeSpan.FromSeconds(15));
+            ReputationField<Sr5CareerReputationView>(page, "_view").Refresh();
+            Require(!returning.IsCompleted && model.Review is null && !model.CanConfirm
+                    && model.Snapshot == snapshot && model.Draft == draft && model.OperationId == operation
+                    && !ReputationButton(page, "confirm").IsEnabled
+                    && runtime.Presenter.State == presenter,
+                "A canceled preview's late return exposed review or replaced the current presenter.");
+            gate.Release.Set();
+            await returning.WaitAsync(TimeSpan.FromSeconds(15));
+            await model.ConfirmAsync();
+            Require(!model.IsBusy && model.CanEdit && model.Review is null && !model.CanConfirm
+                    && !model.HasRetainedIntent && model.Checkpoint is null
+                    && model.Status == Sr5CareerReputationPhoneStatus.Editing
+                    && model.Draft == draft && model.OperationId == operation
+                    && ReputationButton(page, "preview").IsEnabled,
+                "Returning appearance retained a canceled review or stranded editing.");
+            Require(gate.Reads == reads + 2 && gate.Previews == previews + 1
+                    && gate.Commits == commits && gate.Lookups == lookups,
+                "Canceled preview/reentry skipped fresh observation or dispatched a mutation/recovery.");
+            RequireSameRewardDocument(original, store.Get(runtime.Id).Value!);
+            Require(ReputationJournalBytes(runtime) == journal && runtime.Presenter.State == presenter,
+                "Canceled preview/reentry changed durable or presenter state.");
+
+            await model.PreviewAsync(culture: CultureInfo.InvariantCulture, token: nextLifetime.Token);
+            Require(model.CanConfirm && model.OperationId == operation && model.Draft == draft,
+                "The returning appearance could not create a fresh explicit review.");
+            model.CancelReview();
+            Require(gate.Commits == commits && gate.Lookups == lookups
+                    && ReputationJournalBytes(runtime) == journal,
+                "Fresh review after reentry dispatched or journaled a mutation.");
+        }
+        finally
+        {
+            gate.PreviewRelease.Set();
+            gate.Release.Set();
+            if (preview is not null) await preview;
+            if (returning is not null) try { await returning; } catch (OperationCanceledException) { }
+            typeof(Sr5CareerReputationWizardPage).GetMethod("OnDisappearing", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .Invoke(page, null);
+        }
+        Console.WriteLine("PASS held Core reputation preview cannot revive canceled review; reentry observes afresh without dispatch");
+    }
+
     private sealed class BlockingNativeReputationRead(ICharacterCareerReputationService inner) : ICharacterCareerReputationService
     {
         public TaskCompletionSource Entered { get; private set; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public readonly ManualResetEventSlim Release = new(false);
-        public int Reads, Previews, Commits;
+        public int Reads, Previews, Commits, Lookups;
+        public TaskCompletionSource PreviewEntered { get; private set; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public readonly ManualResetEventSlim PreviewRelease = new(false);
+        public CharacterCareerReputationOutcome? LastPreviewOutcome { get; private set; }
+        private int _previewToBlock = -1;
         public CharacterCareerReputationOutcome? LastReadOutcome { get; private set; }
         private int _readToBlock = 1;
 
@@ -1462,6 +1547,13 @@ internal static partial class AfterRunAuthorityHarness
             Entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
             Release.Reset();
             _readToBlock = Reads + 1;
+        }
+
+        public void ArmNextPreview()
+        {
+            PreviewEntered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            PreviewRelease.Reset();
+            _previewToBlock = Previews + 1;
         }
 
         public CharacterCareerReputationReadResult Read(CharacterWorkspaceId id)
@@ -1477,8 +1569,15 @@ internal static partial class AfterRunAuthorityHarness
         }
         public CharacterCareerReputationPreviewResult Preview(CharacterCareerReputationRequest request)
         {
-            Interlocked.Increment(ref Previews);
-            return inner.Preview(request);
+            int preview = Interlocked.Increment(ref Previews);
+            var result = inner.Preview(request);
+            LastPreviewOutcome = result.Outcome;
+            if (preview == _previewToBlock)
+            {
+                PreviewEntered.SetResult();
+                if (!PreviewRelease.Wait(TimeSpan.FromSeconds(15))) throw new TimeoutException("Controlled preview gate was not released.");
+            }
+            return result;
         }
         public CharacterCareerReputationResult Commit(CharacterCareerReputationCommand command, CancellationToken token = default)
         {
@@ -1486,7 +1585,10 @@ internal static partial class AfterRunAuthorityHarness
             return inner.Commit(command, token);
         }
         public CharacterCareerReputationResult Lookup(CharacterWorkspaceId id, Guid operation, string digest)
-            => inner.Lookup(id, operation, digest);
+        {
+            Interlocked.Increment(ref Lookups);
+            return inner.Lookup(id, operation, digest);
+        }
     }
 
     // Exercise actual page preparation/departure with a controlled managed

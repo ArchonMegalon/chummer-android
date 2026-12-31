@@ -152,6 +152,98 @@ internal static partial class AfterRunAuthorityHarness
         }
 
         EnterAmmunition();
+        // A price read has no uncertain write to reconcile and must not reload the catalog.
+        var previewScreen = Screen();
+        var previewInput = previewScreen.Input!;
+        await ClickId("sr5-career-gear-preview");
+        var previousReview = (CareerGearPurchaseReview)Field("_review")!;
+        var previousConfirm = Find<Button>("sr5-career-gear-confirm");
+        await ClickId("sr5-career-gear-cancel");
+        int catalogReads = 0, previews = 0, previewCommits = 0, previewLookups = 0;
+        bool failPreview = true;
+        Action? duringPreview = null;
+        var previewService = DispatchProxy.Create<ICharacterCareerGearPurchaseService, GearPurchaseFailureProbe>();
+        ((GearPurchaseFailureProbe)(object)previewService).Dispatch = (method, args) =>
+        {
+            if (method.Name == nameof(ICharacterCareerGearPurchaseService.QueryCatalog)) catalogReads++;
+            if (method.Name == nameof(ICharacterCareerGearPurchaseService.Preview))
+            {
+                previews++;
+                if (failPreview)
+                {
+                    duringPreview?.Invoke();
+                    throw new IOException("Injected private Core price preview failure.");
+                }
+            }
+            if (method.Name == nameof(ICharacterCareerGearPurchaseService.Commit))
+            {
+                previewCommits++;
+                throw new InvalidOperationException("A price preview must not commit.");
+            }
+            if (method.Name == nameof(ICharacterCareerGearPurchaseService.Lookup))
+            {
+                previewLookups++;
+                throw new InvalidOperationException("A price preview must not reconcile a purchase.");
+            }
+            return method.Invoke(originalService, args);
+        };
+        serviceField.SetValue(coordinator, previewService);
+        try
+        {
+            await ClickId("sr5-career-gear-preview");
+            Require(catalogReads == 0 && previews == 1 && previewCommits == 0 && previewLookups == 0
+                && ReferenceEquals(Screen(), previewScreen) && ReferenceEquals(Screen().Input, previewInput)
+                && Field("_review") is null && Field("_completedPurchase") is null
+                && !Has("sr5-career-gear-confirm") && Find<Button>("sr5-career-gear-preview").IsEnabled
+                && Find<Button>("sr5-career-gear-reload").IsEnabled
+                && Find<Entry>("sr5-career-gear-quantity").Text == previewInput.Quantity
+                && Find<Entry>("sr5-career-gear-markup").Text == previewInput.MarkupPercent
+                && Find<Picker>("sr5-career-gear-ammunition-category").SelectedItem?.ToString()
+                    == previewInput.Ammunition!.WeaponCategory
+                && (!previewInput.Row.Options.BlackMarketDiscount.Supported
+                    || Find<CheckBox>("sr5-career-gear-discount").IsChecked == previewInput.BlackMarketDiscount)
+                && Find<Label>("sr5-career-gear-notice").Text == Sr5CareerFlowStrings.Text(
+                    "This purchase could not be quoted. Reopen the catalog or choose another item.")
+                && journal.Read(entry.Owner, entry.Runner.WorkspaceId) is null,
+                "A failed preview must retain all current edits, discard the quote, show safe localized copy, and offer explicit retry or reload without reads or writes.");
+            await Click(previousConfirm);
+            Require(await coordinator.ConfirmCareerGearPurchaseAsync(previousReview, () => true, default) is null,
+                "An earlier review cannot confirm after the failed price check.");
+            Require(catalogReads == 0 && previews == 1 && previewCommits == 0 && previewLookups == 0,
+                "A failed price check must not automatically retry, reload, reconcile, or commit.");
+            RequireSameRewardDocument(before, store.Get(runtime.Id).Value!);
+
+            failPreview = false;
+            await ClickId("sr5-career-gear-preview");
+            var retriedReview = (CareerGearPurchaseReview)Field("_review")!;
+            Require(catalogReads == 0 && previews == 2 && previewCommits == 0 && previewLookups == 0
+                && ReferenceEquals(retriedReview.Screen, previewScreen)
+                && retriedReview.SelectionVersion == previewScreen.SelectionVersion
+                && retriedReview.Preview.Command.Request.OperationId != previousReview.Preview.Command.Request.OperationId
+                && !retriedReview.Preview.Command.ExplicitlyConfirmed && Has("sr5-career-gear-confirm"),
+                "Only an explicit new Core preview may offer confirmation, using a fresh unconfirmed command and the retained selection.");
+            await ClickId("sr5-career-gear-cancel");
+
+            failPreview = true;
+            duringPreview = () => Require(coordinator.ConfigureCareerGearPurchase(previewScreen,
+                previewInput.Rating, previewInput.Quantity, previewInput.MarkupPercent,
+                previewInput.BlackMarketDiscount, previewInput.Ammunition),
+                "SETUP: change the selection version during the failed preview, even with equal values.");
+            await ClickId("sr5-career-gear-preview");
+            Require(catalogReads == 0 && previews == 3 && previewCommits == 0 && previewLookups == 0
+                && Field("_screen") is null && Field("_review") is null
+                && Has("sr5-career-gear-unavailable") && !Has("sr5-career-gear-preview")
+                && !Has("sr5-career-gear-confirm") && Find<Button>("sr5-career-gear-reload").IsEnabled,
+                "A selection change during a failed preview must fail closed until an explicit reload.");
+            RequireSameRewardDocument(before, store.Get(runtime.Id).Value!);
+            await ClickId("sr5-career-gear-reload");
+            Require(catalogReads == 1 && previews == 3 && previewCommits == 0 && previewLookups == 0
+                && Screen().Input is not null && Field("_review") is null && !Has("sr5-career-gear-confirm"),
+                "Only an explicit reload may reread the catalog; it must not review or dispatch a purchase.");
+        }
+        finally { serviceField.SetValue(coordinator, originalService); }
+        Console.WriteLine("PASS failed gear price preview: no catalog reread or dispatch, edits retained, explicit fresh Core review, selection fence, explicit reload.");
+
         var entered = Screen().Input!;
         var failed = await FailConfirmation(CharacterCareerGearPurchaseOutcome.NotFound);
         Require(!ReferenceEquals(Screen(), failed.Screen), "NotApplied must load a fresh catalog screen.");
@@ -303,6 +395,17 @@ internal static partial class AfterRunAuthorityHarness
                                 ? ui.BeginAsyncVoid(() => ((IButtonController)Find(shop, buttonId)).SendClicked())
                                 : ui.BeginAsyncVoid(() => IssuedPageLifecycle(shop, "OnAppearing"));
                             Require(!loading.IsCompleted, "The gear read must wait for workspace activation.");
+                            if (buttonId is null or "sr5-career-gear-reload")
+                            {
+                                var filter = IssuedElements(shop).OfType<Entry>()
+                                    .Single(x => x.AutomationId == "sr5-career-gear-opening-search");
+                                Require(filter.IsEnabled && Field(shop, "_catalogWait") is not null,
+                                    "The catalog wait must allow typing and keep its progress feedback live.");
+                                filter.Text = "discard on departure";
+                            }
+                            else
+                                Require(Field(shop, "_openingSearch") is null,
+                                    "An item price preview must not offer a catalog filter.");
                             back = Find(shop, "sr5-career-gear-back");
                             Require(back.IsEnabled && ((ScrollView)shop.Content!).Content!.IsEnabled
                                 && IssuedElements(shop).OfType<ActivityIndicator>().Any(x => x.IsRunning)
@@ -315,13 +418,18 @@ internal static partial class AfterRunAuthorityHarness
                             Require(ReferenceEquals(navigation.CurrentPage, parent), "Back must leave without waiting for the gear read.");
                             IssuedPageLifecycle(shop, "OnDisappearing");
                             await loading.WaitAsync(TimeSpan.FromSeconds(5));
-                            Require(Field(shop, "_screen") is null && !(bool)Field(shop, "_busy")!,
+                            Require(Field(shop, "_screen") is null && !(bool)Field(shop, "_busy")!
+                                && Field(shop, "_openingSearch") is null && Field(shop, "_catalogWait") is null,
                                 "Leaving must discard the waiting screen and release its controls.");
                         }
                         finally { activation.Release(); }
                         await ui.DrainDispatchedAsyncVoidAsync();
                         await navigation.PushAsync(shop);
                         await Appear(shop);
+                        if (buttonId is null or "sr5-career-gear-reload")
+                            Require(string.IsNullOrEmpty(IssuedElements(shop).OfType<Entry>()
+                                .Single(x => x.AutomationId == "sr5-career-gear-search").Text),
+                                "A canceled catalog filter leaked into a later appearance.");
                         await Click(back);
                         Require(ReferenceEquals(navigation.CurrentPage, shop) && Find(shop, "sr5-career-gear-reload").IsEnabled,
                             "A detached Back button cannot leave or disable the next appearance.");
@@ -357,6 +465,34 @@ internal static partial class AfterRunAuthorityHarness
                         }
                         await CancelReadWait(null);
                         await CancelReadWait("sr5-career-gear-reload");
+
+                        await Click(Find(shop, "sr5-career-gear-next"));
+                        Require((int)Field(shop, "_catalogPage")! == 1,
+                            "SETUP: an opening search must reset a real later catalog page.");
+                        var activation = (SemaphoreSlim)Field(runtime.Coordinator, "_workspaceActivationGate")!;
+                        await activation.WaitAsync();
+                        Task loading;
+                        try
+                        {
+                            var reload = Find(shop, "sr5-career-gear-reload");
+                            loading = ui.BeginAsyncVoid(() => ((IButtonController)reload).SendClicked());
+                            var search = IssuedElements(shop).OfType<Entry>()
+                                .Single(x => x.AutomationId == "sr5-career-gear-opening-search");
+                            search.Text = "  no-such-gear-in-stock  ";
+                            Require(!loading.IsCompleted && Field(shop, "_screen") is null
+                                && !IssuedElements(shop).Any(x => x.AutomationId?.StartsWith("sr5-career-gear-select-", StringComparison.Ordinal) == true),
+                                "Filtering during reload must not show or select a stale item.");
+                        }
+                        finally { activation.Release(); }
+                        await JoinIssuedPageAsync(loading);
+                        Require(IssuedElements(shop).OfType<Entry>().Single(x => x.AutomationId == "sr5-career-gear-search")
+                                .Text == "no-such-gear-in-stock"
+                            && IssuedElements(shop).Any(x => x.AutomationId == "sr5-career-gear-empty")
+                            && Field(shop, "_catalogWait") is null && Field(shop, "_openingSearch") is null
+                            && (int)Field(shop, "_catalogPage")! == 0
+                            && Field(shop, "_screen") is CareerGearPurchaseScreen { Input: null, Pending: null },
+                            "The first verified catalog must apply the waiting filter without selecting or buying anything.");
+                        Console.WriteLine("PASS gear search during catalog load and cancellation.");
                     }
                     else await Appear(shop);
                     var screen = (CareerGearPurchaseScreen)Field(shop, "_screen")!;
@@ -364,6 +500,94 @@ internal static partial class AfterRunAuthorityHarness
                         "The real catalog must bind the original saved owner, runner and revision.");
                     if (!linked)
                     {
+                        var catalogRows = screen.CatalogResult!.Catalog!.Rows
+                            .OrderByDescending(row => CareerGearPurchaseScreen.CanSelect(row))
+                            .ThenBy(row => row.Name, StringComparer.CurrentCultureIgnoreCase)
+                            .ThenBy(row => row.SourceBook, StringComparer.CurrentCultureIgnoreCase).ToArray();
+                        Require(catalogRows.Length > 80, "SETUP: browse the actual full Core catalog across multiple pages.");
+                        void RequireCatalogPage(int page)
+                        {
+                            var buttons = IssuedElements(shop).OfType<Button>()
+                                .Where(button => button.AutomationId?.StartsWith("sr5-career-gear-select-", StringComparison.Ordinal) == true)
+                                .Select(button => button.AutomationId).ToArray();
+                            var expected = Enumerable.Range(page * 40, Math.Min(40, catalogRows.Length - page * 40))
+                                .Where(index => CareerGearPurchaseScreen.CanSelect(catalogRows[index]))
+                                .Select(index => "sr5-career-gear-select-" + index).ToArray();
+                            Require(buttons.Length <= 40 && buttons.SequenceEqual(expected)
+                                && (int)Field(shop, "_catalogPage")! == page,
+                                "Each page must render only its original sorted Core row indices, with at most forty choices.");
+                        }
+                        var storeBeforeBrowsing = new FileWorkspaceStore(runtime.StateDirectory);
+                        var beforeBrowsing = storeBeforeBrowsing.Get(runtime.Id).Value!;
+                        var versionBeforeBrowsing = screen.SelectionVersion;
+                        var search = IssuedElements(shop).OfType<Entry>().Single(x => x.AutomationId == "sr5-career-gear-search");
+                        Require(search.Text == "no-such-gear-in-stock", "SETUP: clear the real opening-search empty result.");
+                        search.Text = "";
+                        await Click(Find(shop, "sr5-career-gear-find"));
+                        RequireCatalogPage(0);
+                        Require(!IssuedElements(shop).Any(x => x.AutomationId == "sr5-career-gear-previous"),
+                            "The first page must not offer a previous page.");
+                        var firstChoice = IssuedElements(shop).OfType<Button>()
+                            .First(button => button.AutomationId?.StartsWith("sr5-career-gear-select-", StringComparison.Ordinal) == true);
+                        var next = Find(shop, "sr5-career-gear-next");
+                        var firstScroll = shop.Content;
+                        await Click(next);
+                        RequireCatalogPage(1);
+                        Require(ReferenceEquals(shop.Content, firstScroll)
+                            && Find(shop, "sr5-career-gear-previous").Text == Sr5CareerFlowStrings.Text("Previous results")
+                            && Find(shop, "sr5-career-gear-next").Text == Sr5CareerFlowStrings.Text("Next results"),
+                            "A result change must reuse the scroll container and offer localized controls.");
+                        await Click(firstChoice);
+                        await Click(next);
+                        RequireCatalogPage(1);
+                        Require(screen.Input is null && screen.SelectionVersion == versionBeforeBrowsing
+                            && ReferenceEquals(Field(shop, "_screen"), screen) && Field(shop, "_review") is null,
+                            "Retained row and paging buttons must not select, advance, reload, or review the catalog.");
+                        var laterChoice = IssuedElements(shop).OfType<Button>()
+                            .First(button => button.AutomationId?.StartsWith("sr5-career-gear-select-", StringComparison.Ordinal) == true);
+                        var previous = Find(shop, "sr5-career-gear-previous-bottom");
+                        await Click(previous);
+                        RequireCatalogPage(0);
+                        await Click(laterChoice);
+                        await Click(previous);
+                        RequireCatalogPage(0);
+                        Require(screen.Input is null && screen.SelectionVersion == versionBeforeBrowsing,
+                            "A retained later row and Previous button must remain stale on the first page.");
+                        RequireSameRewardDocument(beforeBrowsing, storeBeforeBrowsing.Get(runtime.Id).Value!);
+                        await Click(Find(shop, "sr5-career-gear-next-bottom"));
+                        int laterIndex = Enumerable.Range(40, 40).First(index => CareerGearPurchaseScreen.CanSelect(catalogRows[index]));
+                        await Click(Find(shop, "sr5-career-gear-select-" + laterIndex));
+                        Require(ReferenceEquals(screen.Input?.Row, catalogRows[laterIndex])
+                            && Field(shop, "_review") is null && screen.Pending is null,
+                            "A later-page button must select its exact Core row without reviewing or purchasing.");
+                        await Click(Find(shop, "sr5-career-gear-change-item"));
+                        RequireCatalogPage(1);
+                        IssuedElements(shop).OfType<Entry>().Single(x => x.AutomationId == "sr5-career-gear-search").Text = "no-such-gear-in-stock";
+                        await Click(Find(shop, "sr5-career-gear-find"));
+                        Require((int)Field(shop, "_catalogPage")! == 0
+                            && IssuedElements(shop).Any(x => x.AutomationId == "sr5-career-gear-empty")
+                            && !IssuedElements(shop).Any(x => x.AutomationId is "sr5-career-gear-next" or "sr5-career-gear-previous"),
+                            "Searching from a later page must reset empty results and remove paging controls.");
+                        IssuedElements(shop).OfType<Entry>().Single(x => x.AutomationId == "sr5-career-gear-search").Text = "";
+                        await Click(Find(shop, "sr5-career-gear-find"));
+                        RequireCatalogPage(0);
+                        // Exercise clamping when a refreshed result set no longer has the old page.
+                        typeof(CareerGearPurchasePage).GetField("_catalogPage", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(shop, int.MaxValue);
+                        typeof(CareerGearPurchasePage).GetMethod("Refresh", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(shop, null);
+                        RequireCatalogPage((catalogRows.Length - 1) / 40);
+                        Require(!IssuedElements(shop).Any(x => x.AutomationId == "sr5-career-gear-next"),
+                            "An out-of-range page must clamp to the last bounded result page.");
+                        typeof(CareerGearPurchasePage).GetField("_search", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(shop, "no-such-gear-in-stock");
+                        typeof(CareerGearPurchasePage).GetMethod("Refresh", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(shop, null);
+                        Require((int)Field(shop, "_catalogPage")! == 0
+                            && IssuedElements(shop).Any(x => x.AutomationId == "sr5-career-gear-empty")
+                            && !IssuedElements(shop).Any(x => x.AutomationId is "sr5-career-gear-next" or "sr5-career-gear-previous"),
+                            "A result set that shrinks without a search action must clamp the existing page to zero.");
+                        RequireSameRewardDocument(beforeBrowsing, storeBeforeBrowsing.Get(runtime.Id).Value!);
+                        Require(ReferenceEquals(Field(shop, "_screen"), screen) && screen.Input is null
+                            && screen.Pending is null && Field(shop, "_review") is null,
+                            "Browsing and clamping must reuse the catalog without a query, quote, or purchase.");
+                        Console.WriteLine("PASS Before Run gear catalog paging: forty-row bounds, next/previous, exact later Core selection, stale taps, search reset, clamp, unchanged workspace.");
                         var stock = screen.CatalogResult!.Catalog!.Rows.Single(row =>
                             row.Name == "Flashlight" && row.SourceBook == "SR5");
                         var variant = screen.CatalogResult.Catalog.Rows.Single(row =>

@@ -32,6 +32,7 @@ public sealed class Sr5CareerReputationPhoneModel
     private Sr5CareerReputationReview? _unconfirmedPreparation;
     private Sr5AfterRunRewardRunnerBinding? _freshBinding;
     private bool _initialized, _busy;
+    private Task? _previewDrain;
 
     public Sr5CareerReputationPhoneModel(Sr5CareerReputationCoordinator coordinator,
         ISr5AfterRunRewardRunnerAuthority authority, ISr5AfterRunRewardSavedRunnerRefresh refresh)
@@ -87,7 +88,14 @@ public sealed class Sr5CareerReputationPhoneModel
     /// <summary>Appearance observes pending intent and facts only; it never retries a mutation.</summary>
     public async Task InitializeAsync(CancellationToken token = default)
     {
-        if (_busy) return;
+        // A returning appearance needs a fresh observation after an old preview,
+        // not a successful busy no-op. Submitted confirmations keep their own recovery path.
+        if (_previewDrain is { } preview)
+        {
+            try { await preview.WaitAsync(token); }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { return; }
+        }
+        if (_busy || token.IsCancellationRequested) return;
         if (!OwnsSelection()) { ChangedRunner(); return; }
         if (_initialized && HasRetainedIntent) return;
         _busy = true;
@@ -120,18 +128,27 @@ public sealed class Sr5CareerReputationPhoneModel
         Review = null;
         if (!TryRequest(burnStreetCred, culture ?? CultureInfo.CurrentCulture, out var request))
         { Status = Sr5CareerReputationPhoneStatus.InvalidInput; return; }
+        var drained = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _previewDrain = drained.Task;
         _busy = true;
         try
         {
             var result = await _coordinator.PreviewAsync(request!, token);
+            token.ThrowIfCancellationRequested();
             if (!OwnsSelection()) { ChangedRunner(); return; }
             Review = result.Review;
             if (Review is not null) Snapshot = Review.Snapshot;
             Status = Review is not null ? Sr5CareerReputationPhoneStatus.Review : Sr5CareerReputationPhoneStatus.ReviewUnavailable;
         }
-        catch (OperationCanceledException) when (token.IsCancellationRequested) { Status = Sr5CareerReputationPhoneStatus.Editing; }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        { Review = null; Status = Sr5CareerReputationPhoneStatus.Editing; }
         catch (Exception) { Status = Sr5CareerReputationPhoneStatus.ReviewUnavailable; }
-        finally { _busy = false; }
+        finally
+        {
+            _busy = false;
+            _previewDrain = null;
+            drained.TrySetResult();
+        }
     }
 
     public void CancelReview()
