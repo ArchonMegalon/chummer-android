@@ -33,7 +33,6 @@ internal static partial class AfterRunAuthorityHarness
         using var ui = new IssuedPageUiContext();
         await RunArmedPlaySafelyAsync(() => ui.RunAsync(async () =>
         {
-            await VerifyManualArmedPlayUiFixtureAsync(ui);
             using var application = new LoadedDroneApplication();
             ProductionApplicationResources.Apply(Application.Current!);
             using var account = new ActualAccountFixture();
@@ -49,6 +48,7 @@ internal static partial class AfterRunAuthorityHarness
                 creationFinalization: true, productionCreationOverview: true,
                 accountService: account.Account, linkedOwners: account.Owner, realNaturalRecovery: true);
             var coordinator = runtime.Coordinator;
+            await VerifyManualArmedPlayUiFixtureAsync(ui, coordinator);
             var store = new FileWorkspaceStore(runtime.StateDirectory);
             string stage = "empty-guest";
             void Progress(string next)
@@ -89,7 +89,7 @@ internal static partial class AfterRunAuthorityHarness
             T Control<T>(Element page, string id) where T : Element
             {
                 var matches = IssuedElements(page).OfType<T>().Where(x => x.AutomationId == id).ToArray();
-                Check(matches.Length == 1, "control-missing-or-ambiguous");
+                Check(matches.Length == 1, "control-missing-or-ambiguous; control=" + ManualArmedPlayControlId(id));
                 return matches[0];
             }
             Task Click(Element page, string id, bool startsAsyncVoid = true)
@@ -97,12 +97,12 @@ internal static partial class AfterRunAuthorityHarness
                 return ManualArmedPlayUiAsync(ui, () =>
                 {
                     var button = Control<Button>(page, id);
-                    Check(button.IsEnabled && button.IsVisible, "control-unavailable");
+                    Check(button.IsEnabled && button.IsVisible, "control-unavailable; control=" + ManualArmedPlayControlId(id));
                     ((IButtonController)button).SendClicked();
-                }, startsAsyncVoid, stage);
+                }, startsAsyncVoid, stage, page as NativePageBase);
             }
             Task Appear(NativePageBase page) => ManualArmedPlayUiAsync(ui,
-                () => IssuedPageLifecycle(page, "OnAppearing"), startsAsyncVoid: true, stage: stage);
+                () => IssuedPageLifecycle(page, "OnAppearing"), startsAsyncVoid: true, stage: stage, page: page);
             void Attach(Page page)
             {
                 // The managed fixture has no native handler to finish scrolling.
@@ -253,14 +253,32 @@ internal static partial class AfterRunAuthorityHarness
                 var screen = Field<CareerGearPurchaseScreen>(shop, "_screen");
                 Check(screen?.CatalogResult?.Catalog is not null && screen.Pending is null,
                     "gear-purchase-catalog-unavailable");
-                var row = screen!.CatalogResult!.Catalog!.Rows.SingleOrDefault(row => CareerGearPurchaseScreen.CanSelect(row)
+                var catalog = screen!.CatalogResult!.Catalog!;
+                var row = catalog.Rows.SingleOrDefault(row => CareerGearPurchaseScreen.CanSelect(row)
                     && row.Name == "Ammo: Regular Ammo"
                     && row.AmmunitionChoices?.Any(choice => choice.WeaponCategory == "Light Pistols") == true);
                 Check(row is not null, "compatible-regular-ammunition-unavailable");
                 Control<Entry>(shop, "sr5-career-gear-search").Text = row!.Name;
                 await Click(shop, "sr5-career-gear-find");
-                await Click(shop, "sr5-career-gear-select-0");
-                Check(screen.Input?.Row == row, "ammunition-catalog-selection-mismatch");
+                // Find finishes before its tracked catalog preparation. Click joins
+                // that work; read the actual presentation instead of assuming row zero
+                // or duplicating the product's culture-sensitive sorting rules.
+                var presentation = Field<object>(shop, "_catalogPresentation");
+                Check(presentation is not null, "ammunition-catalog-presentation-unavailable");
+                object? Presented(string property) => presentation.GetType().GetProperty(property)!.GetValue(presentation);
+                Check(ReferenceEquals(Presented("Screen"), screen)
+                    && ReferenceEquals(Presented("Catalog"), catalog)
+                    && Equals(Presented("Search"), row.Name) && screen.Input is null,
+                    "ammunition-catalog-presentation-mismatch");
+                var presentedRows = ((CharacterCareerGearPurchaseCatalogRow Row, bool Available)[])Presented("Rows")!;
+                VerifyManualArmedPlayGearSelection(row, catalog.Rows.First(other => !ReferenceEquals(other, row)));
+                int selectionIndex = ManualArmedPlayGearSelectionIndex(presentedRows, row);
+                Check(selectionIndex >= 0, "ammunition-catalog-row-missing-or-ambiguous");
+                // Selection IDs use the absolute index across forty-row pages.
+                for (int pageIndex = 0; pageIndex < selectionIndex / 40; pageIndex++)
+                    await Click(shop, "sr5-career-gear-next");
+                await Click(shop, "sr5-career-gear-select-" + selectionIndex.ToString(CultureInfo.InvariantCulture));
+                Check(ReferenceEquals(screen.Input?.Row, row), "ammunition-catalog-selection-mismatch");
                 Control<Picker>(shop, "sr5-career-gear-ammunition-category").SelectedIndex =
                     row.AmmunitionChoices!.ToList().FindIndex(choice => choice.WeaponCategory == "Light Pistols");
                 // Keep the ordinary path on the catalog default. The mixed runner
@@ -839,8 +857,45 @@ internal static partial class AfterRunAuthorityHarness
         }));
     }
 
+    private static int ManualArmedPlayGearSelectionIndex(
+        (CharacterCareerGearPurchaseCatalogRow Row, bool Available)[] rows, CharacterCareerGearPurchaseCatalogRow expected)
+    {
+        var matches = rows.Select((item, index) => (item.Row, item.Available, Index: index))
+            .Where(item => ReferenceEquals(item.Row, expected)).ToArray();
+        return matches is [{ Available: true } match] ? match.Index : -1;
+    }
+
+    private static void VerifyManualArmedPlayGearSelection(CharacterCareerGearPurchaseCatalogRow expected,
+        CharacterCareerGearPurchaseCatalogRow other)
+    {
+        Require(ManualArmedPlayGearSelectionIndex([(other, true), (expected, true)], expected) == 1
+            && ManualArmedPlayGearSelectionIndex(Enumerable.Repeat((other, true), 41)
+                .Append((expected, true)).ToArray(), expected) == 41
+            && ManualArmedPlayGearSelectionIndex([(other, true)], expected) == -1
+            && ManualArmedPlayGearSelectionIndex([(expected, false)], expected) == -1
+            && ManualArmedPlayGearSelectionIndex([(expected, true), (expected, true)], expected) == -1,
+            "SETUP: manual ammunition selection must require one available exact catalog identity, not the first row.");
+    }
+
+    private static string ManualArmedPlayControlId(string id) => id switch
+    {
+        "sr5-career-gear-search" or "sr5-career-gear-find" or "sr5-career-gear-next"
+            or "sr5-career-gear-select-0" or "sr5-career-gear-ammunition-category"
+            or "sr5-career-gear-quantity" or "sr5-career-gear-preview" or "sr5-career-gear-confirm"
+            or "creation-loadout-type" or "creation-loadout-preview" or "creation-loadout-confirm"
+            or "sr5-local-play-overview" or "sr5-local-play-overview-ammo-unavailable"
+            or "sr5-local-play-equipment-load" or "sr5-local-play-ammo-choice" or "sr5-local-play-ammo-rounds"
+            or "sr5-local-play-ammo-reviewed-loaded" or "sr5-local-play-ammo-reviewed-inventory"
+            or "sr5-local-play-ammo-confirm" or "sr5-local-play-ammo-cancel" => id,
+        _ when id.StartsWith("sr5-career-gear-select-", StringComparison.Ordinal) => "sr5-career-gear-select",
+        _ when id.StartsWith("creation-loadout-category-", StringComparison.Ordinal) => "creation-loadout-category",
+        _ when id.StartsWith("creation-loadout-add-", StringComparison.Ordinal) => "creation-loadout-add",
+        // Dynamic creation/Play identities must never enter diagnostic output.
+        _ => "unlisted-control"
+    };
+
     private static async Task ManualArmedPlayUiAsync(IssuedPageUiContext ui, Action action,
-        bool startsAsyncVoid, string stage)
+        bool startsAsyncVoid, string stage, NativePageBase? page = null)
     {
         string guard = "drain-before-entry";
         try
@@ -849,10 +904,19 @@ internal static partial class AfterRunAuthorityHarness
             // BeginAsyncVoid's exclusive admission, as hot-reentry does before
             // its first click. Never retry an action.
             await ui.DrainDispatchedAsyncVoidAsync();
+            guard = "page-work-before-entry";
+            if (page is not null) await JoinIssuedPageAsync(page.JoinPageWorkAsync());
+            await ui.DrainDispatchedAsyncVoidAsync();
             guard = "callback-entry";
             if (startsAsyncVoid) await JoinIssuedPageAsync(ui.BeginAsyncVoid(action));
             else action(); // Category and basket edits have synchronous handlers.
             guard = "drain-after-entry";
+            await ui.DrainDispatchedAsyncVoidAsync();
+            // Catalog Find deliberately ends its async-void handler before the
+            // background presentation is published. Drain alone cannot join it.
+            guard = "page-work-after-entry";
+            if (page is not null) await JoinIssuedPageAsync(page.JoinPageWorkAsync());
+            guard = "drain-after-page-work";
             await ui.DrainDispatchedAsyncVoidAsync();
         }
         catch (Exception error)
@@ -877,7 +941,14 @@ internal static partial class AfterRunAuthorityHarness
         _ => "ui-stage-failed"
     };
 
-    private static async Task VerifyManualArmedPlayUiFixtureAsync(IssuedPageUiContext ui)
+    private sealed class ManualArmedPlayWorkPage(RunnerSessionCoordinator coordinator) : NativePageBase(coordinator)
+    {
+        internal void Track(Task work) => TrackPageWork(work);
+        protected override void Refresh() { }
+    }
+
+    private static async Task VerifyManualArmedPlayUiFixtureAsync(IssuedPageUiContext ui,
+        RunnerSessionCoordinator coordinator)
     {
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         bool priorJoined = false;
@@ -914,6 +985,40 @@ internal static partial class AfterRunAuthorityHarness
             startsAsyncVoid: true, stage: "fixture-asynchronous-entry");
         Require(asynchronousClicks == 1 && dispatchedJoined,
             "SETUP: manual asynchronous UI entry was repeated or left dispatched work unjoined.");
+
+        // A faulted tracked task is deterministic: the callback itself succeeds,
+        // but the UI boundary must still observe page work before the next click.
+        var workPage = new ManualArmedPlayWorkPage(coordinator);
+        int trackedClicks = 0;
+        var trackedFailure = new InvalidOperationException("private fixture detail");
+        async void TrackedClick()
+        {
+            trackedClicks++;
+            await Task.Yield();
+            workPage.Track(Task.FromException(trackedFailure));
+        }
+        bool trackedObserved = false;
+        using var diagnostic = new StringWriter(CultureInfo.InvariantCulture);
+        var originalOutput = Console.Out;
+        try
+        {
+            // Capture this deliberately failing fixture so a successful run does
+            // not emit a false FAIL, and prove that its private detail stays out.
+            Console.SetOut(diagnostic);
+            await ManualArmedPlayUiAsync(ui, TrackedClick, startsAsyncVoid: true,
+                stage: "fixture-tracked-work", page: workPage);
+        }
+        catch (InvalidOperationException error) when (ReferenceEquals(error, trackedFailure)) { trackedObserved = true; }
+        finally { Console.SetOut(originalOutput); }
+        Require(trackedObserved && trackedClicks == 1
+            && diagnostic.ToString().Contains("guard=page-work-after-entry", StringComparison.Ordinal)
+            && !diagnostic.ToString().Contains("private fixture detail", StringComparison.Ordinal),
+            "SETUP: manual UI must join tracked page work without repeating the click.");
+
+        Require(ManualArmedPlayControlId("sr5-career-gear-find") == "sr5-career-gear-find"
+            && ManualArmedPlayControlId("sr5-career-gear-select-private fixture detail") == "sr5-career-gear-select"
+            && ManualArmedPlayControlId("private fixture detail") == "unlisted-control",
+            "SETUP: manual control diagnostics must contain only fixed identifiers.");
 
         Require(ManualArmedPlayUiGuardCode(new InvalidOperationException(
                 "SETUP: overlapping or off-context async-void admission (private fixture detail)")) == "async-void-admission"
