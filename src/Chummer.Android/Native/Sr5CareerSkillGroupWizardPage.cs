@@ -397,6 +397,8 @@ public sealed class Sr5CareerSkillGroupWizardPage : NativePageBase
 
     private async Task ResumeReviewAsync()
     {
+        long appearance = CaptureAppearanceGeneration();
+        if (!CanResumeReview(appearance)) return;
         if (_recoveryDraft is null
             || _checkpoint is null
             || !_checkpointAuthority.OwnsReviewed(_checkpoint)
@@ -411,14 +413,22 @@ public sealed class Sr5CareerSkillGroupWizardPage : NativePageBase
                 Text("OK"));
             return;
         }
-        await Navigation.PushAsync(new Sr5CareerSkillGroupReviewPage(
+        var review = new Sr5CareerSkillGroupReviewPage(
             Coordinator,
             _recoveryDraft,
             _checkpoint,
             _authority,
             _store,
-            _checkpointAuthority));
+            _checkpointAuthority);
+        if (!CanResumeReview(appearance)) return;
+        await Navigation.PushAsync(review);
     }
+
+    private bool CanResumeReview(long appearance)
+        => IsCurrentAppearanceGeneration(appearance)
+           && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this)
+           && Navigation.ModalStack.Count == 0
+           && _checkpointLoaded && !_checkpointBlocked && !_checkingAdvancement;
 
     private async Task ResolveCheckpointAsync()
     {

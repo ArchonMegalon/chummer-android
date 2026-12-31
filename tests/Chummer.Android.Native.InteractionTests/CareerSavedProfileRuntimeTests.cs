@@ -286,6 +286,32 @@ internal static partial class AfterRunAuthorityHarness
             IssuedPageLifecycle(choose, "OnDisappearing");
             string reviewed = backend.Read();
             Require(reviewed.Length > 0, "SETUP: the unsubmitted review is not durable.");
+            await navigation.PopAsync(false);
+            Button resume;
+            using (var alerts = new IssuedPageAlerts(choose, window))
+            {
+                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(choose, "OnAppearing")));
+                resume = MinimalVisible(choose).OfType<Button>().Single(x => x.AutomationId == "sr5-career-skill-group-resume");
+                Require(resume.IsEnabled && backend.Read() == reviewed, "SETUP: the original reviewed group cannot resume.");
+
+                IssuedPageLifecycle(choose, "OnDisappearing");
+                await RequireIgnoredResumeAsync(alerts, before);
+                await navigation.PopAsync(false);
+                await RequireIgnoredResumeAsync(alerts, before);
+                await navigation.PushAsync(choose, false);
+                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(choose, "OnAppearing")));
+                // Keep the appearance active to exercise actual route visibility separately.
+                await navigation.PushAsync(new ContentPage(), false);
+                await RequireIgnoredResumeAsync(alerts, before);
+                await navigation.PopAsync(false);
+
+                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)resume).SendClicked()));
+                Require(alerts.Titles.Count == 0 && navigation.CurrentPage is Sr5CareerSkillGroupReviewPage
+                    && navigation.Navigation.NavigationStack.Count == 3 && backend.Read() == reviewed,
+                    "A current reviewed group did not resume exactly once without rewriting its checkpoint.");
+                RequireSameRewardDocument(before, documents.Get(runtime.Id).Value!);
+            }
+            IssuedPageLifecycle(choose, "OnDisappearing");
             var reviewPage = (Sr5CareerSkillGroupReviewPage)navigation.CurrentPage;
             using (var alerts = new IssuedPageAlerts(reviewPage, window))
             {
@@ -305,6 +331,25 @@ internal static partial class AfterRunAuthorityHarness
             }
             IssuedPageLifecycle(reviewPage, "OnDisappearing");
             await navigation.PopAsync(false);
+            using (var alerts = new IssuedPageAlerts(choose, window))
+            {
+                var savedAfterAward = documents.Get(runtime.Id).Value!;
+                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(choose, "OnAppearing")));
+                await navigation.PushAsync(new ContentPage(), false);
+                await RequireIgnoredResumeAsync(alerts, savedAfterAward);
+                await navigation.PopAsync(false);
+                IssuedPageLifecycle(choose, "OnDisappearing");
+                await RequireIgnoredResumeAsync(alerts, savedAfterAward);
+                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(choose, "OnAppearing")));
+                Require(!resume.IsEnabled, "A later saved revision revived Resume.");
+                await DeliverStaleClickAsync(resume);
+                Require(alerts.Titles.Count == 1 && alerts.Titles[0] == Sr5CareerFlowStrings.Text("Draft cannot resume")
+                    && ReferenceEquals(navigation.CurrentPage, choose) && navigation.Navigation.NavigationStack.Count == 2
+                    && backend.Read() == reviewed,
+                    "The visible stale review did not refuse Resume without navigation or checkpoint changes.");
+                RequireSameRewardDocument(savedAfterAward, documents.Get(runtime.Id).Value!);
+            }
+            IssuedPageLifecycle(choose, "OnDisappearing");
             await navigation.PopAsync(false);
             var saved = documents.Get(runtime.Id).Value!;
             var fresh = (await c.PrepareCareerSkillGroupAdvanceAsync())!;
@@ -435,7 +480,30 @@ internal static partial class AfterRunAuthorityHarness
             }
             await RunDepartedGroupConfirmAsync(runtime, ui);
             ui.AssertHealthy();
-            Console.WriteLine("PASS skill-group review: stale display/apply, Keep/Abandon, direct account switch and ABA, unchanged runner/Karma, fresh choices after removal, no journal replay.");
+            Console.WriteLine("PASS skill-group review: departed/covered Resume ignored, current Resume/refusal, stale display/apply, Keep/Abandon, direct account switch and ABA, unchanged runner/Karma, fresh choices after removal, no journal replay.");
+
+            async Task DeliverRetainedResumeAsync()
+            {
+                int started = ui.AsyncVoidStarts;
+                var element = typeof(Button).Assembly.GetType("Microsoft.Maui.Controls.Internals.IButtonElement", true)!;
+                var propagate = element.GetMethod("PropagateUpClicked")!;
+                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => propagate.Invoke(resume, null)));
+                Require(ui.AsyncVoidStarts > started, "The retained Resume callback was not exercised.");
+            }
+
+            async Task RequireIgnoredResumeAsync(IssuedPageAlerts alerts,
+                Chummer.Application.Workspaces.WorkspaceStoredDocument expected)
+            {
+                var stack = navigation.Navigation.NavigationStack.ToArray();
+                var modals = navigation.Navigation.ModalStack.ToArray();
+                int alertCount = alerts.Titles.Count;
+                await DeliverRetainedResumeAsync();
+                Require(alerts.Titles.Count == alertCount && stack.SequenceEqual(navigation.Navigation.NavigationStack)
+                    && modals.SequenceEqual(navigation.Navigation.ModalStack) && backend.Read() == reviewed
+                    && credentials.CurrentCount == 1,
+                    "A departed or covered Resume callback alerted, navigated, changed its checkpoint or leaked an owner lease.");
+                RequireSameRewardDocument(expected, documents.Get(runtime.Id).Value!);
+            }
 
             async Task AwardAsync(int amount)
             {
