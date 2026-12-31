@@ -878,6 +878,7 @@ public sealed class Sr5CareerActiveSkillReviewPage : NativePageBase
         _apply.AutomationId = "sr5-career-active-skill-apply";
         _apply.Clicked += async (_, _) =>
         {
+            if (!IsCurrentAppearanceGeneration(CaptureAppearanceGeneration())) return;
             if (Interlocked.CompareExchange(ref _attempted, 1, 0) == 0)
             {
                 RefreshEnabledState();
@@ -1075,6 +1076,7 @@ public sealed class Sr5CareerActiveSkillReceiptPage : NativePageBase
         acknowledge.Clicked += async (_, _) => await RunAsync(async () =>
         {
             long appearance = CaptureAppearanceGeneration();
+            if (!IsCurrentAppearanceGeneration(appearance)) return;
             var expected = Sr5CareerCheckpointCas.From(_checkpoint);
             var removed = await Task.Run(() =>
             {
