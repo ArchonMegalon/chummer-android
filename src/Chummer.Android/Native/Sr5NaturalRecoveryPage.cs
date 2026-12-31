@@ -369,7 +369,7 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
             saved.AutomationId = "sr5-healing-saved-outcome";
             _body.Add(saved);
         }
-        if (_busy) AddWorking(transferStatus is not null);
+        if (_busy) AddWorking(transferStatus);
         if (_transferReview is { } transferReview)
         {
             if (transferReview.Review.AiCondition is { } ai)
@@ -562,12 +562,14 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
         AddBack(render);
     }
 
-    private void AddWorking(bool hasTransferStatus = false)
+    private void AddWorking(TransferStatus? transferStatus = null)
     {
         _body.Add(new ActivityIndicator { IsRunning = true, AutomationId = "sr5-healing-working" });
-        if (hasTransferStatus) return;
+        // Active transfers already show elapsed progress on their own status. A
+        // verified save keeps that authoritative message while its reload waits.
+        if (transferStatus is { Stage: not TransferStage.Saved }) return;
         var status = NativeTheme.Body(RecoveryProgressText());
-        status.AutomationId = "sr5-healing-status";
+        status.AutomationId = transferStatus is null ? "sr5-healing-status" : "sr5-healing-reload-status";
         _body.Add(status);
         _recoveryStatusLabel = status;
         if (_recoveryStatus is not null)

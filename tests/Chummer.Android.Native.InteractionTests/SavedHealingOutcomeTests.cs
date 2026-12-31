@@ -1941,8 +1941,13 @@ internal static partial class AfterRunAuthorityHarness
         var journal = new Sr5NaturalRecoveryJournal(Path.Combine(runtime.StateDirectory, "natural-recovery"));
         var transferClock = new DamageSaveFeedbackClock();
         DamageSaveFeedbackTimer? transferTimer = null;
+        int transferTimerCreations = 0;
         Sr5NaturalRecoveryPage NewPage() => new(runtime.Coordinator, transferClock,
-            () => transferTimer = new DamageSaveFeedbackTimer());
+            () =>
+            {
+                transferTimerCreations++;
+                return transferTimer = new DamageSaveFeedbackTimer();
+            });
         var page = NewPage();
         var navigation = new NavigationPage(page);
         var body = (VerticalStackLayout)((ScrollView)page.Content!).Content!;
@@ -2163,6 +2168,9 @@ internal static partial class AfterRunAuthorityHarness
                 && journal.ReadTransfer(account.Owner.Capture(), runtime.Id) is null,
                 "The settled screen must show verified saved wounds after clearing only the resolved original.");
             CheckTransferStatus(Sr5CareerFlowStrings.Text(savedStatus));
+            Check(transferTimer is { IsRunning: false }
+                && !IssuedElements(page).Any(element => element.AutomationId is "sr5-healing-working" or "sr5-healing-reload-status"),
+                "A completed verified-save reload must stop progress and remove its loading controls.");
         }
         async Task ConfirmUnresolvedWithoutOptionalReadsAsync()
         {
@@ -2294,14 +2302,50 @@ internal static partial class AfterRunAuthorityHarness
                 reading.TrySetResult();
                 release.Task.WaitAsync(TimeSpan.FromSeconds(30)).GetAwaiter().GetResult();
             };
+            int timersBeforeReload = transferTimerCreations;
             Task confirming = TapAsync("sr5-healing-condition-confirm", release);
             try
             {
                 await Task.WhenAny(reading.Task, confirming);
                 Check(reading.Task.IsCompletedSuccessfully, "Confirm never reached its final saved-history reload.");
+                var loading = IssuedElements(page).OfType<Label>().Single(label => label.AutomationId == "sr5-healing-reload-status");
+                var saved = IssuedElements(page).OfType<Label>().Single(label => label.AutomationId == "sr5-healing-condition-status");
+                var loadingTimer = transferTimer!;
+                long loadingRender = (long)renderField.GetValue(page)!;
+                var loadingReads = (probe.LiveReads, probe.HistoryReads, probe.Submits, probe.Lookups);
+                string loadingText = Sr5CareerFlowStrings.Text("Loading saved play condition and recovery… You can go back while this is checked.");
+                Check(!confirming.IsCompleted && busyField.GetValue(page) is true
+                    && saved.IsVisible && saved.Text == Sr5CareerFlowStrings.Text(savedStatus)
+                    && SemanticProperties.GetDescription(saved) == saved.Text
+                    && loading.IsVisible && loading.Text!.StartsWith(loadingText, StringComparison.Ordinal)
+                    && IssuedElements(page).OfType<ActivityIndicator>().Single(indicator => indicator.AutomationId == "sr5-healing-working") is { IsVisible: true, IsRunning: true }
+                    && IssuedElements(page).OfType<Button>().Where(button => button.AutomationId != "sr5-healing-back").All(button => !button.IsEnabled)
+                    && IssuedElements(page).OfType<Button>().Single(button => button.AutomationId == "sr5-healing-back").IsEnabled
+                    && loadingTimer.IsRunning && transferTimerCreations == timersBeforeReload + 1,
+                    "A verified save awaiting its subsequent read must retain Saved, show loading with busy controls and reuse the transfer timer.");
+                foreach (int seconds in new[] { 6, 8 })
+                {
+                    transferClock.Advance(seconds == 6 ? 1 : 2);
+                    loadingTimer.Fire();
+                    Check(loading.Text == loadingText + "\n" + Sr5CareerFlowStrings.Format("Still working. {0} s elapsed.", seconds)
+                        && saved.Text == Sr5CareerFlowStrings.Text(savedStatus)
+                        && (long)renderField.GetValue(page)! == loadingRender
+                        && (probe.LiveReads, probe.HistoryReads, probe.Submits, probe.Lookups) == loadingReads
+                        && ReferenceEquals(transferTimer, loadingTimer) && transferTimerCreations == timersBeforeReload + 1,
+                        "The held post-verification reload must update live elapsed text without repaint, reads, another save or a duplicate timer.");
+                }
                 IssuedPageLifecycle(page, "OnDisappearing");
                 long hiddenRender = (long)renderField.GetValue(page)!;
                 var hiddenChildren = body.Children.ToArray();
+                string? hiddenProgress = loading.Text;
+                transferClock.Advance(1);
+                loadingTimer.Fire();
+                Check(!loadingTimer.IsRunning && busyField.GetValue(page) is false
+                    && typeof(Sr5NaturalRecoveryPage).GetField("_progress", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page) is null
+                    && typeof(Sr5NaturalRecoveryPage).GetField("_elapsedSeconds", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page) is null
+                    && typeof(Sr5NaturalRecoveryPage).GetField("_recoveryStatusLabel", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page) is null
+                    && loading.Text == hiddenProgress,
+                    "Leaving during the verified-save reload must cancel progress, clear elapsed state and retire its issued label.");
                 release.TrySetResult();
                 await confirming;
                 Check((long)renderField.GetValue(page)! == hiddenRender && screenField.GetValue(page) is null
