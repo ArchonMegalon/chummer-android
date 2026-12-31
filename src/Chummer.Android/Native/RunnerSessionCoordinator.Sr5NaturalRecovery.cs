@@ -699,7 +699,7 @@ public sealed partial class RunnerSessionCoordinator
     }, token);
 
     internal Task<NativeTransferDismissal> DismissUnpublishedConditionTransferAsync(NativeRecoveryScreen screen,
-        Func<NativeTransferDismissal> current, CancellationToken token) => WithWorkspaceActivationGateAsync<NativeTransferDismissal>(async () =>
+        Func<bool> current, CancellationToken token) => WithWorkspaceActivationGateAsync<NativeTransferDismissal>(async () =>
     {
         if (!current() || !RecoveryScreenCurrent(screen) || screen.Pending is not null
             || screen.TransferPending is not { IsValid: true } pending) return NativeTransferDismissal.Refused;
