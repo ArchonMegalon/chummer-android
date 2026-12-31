@@ -303,6 +303,17 @@ internal static partial class AfterRunAuthorityHarness
                                 ? ui.BeginAsyncVoid(() => ((IButtonController)Find(shop, buttonId)).SendClicked())
                                 : ui.BeginAsyncVoid(() => IssuedPageLifecycle(shop, "OnAppearing"));
                             Require(!loading.IsCompleted, "The gear read must wait for workspace activation.");
+                            if (buttonId is null or "sr5-career-gear-reload")
+                            {
+                                var filter = IssuedElements(shop).OfType<Entry>()
+                                    .Single(x => x.AutomationId == "sr5-career-gear-opening-search");
+                                Require(filter.IsEnabled && Field(shop, "_catalogWait") is not null,
+                                    "The catalog wait must allow typing and keep its progress feedback live.");
+                                filter.Text = "discard on departure";
+                            }
+                            else
+                                Require(Field(shop, "_openingSearch") is null,
+                                    "An item price preview must not offer a catalog filter.");
                             back = Find(shop, "sr5-career-gear-back");
                             Require(back.IsEnabled && ((ScrollView)shop.Content!).Content!.IsEnabled
                                 && IssuedElements(shop).OfType<ActivityIndicator>().Any(x => x.IsRunning)
@@ -315,13 +326,18 @@ internal static partial class AfterRunAuthorityHarness
                             Require(ReferenceEquals(navigation.CurrentPage, parent), "Back must leave without waiting for the gear read.");
                             IssuedPageLifecycle(shop, "OnDisappearing");
                             await loading.WaitAsync(TimeSpan.FromSeconds(5));
-                            Require(Field(shop, "_screen") is null && !(bool)Field(shop, "_busy")!,
+                            Require(Field(shop, "_screen") is null && !(bool)Field(shop, "_busy")!
+                                && Field(shop, "_openingSearch") is null && Field(shop, "_catalogWait") is null,
                                 "Leaving must discard the waiting screen and release its controls.");
                         }
                         finally { activation.Release(); }
                         await ui.DrainDispatchedAsyncVoidAsync();
                         await navigation.PushAsync(shop);
                         await Appear(shop);
+                        if (buttonId is null or "sr5-career-gear-reload")
+                            Require(string.IsNullOrEmpty(IssuedElements(shop).OfType<Entry>()
+                                .Single(x => x.AutomationId == "sr5-career-gear-search").Text),
+                                "A canceled catalog filter leaked into a later appearance.");
                         await Click(back);
                         Require(ReferenceEquals(navigation.CurrentPage, shop) && Find(shop, "sr5-career-gear-reload").IsEnabled,
                             "A detached Back button cannot leave or disable the next appearance.");
@@ -357,6 +373,30 @@ internal static partial class AfterRunAuthorityHarness
                         }
                         await CancelReadWait(null);
                         await CancelReadWait("sr5-career-gear-reload");
+
+                        var activation = (SemaphoreSlim)Field(runtime.Coordinator, "_workspaceActivationGate")!;
+                        await activation.WaitAsync();
+                        Task loading;
+                        try
+                        {
+                            var reload = Find(shop, "sr5-career-gear-reload");
+                            loading = ui.BeginAsyncVoid(() => ((IButtonController)reload).SendClicked());
+                            var search = IssuedElements(shop).OfType<Entry>()
+                                .Single(x => x.AutomationId == "sr5-career-gear-opening-search");
+                            search.Text = "  no-such-gear-in-stock  ";
+                            Require(!loading.IsCompleted && Field(shop, "_screen") is null
+                                && !IssuedElements(shop).Any(x => x.AutomationId?.StartsWith("sr5-career-gear-select-", StringComparison.Ordinal) == true),
+                                "Filtering during reload must not show or select a stale item.");
+                        }
+                        finally { activation.Release(); }
+                        await JoinIssuedPageAsync(loading);
+                        Require(IssuedElements(shop).OfType<Entry>().Single(x => x.AutomationId == "sr5-career-gear-search")
+                                .Text == "no-such-gear-in-stock"
+                            && IssuedElements(shop).Any(x => x.AutomationId == "sr5-career-gear-empty")
+                            && Field(shop, "_catalogWait") is null && Field(shop, "_openingSearch") is null
+                            && Field(shop, "_screen") is CareerGearPurchaseScreen { Input: null, Pending: null },
+                            "The first verified catalog must apply the waiting filter without selecting or buying anything.");
+                        Console.WriteLine("PASS gear search during catalog load and cancellation.");
                     }
                     else await Appear(shop);
                     var screen = (CareerGearPurchaseScreen)Field(shop, "_screen")!;
