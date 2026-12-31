@@ -253,7 +253,8 @@ internal static partial class AfterRunAuthorityHarness
 
     private static async Task CheckRiggerRealRefreshWhileEditingAsync(IssuedPageUiContext ui,
         NativeRewardRuntime runtime, ContinuationAccountFixture fixture, NativeQualityPeerCounters peer,
-        CompletionServiceProbe service, CreationCompletionPage page, IssuedPageAlerts alerts,
+        CompletionServiceProbe service, CreationCompletionPage page, BuildPage root,
+        Window window, IssuedPageAlerts alerts,
         WorkspaceStoredDocument saved, IReadOnlyDictionary<string, string> files, Func<Button, Task> clickAsync)
     {
         var coordinator = runtime.Coordinator;
@@ -322,8 +323,8 @@ internal static partial class AfterRunAuthorityHarness
         }
         // Use the visible return and Creation entry, never rebind the retired inputs
         // or carry a preference review across the real profile replacement.
-        var root = (BuildPage)page.Navigation.NavigationStack.First();
-        var window = page.Window!;
+        // Shell may represent its root by a null slot in NavigationStack.
+        // Use the fixture's actual page and verify its identity again after Pop.
         long rootAppearance = IssuedPageField<long>(root, "_appearanceGeneration");
         var back = CompletionPageControl<Button>(page, "creation-completion-return");
         Require(MinimalVisible(page).Contains(back) && back.IsEnabled

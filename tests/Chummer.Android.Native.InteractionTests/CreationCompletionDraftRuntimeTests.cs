@@ -514,7 +514,7 @@ internal static partial class AfterRunAuthorityHarness
                         acceptRiggerConsent = true; // Consent applies only to this fixture's synthetic HTTP peer.
                         if (riggerContinuation == RiggerPreferenceContinuationCase.RealRefreshWhileEditing)
                             await CheckRiggerRealRefreshWhileEditingAsync(ui, runtime, fixture, peer, service!, page,
-                                alerts, before, files, ClickHostedAsync);
+                                root, window, alerts, before, files, ClickHostedAsync);
                         else if (riggerContinuation is RiggerPreferenceContinuationCase.ReloadedProfileConsent
                             or RiggerPreferenceContinuationCase.RunnerRoundTrip)
                             await CheckRiggerStalePreferenceContinuationAsync(ui, runtime, fixture, peer, service!, page,
