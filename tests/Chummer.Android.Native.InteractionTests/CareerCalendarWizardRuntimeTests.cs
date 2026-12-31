@@ -212,6 +212,7 @@ internal static partial class AfterRunAuthorityHarness
                 CultureInfo.CurrentUICulture = previousCulture;
             }
         });
+        await CheckCalendarIsoWeekBoundariesAsync(contentRoot);
         await CheckTrainingScreenAfterRunnerSwitchAsync(contentRoot);
         await CheckUnavailableTrainingAttributesAsync(contentRoot);
         await CheckCalendarReadFeedbackAsync(contentRoot);
@@ -219,6 +220,115 @@ internal static partial class AfterRunAuthorityHarness
         await CheckTrainingReadRetryAsync(contentRoot);
         await CheckTrainingCompletionReviewIntentAsync(contentRoot);
         await CheckCalendarReviewCheckpointAsync(contentRoot);
+    }
+
+    private static async Task CheckCalendarIsoWeekBoundariesAsync(string contentRoot)
+    {
+        using var ui = new IssuedPageUiContext();
+        await ui.RunAsync(async () =>
+        {
+            var previousApp = Application.Current;
+            var previousCulture = CultureInfo.CurrentUICulture;
+            CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo("en-GB");
+            var app = new ReviewRouteApplication();
+            Application.Current = app;
+            var window = (Window)((Microsoft.Maui.IApplication)app).CreateWindow(null!);
+            await using var runtime = new NativeRewardRuntime(contentRoot);
+            await runtime.Coordinator.InitializeAsync();
+            await AccountStartupTask(runtime.Coordinator).WaitAsync(TimeSpan.FromSeconds(15));
+            await runtime.LoadRunnerAsync();
+            var store = new FileWorkspaceStore(runtime.StateDirectory);
+            var original = store.Get(runtime.Id).Value!;
+            var authority = new RunnerSessionSr5DowntimeCalendarAuthority(runtime.Coordinator);
+            using var backend = new CalendarReviewCheckpointBackend();
+            var journalStore = Sr5DowntimeCalendarJournalStore.CreateIsolated(backend);
+            var page = new Sr5DowntimeCalendarWizardPage(runtime.Coordinator, authority, journalStore);
+            bool accept = false;
+            using var alerts = new IssuedPageAlerts(page, window, args =>
+            {
+                Require(args.Title is "Preview unavailable" or "Confirm Calendar change",
+                    "Unexpected ISO week Calendar dialog: " + args.Title);
+                if (args.Title == "Confirm Calendar change")
+                    Require(args.Accept == "Confirm" && args.Cancel == "Cancel"
+                        && args.Message == CalendarField<Label>(page, "_preview").Text,
+                        "ISO week confirmation must offer cancellation of the visible preview.");
+                args.SetResult(accept);
+            });
+            async Task ClickAsync(string id)
+            {
+                var button = MinimalVisible(page).OfType<Button>().Single(x => x.AutomationId == id);
+                Require(button.IsEnabled, "ISO week Calendar action is disabled: " + id);
+                await ui.BeginAsyncVoid(() => ((IButtonController)button).SendClicked());
+                await ui.DrainDispatchedAsyncVoidAsync();
+            }
+            try
+            {
+                window.Page = page;
+                await ui.DrainDispatchedAsyncVoidAsync();
+                IssuedPageLifecycle(page, "OnDisappearing");
+                await ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing"));
+                await ui.DrainDispatchedAsyncVoidAsync();
+                RefreshCalendar(page);
+                var year = CalendarField<Entry>(page, "_year");
+                var week = CalendarField<Entry>(page, "_week");
+                year.Text = "2083";
+                week.Text = "53";
+                await ClickAsync("sr5-downtime-calendar-review");
+                var session = CalendarField<Sr5DowntimeCalendarDesktopSession>(page, "_session");
+                Require(alerts.Titles.SequenceEqual(new[] { "Preview unavailable" })
+                    && session.State.Preview is null && !session.State.CanApply
+                    && year.IsEnabled && week.IsEnabled && year.Text == "2083" && week.Text == "53",
+                    "The short ISO year 2083 must reject week 53 without a review or lost input.");
+                Require(backend.Writes == 0 && !journalStore.TryRead(out _, out var blocker)
+                    && string.IsNullOrEmpty(blocker), "Invalid ISO week created a durable review.");
+                RequireSameRewardDocument(original, store.Get(runtime.Id).Value!);
+
+                year.Text = "2082";
+                week.Text = "53";
+                int alertCount = alerts.Titles.Count;
+                await ClickAsync("sr5-downtime-calendar-review");
+                Require(alerts.Titles.Count == alertCount
+                    && CalendarField<Sr5DowntimeCalendarJournal>(page, "_journal").Review.Preview is
+                        { Year: 2082, Week: 53, Operation: Sr5DowntimeCalendarOperation.Add },
+                    "The native Calendar must preview the supported long ISO year 2082 week 53.");
+                await ClickAsync("sr5-downtime-calendar-apply");
+                Require(alerts.Titles.Count == alertCount + 1 && alerts.Titles.Last() == "Confirm Calendar change"
+                    && !session.State.CanApply,
+                    "Cancelling the actual week 53 confirmation must clear apply authorization.");
+                RequireSameRewardDocument(original, store.Get(runtime.Id).Value!);
+
+                accept = true;
+                await ClickAsync("sr5-downtime-calendar-apply");
+                var saved = store.Get(runtime.Id).Value!;
+                var editor = await runtime.Coordinator.PrepareCareerCalendarEditAsync();
+                Require(saved.ContentRevision == original.ContentRevision + 1 && editor?.Weeks.Count == 1
+                    && editor.Weeks[0].Year == 2082 && editor.Weeks[0].Week == 53,
+                    "Confirming week 53 must save exactly that week once.");
+                await ClickAsync("sr5-downtime-calendar-clear-applied");
+                accept = false;
+                alertCount = alerts.Titles.Count;
+                await ClickAsync("sr5-downtime-calendar-review");
+                Require(alerts.Titles.Count == alertCount
+                    && CalendarField<Sr5DowntimeCalendarJournal>(page, "_journal").Review.Preview is
+                        { Year: 2083, Week: 1, Operation: Sr5DowntimeCalendarOperation.Add },
+                    "The native next-week command must roll 2082-W53 forward to 2083-W01.");
+                RequireSameRewardDocument(saved, store.Get(runtime.Id).Value!);
+                await ClickAsync("sr5-downtime-calendar-apply");
+                Require(alerts.Titles.Count == alertCount + 1 && alerts.Titles.Last() == "Confirm Calendar change"
+                    && !CalendarField<Sr5DowntimeCalendarDesktopSession>(page, "_session").State.CanApply,
+                    "Cancelling the rollover confirmation must clear apply authorization.");
+                RequireSameRewardDocument(saved, store.Get(runtime.Id).Value!);
+                ui.AssertHealthy();
+                Console.WriteLine("PASS native Calendar ISO weeks: invalid 2083-W53 leaves runner and journal unchanged; 2082-W53 saves once; 2083-W01 rollover preview and explicit cancellations.");
+            }
+            finally
+            {
+                IssuedPageLifecycle(page, "OnDisappearing");
+                app.CloseWindow(window);
+                Application.Current = previousApp!;
+                CultureInfo.CurrentUICulture = previousCulture;
+            }
+        });
     }
 
     private static async Task CheckCalendarReviewCheckpointAsync(string contentRoot)
