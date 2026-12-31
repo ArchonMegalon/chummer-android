@@ -152,6 +152,98 @@ internal static partial class AfterRunAuthorityHarness
         }
 
         EnterAmmunition();
+        // A price read has no uncertain write to reconcile and must not reload the catalog.
+        var previewScreen = Screen();
+        var previewInput = previewScreen.Input!;
+        await ClickId("sr5-career-gear-preview");
+        var previousReview = (CareerGearPurchaseReview)Field("_review")!;
+        var previousConfirm = Find<Button>("sr5-career-gear-confirm");
+        await ClickId("sr5-career-gear-cancel");
+        int catalogReads = 0, previews = 0, previewCommits = 0, previewLookups = 0;
+        bool failPreview = true;
+        Action? duringPreview = null;
+        var previewService = DispatchProxy.Create<ICharacterCareerGearPurchaseService, GearPurchaseFailureProbe>();
+        ((GearPurchaseFailureProbe)(object)previewService).Dispatch = (method, args) =>
+        {
+            if (method.Name == nameof(ICharacterCareerGearPurchaseService.QueryCatalog)) catalogReads++;
+            if (method.Name == nameof(ICharacterCareerGearPurchaseService.Preview))
+            {
+                previews++;
+                if (failPreview)
+                {
+                    duringPreview?.Invoke();
+                    throw new IOException("Injected private Core price preview failure.");
+                }
+            }
+            if (method.Name == nameof(ICharacterCareerGearPurchaseService.Commit))
+            {
+                previewCommits++;
+                throw new InvalidOperationException("A price preview must not commit.");
+            }
+            if (method.Name == nameof(ICharacterCareerGearPurchaseService.Lookup))
+            {
+                previewLookups++;
+                throw new InvalidOperationException("A price preview must not reconcile a purchase.");
+            }
+            return method.Invoke(originalService, args);
+        };
+        serviceField.SetValue(coordinator, previewService);
+        try
+        {
+            await ClickId("sr5-career-gear-preview");
+            Require(catalogReads == 0 && previews == 1 && previewCommits == 0 && previewLookups == 0
+                && ReferenceEquals(Screen(), previewScreen) && ReferenceEquals(Screen().Input, previewInput)
+                && Field("_review") is null && Field("_completedPurchase") is null
+                && !Has("sr5-career-gear-confirm") && Find<Button>("sr5-career-gear-preview").IsEnabled
+                && Find<Button>("sr5-career-gear-reload").IsEnabled
+                && Find<Entry>("sr5-career-gear-quantity").Text == previewInput.Quantity
+                && Find<Entry>("sr5-career-gear-markup").Text == previewInput.MarkupPercent
+                && Find<Picker>("sr5-career-gear-ammunition-category").SelectedItem?.ToString()
+                    == previewInput.Ammunition!.WeaponCategory
+                && (!previewInput.Row.Options.BlackMarketDiscount.Supported
+                    || Find<CheckBox>("sr5-career-gear-discount").IsChecked == previewInput.BlackMarketDiscount)
+                && Find<Label>("sr5-career-gear-notice").Text == Sr5CareerFlowStrings.Text(
+                    "This purchase could not be quoted. Reopen the catalog or choose another item.")
+                && journal.Read(entry.Owner, entry.Runner.WorkspaceId) is null,
+                "A failed preview must retain all current edits, discard the quote, show safe localized copy, and offer explicit retry or reload without reads or writes.");
+            await Click(previousConfirm);
+            Require(await coordinator.ConfirmCareerGearPurchaseAsync(previousReview, () => true, default) is null,
+                "An earlier review cannot confirm after the failed price check.");
+            Require(catalogReads == 0 && previews == 1 && previewCommits == 0 && previewLookups == 0,
+                "A failed price check must not automatically retry, reload, reconcile, or commit.");
+            RequireSameRewardDocument(before, store.Get(runtime.Id).Value!);
+
+            failPreview = false;
+            await ClickId("sr5-career-gear-preview");
+            var retriedReview = (CareerGearPurchaseReview)Field("_review")!;
+            Require(catalogReads == 0 && previews == 2 && previewCommits == 0 && previewLookups == 0
+                && ReferenceEquals(retriedReview.Screen, previewScreen)
+                && retriedReview.SelectionVersion == previewScreen.SelectionVersion
+                && retriedReview.Preview.Command.Request.OperationId != previousReview.Preview.Command.Request.OperationId
+                && !retriedReview.Preview.Command.ExplicitlyConfirmed && Has("sr5-career-gear-confirm"),
+                "Only an explicit new Core preview may offer confirmation, using a fresh unconfirmed command and the retained selection.");
+            await ClickId("sr5-career-gear-cancel");
+
+            failPreview = true;
+            duringPreview = () => Require(coordinator.ConfigureCareerGearPurchase(previewScreen,
+                previewInput.Rating, previewInput.Quantity, previewInput.MarkupPercent,
+                previewInput.BlackMarketDiscount, previewInput.Ammunition),
+                "SETUP: change the selection version during the failed preview, even with equal values.");
+            await ClickId("sr5-career-gear-preview");
+            Require(catalogReads == 0 && previews == 3 && previewCommits == 0 && previewLookups == 0
+                && Field("_screen") is null && Field("_review") is null
+                && Has("sr5-career-gear-unavailable") && !Has("sr5-career-gear-preview")
+                && !Has("sr5-career-gear-confirm") && Find<Button>("sr5-career-gear-reload").IsEnabled,
+                "A selection change during a failed preview must fail closed until an explicit reload.");
+            RequireSameRewardDocument(before, store.Get(runtime.Id).Value!);
+            await ClickId("sr5-career-gear-reload");
+            Require(catalogReads == 1 && previews == 3 && previewCommits == 0 && previewLookups == 0
+                && Screen().Input is not null && Field("_review") is null && !Has("sr5-career-gear-confirm"),
+                "Only an explicit reload may reread the catalog; it must not review or dispatch a purchase.");
+        }
+        finally { serviceField.SetValue(coordinator, originalService); }
+        Console.WriteLine("PASS failed gear price preview: no catalog reread or dispatch, edits retained, explicit fresh Core review, selection fence, explicit reload.");
+
         var entered = Screen().Input!;
         var failed = await FailConfirmation(CharacterCareerGearPurchaseOutcome.NotFound);
         Require(!ReferenceEquals(Screen(), failed.Screen), "NotApplied must load a fresh catalog screen.");
