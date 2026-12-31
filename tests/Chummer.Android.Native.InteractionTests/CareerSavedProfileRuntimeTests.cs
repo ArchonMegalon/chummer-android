@@ -433,6 +433,7 @@ internal static partial class AfterRunAuthorityHarness
                 IssuedPageLifecycle(current, "OnDisappearing");
                 await navigation.PopAsync(false);
             }
+            await RunDepartedGroupConfirmAsync(runtime, ui);
             ui.AssertHealthy();
             Console.WriteLine("PASS skill-group review: stale display/apply, Keep/Abandon, direct account switch and ABA, unchanged runner/Karma, fresh choices after removal, no journal replay.");
 
@@ -1115,6 +1116,102 @@ internal static partial class AfterRunAuthorityHarness
         MinimalRequireNoMachineValues(page);
     }
 
+    private static async Task RunDepartedGroupConfirmAsync(NativeRewardRuntime runtime, IssuedPageUiContext ui)
+    {
+        var c = runtime.Coordinator;
+        var documents = new FileWorkspaceStore(runtime.StateDirectory);
+        var before = documents.Get(runtime.Id).Value!;
+        var editor = (await c.PrepareCareerSkillGroupAdvanceAsync())!;
+        var chooser = new Sr5CareerSkillGroupWizardPage(c, editor);
+        var checkpointAuthority = CareerPageField<ISr5CareerSkillGroupCheckpointAuthority>(chooser, "_checkpointAuthority");
+        var backend = new MemoryBackend();
+        var mutations = new MemoryBackend();
+        var store = new Sr5CareerSkillGroupCheckpointStore(backend, checkpointAuthority,
+            new Sr5CareerMutationOwnerStore(mutations));
+        Require(Sr5CareerSkillGroupDraft.TryCreate(editor, editor.SkillGroups.First(row => row.CanAdvance),
+            checkpointAuthority.CurrentOwnerId, Guid.NewGuid(), new DateTime(2081, 6, 1, 12, 0, 0),
+            out var draft, out var blocker), blocker);
+        Require(store.TryCreate(Sr5CareerSkillGroupCheckpoint.FromDraft(draft), out var checkpoint, out blocker), blocker);
+        string reviewed = backend.Read(), ledger = mutations.Read();
+        var presenter = new DelayedGroupAdvancePresenter(new RunnerSessionSr5CareerSkillGroupPresenter(c));
+        var authority = new Sr5CareerSkillGroupCoordinator(presenter, checkpointAuthority);
+        var page = new Sr5CareerSkillGroupReviewPage(c, draft, checkpoint, authority, store, checkpointAuthority);
+        var root = new ContentPage();
+        var navigation = new NavigationPage(root);
+        await navigation.PushAsync(page, false);
+        var window = new Window(navigation);
+        using var alerts = new IssuedPageAlerts(page, window);
+        Task? pending = null;
+        try
+        {
+            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+            var apply = MinimalVisible(page).OfType<Button>().Single(x => x.AutomationId == "sr5-career-skill-group-apply");
+            Require(apply.IsEnabled, "SETUP: group Confirm is not enabled.");
+            IssuedPageLifecycle(page, "OnDisappearing");
+            for (int departure = 0; departure < 2; departure++)
+            {
+                if (departure == 1) await navigation.PopAsync(false);
+                int started = ui.AsyncVoidStarts;
+                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)apply).SendClicked()));
+                Require(ui.AsyncVoidStarts > started && CareerPageField<int>(page, "_attempted") == 0
+                    && apply.IsEnabled && backend.Read() == reviewed && mutations.Read() == ledger
+                    && presenter.Advances == 0 && presenter.Lookups == 0 && alerts.Titles.Count == 0
+                    && ReferenceEquals(navigation.CurrentPage, departure == 0 ? page : root),
+                    "A hidden or popped Confirm consumed its attempt, dispatched work, or changed checkpoint/ledger/UI.");
+                RequireSameRewardDocument(before, documents.Get(runtime.Id).Value!);
+            }
+            await navigation.PushAsync(page, false);
+            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+            Require(apply.IsEnabled, "Rejected departed callbacks stranded the current Confirm.");
+            presenter.AdmitAdvance = true;
+            pending = ui.BeginAsyncVoid(() => ((IButtonController)apply).SendClicked());
+            await presenter.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            IssuedPageLifecycle(page, "OnDisappearing");
+            await navigation.PopAsync(false);
+            presenter.Release.TrySetResult();
+            await JoinIssuedPageAsync(pending);
+            Require(presenter.Advances == 1 && presenter.Lookups == 0
+                && store.TryRead(out var applied, out _) && applied.Phase == Sr5CareerCheckpointPhase.Applied
+                && applied.MatchesActionDraft(draft) && applied.Receipt is not null
+                && documents.Get(runtime.Id).Value!.ContentRevision == before.ContentRevision + 1
+                && ReferenceEquals(navigation.CurrentPage, root) && alerts.Titles.Count == 0,
+                "A visible Confirm did not finish its original durable advancement after departure, or presented stale UI.");
+        }
+        finally
+        {
+            presenter.Release.TrySetResult();
+            if (pending is not null) await JoinIssuedPageAsync(pending);
+            IssuedPageLifecycle(page, "OnDisappearing");
+        }
+        Console.WriteLine("PASS group Confirm: hidden/popped callbacks leave attempt, checkpoint, ledger and runner untouched; visible admission survives departure exactly once.");
+    }
+
+    private sealed class DelayedGroupAdvancePresenter(ISr5CareerSkillGroupPresenter inner) : ISr5CareerSkillGroupPresenter
+    {
+        internal readonly TaskCompletionSource Entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal readonly TaskCompletionSource Release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal int Advances, Lookups;
+        internal bool AdmitAdvance;
+        public Sr5CareerRunnerBinding Binding => inner.Binding;
+        public Task<CareerSkillGroupAdvanceEditorState?> LoadSkillGroupsAsync(CancellationToken token)
+            => inner.LoadSkillGroupsAsync(token);
+        public async Task<CharacterCareerSkillGroupAdvanceResult?> AdvanceAsync(CharacterCareerSkillGroupAdvanceCommand command,
+            CancellationToken token)
+        {
+            Advances++;
+            Require(AdmitAdvance, "A departed Confirm dispatched advancement.");
+            Entered.TrySetResult();
+            await Release.Task.WaitAsync(token);
+            return await inner.AdvanceAsync(command, token);
+        }
+        public Task<CharacterCareerSkillGroupAdvanceResult?> LookupAsync(CharacterCareerSkillGroupAdvanceCommand command,
+            CancellationToken token)
+        {
+            Lookups++;
+            return inner.LookupAsync(command, token);
+        }
+    }
+
     private static async Task RunSavedGroupRecoveryReturnAsync(NativeRewardRuntime runtime,
         IssuedPageUiContext ui, Sr5CareerSkillGroupCheckpoint checkpoint,
         ISr5CareerSkillGroupCheckpointAuthority checkpointAuthority)
@@ -1126,8 +1223,9 @@ internal static partial class AfterRunAuthorityHarness
         var backend = new MemoryBackend();
         string appliedBytes = JsonSerializer.Serialize(checkpoint);
         backend.Write(appliedBytes);
+        var mutations = new MemoryBackend();
         var store = new Sr5CareerSkillGroupCheckpointStore(backend, checkpointAuthority,
-            new Sr5CareerMutationOwnerStore(new MemoryBackend()));
+            new Sr5CareerMutationOwnerStore(mutations));
         var presenter = new DelayedSavedGroupLookupPresenter(
             new RunnerSessionSr5CareerSkillGroupPresenter(runtime.Coordinator), checkpoint.Draft.ToCommand());
         var authority = new Sr5CareerSkillGroupCoordinator(presenter, checkpointAuthority);
@@ -1187,6 +1285,37 @@ internal static partial class AfterRunAuthorityHarness
                 && backend.Read() == appliedBytes,
                 "Explicit group retry failed to recover the original receipt without resending advancement.");
             RequireSameRewardDocument(saved, documents.Get(runtime.Id).Value!);
+
+            var receiptPage = (Sr5CareerSkillGroupReceiptPage)navigation.CurrentPage;
+            using var receiptAlerts = new IssuedPageAlerts(receiptPage, window);
+            IssuedPageLifecycle(page, "OnDisappearing");
+            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(receiptPage, "OnAppearing")));
+            var acknowledge = MinimalVisible(receiptPage).OfType<Button>().Single(
+                x => x.AutomationId == "sr5-career-skill-group-receipt-acknowledge");
+            Require(acknowledge.IsEnabled, "SETUP: recovered group receipt cannot be acknowledged.");
+            string ledger = mutations.Read();
+            IssuedPageLifecycle(receiptPage, "OnDisappearing");
+            for (int departure = 0; departure < 2; departure++)
+            {
+                if (departure == 1) await navigation.PopAsync(false);
+                int started = ui.AsyncVoidStarts;
+                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)acknowledge).SendClicked()));
+                Require(ui.AsyncVoidStarts > started && backend.Read() == appliedBytes && mutations.Read() == ledger
+                    && presenter.Advances == 0 && presenter.Lookups == 2 && receiptAlerts.Titles.Count == 0
+                    && alerts.Titles.Count == 0
+                    && ReferenceEquals(navigation.CurrentPage, departure == 0 ? receiptPage : page),
+                    "A hidden or popped Continue changed the receipt/ledger, dispatched work or navigated.");
+                RequireSameRewardDocument(saved, documents.Get(runtime.Id).Value!);
+            }
+            await navigation.PushAsync(receiptPage, false);
+            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(receiptPage, "OnAppearing")));
+            Require(acknowledge.IsEnabled, "Rejected departed callbacks stranded the current Continue.");
+            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)acknowledge).SendClicked()));
+            Require(backend.Read() == "" && mutations.Read() == ledger && navigation.NavigationStack.Count == 1
+                && presenter.Advances == 0 && presenter.Lookups == 2 && receiptAlerts.Titles.Count == 0,
+                "The current Continue did not acknowledge the exact receipt without replaying advancement.");
+            RequireSameRewardDocument(saved, documents.Get(runtime.Id).Value!);
+            IssuedPageLifecycle(receiptPage, "OnDisappearing");
         }
         finally
         {
@@ -1196,7 +1325,7 @@ internal static partial class AfterRunAuthorityHarness
             if (navigation.CurrentPage is Sr5CareerSkillGroupReceiptPage receipt)
                 IssuedPageLifecycle(receipt, "OnDisappearing");
         }
-        Console.WriteLine("PASS saved group recovery: delayed result ignored after leave/return, retry restored, departed click denied, exact receipt recovered without advancement replay.");
+        Console.WriteLine("PASS saved group recovery: delayed result ignored after leave/return, retry restored, departed clicks denied, exact receipt recovered and acknowledged without advancement replay.");
     }
 
     private sealed class DelayedSavedGroupLookupPresenter(ISr5CareerSkillGroupPresenter inner,
