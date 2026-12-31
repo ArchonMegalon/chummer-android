@@ -327,6 +327,13 @@ public sealed class Sr5AfterRunSettlementWizardPage : NativePageBase
         RefreshEnabledState();
     }
 
+    internal static void ShowRestartRequired(Label label)
+    {
+        label.Text = Text("The last save could not be verified. Restart Chummer and reopen After Run to check the original settlement.");
+        label.IsVisible = true;
+        NativeTheme.BindColor(label, global::Microsoft.Maui.Controls.Label.TextColorProperty, NativeTheme.Danger);
+    }
+
     private void LoadCheckpoint()
     {
         if (_store.TryReadOwnedRecovery(
@@ -374,6 +381,13 @@ public sealed class Sr5AfterRunSettlementWizardPage : NativePageBase
         _injuries.Refresh();
         _savedReceipt.Refresh();
         _naturalRecovery.IsEnabled = CanOpenNaturalRecovery();
+        if (Sr5DurablePreferences.RequiresRestart)
+        {
+            _proposals.IsEnabled = _continue.IsEnabled = _resume.IsEnabled = false;
+            _abandon.IsEnabled = _resolve.IsEnabled = false;
+            ShowRestartRequired(_recovery);
+            return;
+        }
         bool exact = _origin.CanReview(Coordinator, _checkpointAuthority.CurrentOwnerId, _editor);
         _details.Text = !_origin.IsSameSelection(Coordinator, _checkpointAuthority.CurrentOwnerId)
             ? Text("The selected runner changed. Reopen After Run for the current saved runner.")
@@ -411,7 +425,8 @@ public sealed class Sr5AfterRunSettlementWizardPage : NativePageBase
     }
 
     private bool CanOpenReview()
-        => !_resolving && !_discardPageDeparted && IsCurrentAppearanceGeneration(CaptureAppearanceGeneration())
+        => !Sr5DurablePreferences.RequiresRestart && !_resolving && !_discardPageDeparted
+            && IsCurrentAppearanceGeneration(CaptureAppearanceGeneration())
             && Navigation.ModalStack.Count == 0 && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this)
             && _origin.CanReview(Coordinator, _checkpointAuthority.CurrentOwnerId, _editor);
 
@@ -460,7 +475,7 @@ public sealed class Sr5AfterRunSettlementWizardPage : NativePageBase
     {
         long appearance = CaptureAppearanceGeneration();
         Sr5AfterRunSettlementCheckpoint? original = _checkpoint;
-        if (_resolving || original is null
+        if (Sr5DurablePreferences.RequiresRestart || _resolving || original is null
             || original.Phase is not (Sr5CareerCheckpointPhase.Applying or Sr5CareerCheckpointPhase.Applied)
             || !CanPresentResolution(appearance, original)) return;
 
@@ -522,7 +537,7 @@ public sealed class Sr5AfterRunSettlementWizardPage : NativePageBase
 
     private async Task AbandonAsync()
     {
-        if (_discardPageDeparted || _checkpoint is null
+        if (Sr5DurablePreferences.RequiresRestart || _discardPageDeparted || _checkpoint is null
             || !_origin.IsSameSelection(Coordinator, _checkpointAuthority.CurrentOwnerId)
             || !_store.IsDiscardableReviewForCurrentRunner(_checkpoint))
         {
@@ -544,7 +559,7 @@ public sealed class Sr5AfterRunSettlementWizardPage : NativePageBase
                 _checkpoint.Draft.ExpectedWorkspaceRevision),
             Text("Abandon"),
             Text("Keep"));
-        if (appearance != Volatile.Read(ref _discardAppearanceGeneration)
+        if (Sr5DurablePreferences.RequiresRestart || appearance != Volatile.Read(ref _discardAppearanceGeneration)
             || runner != Coordinator.CaptureAfterRunRewardBinding(expected.OwnerId)
             || !_origin.IsSameSelection(Coordinator, _checkpointAuthority.CurrentOwnerId))
             return;
@@ -752,13 +767,20 @@ internal sealed class Sr5AfterRunSettlementStagePage : NativePageBase
 
     private void RefreshEnabledState()
     {
+        if (Sr5DurablePreferences.RequiresRestart)
+        {
+            _continue.IsEnabled = false;
+            Sr5AfterRunSettlementWizardPage.ShowRestartRequired(_runnerChanged);
+            return;
+        }
         _runnerChanged.IsVisible = !_origin.IsSameSelection(Coordinator, _checkpointAuthority.CurrentOwnerId);
         _continue.IsEnabled = !_savingReview.IsRunning && CanContinue();
     }
 
     private bool CanContinue()
     {
-        if (!_origin.CanReview(Coordinator, _checkpointAuthority.CurrentOwnerId, _editor)
+        if (Sr5DurablePreferences.RequiresRestart
+            || !_origin.CanReview(Coordinator, _checkpointAuthority.CurrentOwnerId, _editor)
             || !_candidate.IsExact(_editor.WorkspaceId, _editor.WorkspaceRevision))
             return false;
         return _stage switch
@@ -1010,6 +1032,14 @@ public sealed class Sr5AfterRunSettlementReviewPage : NativePageBase
 
     private void RefreshEnabledState()
     {
+        // The last in-memory checkpoint can still say Reviewed after a failed
+        // Applying commit. It cannot authorize another confirmation or lookup.
+        if (Sr5DurablePreferences.RequiresRestart)
+        {
+            _apply.IsEnabled = _resolve.IsEnabled = false;
+            Sr5AfterRunSettlementWizardPage.ShowRestartRequired(_status);
+            return;
+        }
         _apply.IsEnabled = !_applying && !_resolving
             && !Coordinator.State.IsBusy
             && _checkpoint.Phase == Sr5CareerCheckpointPhase.Reviewed
@@ -1048,7 +1078,7 @@ public sealed class Sr5AfterRunSettlementReviewPage : NativePageBase
     {
         long appearance = CaptureAppearanceGeneration();
         Sr5AfterRunSettlementCheckpoint original = _checkpoint;
-        if (_applying || _resolving
+        if (Sr5DurablePreferences.RequiresRestart || _applying || _resolving
             || original.Phase is not (Sr5CareerCheckpointPhase.Applying or Sr5CareerCheckpointPhase.Applied)
             || !CanPresentResult(appearance, original)) return;
 
@@ -1108,7 +1138,7 @@ public sealed class Sr5AfterRunSettlementReviewPage : NativePageBase
         long appearance = CaptureAppearanceGeneration();
         // A queued click must still belong to the visible, active review before
         // it can take durable Applying custody. Admitted work keeps its lifetime.
-        if (_applying || _resolving || !_apply.IsVisible || !_apply.IsEnabled
+        if (Sr5DurablePreferences.RequiresRestart || _applying || _resolving || !_apply.IsVisible || !_apply.IsEnabled
             || !IsActiveReviewPage(appearance)) return;
         var expected = Sr5AfterRunSettlementCheckpointCas.From(_checkpoint);
         _applying = true;
@@ -1192,6 +1222,7 @@ public sealed class Sr5AfterRunSettlementReviewPage : NativePageBase
                 ? result.Message
                 : blocker;
             NativeTheme.BindColor(_status, global::Microsoft.Maui.Controls.Label.TextColorProperty, NativeTheme.Danger);
+            if (Sr5DurablePreferences.RequiresRestart) RefreshEnabledState();
             return;
         }
         _checkpoint = stored;
@@ -1380,7 +1411,9 @@ public sealed class Sr5AfterRunSettlementReceiptPage : NativePageBase
             : string.Empty;
         _savedSync.IsVisible = !string.IsNullOrEmpty(_savedSync.Text);
         _acknowledge.IsVisible = owned;
-        _acknowledge.IsEnabled = owned && _savedOwner is { IsValid: true } && !Coordinator.State.IsBusy;
+        _acknowledge.IsEnabled = !Sr5DurablePreferences.RequiresRestart && owned
+            && _savedOwner is { IsValid: true } && !Coordinator.State.IsBusy;
+        if (Sr5DurablePreferences.RequiresRestart) Sr5AfterRunSettlementWizardPage.ShowRestartRequired(_status);
         _revision.Text = owned
             ? Format(
                 "Recorded revision: {0}. Current saved runner revision: {1}.",
@@ -1393,7 +1426,7 @@ public sealed class Sr5AfterRunSettlementReceiptPage : NativePageBase
     private async Task AcknowledgeAsync()
     {
         if (Navigation.ModalStack.Count != 0 || !ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this)
-            || !IsCurrentReceipt() || Coordinator.State.IsBusy) return;
+            || Sr5DurablePreferences.RequiresRestart || !IsCurrentReceipt() || Coordinator.State.IsBusy) return;
         if (!Coordinator.TryAcquireDamageJournalOwner(_savedOwner, _checkpoint.Draft.WorkspaceId, out var lease))
         {
             RefreshReceipt();
@@ -1409,6 +1442,11 @@ public sealed class Sr5AfterRunSettlementReceiptPage : NativePageBase
         }
         if (!_acknowledged)
         {
+            if (Sr5DurablePreferences.RequiresRestart)
+            {
+                RefreshReceipt();
+                return;
+            }
             _status.Text = blocker;
             NativeTheme.BindColor(_status, global::Microsoft.Maui.Controls.Label.TextColorProperty, NativeTheme.Danger);
             return;

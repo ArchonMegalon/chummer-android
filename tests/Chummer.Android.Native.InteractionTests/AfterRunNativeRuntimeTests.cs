@@ -2911,6 +2911,7 @@ internal static partial class AfterRunAuthorityHarness
                 .Select(key => key.Item2).ToArray();
         }
         public bool FailSelectedWorkspaceWrite { get; set; }
+        public bool FailSettlementWrite { get; set; }
         public int RejectedWrites { get; private set; }
         public bool ContainsKey(string key, string? sharedName = null)
         { lock (_values) return _values.ContainsKey((sharedName, key)); }
@@ -2928,6 +2929,11 @@ internal static partial class AfterRunAuthorityHarness
                     throw new IOException("Controlled selected-workspace preference failure after reward commit.");
                 }
                 _values[(sharedName, key)] = value!;
+                if (FailSettlementWrite && key == "sr5.after-run.settlement.checkpoint.v1")
+                {
+                    RejectedWrites++;
+                    throw new IOException("Controlled settlement failure after updating the preference cache.");
+                }
             }
         }
         public T Get<T>(string key, T defaultValue, string? sharedName = null)

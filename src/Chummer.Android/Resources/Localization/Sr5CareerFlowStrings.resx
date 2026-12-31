@@ -387,6 +387,7 @@ Status: {4}</value></data>
   <data name="Reviewed checkpoint is durable. Applying reserves the shared Career mutation owner before calling Core." xml:space="preserve"><value>Reviewed checkpoint is durable. Applying reserves the shared Career mutation owner before calling Core.</value></data>
   <data name="Check the changes above, then confirm to save this run." xml:space="preserve"><value>Check the changes above, then confirm to save this run.</value></data>
   <data name="Saving run settlement…" xml:space="preserve"><value>Saving run settlement…</value></data>
+  <data name="The last save could not be verified. Restart Chummer and reopen After Run to check the original settlement." xml:space="preserve"><value>The last save could not be verified. Restart Chummer and reopen After Run to check the original settlement.</value></data>
   <data name="Confirm and settle once" xml:space="preserve"><value>Confirm and settle once</value></data>
   <data name="The After Run receipt page requires the exact durable Applied checkpoint." xml:space="preserve"><value>The After Run receipt page requires the exact durable Applied checkpoint.</value></data>
   <data name="Settlement receipt" xml:space="preserve"><value>Settlement receipt</value></data>
