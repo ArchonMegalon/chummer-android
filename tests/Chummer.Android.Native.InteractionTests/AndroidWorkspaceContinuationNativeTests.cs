@@ -27,7 +27,7 @@ internal static partial class AfterRunAuthorityHarness
     // Runs through the existing fresh-process saved-runner selector. Only the
     // sender imports XML; the receiving installation must use Account review.
     private static async Task RunReceivedAmendedRunnerProcessAsync(string contentRoot, string packet, string phase,
-        bool lifestyleScenario = false, bool skillGroupScenario = false)
+        bool lifestyleScenario = false, bool skillGroupScenario = false, bool returnConflict = false)
     {
         const string issuerId = "android-amended-receive-fixture";
         string statePath = Path.Combine(packet, "device");
@@ -173,7 +173,7 @@ internal static partial class AfterRunAuthorityHarness
         Require(account.OfflineContinuationRequests > 0 && account.SignedLists == 0 && account.UnexpectedContinuationWrites == 0,
             "The offline receive scenario did not exercise transport refusal or admitted an online response.");
         if (skillGroupScenario && phase == "purchase-reopen")
-            await CheckReceivedSkillGroupReturnAsync(reopened, account, owner, receivedId, packet, returnTransport!);
+            await CheckReceivedSkillGroupReturnAsync(reopened, account, owner, receivedId, packet, returnTransport!, returnConflict);
         Console.WriteLine(skillGroupScenario
             ? "PASS cold offline received runner: " + phase + "; retained skill-group advance/receipt, 40 to 19 Karma, rank 2 to 3, no duplicate"
             : lifestyleScenario
@@ -465,7 +465,7 @@ internal static partial class AfterRunAuthorityHarness
 
     private static async Task CheckReceivedSkillGroupReturnAsync(NativeRewardRuntime runtime,
         NativeContinuationAccount account, OwnerContextStamp owner, CharacterWorkspaceId id, string packet,
-        ReceivedSkillGroupReturnTransport transport)
+        ReceivedSkillGroupReturnTransport transport, bool conflict = false)
     {
         byte[] before = File.ReadAllBytes(RetainedSavedRunnerPath(runtime.StateDirectory, id));
         var saved = ReadRetainedSavedRunnerSources(runtime, account.Owner, owner, id).Saved;
@@ -479,9 +479,58 @@ internal static partial class AfterRunAuthorityHarness
         Require(transport.Remote.RemoteRevision == 1 && transport.Remote.ServerToken == new string('b', 64)
             && transport.Remote.Character.WorkspaceId == id.Value,
             "Return sync lost the received remote baseline.");
+        var journal = new AndroidRuleEnvironmentTransferJournal(runtime.StateDirectory);
+        var baseline = journal.ReadRoamingBase(owner, id)
+            ?? throw new InvalidDataException("The cold received runner lost its durable baseline.");
+        Require(baseline.Revision == transport.Remote.RemoteRevision && baseline.Token == transport.Remote.ServerToken
+            && baseline.AdoptionReceipt is not null && baseline.AdoptionTransfer == transport.Remote.RuleEnvironment,
+            "Return sync must begin with the original received baseline and adoption lineage.");
+        string baselineBefore = JsonSerializer.Serialize(baseline);
+        // A competing writer republishes the received snapshot at a newer CAS.
+        // Keep its complete retained rules/content distinct from our rank-3 edit.
+        if (conflict) transport.CompetingRemote = transport.Remote with { RemoteRevision = 2, ServerToken = new string('d', 64) };
+        string competingBefore = JsonSerializer.Serialize(transport.CompetingRemote);
         transport.Enabled = true;
         var sync = (AndroidWorkspaceContinuationRoamingSync)runtime.Services.GetRequiredService<IDesktopWorkspaceRoamingSync>();
         await runtime.Coordinator.SyncSavedRunnerAsync();
+        if (conflict)
+        {
+            RequireConflictPreserved();
+            // Prove the retained rules, applied checkpoint and exact receipt still
+            // support the actual skill-group route after the CAS refusal.
+            await ExerciseReceivedSkillGroupAsync(runtime, account.Owner, owner, id, packet, "purchase-reopen");
+            int reads = transport.ListReads;
+            await runtime.Coordinator.SyncSavedRunnerAsync();
+            Require(transport.ListReads > reads, "Repeated Sync did not inspect the competing remote state.");
+            RequireConflictPreserved();
+            Console.WriteLine("PASS cold received skill-group return: matching roster then CAS conflict; local lineage/rules/receipt retained, no overwrite or retry");
+            return;
+        }
+
+        void RequireConflictPreserved()
+        {
+            Require(transport.Attempts == 1 && transport.Conflicts == 1 && transport.ListReads >= 2
+                && transport.Recoveries == 0 && transport.LegacyAttempts == 0
+                && JsonSerializer.Serialize(transport.Remote) == competingBefore
+                && JsonSerializer.Serialize(journal.ReadRoamingBase(owner, id)) == baselineBefore
+                && sync.ReadPendingSync(owner, id) == false && journal.ReadRoamingWrite(owner, id) is null
+                && runtime.Coordinator.ShouldOfferSavedRunnerSync
+                && runtime.Coordinator.CurrentSavedRunnerSyncConflict is not null
+                && runtime.Coordinator.Notice == PhoneStrings.Get("SyncSavedConflict",
+                    "Saved on this device. The online copy conflicts with this runner. Keep both copies and review the online runner.")
+                && File.ReadAllBytes(RetainedSavedRunnerPath(runtime.StateDirectory, id)).AsSpan().SequenceEqual(before)
+                && account.UnexpectedContinuationWrites == 0,
+                "A received return conflict claimed success, lost local lineage, advanced its base or overwrote/retried the competing remote.");
+            // Refusal retires the pending write. Use the original that the
+            // transport verified against the journal while the write was live.
+            var original = transport.DispatchedOriginal
+                ?? throw new InvalidDataException("The refused received return lost its original request.");
+            Require(original.ExpectedRevision == baseline.Revision && original.ExpectedToken == baseline.Token
+                && journal.ReadOriginalOutcome(owner, original) is
+                    { Status: "conflicted", RejectionStatusCode: 409, Revision: null, Token: null },
+                "The received return must retain a definitive CAS refusal, never a successful publication receipt.");
+            RequireReceivedAmendedReceipt(runtime, account.Owner, owner, id, packet);
+        }
         Require(transport.Attempts == 1 && transport.Recoveries == 0 && transport.LegacyAttempts == 0
             && transport.Remote.RemoteRevision == 2 && transport.Remote.ServerToken == new string('c', 64)
             && sync.ReadPendingSync(owner, id) == false && !runtime.Coordinator.ShouldOfferSavedRunnerSync
@@ -503,7 +552,10 @@ internal static partial class AfterRunAuthorityHarness
     {
         private readonly RetainedSyncInterruptedTransport _capture = new(account.Service, queries, stateDirectory);
         internal bool Enabled;
-        internal AndroidWorkspaceContinuationItem? Remote;
+        internal AndroidWorkspaceContinuationItem? Remote, CompetingRemote;
+        private AndroidWorkspaceContinuationItem? _listed;
+        internal AndroidRuleEnvironmentTransferJournal.OriginalPublication? DispatchedOriginal;
+        internal int ListReads, Conflicts;
         internal WorkspaceDocument? ExpectedDocument;
         internal WorkspaceCurrentRuleEnvironmentBinding? ExpectedEnvironment;
         internal int Attempts, Recoveries, LegacyAttempts;
@@ -513,9 +565,10 @@ internal static partial class AfterRunAuthorityHarness
         {
             ct.ThrowIfCancellationRequested();
             Require(account.Owner.Capture() == owner, "Received skill-group return changed its account owner.");
-            return Enabled
-                ? Task.FromResult<IReadOnlyList<AndroidWorkspaceContinuationItem>>([Remote!])
-                : ((IAndroidWorkspaceContinuationTransport)account.Service).ListContinuationsAsync(owner, ct);
+            if (!Enabled) return ((IAndroidWorkspaceContinuationTransport)account.Service).ListContinuationsAsync(owner, ct);
+            ListReads++;
+            _listed = Remote;
+            return Task.FromResult<IReadOnlyList<AndroidWorkspaceContinuationItem>>([Remote!]);
         }
 
         public async Task<AndroidWorkspaceContinuationWriteResult> PublishOriginalContinuationAsync(
@@ -526,6 +579,7 @@ internal static partial class AfterRunAuthorityHarness
             ct.ThrowIfCancellationRequested();
             Require(Enabled && account.Owner.Capture() == owner && ++Attempts == 1 && Recoveries == 0
                 && operation != Guid.Empty && Remote is { RemoteRevision: 1 }
+                && ListReads >= 2 && ReferenceEquals(_listed, Remote)
                 && expectedRevision == 1 && expectedToken == new string('b', 64)
                 && Remote.ServerToken == expectedToken && Remote.Character.WorkspaceId == continuation.Snapshot.Workspace.Id.Value
                 && continuation.Snapshot.OwnerId == owner.Owner.NormalizedValue
@@ -546,6 +600,22 @@ internal static partial class AfterRunAuthorityHarness
                 && original.ExpectedToken == expectedToken && original.Submitted.Environment == transfer
                 && original.Submitted.Digest == continuation.SnapshotDigest && journal.ReadOriginalOutcome(owner, original) is null,
                 "The skill-group return journal does not own the exact dispatched request.");
+            DispatchedOriginal = original;
+            // Change the remote only after the authoritative list and real archive
+            // preparation. Apply the server's CAS against this competing state.
+            if (CompetingRemote is not null)
+            {
+                Require(CompetingRemote.RuleEnvironment is not null && CompetingRemote.RuleEnvironment != transfer,
+                    "The competing remote must retain content/rules distinct from the local skill-group edit.");
+                Remote = CompetingRemote;
+            }
+            if (Remote!.RemoteRevision != expectedRevision || Remote.ServerToken != expectedToken)
+            {
+                Conflicts++;
+                journal.RecordOriginalOutcome(owner, original, new(original.Digest, "conflicted", null, null, 409));
+                return new(AndroidWorkspaceContinuationWriteOutcome.Conflict, OriginalOperationId: operation,
+                    DefinitivePublicationRefusal: true);
+            }
             string token = new('c', 64);
             journal.RecordOriginalOutcome(owner, original, new(original.Digest, "committed", 2, token, null));
             Remote = Remote! with { Continuation = null, RemoteRevision = 2, ServerToken = token, RuleEnvironment = transfer };
