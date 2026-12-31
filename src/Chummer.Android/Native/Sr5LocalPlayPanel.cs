@@ -599,9 +599,11 @@ internal sealed partial class Sr5LocalPlayPanel(RunnerSessionCoordinator coordin
             return;
         }
         RenderDrugDoseEntry();
-        // Opening can render an already completed observation, but cannot
-        // start another read while the primary projection owns the lease.
-        if (CanRefreshSavedDamage || CanDisplayOpeningSavedDamage)
+        // The ammunition decision only needs the reviewed quantities. Starting a
+        // fresh injuries read here makes both Confirm and Cancel wait on its lease.
+        // Restore the ordinary read on return to Play. Initial Edge has its own view.
+        if (CanRefreshSavedDamage && (_initialEdgeReview is not null || _recoveryBlock is not null
+            || _presenter?.Screen.AmmunitionReview5706 is null))
             renderSavedDamage?.Invoke();
         if (RenderInitialEdge()) return;
         if (_presenter is not { } presenter)

@@ -254,6 +254,9 @@ internal static partial class AfterRunAuthorityHarness
                 Require(State() == before, "Canceled ammunition admission changed the armed Play frame or persistence.");
                 AssertCompletionFilesUnchanged(runtime, filesBefore);
                 Progress("ammunition-admission-cancel-returned");
+                bool ShowsSavedInjuries() => IssuedElements(page)
+                    .Any(e => e.AutomationId == "sr5-table-playtime-injuries");
+                Require(ShowsSavedInjuries(), "SETUP: ordinary Play must show the saved injuries panel.");
                 Progress("ammunition-review-click-start");
                 var elapsed = System.Diagnostics.Stopwatch.StartNew();
                 var reviewClick = ui.BeginAsyncVoid(() => ((IButtonController)fireButton).SendClicked());
@@ -308,6 +311,9 @@ internal static partial class AfterRunAuthorityHarness
                 }
                 await JoinIssuedPageAsync(reviewClick);
                 Progress("ammunition-review-returned");
+                Require(!ShowsSavedInjuries(), "An ammunition decision must not start a competing injuries read.");
+                panel.Render();
+                Require(!ShowsSavedInjuries(), "Repainting the same review must still defer saved injuries.");
                 Console.WriteLine("INFO armed-play stage=review; " + ArmedPlayRefusal(presenter));
                 var review = presenter.Screen.AmmunitionReview5706
                     ?? throw new InvalidOperationException("Compact fire tap did not open the existing ammunition review: "
@@ -332,6 +338,7 @@ internal static partial class AfterRunAuthorityHarness
                 Progress("ammunition-cancel-click-dispatched");
                 await JoinIssuedPageAsync(cancelClick);
                 Progress("ammunition-cancel-returned");
+                Require(ShowsSavedInjuries(), "Cancel must restore saved injuries with the normal Play actions.");
                 Require(presenter.Screen.AmmunitionReview5706 is null && presenter.Screen.Pending is null
                     && presenter.Screen.CommittedActionSnapshot is null && presenter.IsCurrent(frame)
                     && State() == before,
