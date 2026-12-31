@@ -564,7 +564,8 @@ internal static partial class AfterRunAuthorityHarness
         var coordinator = runtime.Coordinator;
         var owner = fixture.Owner.Capture();
         var display = coordinator.State;
-        var inputs = DraftPageField<CharacterCreationCompletionReviewInputs>(page, "_inputs");
+        long selection = coordinator.SaveFeedbackContext.Selection;
+        var custodyFiles = CustodyFiles();
         int reads = fixture.StarterAiPreferenceReads, requests = fixture.CompletionRequests;
         string unavailableText = CreationCompletionPage.Copy("Ai.PreferenceUnavailable",
             "We couldn’t confirm whether AI is on for this account. Check your connection and try again. No suggestion request was sent.");
@@ -574,11 +575,21 @@ internal static partial class AfterRunAuthorityHarness
         int previousMessages = alerts.Messages.Count;
         T Field<T>(string id) where T : VisualElement => CompletionPageControl<T>(page, prefix + id);
         await clickAsync(CompletionPageControl<Button>(page, "creation-completion-ai-request"));
+        // BuildAiAsync loads fresh policy inputs before issuing the Rigger form.
+        // Freeze that form's authority before Continue; the previous page inputs
+        // are not the inputs that preference failure and retry must preserve.
+        var inputs = DraftPageField<CharacterCreationCompletionReviewInputs>(page, "_inputs");
         Field<Picker>("transport").SelectedIndex = 1;
         Field<Picker>("drones").SelectedIndex = 1;
         Field<Entry>("seats").Text = "3";
         Field<Entry>("pilot").Text = "1";
         Field<Switch>("purchases").IsToggled = true;
+        RequireEditableForm();
+        Require(fixture.StarterAiPreferenceReads == reads,
+            "Opening and editing the Rigger form must not read the account AI preference.");
+        Require(alerts.Titles.Count == previousConsents,
+            "Opening and editing the Rigger form must not request Send consent.");
+        RequireNoEffects("before preference read");
         var failedControl = Field<Button>("continue");
         var beforeResponse = fixture.BeforeHttpResponse;
         int failures = 0;
@@ -602,7 +613,7 @@ internal static partial class AfterRunAuthorityHarness
             && MinimalVisible(page).OfType<Label>().Any(label => label.Text == unavailableText),
             "A failed preference read must report its failure on the restored form before any consent.");
         RequireEditableForm();
-        RequireNoEffects();
+        RequireNoEffects("after failed preference read");
         var retry = Field<Button>("continue");
         Require(!ReferenceEquals(failedControl, retry), "A failed read must retire its issued Continue control.");
         await clickAsync(retry).WaitAsync(timeout);
@@ -616,13 +627,14 @@ internal static partial class AfterRunAuthorityHarness
             && !MinimalVisible(page).OfType<Label>().Any(label => label.Text == unavailableText || label.Text == accessText),
             "A verified retry followed by declined Send must clear the resolved preference failure.");
         RequireEditableForm();
-        RequireNoEffects();
+        RequireNoEffects("after verified retry and declined consent");
         Require(!ReferenceEquals(retry, Field<Button>("continue")), "Declined consent must retire its Continue control.");
         ((IButtonController)failedControl).SendClicked();
         ((IButtonController)retry).SendClicked();
         await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(timeout);
         Require(fixture.StarterAiPreferenceReads == reads + 2 && alerts.Titles.Count == previousConsents + 1,
             "Detached failed-read and declined-consent controls must not replay preflight or consent.");
+        RequireNoEffects("after detached controls");
         Field<Picker>("transport").SelectedIndex = 0;
         Field<Picker>("transport").SelectedIndex = 1;
         Field<Picker>("drones").SelectedIndex = 0;
@@ -637,7 +649,7 @@ internal static partial class AfterRunAuthorityHarness
         Field<Entry>("pilot").Text = "1";
         RequireEditableForm();
         Require(!Field<Label>("validation").IsVisible, "Valid edited minima must clear the local validation warning.");
-        RequireNoEffects();
+        RequireNoEffects("after restored form edits");
         MinimalRequireNoMachineValues(page);
         Console.WriteLine("PASS Rigger preference read failure, verified retry and declined Send: editable 3 seats/Pilot 1, no stale error, custody or dispatch.");
 
@@ -649,23 +661,49 @@ internal static partial class AfterRunAuthorityHarness
             && Field<Button>("continue").IsEnabled,
             "Preference recovery must preserve editable roles, three seats, Pilot 1 and purchase permission.");
 
-        void RequireNoEffects()
+        void RequireNoEffects(string checkpoint)
         {
-            Require(fixture.CompletionRequests == requests && peer.OpenCalls == 0 && peer.RoundCalls == 0
-                && peer.Reviews == 0 && peer.QualityConfirmCalls == 0
-                && runtime.CompletionCustody.ReadActiveRounds().Length == 0
-                && page.Suggestions.Pending is null && !page.Suggestions.HasOriginal
-                && DraftPageField<object>(page, "_busy") is false
-                && DraftPageFieldOrNull<CompletionAssistantProposal>(page, "_proposal") is null
-                && DraftPageFieldOrNull<CharacterCreationCompletionDraftReview>(page, "_draftReview") is null
-                && service.DraftApplyCalls == 0 && service.ApplyCalls == 0
-                && !coordinator.TryGetPendingCreationCompletion(out _, out _, out _)
-                && fixture.Owner.Capture() == owner && ReferenceEquals(coordinator.State, display)
-                && ReferenceEquals(DraftPageField<CharacterCreationCompletionReviewInputs>(page, "_inputs"), inputs)
-                && coordinator.IsCreationCompletionInputsCurrent(inputs),
-                "Preference failure, retry and declined consent must not dispatch, write custody, apply or replace runner authority.");
+            // Report only the checkpoint and failed invariant, never account/runner
+            // values, proposal payloads, custody paths or file digests.
+            void Check(bool condition, string invariant)
+                => Require(condition, $"Rigger preference {checkpoint}: {invariant}");
+
+            Check(fixture.CompletionRequests == requests, "completion request count changed.");
+            Check(peer.OpenCalls == 0, "an Open was dispatched.");
+            Check(peer.RoundCalls == 0, "a round was dispatched.");
+            Check(peer.Reviews == 0, "a quality review was dispatched.");
+            Check(peer.QualityConfirmCalls == 0, "a quality confirmation was dispatched.");
+            Check(runtime.CompletionCustody.ReadActiveRounds().Length == 0, "active round custody was written.");
+            Check(page.Suggestions.Pending is null, "the page retained a pending Send.");
+            Check(!page.Suggestions.HasOriginal, "the page retained an original request.");
+            Check(DraftPageField<object>(page, "_busy") is false, "the page remained busy.");
+            Check(DraftPageFieldOrNull<CompletionAssistantProposal>(page, "_proposal") is null,
+                "the page retained a proposal.");
+            Check(DraftPageFieldOrNull<CharacterCreationCompletionDraftReview>(page, "_draftReview") is null,
+                "the page retained a draft review.");
+            Check(service.DraftApplyCalls == 0, "a draft was applied.");
+            Check(service.ApplyCalls == 0, "a career transition was applied.");
+            Check(!coordinator.TryGetPendingCreationCompletion(out _, out _, out _),
+                "the coordinator retained a pending completion.");
+            Check(fixture.Owner.Capture() == owner, "owner authority changed.");
+            Check(ReferenceEquals(coordinator.State, display), "runner display authority was replaced.");
+            Check(ReferenceEquals(DraftPageField<CharacterCreationCompletionReviewInputs>(page, "_inputs"), inputs),
+                "the issued form's input authority was replaced.");
+            Check(coordinator.IsCreationCompletionInputsCurrent(inputs), "the issued form's inputs became stale.");
+            Check(coordinator.SaveFeedbackContext.Selection == selection, "runner selection authority changed.");
+            var actualCustodyFiles = CustodyFiles();
+            Check(actualCustodyFiles.Count == custodyFiles.Count, "custody file count changed.");
+            Check(custodyFiles.All(pair => actualCustodyFiles.TryGetValue(pair.Key, out string? digest)
+                && digest == pair.Value), "custody file identity or content changed.");
             AssertCompletionFilesUnchanged(runtime, files);
         }
+
+        Dictionary<string, string> CustodyFiles()
+            => Directory.EnumerateFiles(runtime.StateDirectory, "*", SearchOption.AllDirectories)
+                .Where(path => Path.GetRelativePath(runtime.StateDirectory, path)
+                    .StartsWith("completion-private" + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+                .ToDictionary(path => Path.GetRelativePath(runtime.StateDirectory, path),
+                    path => Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path))), StringComparer.Ordinal);
     }
 
     private static async Task CheckRiggerPreferenceContinuationAsync(IssuedPageUiContext ui,
