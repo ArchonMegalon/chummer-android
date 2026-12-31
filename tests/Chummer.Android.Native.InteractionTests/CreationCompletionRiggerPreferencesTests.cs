@@ -418,9 +418,37 @@ internal static partial class AfterRunAuthorityHarness
             && Field<Switch>("purchases").IsToggled && Field<Button>("continue").IsEnabled
             && !ReferenceEquals(beforeRefresh, Field<Button>("continue")),
             "Same-runner session renewal dropped or reset the editable Rigger preferences.");
-        Field<Entry>("seats").Text = "3";
+
+        void EditMinimum(string name, string valid, string guidance)
+        {
+            var entry = Field<Entry>(name);
+            var proceed = Field<Button>("continue");
+            entry.Text = string.Empty;
+            var validation = Field<Label>("validation");
+            Require(!proceed.IsEnabled && validation.IsVisible && validation.Text == guidance,
+                $"Clearing {name} must disable Continue and explain the invalid minimum.");
+            entry.Text = valid;
+            Require(proceed.IsEnabled && !validation.IsVisible,
+                $"Restoring {name} must clear the warning and enable Continue.");
+        }
+
+        EditMinimum("seats", "3", CreationAllocationStrings.Get("Completion.VehiclePreference.InvalidSeats",
+            "Enter a whole number from 1 to 100 for minimum seats."));
+        // Pilot starts at 1. Change it before returning to 1 so both edits must reach the live form.
+        EditMinimum("pilot", "2", CreationAllocationStrings.Get("Completion.VehiclePreference.InvalidPilot",
+            "Enter a whole number from 1 to 12 for minimum drone Pilot."));
+        var beforeEditsRefresh = Field<Button>("continue");
+        IssuedPageLifecycle(page, "Refresh");
+        await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(timeout);
         var accept = Field<Button>("continue");
-        Require(accept.IsEnabled, "Editing the renewed Rigger form must enable three seats and Pilot 1.");
+        Require(!ReferenceEquals(beforeEditsRefresh, accept) && accept.IsEnabled
+            && Field<Picker>("transport").SelectedIndex == 1 && Field<Picker>("drones").SelectedIndex == 1
+            && Field<Entry>("seats").Text == "3" && Field<Entry>("pilot").Text == "2"
+            && Field<Switch>("purchases").IsToggled,
+            "Refreshing the edited form must preserve both roles, both minimums and purchase permission.");
+        Field<Entry>("pilot").Text = "1";
+        Require(accept.IsEnabled && Field<Entry>("seats").Text == "3" && Field<Entry>("pilot").Text == "1",
+            "Editing the renewed Rigger form must enable three seats and Pilot 1.");
         AssertCompletionFilesUnchanged(runtime, files);
 
         int preferenceReads = fixture.StarterAiPreferenceReads, consentCount = alerts.Titles.Count;
