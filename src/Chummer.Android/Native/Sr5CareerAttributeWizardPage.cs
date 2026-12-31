@@ -724,6 +724,10 @@ public sealed class Sr5CareerAttributeReviewPage : NativePageBase
         _apply.AutomationId = "sr5-career-attribute-apply";
         _apply.Clicked += async (_, _) =>
         {
+            if (!IsCurrentAppearanceGeneration(CaptureAppearanceGeneration())
+                || Navigation.ModalStack.Count != 0
+                || (Navigation.NavigationStack.Count > 0
+                    && !ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this))) return;
             if (Interlocked.CompareExchange(ref _attempted, 1, 0) == 0)
             {
                 RefreshEnabledState();
@@ -967,25 +971,32 @@ public sealed class Sr5CareerAttributeReceiptPage : NativePageBase
         var retainTrainingReceipt = Sr5TrainingReceiptRetention.Capture(coordinator,
             (plans, owner, current) => plans.RetainReceipt(owner, current, checkpoint, receipt));
         _acknowledge.AutomationId = "sr5-career-attribute-receipt-acknowledge";
-        _acknowledge.Clicked += async (_, _) => await RunAsync(async () =>
+        _acknowledge.Clicked += async (_, _) =>
         {
-            if (!_checkpointAuthority.OwnsCurrentRunner(_checkpoint)) return;
             long appearance = CaptureAppearanceGeneration();
-            var expected = Sr5CareerAttributeCheckpointCas.From(_checkpoint);
-            var removed = await Task.Run(() =>
+            if (!IsCurrentAppearanceGeneration(appearance)
+                || Navigation.ModalStack.Count != 0
+                || (Navigation.NavigationStack.Count > 0
+                    && !ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this))) return;
+            await RunAsync(async () =>
             {
-                bool success = _store.TryDeleteApplied(expected, _receipt, out var failure, retainTrainingReceipt);
-                return (Success: success, Blocker: failure);
+                if (!_checkpointAuthority.OwnsCurrentRunner(_checkpoint)) return;
+                var expected = Sr5CareerAttributeCheckpointCas.From(_checkpoint);
+                var removed = await Task.Run(() =>
+                {
+                    bool success = _store.TryDeleteApplied(expected, _receipt, out var failure, retainTrainingReceipt);
+                    return (Success: success, Blocker: failure);
+                });
+                if (!IsCurrentAppearanceGeneration(appearance) || !_checkpointAuthority.OwnsCurrentRunner(_checkpoint)) return;
+                string blocker = removed.Blocker;
+                if (!removed.Success)
+                {
+                    await DisplayAlertAsync(Text("Receipt remains pending"), blocker, Text("OK"));
+                    return;
+                }
+                await Navigation.PopToRootAsync();
             });
-            if (!IsCurrentAppearanceGeneration(appearance) || !_checkpointAuthority.OwnsCurrentRunner(_checkpoint)) return;
-            string blocker = removed.Blocker;
-            if (!removed.Success)
-            {
-                await DisplayAlertAsync(Text("Receipt remains pending"), blocker, Text("OK"));
-                return;
-            }
-            await Navigation.PopToRootAsync();
-        });
+        };
         body.Add(_acknowledge);
         if (NativeTheme.TechnicalDetailsEnabled)
         {
