@@ -296,11 +296,30 @@ internal static partial class AfterRunAuthorityHarness
     {
         foreach (string category in new[] { "Academic", "Language" })
         {
-            using var f = new KnowledgeRecoveryFixture(Sr5CareerCheckpointPhase.Applied, category);
-            await f.LoadAsync();
-            f.Presenter.Load = () => Task.FromResult<CareerKnowledgeSkillAdvanceEditorState?>(f.SavedEditor);
-            await f.CallAsync("ResolveCheckpointAsync");
-            var receipt = (Sr5CareerKnowledgeSkillReceiptPage)f.Navigation.NavigationStack.Last();
+            string directory = Path.Combine(Path.GetTempPath(), "chummer-knowledge-receipt-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(directory);
+            try
+            {
+                // Continue opens the local Downtime receipt archive before acknowledging the checkpoint.
+                await WithCareerAppDataAsync(directory,
+                    () => KnowledgeRetainedReceiptContinueInAppDataAsync(ui, category, directory));
+            }
+            finally
+            {
+                Directory.Delete(directory, recursive: true);
+            }
+        }
+    }
+
+    private static async Task KnowledgeRetainedReceiptContinueInAppDataAsync(IssuedPageUiContext ui, string category, string directory)
+    {
+        using var f = new KnowledgeRecoveryFixture(Sr5CareerCheckpointPhase.Applied, category);
+        await f.LoadAsync();
+        f.Presenter.Load = () => Task.FromResult<CareerKnowledgeSkillAdvanceEditorState?>(f.SavedEditor);
+        await f.CallAsync("ResolveCheckpointAsync");
+        var receipt = (Sr5CareerKnowledgeSkillReceiptPage)f.Navigation.NavigationStack.Last();
+        try
+        {
             int pops = 0;
             ((NavigationProxy)receipt.Navigation).Inner = ResourcesDisclosureDependencyProxy.Create<INavigation>((method, _) =>
             {
@@ -321,12 +340,19 @@ internal static partial class AfterRunAuthorityHarness
             Require(f.Presenter.Dispatches == 0 && f.Journal.Payload == journal
                 && f.CharacterState == character && pops == 0,
                 "A retained hidden Continue acknowledged its checkpoint, dispatched advancement or navigated.");
+            Require(!Directory.EnumerateFileSystemEntries(directory).Any(),
+                "A retained hidden Continue created local receipt archive files.");
 
             f.Admit(receipt);
+            Require(acknowledge.IsVisible && acknowledge.IsEnabled,
+                "A hidden Continue callback stranded the returned visible receipt.");
             await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)acknowledge).SendClicked()));
             Require(string.IsNullOrWhiteSpace(f.Journal.Payload) && pops == 1
                 && f.Presenter.Dispatches == 0 && f.CharacterState == character,
                 "The returned visible Continue did not acknowledge the saved receipt exactly once.");
+        }
+        finally
+        {
             f.Depart(receipt);
         }
     }
