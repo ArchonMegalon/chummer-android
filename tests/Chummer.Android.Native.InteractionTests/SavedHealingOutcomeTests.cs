@@ -1853,6 +1853,73 @@ internal static partial class AfterRunAuthorityHarness
         await ui.RunAsync(() => CheckCommittedHealingAsync(contentRoot, ui, returnReceipt: false));
     }
 
+    private static async Task CheckRetainedTransferGateWaitAsync(NativeRewardRuntime runtime, CareerSocialEntry entry,
+        Sr5ConditionTransferPending pending, Action unchanged)
+    {
+        var coordinator = runtime.Coordinator;
+        var coordinatorType = typeof(RunnerSessionCoordinator);
+        var activation = (SemaphoreSlim)coordinatorType.GetField("_workspaceActivationGate", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(coordinator)!;
+        var stateProperty = runtime.Presenter.GetType().GetProperty(nameof(runtime.Presenter.State))!;
+        var generationField = coordinatorType.GetField("_afterRunRewardSelectionGeneration", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var workspaceField = coordinatorType.GetField("_afterRunRewardObservedWorkspace", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var state = runtime.Presenter.State;
+        var generation = generationField.GetValue(coordinator);
+        var workspace = workspaceField.GetValue(coordinator);
+        foreach (var route in new[] { "opening", "checked transfer", "checked review" })
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            Task<NativeRecoveryScreen?> Load(Func<bool> current) => coordinator.LoadRetainedNaturalRecoveryCheckAsync(
+                entry, current, timeout.Token, openingPage: route == "opening",
+                checkedTransfer: route == "checked transfer" ? pending : null,
+                checkedTransferReview: route == "checked review" ? pending.Review : null);
+            var admitted = await Load(() => true).WaitAsync(timeout.Token);
+            Require(admitted is { Session: null, Pending: null, TransferPending: not null }
+                && pending.SameOriginal(admitted.TransferPending),
+                $"The matching {route} must admit the retained original before testing gate invalidation.");
+            unchanged();
+            foreach (bool changeRunner in new[] { false, true })
+            {
+                bool current = true;
+                Task<NativeRecoveryScreen?>? queued = null;
+                await activation.WaitAsync(timeout.Token);
+                try
+                {
+                    try
+                    {
+                        queued = Load(() => current);
+                        Require(!queued.IsCompleted, $"A retained {route} must wait for the activation gate.");
+                        if (changeRunner)
+                        {
+                            stateProperty.SetValue(runtime.Presenter, state with
+                            {
+                                WorkspaceId = new CharacterWorkspaceId(Guid.NewGuid().ToString("D"))
+                            });
+                            Require(current && !coordinator.IsNaturalRecoveryEntryCurrent(entry),
+                                "The queued runner-switch case must invalidate coordinator selection while its page callback stays current.");
+                        }
+                        else current = false;
+                    }
+                    finally { activation.Release(); }
+                    Require(await queued!.WaitAsync(timeout.Token) is null,
+                        $"A retired page or changed runner must not receive a queued retained {route}.");
+                    unchanged();
+                }
+                finally
+                {
+                    // This fixture-only selection change must not invalidate later cases.
+                    // Join admission before restoring the original selection generation.
+                    try { if (queued is { IsCompleted: false }) await queued.WaitAsync(TimeSpan.FromSeconds(5)); }
+                    finally
+                    {
+                        stateProperty.SetValue(runtime.Presenter, state);
+                        generationField.SetValue(coordinator, generation);
+                        workspaceField.SetValue(coordinator, workspace);
+                    }
+                }
+            }
+        }
+    }
+
     private static async Task CheckConditionTransferRenderAsync(string contentRoot, IssuedPageUiContext ui)
     {
         var culture = CultureInfo.CurrentUICulture;
@@ -2306,6 +2373,17 @@ internal static partial class AfterRunAuthorityHarness
                 && probe.Submits == 4 && probe.Lookups == 5 && probe.AbsenceReads == 0
                 && File.ReadAllBytes(unknownPath).SequenceEqual(unknownBytes),
                 "A matching operation ID alone or a retired attempt must not bind an unresolved confirmation to a journal.");
+            var retainedScreen = screenField.GetValue(page);
+            long retainedRender = (long)renderField.GetValue(page)!;
+            await CheckRetainedTransferGateWaitAsync(runtime, unknownEntry, unknown, () =>
+                Check(ReferenceEquals(screenField.GetValue(page), retainedScreen)
+                    && (long)renderField.GetValue(page)! == retainedRender
+                    && probe.LiveReads == liveReads && probe.HistoryReads == historyReads
+                    && probe.Submits == 4 && probe.Lookups == 5 && probe.Reviews == 5 && probe.AbsenceReads == 0
+                    && probe.NaturalSubmits == 0 && probe.NaturalLookups == 0 && account.Requests == 0
+                    && unknown.SameOriginal(journal.ReadTransfer(unknownEntry.Owner, runtime.Id))
+                    && File.ReadAllBytes(unknownPath).SequenceEqual(unknownBytes),
+                    "Queued retained checks must leave the page and exact original unchanged without readback or a second dispatch."));
             bool collisionRejected = false;
             try { journal.CreateTransfer(unknown); }
             catch (InvalidOperationException) { collisionRejected = true; }
@@ -4356,21 +4434,14 @@ internal static partial class AfterRunAuthorityHarness
                     }
                     finally { File.Delete(path); }
 
-                    foreach (bool opening in new[] { true, false })
-                    {
-                        await activation.WaitAsync();
-                        current = true;
-                        try
-                        {
-                            queued = runtime.Coordinator.LoadRetainedNaturalRecoveryCheckAsync(entry, () => current,
-                                CancellationToken.None, openingPage: opening,
-                                checkedTransfer: opening ? null : transferPending);
-                            Require(!queued.IsCompleted, "A retained transfer must wait for the activation gate.");
-                            current = false;
-                        }
-                        finally { activation.Release(); }
-                        Require(await queued! is null, "A retired page must not receive a queued retained transfer.");
-                    }
+                    var gateDispatches = (probe.Recoveries, probe.UnexpectedCalls, reader.Recoveries, reader.UnexpectedCalls);
+                    await CheckRetainedTransferGateWaitAsync(runtime, entry, transferPending, () =>
+                        Require(probe.Reads == history && probe.SessionReads == sessions && reader.Reads == plans
+                            && probe.TransferLookups == transferChecks && probe.Submits == submissions
+                            && gateDispatches == (probe.Recoveries, probe.UnexpectedCalls, reader.Recoveries, reader.UnexpectedCalls)
+                            && transferPending.SameOriginal(journal.ReadTransfer(entry.Owner, runtime.Id))
+                            && owners.ActiveLeases == 0,
+                            "Queued retained transfers must preserve the original without optional reads, lookups, writes or an orphaned lease."));
                     using (var cancelled = new CancellationTokenSource())
                     {
                         cancelled.Cancel();
