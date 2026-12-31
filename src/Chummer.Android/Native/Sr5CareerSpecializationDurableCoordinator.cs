@@ -70,10 +70,30 @@ internal sealed class Sr5CareerSpecializationDurableCoordinator(ICharacterCareer
             && entry.Command.Request.WorkspaceId == workspace
             && CharacterCareerSpecializationTransaction.MatchesOwner(displayedOwner.Owner, entry.Command.Binding);
 
+    // Catalog and price reads are synchronous. Leaving the page must release the
+    // action gate even if a read has already started. Never detach journal or purchase work.
+    private static async Task<T> ReadForPageAsync<T>(Func<T> read, CancellationToken token)
+    {
+        var pending = Task.Run(read, token);
+        try
+        {
+            var result = await pending.WaitAsync(token).ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
+            return result;
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            _ = pending.ContinueWith(static failed => { _ = failed.Exception; },
+                CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
+            throw;
+        }
+    }
+
     internal async Task<CharacterCareerSpecializationCatalog?> ReadAsync(CancellationToken token = default)
     {
         RequireCurrent();
-        var read = await Task.Run(() => service.Read(displayedOwner, workspace), token).ConfigureAwait(false);
+        var read = await ReadForPageAsync(() => service.Read(displayedOwner, workspace), token).ConfigureAwait(false);
         RequireCurrent();
         if (read.Outcome != CharacterCareerSpecializationOutcome.Available || read.Catalog is not { } catalog)
             return null;
@@ -97,7 +117,7 @@ internal sealed class Sr5CareerSpecializationDurableCoordinator(ICharacterCareer
         var request = new CharacterCareerSpecializationRequest(workspace, Guid.NewGuid(), identity, selection,
             Guid.NewGuid(), Guid.NewGuid(), new DateTime(now.Year, now.Month, now.Day, now.Hour, now.Minute, now.Second,
                 DateTimeKind.Unspecified));
-        var result = await Task.Run(() => service.Preview(displayedOwner, catalog.Binding, request), token).ConfigureAwait(false);
+        var result = await ReadForPageAsync(() => service.Preview(displayedOwner, catalog.Binding, request), token).ConfigureAwait(false);
         RequireCurrent();
         return result.Outcome == CharacterCareerSpecializationOutcome.Available && result.Command is { } preview
             && !preview.ExplicitlyConfirmed && CharacterCareerSpecializationTransaction.Same(preview.Request, request)
