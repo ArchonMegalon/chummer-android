@@ -1643,6 +1643,7 @@ Plan de entrenamiento: {4}</value></data>
   <data name="Checking original purchase receipt…" xml:space="preserve"><value>Comprobando el recibo de la compra original…</value></data>
   <data name="Reviewing purchase cost…" xml:space="preserve"><value>Revisando el coste de la compra…</value></data>
   <data name="Updating gear shop…" xml:space="preserve"><value>Actualizando la tienda de equipo…</value></data>
+  <data name="Base unit cost: {0} Nuyen" xml:space="preserve"><value>Coste base por unidad: {0} Nuyen</value></data>
   <data name="Quoted cost: {0} Nuyen" xml:space="preserve"><value>Coste presupuestado: {0} Nuyen</value></data>
   <data name="Projected Nuyen after purchase: {0}" xml:space="preserve"><value>Nuyen previstos tras la compra: {0}</value></data>
   <data name="Gear purchase saved." xml:space="preserve"><value>Compra de equipo guardada.</value></data>

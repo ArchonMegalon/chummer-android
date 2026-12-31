@@ -175,6 +175,26 @@ internal static class CareerAutosoftPurchaseRuntimeTests
                     && review.Preview.Command.Request.Autosoft == choice
                     && review.Preview.Command.Request.ParentGearId == host.GearId,
                     "Same-name selection receives a real Core review for its exact row, target and device.");
+                var quote = review.Preview.Quote;
+                var request = review.Preview.Command.Request;
+                void ReviewLabel(string id, string expected)
+                {
+                    var label = Find<Label>("sr5-career-gear-" + id);
+                    Need(label.IsVisible && label.Text == expected, "Current real Core review displays " + id + " exactly.");
+                }
+                ReviewLabel("unit-cost", Sr5CareerFlowStrings.Format("Base unit cost: {0} Nuyen",
+                    quote.UnitCost.ToString(CultureInfo.CurrentCulture)));
+                ReviewLabel("cost", Sr5CareerFlowStrings.Format("Quoted cost: {0} Nuyen",
+                    quote.TotalCost.ToString(CultureInfo.CurrentCulture)));
+                ReviewLabel("confirm-options", Sr5CareerFlowStrings.Format("Rating {0}; quantity {1}; markup {2}%",
+                    request.Rating, request.Quantity.ToString(CultureInfo.CurrentCulture), request.MarkupPercent.ToString(CultureInfo.CurrentCulture)));
+                ReviewLabel("balance-before", Sr5CareerFlowStrings.Format("Nuyen before purchase: {0}",
+                    quote.NuyenBefore.ToString(CultureInfo.CurrentCulture)));
+                ReviewLabel("balance-after", Sr5CareerFlowStrings.Format("Projected Nuyen after purchase: {0}",
+                    quote.NuyenAfter.ToString(CultureInfo.CurrentCulture)));
+                var labels = Tree(navigation.CurrentPage).OfType<Label>().ToList();
+                Need(labels.IndexOf(Find<Label>("sr5-career-gear-unit-cost")) < labels.IndexOf(Find<Label>("sr5-career-gear-cost")),
+                    "Current real Core review shows the base unit cost before the authoritative total.");
                 var retainedConfirm = Find<Button>("sr5-career-gear-confirm");
                 await Click("sr5-career-gear-reload");
                 var reloaded = (CareerGearPurchaseScreen)Field("_screen")!;

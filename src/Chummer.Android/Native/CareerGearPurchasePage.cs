@@ -639,6 +639,7 @@ public sealed class CareerGearPurchasePage : NativePageBase
         RenderAutosoftSelection(request, quote, "confirm");
         if (request.BlackMarketDiscount) _body.Add(NativeTheme.Body(Text("Black market discount included.")));
         CareerGearPurchaseIncludedEquipment.AddTo(_body, contents, purchaseName, saved: false);
+        Notice(Sr5CareerFlowStrings.Format("Base unit cost: {0} Nuyen", Number(quote.UnitCost)), "sr5-career-gear-unit-cost");
         Notice(Sr5CareerFlowStrings.Format("Quoted cost: {0} Nuyen", Number(quote.TotalCost)), "sr5-career-gear-cost");
         Notice(Sr5CareerFlowStrings.Format("Nuyen before purchase: {0}", Number(quote.NuyenBefore)), "sr5-career-gear-balance-before");
         Notice(Sr5CareerFlowStrings.Format("Projected Nuyen after purchase: {0}", Number(quote.NuyenAfter)), "sr5-career-gear-balance-after");

@@ -1872,6 +1872,7 @@ Training plan: {4}</value></data>
   <data name="Checking original purchase receipt…" xml:space="preserve"><value>Checking original purchase receipt…</value></data>
   <data name="Reviewing purchase cost…" xml:space="preserve"><value>Reviewing purchase cost…</value></data>
   <data name="Updating gear shop…" xml:space="preserve"><value>Updating gear shop…</value></data>
+  <data name="Base unit cost: {0} Nuyen" xml:space="preserve"><value>Base unit cost: {0} Nuyen</value></data>
   <data name="Quoted cost: {0} Nuyen" xml:space="preserve"><value>Quoted cost: {0} Nuyen</value></data>
   <data name="Projected Nuyen after purchase: {0}" xml:space="preserve"><value>Projected Nuyen after purchase: {0}</value></data>
   <data name="This run has an older journal without ammunition tracking. Enable ammunition actions from the same saved loadout. Existing notes and rolls stay unchanged; this adoption does not fire, reload or change any rounds." xml:space="preserve"><value>This run has an older journal without ammunition tracking. Enable ammunition actions from the same saved loadout. Existing notes and rolls stay unchanged; this adoption does not fire, reload or change any rounds.</value></data>
