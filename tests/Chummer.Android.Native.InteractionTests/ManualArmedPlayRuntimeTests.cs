@@ -1,9 +1,11 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Reflection;
 using System.Text.Json;
 using Chummer.Android.Native;
 using Chummer.Application.Characters;
 using Chummer.Application.Owners;
+using Chummer.Application.Session;
 using Chummer.Contracts.Characters;
 using Chummer.Contracts.Session;
 using Chummer.Infrastructure.Files;
@@ -18,12 +20,15 @@ internal static partial class AfterRunAuthorityHarness
 {
     // --local-play-armed-manual starts with a weapon and an empty ordinary basket.
     // --local-play-armed-mixed buys two transceivers before the same weapon.
-    // Both take a content root and verify the full path through the Fire checkpoint.
+    // --local-play-armed-stun adds one live Stun to that mixed ten-round journey.
+    // All take a content root and verify the full path through the Fire checkpoint.
     // Fresh disposable guest only. Core issues every creation/purchase receipt;
     // Play owns one reload and one confirmed Fire; recovery checkpoints each.
     // The AI Completion exercise remains --local-play-armed-native.
-    public static async Task RunLocalManualArmedPlayAsync(string contentRoot, bool mixedGear = false)
+    public static async Task RunLocalManualArmedPlayAsync(string contentRoot, bool mixedGear = false,
+        bool stunCondition = false)
     {
+        Require(!stunCondition || mixedGear, "SETUP: Stun reproduction requires the mixed ten-round fixture.");
         VerifyArmedPlayDiagnosticCodes();
         using var ui = new IssuedPageUiContext();
         await RunArmedPlaySafelyAsync(() => ui.RunAsync(async () =>
@@ -55,6 +60,29 @@ internal static partial class AfterRunAuthorityHarness
             {
                 if (!success) Console.WriteLine("FAIL armed-play-manual stage=" + stage + "; code=" + code);
                 Require(success, "SETUP: manual armed Play stopped at " + code);
+            }
+            // Test-boundary timings include awaited UI/readback work. No runtime
+            // internals or timing thresholds are needed to reproduce slow saves.
+            async Task<T> MeasureAsync<T>(string operation, Func<Task<T>> action)
+            {
+                if (!stunCondition) return await action();
+                var watch = Stopwatch.StartNew();
+                bool completed = false;
+                Console.WriteLine($"INFO armed-play-stun timing={operation}; started=true");
+                try
+                {
+                    var result = await action();
+                    completed = true;
+                    return result;
+                }
+                finally
+                {
+                    Console.WriteLine($"INFO armed-play-stun timing={operation}; elapsed-ms={watch.ElapsedMilliseconds}; completed={completed}");
+                }
+            }
+            async Task MeasureActionAsync(string operation, Func<Task> action)
+            {
+                await MeasureAsync(operation, async () => { await action(); return true; });
             }
             T Field<T>(object target, string name) => (T)target.GetType()
                 .GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(target)!;
@@ -266,8 +294,20 @@ internal static partial class AfterRunAuthorityHarness
             Console.WriteLine("PASS armed-play-manual code=compatible-ammunition-purchased; managed-maui-only");
 
             var ledger = runtime.Services.GetRequiredService<FileSessionLedgerStore>();
+            int conditionOperations = stunCondition ? 1 : 0;
             int Operations() => ledger.Inspect(owner.Owner, runtime.Id.Value, reader => reader?.ReadOperations().Count ?? 0);
             int Transfers() => ledger.Inspect(owner.Owner, runtime.Id.Value, reader => reader?.ReadConditionTransfers().Count ?? 0);
+            string FreshLedger()
+            {
+                var cold = new FileSessionLedgerStore(runtime.StateDirectory);
+                return cold.Inspect(owner.Owner, runtime.Id.Value, reader => JsonSerializer.Serialize(new
+                {
+                    Operations = reader?.ReadOperations().ToArray() ?? [],
+                    Transfers = reader?.ReadConditionTransfers().ToArray() ?? []
+                }));
+            }
+            void CheckStun(Sr5LocalPlayFrame? frame, string code)
+                => Check(frame?.Snapshot.Play?.Condition5412?.Current is { Stun: 1, Physical: 0 }, code);
             // Play enrolls this runner in the current rule environment. Reopen
             // from disk under the original owner for each comparison.
             Task<string> SavedAsync()
@@ -276,13 +316,35 @@ internal static partial class AfterRunAuthorityHarness
                 var cold = FileWorkspaceStore.CreateWithRetainedRuleSources(
                     runtime.StateDirectory, runtime.Services.GetRequiredService<ICharacterFileQueries>(),
                     new FileWorkspaceStore.OriginTrustDomain(Path.Combine(runtime.StateDirectory, "app-no-backup", "workspace-origin-custody")));
-                return account.Owner.RunReadAsync(owner, () =>
+                return MeasureAsync("fresh-workspace-read", () => account.Owner.RunReadAsync(owner, () =>
                     cold.WithCurrentRuleEnvironment(account.Owner, owner, runtime.Id, (saved, _) =>
                     {
                         Check(saved.Id == runtime.Id && saved.ContentRevision == saved.SavedRevision
                             && saved.SavedRevision == revision, "saved-ammunition-runner-mismatch");
                         return JsonSerializer.Serialize(saved);
-                    }), default);
+                    }), default));
+            }
+            async Task CheckFreshStunPlayAsync(Sr5LocalPlayFrame expected, string operation)
+            {
+                string saved = await SavedAsync();
+                string receipts = FreshLedger();
+                var files = CompletionFiles(runtime);
+                // A new presenter reads the durable session through the normal
+                // coordinator gates; it does not reuse the UI's in-memory frame.
+                var fresh = coordinator.CreateLocalPlayPresenter(() =>
+                    coordinator.CaptureLocalPlayContext(expected.Context.Appearance));
+                Check(fresh is not null, "stun-fresh-presenter-unavailable");
+                await MeasureActionAsync(operation, () => fresh!.LoadAsync(default));
+                var frame = fresh!.Screen.Frame;
+                Check(frame is not null && fresh.IsCurrent(frame) && frame.Context == expected.Context
+                    && fresh.Screen.Pending is null && fresh.Screen.CommittedActionSnapshot is null
+                    && SessionAmmunitionSettlementRules5712.SameQuantities(
+                        frame.Snapshot.Play!.Ammunition, expected.Snapshot.Play!.Ammunition),
+                    "stun-fresh-play-ammunition-mismatch");
+                CheckStun(frame, "stun-fresh-play-condition-mismatch");
+                Check(FreshLedger() == receipts && await SavedAsync() == saved,
+                    "stun-fresh-play-replayed-or-saved");
+                AssertCompletionFilesUnchanged(runtime, files);
             }
             async Task LoadEquipment(Element page, Sr5LocalPlayPanel currentPanel,
                 Sr5LocalPlayPresenter presenter, Sr5LocalPlayFrame frame)
@@ -311,6 +373,7 @@ internal static partial class AfterRunAuthorityHarness
             Sr5LocalPlayPanel? panel = null;
             Guid weaponId = Guid.Empty;
             int rounds = 0;
+            string? reloadOperationId = null;
             SessionPlayAmmunition reloadExpected;
             Progress("play-reload");
             try
@@ -321,7 +384,8 @@ internal static partial class AfterRunAuthorityHarness
                 using var alerts = new IssuedPageAlerts(page, application.Window, confirm: args => args.SetResult(true));
                 panel = Field<Sr5LocalPlayPanel>(page, "_durablePlay");
                 await ui.DrainDispatchedAsyncVoidAsync();
-                Check(await panel.AppearAsync(CancellationToken.None, openAllActions: true, offerEarlyEdgeReview: false),
+                Check(await MeasureAsync("play-open", () => panel.AppearAsync(CancellationToken.None,
+                    openAllActions: true, offerEarlyEdgeReview: false)),
                     "play-admission-unavailable");
                 await ui.DrainDispatchedAsyncVoidAsync();
                 var presenter = Field<Sr5LocalPlayPresenter>(panel, "_presenter");
@@ -330,6 +394,26 @@ internal static partial class AfterRunAuthorityHarness
                 Check(frame is not null && presenter.IsCurrent(frame) && frame.Context.Owner == owner
                     && frame.Context.CleanSaved && frame.Snapshot.BaseCharacterVersion.RulesetId == "sr5"
                     && presenter.Screen.Pending is null, "current-sr5-play-unavailable");
+                if (stunCondition)
+                {
+                    Progress("play-add-one-stun");
+                    Check(Operations() == 0 && Transfers() == 0
+                        && frame!.Snapshot.Play?.Condition5412?.Current is { Stun: 0, Physical: 0 },
+                        "stun-fresh-healthy-journal-required");
+                    string beforeStun = await SavedAsync();
+                    var damage = frame!.Actions.SingleOrDefault(action => action.EventType == SessionEventTypes.TrackerIncrement
+                        && action.Payload.TryGetValue("trackerId", out var tracker) && tracker.StringValue == "stun");
+                    Check(damage is not null, "stun-admitted-increment-unavailable");
+                    await MeasureActionAsync("stun-apply", () => Click(page, "sr5-local-play-" + damage!.Id));
+                    frame = presenter.Screen.Frame;
+                    Check(frame is not null && presenter.IsCurrent(frame) && presenter.Screen.Pending is null
+                        && alerts.Messages.Count == 1 && Operations() == 1 && Transfers() == 0
+                        && await SavedAsync() == beforeStun, "stun-single-live-operation-unverified");
+                    CheckStun(frame, "stun-live-condition-mismatch");
+                    await CheckFreshStunPlayAsync(frame!, "stun-before-reload-fresh-read");
+                    Console.WriteLine("PASS armed-play-stun code=one-stun-fresh-read; managed-maui-only");
+                    Progress("play-reload");
+                }
                 await LoadEquipment(page, panel, presenter, frame!);
                 var ammunition = frame!.Snapshot.Play?.Ammunition;
                 var equipment = Field<CharacterWeaponsSection>(panel, "_quickWeapons");
@@ -344,7 +428,7 @@ internal static partial class AfterRunAuthorityHarness
                     && ammunition.Inventory.Single().TotalRounds == purchasedRounds
                     && ammunition.Inventory.Single().AvailableRounds == purchasedRounds,
                     "purchased-ammunition-not-compatible-or-equipped");
-                Check(Operations() == 0 && Transfers() == 0, "fresh-run-journal-required");
+                Check(Operations() == conditionOperations && Transfers() == 0, "fresh-run-journal-required");
                 var choices = Sr5LocalPlayAmmoChoice.Project(frame.Snapshot).ToList();
                 int choiceIndex = choices.FindIndex(choice => choice.Transfer.WeaponId == weaponId
                     && choice.Transfer.GearId == ammunitionId && choice.Transfer.Kind != SessionPlayAmmoTransferKind.Unload);
@@ -356,7 +440,7 @@ internal static partial class AfterRunAuthorityHarness
                 string savedBefore = await SavedAsync();
                 string persistenceBefore = ArmedPlayPersistence(runtime, owner);
                 var files = CompletionFiles(runtime);
-                await Click(page, "sr5-local-play-ammo-review");
+                await MeasureActionAsync("reload-review", () => Click(page, "sr5-local-play-ammo-review"));
                 var reload = presenter.Screen.AmmunitionReview5706;
                 Check(reload is not null && reload.Request.Events.Count == 1
                     && reload.Request.Events.Single().EventType != SessionPlayEventTypes.WeaponFire
@@ -372,16 +456,23 @@ internal static partial class AfterRunAuthorityHarness
                 Check(ArmedPlayPersistence(runtime, owner) == persistenceBefore && presenter.Screen.Pending is null,
                     "reload-review-mutated-state");
                 AssertCompletionFilesUnchanged(runtime, files);
-                await Click(page, "sr5-local-play-ammo-confirm");
+                if (stunCondition) CheckStun(presenter.Screen.Frame, "stun-reload-review-condition-mismatch");
+                reloadOperationId = reload!.Request.OperationId;
+                await MeasureActionAsync("reload-confirm", () => Click(page, "sr5-local-play-ammo-confirm"));
                 Console.WriteLine("INFO armed-play-manual stage=reload-result; " + ArmedPlayRefusal(presenter));
                 var reloaded = presenter.Screen.Frame;
-                Check(alerts.Messages.Count == 1 && presenter.Screen.Pending is null
+                Check(alerts.Messages.Count == 1 + conditionOperations && presenter.Screen.Pending is null
                     && presenter.Screen.AmmunitionReview5706 is null && reloaded is not null && presenter.IsCurrent(reloaded)
                     && reloaded.Snapshot.Play!.Ammunition!.Weapons.Single().LoadedRounds == rounds
                     && reloaded.Snapshot.Play.Ammunition.Inventory.Single().AvailableRounds == purchasedRounds - rounds
                     && reloaded.Snapshot.Play.Ammunition.Inventory.Single().TotalRounds == purchasedRounds
-                    && Operations() == 1 && Transfers() == 0 && await SavedAsync() == savedBefore,
+                    && Operations() == 1 + conditionOperations && Transfers() == 0 && await SavedAsync() == savedBefore,
                     "reload-journal-unverified");
+                if (stunCondition)
+                {
+                    CheckStun(reloaded, "stun-reload-changed-condition");
+                    await CheckFreshStunPlayAsync(reloaded!, "stun-after-reload-fresh-read");
+                }
                 reloadExpected = reload!.After;
                 Console.WriteLine("PASS armed-play-manual code=single-reload-journaled; managed-maui-only");
             }
@@ -393,26 +484,41 @@ internal static partial class AfterRunAuthorityHarness
             {
                 var recoveryEntry = coordinator.CaptureNaturalRecoveryEntry();
                 Check(recoveryEntry is not null && recoveryEntry.Owner == owner, "checkpoint-entry-unavailable");
-                var recovery = await coordinator.LoadNaturalRecoveryAsync(recoveryEntry!, () => true, default);
+                var recovery = await MeasureAsync($"checkpoint-{count}-load", () =>
+                    coordinator.LoadNaturalRecoveryAsync(recoveryEntry!, () => true, default));
                 Check(recovery is { Pending: null, TransferPending: null,
                     Session: { HasJournal: true, NeedsTransfer: true, Blocker: null, AmmunitionCheckpointPending: true } },
                     "ammunition-checkpoint-unavailable");
+                if (stunCondition)
+                    Check(recovery!.Session!.Live is { Stun: 1, Physical: 0 }
+                        && recovery.Session.Canonical is { Physical: 0 } canonical
+                        && canonical.Stun == (count == 1 ? 0 : 1), "stun-checkpoint-condition-mismatch");
                 string beforeCheckpoint = ArmedPlayPersistence(runtime, owner);
                 var checkpointFiles = CompletionFiles(runtime);
-                var transfer = await coordinator.PreviewRecoveryConditionTransferAsync(recovery!, () => true, default);
+                var transfer = await MeasureAsync($"checkpoint-{count}-review", () =>
+                    coordinator.PreviewRecoveryConditionTransferAsync(recovery!, () => true, default));
                 Check(transfer?.Review.Ammunition is not null && ArmedPlayPersistence(runtime, owner) == beforeCheckpoint,
                     "ammunition-checkpoint-review-unavailable");
                 AssertCompletionFilesUnchanged(runtime, checkpointFiles);
+                if (stunCondition)
+                    Check(transfer!.Review.Condition?.Current is { Stun: 1, Physical: 0 }
+                        && SessionAmmunitionSettlementRules5712.SameQuantities(transfer.Review.Ammunition!.After, expected),
+                        "stun-combined-condition-ammunition-review-mismatch");
                 int syncs = shellProbe.SyncCalls;
                 long revision = coordinator.State.SavedRevision;
-                var resolution = await coordinator.ConfirmRecoveryConditionTransferAsync(transfer!, () => true, default);
+                var checkpointWatch = stunCondition ? Stopwatch.StartNew() : null;
+                var resolution = await MeasureAsync($"checkpoint-{count}-save", () =>
+                    coordinator.ConfirmRecoveryConditionTransferAsync(transfer!, () => true, default,
+                        stageChanged: stunCondition ? phase => Console.WriteLine(
+                            $"INFO armed-play-stun checkpoint={count}; stage={phase}; elapsed-ms={checkpointWatch!.ElapsedMilliseconds}") : null));
                 Check(resolution is { Pending: false, NotDispatched: false }, "ammunition-checkpoint-unverified");
                 Check(shellProbe.SyncCalls == syncs && shell.State.OwnerContext == owner
                     && shell.State.ActiveWorkspaceId == runtime.Id && coordinator.State.WorkspaceId == runtime.Id
                     && coordinator.State.SavedRevision == revision + 1
                     && coordinator.State.ContentRevision == coordinator.State.SavedRevision,
                     "ammunition-checkpoint-shell-refresh-mismatch");
-                var readback = await coordinator.LoadNaturalRecoveryAsync(resolution!.Entry, () => true, default);
+                var readback = await MeasureAsync($"checkpoint-{count}-readback", () =>
+                    coordinator.LoadNaturalRecoveryAsync(resolution!.Entry, () => true, default));
                 var savedAmmo = readback?.Session?.CanonicalAmmunition;
                 Check(readback is { Pending: null, TransferPending: null,
                         Session: { Blocker: null, NeedsTransfer: false, AmmunitionCheckpointPending: false } }
@@ -423,16 +529,49 @@ internal static partial class AfterRunAuthorityHarness
                     && savedAmmo.Inventory.Single().GearId == ammunitionId
                     && savedAmmo.Inventory.Single().TotalRounds == expected.Inventory.Single().TotalRounds
                     && savedAmmo.Inventory.Single().AvailableRounds == expected.Inventory.Single().AvailableRounds
-                    && Operations() == count && Transfers() == count
+                    && Operations() == count + conditionOperations && Transfers() == count
                     && coordinator.State.SavedRevision == recoveryEntry!.Runner.SavedRevision + 1
                     && coordinator.State.ContentRevision == coordinator.State.SavedRevision && !coordinator.State.IsDirty,
                     "saved-ammunition-readback-mismatch");
+                if (stunCondition)
+                {
+                    Check(readback!.Session!.Canonical is { Stun: 1, Physical: 0 }
+                        && readback.Session.Live == readback.Session.Canonical
+                        && SessionAmmunitionSettlementRules5712.SameQuantities(readback.Session.LiveAmmunition, savedAmmo),
+                        "stun-saved-condition-ammunition-mismatch");
+                    string saved = await SavedAsync();
+                    string receipts = FreshLedger();
+                    var savedFiles = CompletionFiles(runtime);
+                    // A consumed review must not issue another canonical save.
+                    var repeated = await MeasureAsync($"checkpoint-{count}-consumed-review", () =>
+                        coordinator.ConfirmRecoveryConditionTransferAsync(transfer!, () => true, default));
+                    var freshEntry = coordinator.CaptureNaturalRecoveryEntry();
+                    Check(freshEntry is not null, "stun-fresh-recovery-entry-unavailable");
+                    var fresh = await MeasureAsync($"checkpoint-{count}-fresh-readback", () =>
+                        coordinator.LoadNaturalRecoveryAsync(freshEntry!, () => true, default));
+                    Check(repeated is null && fresh is { Pending: null, TransferPending: null,
+                            Session: { Blocker: null, NeedsTransfer: false, AmmunitionCheckpointPending: false } }
+                        && fresh.Session.Canonical is { Stun: 1, Physical: 0 }
+                        && fresh.Session.Live == fresh.Session.Canonical
+                        && SessionAmmunitionSettlementRules5712.SameQuantities(fresh.Session.CanonicalAmmunition, expected)
+                        && SessionAmmunitionSettlementRules5712.SameQuantities(fresh.Session.LiveAmmunition, expected)
+                        && new FileSessionLedgerStore(runtime.StateDirectory).Inspect(owner.Owner, runtime.Id.Value,
+                            reader => reader!.ReadOperations().Count == count + 1 && reader.ReadConditionTransfers().Count == count)
+                        && coordinator.State.SavedRevision == revision + 1
+                        && FreshLedger() == receipts && await SavedAsync() == saved,
+                        "stun-checkpoint-replayed-or-fresh-store-mismatch");
+                    AssertCompletionFilesUnchanged(runtime, savedFiles);
+                    Console.WriteLine($"PASS armed-play-stun code=checkpoint-{count}-one-save-no-replay; managed-maui-only");
+                }
                 return savedAmmo!;
             }
 
             Progress("ammunition-checkpoint");
             var savedAmmo = await CheckpointAsync(reloadExpected, 1);
             Console.WriteLine("PASS armed-play-manual code=ammunition-checkpoint-readback; managed-maui-only");
+
+            string? savedBeforeReopen = stunCondition ? await SavedAsync() : null;
+            string? receiptsBeforeReopen = stunCondition ? FreshLedger() : null;
 
             Progress("compact-fire-review-cancel");
             panel = null;
@@ -443,7 +582,8 @@ internal static partial class AfterRunAuthorityHarness
                 application.Window.Page = new NavigationPage(page);
                 panel = Field<Sr5LocalPlayPanel>(page, "_durablePlay");
                 await ui.DrainDispatchedAsyncVoidAsync();
-                Check(await panel.AppearAsync(CancellationToken.None, offerEarlyEdgeReview: false), "saved-play-reentry-unavailable");
+                Check(await MeasureAsync("play-reopen", () => panel.AppearAsync(CancellationToken.None,
+                    offerEarlyEdgeReview: false)), "saved-play-reentry-unavailable");
                 await ui.DrainDispatchedAsyncVoidAsync();
                 var presenter = Field<Sr5LocalPlayPresenter>(panel, "_presenter");
                 Console.WriteLine("INFO armed-play-manual stage=saved-projection; " + ArmedPlayRefusal(presenter));
@@ -451,6 +591,18 @@ internal static partial class AfterRunAuthorityHarness
                 Check(frame is not null && presenter.IsCurrent(frame) && frame.Context.Owner == owner
                     && frame.Context.CleanSaved && frame.Snapshot.BaseCharacterVersion.RulesetId == "sr5",
                     "saved-play-context-mismatch");
+                if (stunCondition)
+                {
+                    CheckStun(frame, "stun-reopened-condition-mismatch");
+                    Check(frame!.Snapshot.Play!.Ammunition is { Weapons.Count: 1, Inventory.Count: 1 } reopened
+                        && reopened.Weapons.Single().LoadedRounds == 3
+                        && reopened.Inventory.Single().AvailableRounds == 7 && reopened.Inventory.Single().TotalRounds == 10
+                        && Operations() == 2 && Transfers() == 1
+                        && FreshLedger() == receiptsBeforeReopen && await SavedAsync() == savedBeforeReopen,
+                        "stun-reopen-quantities-or-no-replay-mismatch");
+                    await CheckFreshStunPlayAsync(frame, "stun-reopened-fresh-read");
+                    Console.WriteLine("PASS armed-play-stun code=reopened-stun-1-physical-0-loaded-3-stock-7; managed-maui-only");
+                }
                 var unprovedFire = frame!.Actions.Where(action => action.EventType == SessionPlayEventTypes.WeaponFire)
                     .Select(action => "sr5-local-play-" + action.Id).ToHashSet();
                 Check(!IssuedElements(page).OfType<Button>().Any(button => button.AutomationId is not null
@@ -539,7 +691,7 @@ internal static partial class AfterRunAuthorityHarness
                     await Click(page, "sr5-local-play-ammo-cancel");
                     Check(presenter.Screen.AmmunitionReview5706 is null && presenter.Screen.Pending is null
                         && presenter.Screen.CommittedActionSnapshot is null && presenter.IsCurrent(frame) && State() == before
-                        && Operations() == 1 && Transfers() == 1,
+                        && Operations() == 1 + conditionOperations && Transfers() == 1,
                         "fire-cancel-changed-quantities-ledger-or-saved-bytes");
                     AssertCompletionFilesUnchanged(runtime, files);
                     CheckOverview();
@@ -564,7 +716,7 @@ internal static partial class AfterRunAuthorityHarness
                 Progress("compact-third-fire-confirm");
                 using var fireAlerts = new IssuedPageAlerts(page, application.Window, confirm: args => args.SetResult(true));
                 var reloadOperation = ledger.Inspect(owner.Owner, runtime.Id.Value,
-                    reader => reader!.ReadOperations().Single());
+                    reader => reader!.ReadOperations().Single(operation => operation.Intent.OperationId == reloadOperationId));
                 string reloadReceipt = JsonSerializer.Serialize(reloadOperation);
                 string reloadTransfer = ledger.Inspect(owner.Owner, runtime.Id.Value,
                     reader => JsonSerializer.Serialize(reader!.ReadConditionTransfers().Single()));
@@ -580,7 +732,7 @@ internal static partial class AfterRunAuthorityHarness
                 Check(State() == before && presenter.Screen.Pending is null
                     && presenter.Screen.CommittedActionSnapshot is null, "third-fire-review-mutated-state");
                 AssertCompletionFilesUnchanged(runtime, files);
-                await Click(page, "sr5-local-play-ammo-confirm");
+                await MeasureActionAsync("fire-confirm", () => Click(page, "sr5-local-play-ammo-confirm"));
                 var fired = presenter.Screen.Frame;
                 var operations = ledger.Inspect(owner.Owner, runtime.Id.Value,
                     reader => reader!.ReadOperations().ToArray());
@@ -591,7 +743,7 @@ internal static partial class AfterRunAuthorityHarness
                     && fired.Context.Owner == owner && fired.Context.CleanSaved
                     && JsonSerializer.Serialize(fired.Snapshot.Play!.Ammunition) == JsonSerializer.Serialize(third!.After)
                     && fired.Snapshot.Play.Weapons.Single().AmmoRemaining == third.After.Weapons.Single().LoadedRounds
-                    && operations.Length == 2 && Transfers() == 1
+                    && operations.Length == 2 + conditionOperations && Transfers() == 1
                     && JsonSerializer.Serialize(operations.Single(operation => operation.Intent.OperationId == reloadOperation.Intent.OperationId)) == reloadReceipt
                     && fireOperation is not null && fireOperation.Intent.PayloadDigest == third.PayloadDigest
                     && JsonSerializer.Serialize(fireOperation.Intent.Events) == JsonSerializer.Serialize(third.Request.Events)
@@ -600,6 +752,11 @@ internal static partial class AfterRunAuthorityHarness
                     && journal.ReadPending(owner.Owner.NormalizedValue, runtime.Id.Value) is null
                     && await SavedAsync() == savedBeforeFire && account.Owner.Capture() == owner && account.Requests == 0,
                     "third-fire-exactly-once-journal-unverified");
+                if (stunCondition)
+                {
+                    CheckStun(fired, "stun-fire-changed-condition");
+                    await CheckFreshStunPlayAsync(fired!, "stun-after-fire-fresh-read");
+                }
                 Console.WriteLine("PASS armed-play-manual code=fresh-third-fire-confirmed-once; managed-maui-only");
 
                 panel.Disappear();
