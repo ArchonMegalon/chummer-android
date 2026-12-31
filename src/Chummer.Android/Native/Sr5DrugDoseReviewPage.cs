@@ -145,6 +145,7 @@ public sealed partial class Sr5DrugDoseReviewPage : NativePageBase
             _body.Add(NativeTheme.Body(Text("Loading…")));
             return;
         }
+        if (_notice is not null) _body.Add(NativeTheme.Body(Text(_notice)));
         if (!Coordinator.IsDrugDoseCurrent(_entry))
         {
             _frame = null;
@@ -153,7 +154,6 @@ public sealed partial class Sr5DrugDoseReviewPage : NativePageBase
             AddReloadButton();
             return;
         }
-        if (_notice is not null) _body.Add(NativeTheme.Body(Text(_notice)));
         if (_frame is not { } frame)
         {
             if (_notice is null) _body.Add(NativeTheme.Body(Text("Saved doses could not be loaded. Try again."), NativeTheme.Muted));

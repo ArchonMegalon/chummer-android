@@ -195,9 +195,18 @@ public sealed partial class RunnerSessionCoordinator
         bool refreshed = false;
         if (applied && IsDrugDoseCurrent(entry, false) && _presenter is IOwnerBoundWorkspaceRefreshPresenter refresh)
         {
-            await refresh.LoadBeforeShellSyncAsync(entry.Owner, entry.Runner.WorkspaceId, token);
-            if (IsDrugDoseCurrent(entry, false) && State.ContentRevision >= result.Receipt!.CommittedRevision)
-            { await SyncShellAsync(token); NotifyChanged(); refreshed = true; }
+            try
+            {
+                await refresh.LoadBeforeShellSyncAsync(entry.Owner, entry.Runner.WorkspaceId, token);
+                if (IsDrugDoseCurrent(entry, false) && State.ContentRevision >= result.Receipt!.CommittedRevision)
+                { await SyncShellAsync(token); NotifyChanged(); refreshed = true; }
+            }
+            catch (Exception error) when (error is not OutOfMemoryException and not OperationCanceledException
+                && !token.IsCancellationRequested)
+            {
+                // The receipt and durable completion are already verified. Only
+                // the optional display refresh failed; retain saved/reopen feedback.
+            }
         }
         return new(true, applied, false, applied
             ? refreshed ? "Dose change saved. Reopen Local play for current pools and limits."

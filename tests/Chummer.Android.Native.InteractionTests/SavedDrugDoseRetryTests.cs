@@ -5,6 +5,8 @@ using Chummer.Application.Owners;
 using Chummer.Application.Workspaces;
 using Chummer.Contracts.Owners;
 using Chummer.Contracts.Workspaces;
+using Chummer.Presentation;
+using Chummer.Presentation.Overview;
 using Microsoft.Maui.Controls;
 
 internal static partial class AfterRunAuthorityHarness
@@ -207,6 +209,7 @@ internal static partial class AfterRunAuthorityHarness
             }
             foreach (bool lostReply in new[] { false, true })
                 await VerifyLastSavedDrugDoseAsync(contentRoot, ui, lostReply);
+            await VerifyLastSavedDrugDoseAsync(contentRoot, ui, lostReply: false, refreshError: true);
         });
     }
 
@@ -265,5 +268,23 @@ public class SavedDoseCommitReplyProbe : DispatchProxy
         if (!Release.Wait(TimeSpan.FromSeconds(30))) throw new TimeoutException("The test did not release the commit reply.");
         if (LostReply) throw new IOException("Test transport lost the persisted dose reply.");
         return result;
+    }
+}
+
+public interface ISavedDoseRefreshPresenter : ICharacterOverviewPresenter, IOwnerBoundWorkspaceRefreshPresenter { }
+
+public class SavedDoseRefreshFailureProbe : DispatchProxy
+{
+    public ICharacterOverviewPresenter Inner = null!;
+    public int Refreshes;
+
+    protected override object? Invoke(MethodInfo? method, object?[]? args)
+    {
+        if (method!.Name == nameof(IOwnerBoundWorkspaceRefreshPresenter.LoadBeforeShellSyncAsync))
+        {
+            Refreshes++;
+            return Task.FromException(new IOException("Test postcommit presenter refresh failure."));
+        }
+        return method.Invoke(Inner, args);
     }
 }
