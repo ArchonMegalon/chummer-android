@@ -644,11 +644,14 @@ internal static partial class AfterRunAuthorityHarness
             "The restored form must still reject an invalid seat minimum.");
         Field<Entry>("seats").Text = "3";
         Field<Entry>("pilot").Text = "";
-        Require(!Field<Button>("continue").IsEnabled && Field<Label>("validation").IsVisible,
+        var pilotWarning = Field<Label>("validation");
+        Require(!Field<Button>("continue").IsEnabled && pilotWarning.IsVisible,
             "The restored form must still reject an invalid drone Pilot minimum.");
         Field<Entry>("pilot").Text = "1";
         RequireEditableForm();
-        Require(!Field<Label>("validation").IsVisible, "Valid edited minima must clear the local validation warning.");
+        Require(!pilotWarning.IsVisible
+            && !MinimalVisible(page).Any(view => view.AutomationId == prefix + "validation"),
+            "Valid edited minima must clear the local validation warning.");
         RequireNoEffects("after restored form edits");
         MinimalRequireNoMachineValues(page);
         Console.WriteLine("PASS Rigger preference read failure, verified retry and declined Send: editable 3 seats/Pilot 1, no stale error, custody or dispatch.");
