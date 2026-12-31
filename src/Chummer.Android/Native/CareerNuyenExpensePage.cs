@@ -338,17 +338,9 @@ internal static class Sr5CareerExpenseAmountInput
         if (string.IsNullOrEmpty(text)) return false;
         bool negative = text[0] == '-';
         string unsigned = text[0] is '+' or '-' ? text[1..] : text;
-        try
-        {
-            // Ledger edits retain their signed amounts; the shared parser accepts
-            // local or invariant decimals without treating separators as grouping.
-            amount = Sr5PlayDecimalInput.Parse(unsigned);
-            if (negative) amount = -amount;
-            return true;
-        }
-        catch (Exception exception) when (exception is FormatException or OverflowException)
-        {
-            return false;
-        }
+        // Ledger edits retain their signed amounts and require exact local or invariant decimals.
+        if (!Sr5PlayDecimalInput.TryParseExact(unsigned, out decimal parsed)) return false;
+        amount = negative ? -parsed : parsed;
+        return true;
     }
 }

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Reflection;
 using System.Text.Json;
 using System.Xml.Linq;
@@ -11,6 +12,7 @@ internal static partial class AfterRunAuthorityHarness
 {
     internal static async Task RunCareerExpenseFeedbackAsync(string contentRoot, string fixture)
     {
+        VerifyCareerExpenseAmountPrecision();
         using var json = JsonDocument.Parse(await File.ReadAllTextAsync(fixture));
         string xml = json.RootElement.GetProperty("Envelope").GetProperty("Payload").GetString()!;
         using var ui = new IssuedPageUiContext();
@@ -181,6 +183,26 @@ internal static partial class AfterRunAuthorityHarness
                 Require(!gain.IsEnabled && body.Children.OfType<Label>()
                     .Single(x => x.AutomationId == prefix + "-save-status").IsVisible,
                     "Invalid amount silently disables Save.");
+                if (scenario == "saved")
+                {
+                    CultureInfo originalCulture = CultureInfo.CurrentCulture;
+                    try
+                    {
+                        foreach (string culture in new[] { "de-DE", "en-US" })
+                        {
+                            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo(culture);
+                            foreach (string separator in new[] { ".", CultureInfo.CurrentCulture.NumberFormat.NumberDecimalSeparator }.Distinct())
+                            {
+                                amount.Text = "-1" + separator + "00000000000000000000000000001";
+                                Require(!gain.IsEnabled, "Rounded ledger amount enabled Save.");
+                                ((IButtonController)gain).SendClicked();
+                                Require(reviews.Count == 0, "Rounded ledger amount reached preview.");
+                            }
+                        }
+                    }
+                    finally { CultureInfo.CurrentCulture = originalCulture; }
+                    RequireSameRewardDocument(before, store.Get(runtime.Id).Value!);
+                }
                 amount.Text = (oldAmount + 1).ToString(System.Globalization.CultureInfo.InvariantCulture);
                 var reason = body.Children.OfType<Editor>().Single(x => x.AutomationId == prefix + "-reason");
                 var date = options.Children.OfType<DatePicker>().Single();
@@ -346,5 +368,49 @@ internal static partial class AfterRunAuthorityHarness
                 Console.WriteLine($"PASS Career {currency}/{scenario}: actual Core/native handler, visible saving, frozen inputs, one submission, safe return and retained saved state.");
             }
         });
+    }
+
+    private static void VerifyCareerExpenseAmountPrecision()
+    {
+        CultureInfo originalCulture = CultureInfo.CurrentCulture;
+        try
+        {
+            foreach (string culture in new[] { "de-DE", "en-US" })
+            {
+                CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo(culture);
+                foreach (string separator in new[] { ".", CultureInfo.CurrentCulture.NumberFormat.NumberDecimalSeparator }.Distinct())
+                {
+                    foreach ((string text, decimal expected) in new (string, decimal)[]
+                    {
+                        ("-.5", -0.5m), ("+.5", 0.5m), ("-0", 0m),
+                        ("-0001.230000000000000000000000000000000", -1.23m),
+                        ("-1.00000000000000000000000000000", -1m),
+                        ("-.0000000000000000000000000001", -0.0000000000000000000000000001m),
+                        ("-7.9228162514264337593543950335", -7.9228162514264337593543950335m),
+                        ("-999999999.9999999999999999999", -999999999.9999999999999999999m),
+                        ("79228162514264337593543950335.0000", decimal.MaxValue),
+                        ("-79228162514264337593543950335.0000", decimal.MinValue)
+                    })
+                    {
+                        Require(Sr5CareerExpenseAmountInput.TryParse(text.Replace(".", separator), out decimal amount)
+                            && amount == expected, $"Exact ledger amount rejected or changed: {culture}/{text}.");
+                    }
+
+                    foreach (string? text in new[]
+                    {
+                        "-1.00000000000000000000000000001", "+1.00000000000000000000000000001",
+                        "-.00000000000000000000000000001", "-.00000000000000000000000000015",
+                        "-7.9228162514264337593543950336", "-999999999.99999999999999999999",
+                        "79228162514264337593543950335.1", "79228162514264337593543950336",
+                        null, "", "+", "-", "--1", " 1", "1e1", "1,000.00", "1 000"
+                    })
+                    {
+                        Require(!Sr5CareerExpenseAmountInput.TryParse(text?.Replace(".", separator), out decimal amount)
+                            && amount == 0m, $"Inexact or invalid ledger amount accepted or returned nonzero: {culture}/{text}.");
+                    }
+                }
+            }
+        }
+        finally { CultureInfo.CurrentCulture = originalCulture; }
     }
 }
