@@ -653,7 +653,8 @@ public sealed partial class RunnerSessionCoordinator
     }, token);
 
     internal Task<NativeConditionTransferResolution?> ConfirmRecoveryConditionTransferAsync(NativeConditionTransferReview review,
-        Func<bool> current, CancellationToken token) => WithWorkspaceActivationGateAsync<NativeConditionTransferResolution?>(async () =>
+        Func<bool> current, CancellationToken token, Action<NativeRecoveryStage>? stageChanged = null)
+        => WithWorkspaceActivationGateAsync<NativeConditionTransferResolution?>(async () =>
     {
         if (!current() || !RecoveryScreenCurrent(review.Screen) || !_conditionTransferReviews.TryGetValue(review, out _)) return null;
         token.ThrowIfCancellationRequested(); _conditionTransferReviews.Remove(review);
@@ -683,23 +684,35 @@ public sealed partial class RunnerSessionCoordinator
         }
         catch (Exception ex) when (ex is not OutOfMemoryException) { }
         if (!current() || !RecoveryIdentityCurrent(entry) || token.IsCancellationRequested) return new(entry, true);
-        return await ResolveRecoveryConditionTransferAsync(entry, pending, current, token);
+        return await ResolveRecoveryConditionTransferAsync(entry, pending, current, token, stageChanged);
     }, token);
 
     internal Task<NativeConditionTransferResolution?> RecoverRecoveryConditionTransferAsync(NativeRecoveryScreen screen,
-        Func<bool> current, CancellationToken token) => WithWorkspaceActivationGateAsync<NativeConditionTransferResolution?>(async () =>
+        Func<bool> current, CancellationToken token, Action<NativeRecoveryStage>? stageChanged = null)
+        => WithWorkspaceActivationGateAsync<NativeConditionTransferResolution?>(async () =>
     {
         if (!current() || !RecoveryScreenCurrent(screen) || screen.TransferPending is not { } pending) return null;
-        return await ResolveRecoveryConditionTransferAsync(screen.Entry, pending, current, token);
+        return await ResolveRecoveryConditionTransferAsync(screen.Entry, pending, current, token, stageChanged);
     }, token);
 
     private async Task<NativeConditionTransferResolution> ResolveRecoveryConditionTransferAsync(CareerSocialEntry entry,
-        Sr5ConditionTransferPending pending, Func<bool> current, CancellationToken token)
+        Sr5ConditionTransferPending pending, Func<bool> current, CancellationToken token,
+        Action<NativeRecoveryStage>? stageChanged)
     {
         var unknown = new NativeConditionTransferResolution(entry, true);
         if (!current() || !RecoveryIdentityCurrent(entry) || token.IsCancellationRequested) return unknown;
         try
         {
+            // Keep presentation callbacks outside owner leases. A retired view
+            // cannot authorize further work, even if it changed during reporting.
+            bool Report(NativeRecoveryStage stage)
+            {
+                if (stageChanged is null) return true;
+                try { stageChanged(stage); }
+                catch (Exception ex) when (ex is not OutOfMemoryException) { }
+                return !token.IsCancellationRequested && current() && RecoveryIdentityCurrent(entry);
+            }
+            if (!Report(NativeRecoveryStage.CheckingOriginalResult)) return unknown;
             var original = await Task.Run(() => WithRecoveryOwner(entry, false, lease =>
             {
                 if (!current() || !pending.Matches(entry.Owner, entry.Runner.WorkspaceId)
@@ -711,6 +724,7 @@ public sealed partial class RunnerSessionCoordinator
                 || SessionPlayEncoding.Digest(original.Canonical.Intent.Review) != SessionPlayEncoding.Digest(pending.Review)
                 || _presenter is not IOwnerBoundWorkspaceRefreshPresenter refresh
                 || !CaptureAfterRunRewardBinding(entry.Runner.OwnerId).CanReloadSavedSr5()) return unknown;
+            if (!Report(NativeRecoveryStage.RefreshingRunner)) return unknown;
             var beforeRefresh = State;
             await refresh.LoadBeforeShellSyncAsync(entry.Owner, entry.Runner.WorkspaceId, token);
             if (!current() || !RecoveryIdentityCurrent(entry) || token.IsCancellationRequested || CaptureNaturalRecoveryEntry() is not { } fresh) return unknown;

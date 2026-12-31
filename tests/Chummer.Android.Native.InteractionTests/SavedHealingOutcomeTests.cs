@@ -1872,7 +1872,11 @@ internal static partial class AfterRunAuthorityHarness
         var probe = (ConditionTransferRenderProbe)(object)bridge;
         probe.Inner = realBridge;
         var journal = new Sr5NaturalRecoveryJournal(Path.Combine(runtime.StateDirectory, "natural-recovery"));
-        var page = new Sr5NaturalRecoveryPage(runtime.Coordinator);
+        var transferClock = new DamageSaveFeedbackClock();
+        DamageSaveFeedbackTimer? transferTimer = null;
+        Sr5NaturalRecoveryPage NewPage() => new(runtime.Coordinator, transferClock,
+            () => transferTimer = new DamageSaveFeedbackTimer());
+        var page = NewPage();
         var navigation = new NavigationPage(page);
         var body = (VerticalStackLayout)((ScrollView)page.Content!).Content!;
         const string savedStatus = "Play condition saved. Review natural recovery below.";
@@ -1905,6 +1909,8 @@ internal static partial class AfterRunAuthorityHarness
             int submits = probe.Submits, lookups = probe.Lookups, baselineLiveReads = probe.LiveReads;
             var statuses = new List<(long Render, string? Text, string? Description, bool Visible, int Submits, int Lookups, int LiveReads)>();
             bool genericProgress = false;
+            DamageSaveFeedbackTimer? issuedTimer = null;
+            bool slowFeedback = false;
             void ObserveStatus(object? sender, ElementEventArgs args)
             {
                 if (!transfer || args.Element is not Label label) return;
@@ -1912,6 +1918,19 @@ internal static partial class AfterRunAuthorityHarness
                 if (label.AutomationId is "sr5-healing-condition-status" or "sr5-healing-ammunition-status")
                     statuses.Add(((long)renderField.GetValue(page)!, label.Text, SemanticProperties.GetDescription(label),
                         label.IsVisible, probe.Submits, probe.Lookups, probe.LiveReads));
+                if (statuses.Count != 1 || issuedTimer is not null || label.AutomationId != "sr5-healing-condition-status") return;
+                issuedTimer = transferTimer;
+                if (issuedTimer is not { IsRunning: true }) return;
+                string? initial = label.Text;
+                transferClock.Advance(4);
+                issuedTimer.Fire();
+                if (label.Text != initial) return;
+                transferClock.Advance(1);
+                issuedTimer.Fire();
+                slowFeedback = label.Text == initial + "\n" + Sr5CareerFlowStrings.Format("Still working. {0} s elapsed.", 5)
+                    && SemanticProperties.GetDescription(label) == label.Text
+                    && (long)renderField.GetValue(page)! == statuses[0].Render
+                    && (probe.Submits, probe.Lookups, probe.LiveReads) == (submits, lookups, baselineLiveReads);
             }
             body.ChildAdded += ObserveStatus;
             try
@@ -1952,6 +1971,8 @@ internal static partial class AfterRunAuthorityHarness
                     Check(statuses.Count > 0 && statuses[0].Text == initial
                         && statuses[0].Submits == submits && statuses[0].Lookups == lookups,
                         "Saving/checking feedback must appear immediately, before submitting or looking up the original.");
+                    Check(slowFeedback && issuedTimer is { IsRunning: false },
+                        "Slow save and original check must update the issued label without reads or repaint, then stop the timer.");
                     Check(statuses.All(status => status.Visible && status.Description == status.Text)
                         && statuses.GroupBy(status => status.Render).All(render => render.Count() == 1)
                         && !genericProgress && busyControlsDisabled,
@@ -2112,7 +2133,7 @@ internal static partial class AfterRunAuthorityHarness
             // must restore the same unresolved choice in the current language.
             IssuedPageLifecycle(page, "OnDisappearing");
             CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo("es-ES");
-            page = new Sr5NaturalRecoveryPage(runtime.Coordinator);
+            page = NewPage();
             navigation = new NavigationPage(page);
             body = (VerticalStackLayout)((ScrollView)page.Content!).Content!;
             await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
