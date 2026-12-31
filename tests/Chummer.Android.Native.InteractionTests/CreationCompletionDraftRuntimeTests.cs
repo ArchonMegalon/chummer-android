@@ -511,7 +511,8 @@ internal static partial class AfterRunAuthorityHarness
                     Console.WriteLine("PASS Rigger 3 seats, Pilot 1, purchases allowed, consent declined without dispatch.");
                     try
                     {
-                        acceptRiggerConsent = true; // Consent applies only to this fixture's synthetic HTTP peer.
+                        // Use one alert handler throughout. The preference retry case declines the new consent too.
+                        acceptRiggerConsent = riggerContinuation != RiggerPreferenceContinuationCase.PreferenceReadRetryDeclined;
                         if (riggerContinuation == RiggerPreferenceContinuationCase.RealRefreshWhileEditing)
                             await CheckRiggerRealRefreshWhileEditingAsync(ui, runtime, fixture, peer, service!, page,
                                 root, window, alerts, before, files, ClickHostedAsync);
