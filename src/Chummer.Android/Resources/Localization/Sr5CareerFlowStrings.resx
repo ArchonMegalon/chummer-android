@@ -2658,6 +2658,9 @@ Status: {6}
   <data name="Working… Your request and any saved result are retained." xml:space="preserve">
     <value>Working… Your request and any saved result are retained.</value>
   </data>
+  <data name="Reviewed condition in the unconfirmed save" xml:space="preserve">
+    <value>Reviewed condition in the unconfirmed save</value>
+  </data>
   <data name="Reload to check the original saved result." xml:space="preserve">
     <value>Reload to check the original saved result.</value>
   </data>

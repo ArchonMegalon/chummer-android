@@ -172,8 +172,20 @@ public sealed partial class RunnerSessionCoordinator
         var screen = await ReadNaturalRecoveryDisplayAsync(entry, () => WithRecoveryOwner<NativeRecoveryScreen?>(entry, true, lease =>
         {
             token.ThrowIfCancellationRequested();
-            if (!current() || _naturalRecoveryJournal.ReadTransfer(entry.Owner, entry.Runner.WorkspaceId) is not null) return null;
+            if (!current()) return null;
+            var transfer = _naturalRecoveryJournal.ReadTransfer(entry.Owner, entry.Runner.WorkspaceId);
             var pending = _naturalRecoveryJournal.Read(entry.Owner, entry.Runner.WorkspaceId);
+            if (transfer is not null)
+            {
+                // A fresh page needs only the durable original to offer its lookup.
+                // Its reviewed revision may precede a committed save's reply; it
+                // cannot establish current condition, eligibility or save authority.
+                if (!openingPage || attemptedCommand is not null || pending is not null
+                    || !transfer.IsValid || !transfer.Matches(entry.Owner, entry.Runner.WorkspaceId)) return null;
+                var lookup = new Sr5RecoveryScreen(entry.Runner.WorkspaceId, entry.Runner.SavedRevision,
+                    "", "", [], [], [], PendingPlayReadOnlyNotice);
+                return new NativeRecoveryScreen(entry, lookup, null, TransferPending: transfer);
+            }
             if (pending is not { IsValid: true, SessionReview: not null, OriginalReview: { Activity: not null } }
                 || !pending.Matches(entry.Owner, entry.Runner.WorkspaceId)
                 || !CanCheckRetainedRecovery(pending, entry.Runner.SavedRevision, attemptedCommand, openingPage)) return null;

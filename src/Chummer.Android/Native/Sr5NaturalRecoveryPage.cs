@@ -190,7 +190,7 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
         {
             if (ownsProgress) StartRecoveryProgress(generation, token);
             var entry = next;
-            // Check an interrupted recovery before loading optional details. Do not start
+            // Check an interrupted recovery or pending Play save before optional details. Do not start
             // optional reads that could hide that choice or hold the gate behind it.
             // Keep the just-verified readback handoff on its existing route.
             var retainedCheck = entry is not null && preparedScreen is null
@@ -443,6 +443,19 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
                 // issued, unresolved transfer. Reload remains available below.
                 if (screen.TransferPending is not null)
                     AddButton(Text("Check original Play save result"), "sr5-healing-condition-recover", () => ExecuteTransferAsync(true));
+                if (screen is { Session: null, TransferPending: { IsValid: true } original })
+                {
+                    // These are the retained review's contents, never a live projection
+                    // or proof that the save succeeded. Keep ammunition visible too.
+                    const string reviewedCondition = "Reviewed condition in the unconfirmed save";
+                    if (original.Review.AiCondition is { } reviewedAi)
+                        _body.Add(NativeTheme.Body(AiSummary10984(Text(reviewedCondition), reviewedAi.Current)));
+                    else if (original.Review.Condition is { } reviewed)
+                        _body.Add(NativeTheme.Body(ConditionSummary(Text(reviewedCondition), reviewed.Current)));
+                    if (original.Review.Ammunition is { } ammunition)
+                        foreach (var line in Sr5AmmunitionSettlementSummary5712.Lines(ammunition))
+                            _body.Add(NativeTheme.Body(line));
+                }
                 if (screen.TransferPending is { } retained && _inspectionCandidate?.SameOriginal(retained) == true)
                 {
                     _body.Add(NativeTheme.Body(_inspectionRefused

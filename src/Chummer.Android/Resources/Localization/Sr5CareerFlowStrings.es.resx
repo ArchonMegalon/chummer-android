@@ -2430,6 +2430,9 @@ Estado: {6}
   <data name="Working… Your request and any saved result are retained." xml:space="preserve">
     <value>En curso… Se conservan tu solicitud y cualquier resultado guardado.</value>
   </data>
+  <data name="Reviewed condition in the unconfirmed save" xml:space="preserve">
+    <value>Estado revisado en el guardado sin confirmar</value>
+  </data>
   <data name="Reload to check the original saved result." xml:space="preserve">
     <value>Recarga para comprobar el resultado original guardado.</value>
   </data>
