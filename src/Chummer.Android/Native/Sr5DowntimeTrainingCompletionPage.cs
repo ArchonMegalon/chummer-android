@@ -30,6 +30,7 @@ public sealed partial class Sr5DowntimeTrainingCompletionPage : NativePageBase
     private readonly Label _progressMessage;
     private readonly VerticalStackLayout _form;
     private long _loadingAppearance;
+    private CancellationTokenSource? _outcomeRead;
     private bool _busy, _expired, _attempted;
 
     internal Sr5DowntimeTrainingCompletionPage(RunnerSessionCoordinator coordinator,
@@ -163,6 +164,7 @@ public sealed partial class Sr5DowntimeTrainingCompletionPage : NativePageBase
 
     protected override void OnAppearing()
     {
+        _outcomeRead?.Cancel();
         Coordinator.Changed -= OnTrainingContextChanged;
         Coordinator.Changed += OnTrainingContextChanged;
         Refresh();
@@ -173,6 +175,7 @@ public sealed partial class Sr5DowntimeTrainingCompletionPage : NativePageBase
     {
         _attributeReloadLifetime?.Cancel();
         _attributeCheckLifetime?.Cancel();
+        _outcomeRead?.Cancel();
         Coordinator.Changed -= OnTrainingContextChanged;
         base.OnDisappearing();
     }
@@ -380,15 +383,36 @@ public sealed partial class Sr5DowntimeTrainingCompletionPage : NativePageBase
         await ReadOriginalOutcomeAsync(completingApply: true);
     }
 
-    private Task RecoverAsync() => ReadOriginalOutcomeAsync(completingApply: false);
-
-    private async Task ReadOriginalOutcomeAsync(bool completingApply)
+    private async Task RecoverAsync()
     {
         if (IsAttribute) { await CheckAttributeOutcomeAsync(recover: true); return; }
-        if (IsSkillGroup) { await RecoverSkillGroupAsync(completingApply); return; }
-        if (IsKnowledge) { await RecoverKnowledgeSkillAsync(completingApply); return; }
-        if (!await ReadTrainingPlanAsync(completingApply: completingApply)) return;
+
+        // Only a read belongs to this appearance. An issued Apply calls the
+        // settlement path directly so it can still record its original receipt.
+        using var read = new CancellationTokenSource();
+        var previous = _outcomeRead;
+        _outcomeRead = read;
+        previous?.Cancel();
+        try { await ReadOriginalOutcomeAsync(completingApply: false, token: read.Token); }
+        catch (Exception error) when (error is not OutOfMemoryException && read.IsCancellationRequested)
+        {
+            // A retired lookup can fail even when the presenter ignores cancellation.
+        }
+        finally
+        {
+            if (ReferenceEquals(_outcomeRead, read)) _outcomeRead = null;
+        }
+    }
+
+    private async Task ReadOriginalOutcomeAsync(bool completingApply, CancellationToken token = default)
+    {
+        if (IsSkillGroup) { await RecoverSkillGroupAsync(completingApply, token); return; }
+        if (IsKnowledge) { await RecoverKnowledgeSkillAsync(completingApply, token); return; }
+        if (!await ReadTrainingPlanAsync(token, completingApply)) return;
         if (_plan.Advancement is not { } link || _career is null || _skillAuthority is not { } live) return;
+        var plan = _plan;
+        var career = _career;
+        var checkpoints = _checkpoints;
         live.Remember(null);
         bool retained = ReadMatching(out var checkpoint, out var original);
         Sr5VerifiedSkillHistory? history = null;
@@ -397,9 +421,11 @@ public sealed partial class Sr5DowntimeTrainingCompletionPage : NativePageBase
             && Coordinator.State.ContentRevision > checkpoint.ExpectedContentRevision + 1)
         {
             long appearance = CaptureAppearanceGeneration();
-            history = await _career.ObserveHistoryAsync(Coordinator.VerifySavedActiveSkillAsync,
-                checkpoint, original ?? link.Receipt, CancellationToken.None);
-            if (!IsCurrentAppearanceGeneration(appearance)) return;
+            history = await career.ObserveHistoryAsync(Coordinator.VerifySavedActiveSkillAsync,
+                checkpoint, original ?? link.Receipt, token);
+            if (token.IsCancellationRequested || !IsCurrentAppearanceGeneration(appearance)
+                || !ReferenceEquals(_plan, plan) || !ReferenceEquals(_career, career)
+                || !ReferenceEquals(_checkpoints, checkpoints)) return;
             RequireEntry();
             if (live != _skillAuthority || history is null || !history.Matches(checkpoint)
                 || link.Receipt is not null && history.Resolution.Receipt != link.Receipt
@@ -429,7 +455,10 @@ public sealed partial class Sr5DowntimeTrainingCompletionPage : NativePageBase
                 : "Original reviewed skill restored. Confirm once or cancel; nothing has been charged.");
             return;
         }
-        var resolution = history?.Resolution ?? await _career.ResolveAsync(retained ? checkpoint : link.Checkpoint);
+        var resolution = history?.Resolution ?? await career.ResolveAsync(retained ? checkpoint : link.Checkpoint, token);
+        if (!completingApply && (token.IsCancellationRequested || !ReferenceEquals(_plan, plan)
+            || !ReferenceEquals(_career, career) || !ReferenceEquals(_checkpoints, checkpoints)
+            || !ReferenceEquals(_skillAuthority, live))) return;
         RequireEntry();
         if (resolution.Status == Sr5CareerRecoveryStatus.OutcomeUnknown)
         { _attempted = true; _status.Text = Text(resolution.Message); return; }

@@ -96,10 +96,13 @@ public sealed partial class Sr5DowntimeTrainingCompletionPage
         await RecoverKnowledgeSkillAsync(completingApply: true);
     }
 
-    private async Task RecoverKnowledgeSkillAsync(bool completingApply)
+    private async Task RecoverKnowledgeSkillAsync(bool completingApply, CancellationToken token = default)
     {
-        if (!await ReadTrainingPlanAsync(completingApply: completingApply)) return;
+        if (!await ReadTrainingPlanAsync(token, completingApply)) return;
         if (_plan.KnowledgeAdvancement is not { } link || _knowledgeCareer is null) return;
+        var plan = _plan;
+        var career = _knowledgeCareer;
+        var checkpoints = _knowledgeCheckpoints;
         if (link.Receipt is not null)
         {
             AcknowledgeKnowledgeSkillReceipt(link);
@@ -115,7 +118,9 @@ public sealed partial class Sr5DowntimeTrainingCompletionPage
                 : "Original reviewed knowledge restored. Confirm once or cancel; nothing has been charged.");
             return;
         }
-        var resolution = await _knowledgeCareer.ResolveAsync(retained ? checkpoint : link.Checkpoint);
+        var resolution = await career.ResolveAsync(retained ? checkpoint : link.Checkpoint, token);
+        if (!completingApply && (token.IsCancellationRequested || !ReferenceEquals(_plan, plan)
+            || !ReferenceEquals(_knowledgeCareer, career) || !ReferenceEquals(_knowledgeCheckpoints, checkpoints))) return;
         RequireEntry();
         if (resolution.Status == Sr5CareerKnowledgeSkillRecoveryStatus.OutcomeUnknown)
         { _attempted = true; _status.Text = Text(resolution.Message); return; }
