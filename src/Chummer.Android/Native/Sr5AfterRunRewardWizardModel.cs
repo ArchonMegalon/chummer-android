@@ -140,7 +140,12 @@ public sealed record Sr5AfterRunRewardResolution(
     Sr5AfterRunRewardResolutionStatus Status,
     Sr5AfterRunRewardCheckpoint? Checkpoint,
     string Message,
-    long? CurrentWorkspaceRevision = null);
+    long? CurrentWorkspaceRevision = null)
+{
+    // Only the first journal write can return this in-memory review. Never
+    // reconstruct it from a missing journal or a later uncertain Core call.
+    internal Sr5AfterRunRewardReview? UnacknowledgedPreparation { get; init; }
+}
 
 /// <summary>
 /// Process-bound proof minted only after the coordinator observed the actual

@@ -22,6 +22,9 @@ internal static partial class RewardPhoneTests
         (nameof(PhoneCancellationAfterCommitRetainsRecoveryIdentity), PhoneCancellationAfterCommitRetainsRecoveryIdentity),
         (nameof(PhoneColdPendingRecoveryDoesNotCommitOnAppearance), PhoneColdPendingRecoveryDoesNotCommitOnAppearance),
         (nameof(PhoneColdRetryUsesOriginalCommand), PhoneColdRetryUsesOriginalCommand),
+        (nameof(PhoneRetryRestoresUnwrittenConfirmation), PhoneRetryRestoresUnwrittenConfirmation),
+        (nameof(PhoneRetryRejectsChangedSourceAfterWriteFailure), PhoneRetryRejectsChangedSourceAfterWriteFailure),
+        (nameof(PhoneRetryReusesPublishedConfirmation), PhoneRetryReusesPublishedConfirmation),
         (nameof(PhoneChangedRunnerDuringRefreshCannotContinue), PhoneChangedRunnerDuringRefreshCannotContinue),
         (nameof(PhoneChangedRunnerDuringFreshReadCannotContinue), PhoneChangedRunnerDuringFreshReadCannotContinue),
         (nameof(PhoneHistoricalReceiptUsesCurrentSavedFacts), PhoneHistoricalReceiptUsesCurrentSavedFacts),
@@ -354,6 +357,75 @@ internal static partial class RewardPhoneTests
         await recovered.RetryAsync();
         Equal(command, cold.Service.Commands.Single());
         Require(recovered.CanContinue, "Explicit retry failed.");
+    }
+
+    private static async Task PhoneRetryRestoresUnwrittenConfirmation()
+    {
+        using var fixture = new RealAfterRunRewardFixture();
+        using var host = new Host(fixture);
+        var (model, refresh) = await PhoneReview(host);
+        var original = model.Review!.Preview.Command with { ExplicitlyConfirmed = true };
+        host.Journal.BeforeWrite = _ => throw new IOException("Cannot create reward journal.");
+        await model.ConfirmAsync();
+        Equal(Sr5AfterRunRewardPhoneStatus.OutcomeUnknown, model.Status);
+        Require(model.CanRetry && !model.CanEdit, "Lost the confirmed reward after storage failure.");
+        host.Journal.BeforeWrite = null;
+        await model.InitializeAsync();
+        await model.RecoverAsync();
+        Equal(string.Empty, host.Journal.Read());
+        Equal(1, host.Journal.Writes);
+        Equal(0, host.Service.CommitCalls);
+        Equal(0, refresh.Calls);
+        Require(model.CanRetry && !model.CanConfirm, "Check changed the user's confirmed intent.");
+
+        await model.RetryAsync();
+        Equal(Sr5AfterRunRewardPhoneStatus.Recorded, model.Status);
+        Equal(original, host.Service.Commands.Single());
+        Equal(original, (await host.Coordinator.ReadHistoryAsync()).Single().Command);
+        Equal(38, model.Handoff!.Snapshot.AvailableKarma);
+        Equal(13500m, model.Handoff.Snapshot.AvailableNuyen);
+        await model.RetryAsync();
+        await model.RecoverAsync();
+        Equal(1, host.Service.CommitCalls);
+        Require(model.CanContinue, "A subsequent check lost the saved receipt.");
+    }
+
+    private static async Task PhoneRetryRejectsChangedSourceAfterWriteFailure()
+    {
+        using var fixture = new RealAfterRunRewardFixture();
+        using var host = new Host(fixture);
+        var (model, _) = await PhoneReview(host);
+        var original = model.Review!.Preview.Command with { ExplicitlyConfirmed = true };
+        host.Journal.BeforeWrite = _ => throw new IOException("Cannot create reward journal.");
+        await model.ConfirmAsync();
+        host.Journal.BeforeWrite = null;
+        SavedEdit(fixture);
+        // Even before the presenter observes the new revision, Core's saved
+        // source must still match the original review.
+        await model.RetryAsync();
+        host.RefreshBinding();
+        await model.RetryAsync();
+        Equal(0, host.Service.CommitCalls);
+        Equal(1, host.Journal.Writes);
+        Equal(string.Empty, host.Journal.Read());
+        Equal(original, model.Checkpoint!.Command);
+        Require(!model.CanContinue && !model.CanEdit, "A stale reward review was reused.");
+    }
+
+    private static async Task PhoneRetryReusesPublishedConfirmation()
+    {
+        using var fixture = new RealAfterRunRewardFixture();
+        using var host = new Host(fixture);
+        var (model, _) = await PhoneReview(host);
+        var original = model.Review!.Preview.Command with { ExplicitlyConfirmed = true };
+        host.Journal.AfterWrite = write => { if (write == 1) throw new IOException("Lost acknowledgement."); };
+        await model.ConfirmAsync();
+        Equal(0, host.Service.CommitCalls);
+        Equal(original, (await host.Coordinator.ReadHistoryAsync()).Single().Command);
+        await model.RetryAsync();
+        Equal(4, host.Journal.Writes); // Confirmed, Applying, durability repair, Applied
+        Equal(original, host.Service.Commands.Single());
+        Require(model.CanContinue, "The original durable intent did not resolve.");
     }
 
     private static async Task PhoneChangedRunnerDuringRefreshCannotContinue()
