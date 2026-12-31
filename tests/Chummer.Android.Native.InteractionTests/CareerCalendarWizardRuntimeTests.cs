@@ -243,19 +243,13 @@ internal static partial class AfterRunAuthorityHarness
             using var backend = new CalendarReviewCheckpointBackend();
             var journalStore = Sr5DowntimeCalendarJournalStore.CreateIsolated(backend);
             var page = new Sr5DowntimeCalendarWizardPage(runtime.Coordinator, authority, journalStore);
+            var navigation = new NavigationPage(page);
             bool accept = false;
-            using var alerts = new IssuedPageAlerts(page, window, args =>
-            {
-                Require(args.Title is "Preview unavailable" or "Confirm Calendar change",
-                    "Unexpected ISO week Calendar dialog: " + args.Title);
-                if (args.Title == "Confirm Calendar change")
-                    Require(args.Accept == "Confirm" && args.Cancel == "Cancel"
-                        && args.Message == CalendarField<Label>(page, "_preview").Text,
-                        "ISO week confirmation must offer cancellation of the visible preview.");
-                args.SetResult(accept);
-            });
             async Task ClickAsync(string id)
             {
+                Require(ReferenceEquals(window.Page, navigation) && ReferenceEquals(page.Window, window)
+                    && ReferenceEquals(navigation.CurrentPage, page),
+                    "ISO week Calendar action has no current page in its real Window: " + id);
                 var button = MinimalVisible(page).OfType<Button>().Single(x => x.AutomationId == id);
                 Require(button.IsEnabled, "ISO week Calendar action is disabled: " + id);
                 await ui.BeginAsyncVoid(() => ((IButtonController)button).SendClicked());
@@ -263,12 +257,22 @@ internal static partial class AfterRunAuthorityHarness
             }
             try
             {
-                window.Page = page;
+                window.Page = navigation;
                 await ui.DrainDispatchedAsyncVoidAsync();
                 IssuedPageLifecycle(page, "OnDisappearing");
                 await ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing"));
                 await ui.DrainDispatchedAsyncVoidAsync();
                 RefreshCalendar(page);
+                using var alerts = new IssuedPageAlerts(page, window, args =>
+                {
+                    Require(args.Title is "Preview unavailable" or "Confirm Calendar change",
+                        "Unexpected ISO week Calendar dialog: " + args.Title);
+                    if (args.Title == "Confirm Calendar change")
+                        Require(args.Accept == "Confirm" && args.Cancel == "Cancel"
+                            && args.Message == CalendarField<Label>(page, "_preview").Text,
+                            "ISO week confirmation must offer cancellation of the visible preview.");
+                    args.SetResult(accept);
+                });
                 var year = CalendarField<Entry>(page, "_year");
                 var week = CalendarField<Entry>(page, "_week");
                 year.Text = "2083";
