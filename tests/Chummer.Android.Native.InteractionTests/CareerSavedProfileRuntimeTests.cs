@@ -1370,7 +1370,7 @@ internal static partial class AfterRunAuthorityHarness
             await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(receiptPage, "OnAppearing")));
             Require(acknowledge.IsEnabled, "Rejected departed callbacks stranded the current Continue.");
             await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)acknowledge).SendClicked()));
-            Require(backend.Read() == "" && mutations.Read() == ledger && navigation.NavigationStack.Count == 1
+            Require(backend.Read() == "" && mutations.Read() == ledger && navigation.Navigation.NavigationStack.Count == 1
                 && presenter.Advances == 0 && presenter.Lookups == 2 && receiptAlerts.Titles.Count == 0,
                 "The current Continue did not acknowledge the exact receipt without replaying advancement.");
             RequireSameRewardDocument(saved, documents.Get(runtime.Id).Value!);
