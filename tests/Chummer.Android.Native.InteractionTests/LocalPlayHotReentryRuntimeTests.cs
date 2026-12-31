@@ -77,6 +77,9 @@ internal static partial class AfterRunAuthorityHarness
             string savedBefore = restoredFixture ? SavedWithSources() : store.Get(new(workspace)).Value!.Document.Content;
             string WorkspaceBytes() => string.Join("\n", Directory.EnumerateFiles(
                 Path.Combine(runtime.StateDirectory, "workspaces"), "*.json").Order().Select(File.ReadAllText));
+            Dictionary<string, byte[]> OpeningWorkspaceFiles() => Directory.EnumerateFiles(
+                Path.Combine(runtime.StateDirectory, "workspaces"), "*.json", SearchOption.TopDirectoryOnly)
+                .ToDictionary(path => Path.GetFileName(path), File.ReadAllBytes, StringComparer.Ordinal);
 
             // Delay the return of a real display observation while holding the
             // real Android owner lease. The result is never synthesized, and
@@ -208,6 +211,7 @@ internal static partial class AfterRunAuthorityHarness
                     projectionObservation.Next = openingProjection;
                     string openingLedger = Ledger();
                     string openingWorkspace = WorkspaceBytes();
+                    var openingWorkspaceFiles = OpeningWorkspaceFiles();
                     var openAll = IssuedElements(play).OfType<Button>()
                         .Single(b => b.AutomationId == "sr5-local-play-open-all-actions");
                     Require(openAll.IsEnabled && openAll.IsVisible, "Open all Play actions must be available.");
@@ -234,8 +238,30 @@ internal static partial class AfterRunAuthorityHarness
                         await ui.DrainDispatchedAsyncVoidAsync();
                     }
                     await Until(() => !(bool)Field(injuries, "_loading")!);
-                    Require(session.Requests.Count == 0 && Ledger() == openingLedger && WorkspaceBytes() == openingWorkspace,
-                        "Opening progress and early Edge review must not mutate saved bytes or the ledger.");
+                    int openingRequestCount = session.Requests.Count;
+                    string openingLedgerAfter = Ledger();
+                    string openingWorkspaceAfter = WorkspaceBytes();
+                    var openingWorkspaceFilesAfter = OpeningWorkspaceFiles();
+                    bool noOpeningRequests = openingRequestCount == 0;
+                    bool openingLedgerUnchanged = openingLedgerAfter == openingLedger;
+                    bool openingWorkspaceTextUnchanged = openingWorkspaceAfter == openingWorkspace;
+                    var openingFileChanges = CompareOpeningWorkspaceFiles(openingWorkspaceFiles, openingWorkspaceFilesAfter);
+                    bool openingFileNamesUnchanged = openingFileChanges.Added == 0 && openingFileChanges.Removed == 0;
+                    bool openingFileBytesUnchanged = openingFileChanges.Changed == 0;
+                    long openingLedgerLengthDelta = (long)openingLedgerAfter.Length - openingLedger.Length;
+                    long openingWorkspaceTextLengthDelta = (long)openingWorkspaceAfter.Length - openingWorkspace.Length;
+                    string openingFileDiagnostic = $"added={openingFileChanges.Added}, removed={openingFileChanges.Removed}, "
+                        + $"changed={openingFileChanges.Changed}, byteLengthDelta={openingFileChanges.LengthDelta}";
+                    Require(noOpeningRequests,
+                        "Opening all Play actions issued a patch request.");
+                    Require(openingLedgerUnchanged,
+                        $"Open all Play actions changed ledger serialization (lengthDelta={openingLedgerLengthDelta}).");
+                    Require(openingWorkspaceTextUnchanged,
+                        $"Open all Play actions changed WorkspaceBytes text (lengthDelta={openingWorkspaceTextLengthDelta}, {openingFileDiagnostic}).");
+                    Require(openingFileNamesUnchanged,
+                        $"Open all Play actions changed the top-level workspace JSON filename set ({openingFileDiagnostic}).");
+                    Require(openingFileBytesUnchanged,
+                        $"Open all Play actions changed underlying workspace JSON bytes ({openingFileDiagnostic}).");
                 }
                 Require(CurrentFrame() && projections == initialProjections + 1 && account.Owner.Capture() == owner,
                     "Same-owner return did not load exactly one current projection after draining.");
@@ -1115,6 +1141,17 @@ internal static partial class AfterRunAuthorityHarness
                 foreach (var alert in alerts) alert.Dispose();
             }
         });
+    }
+
+    private static (int Added, int Removed, int Changed, long LengthDelta) CompareOpeningWorkspaceFiles(
+        IReadOnlyDictionary<string, byte[]> before, IReadOnlyDictionary<string, byte[]> after)
+    {
+        int added = after.Keys.Count(name => !before.ContainsKey(name));
+        int removed = before.Keys.Count(name => !after.ContainsKey(name));
+        int changed = before.Count(file => after.TryGetValue(file.Key, out var bytes)
+            && !file.Value.AsSpan().SequenceEqual(bytes));
+        long lengthDelta = after.Values.Sum(bytes => (long)bytes.Length) - before.Values.Sum(bytes => (long)bytes.Length);
+        return (added, removed, changed, lengthDelta);
     }
 }
 
