@@ -1,13 +1,16 @@
 using System.Globalization;
 using System.Reflection;
+using System.Text.Json;
 using Chummer.Android.Native;
 using Chummer.Android.Platform;
 using Chummer.Application.Characters;
 using Chummer.Application.LifeModules;
 using Chummer.Application.Owners;
+using Chummer.Application.Session;
 using Chummer.Application.Workspaces;
 using Chummer.Contracts.Characters;
 using Chummer.Contracts.Owners;
+using Chummer.Contracts.Session;
 using Chummer.Contracts.Workspaces;
 using Chummer.Desktop.Runtime;
 using Chummer.Infrastructure.Workspaces;
@@ -1228,6 +1231,7 @@ internal static partial class AfterRunAuthorityHarness
         : ICharacterAfterRunRewardService
     {
         internal int CommitCalls;
+        internal Action? BeforeLookup;
         internal CharacterAfterRunRewardCommand? CommittedCommand;
         internal readonly List<(CharacterWorkspaceId WorkspaceId, Guid OperationId, string Digest)> Lookups = [];
         public CharacterAfterRunRewardReadResult Read(CharacterWorkspaceId id) => inner.Read(id);
@@ -1243,6 +1247,7 @@ internal static partial class AfterRunAuthorityHarness
         }
         public CharacterAfterRunRewardResult Lookup(CharacterWorkspaceId id, Guid operation, string digest)
         {
+            BeforeLookup?.Invoke();
             Lookups.Add((id, operation, digest));
             return inner.Lookup(id, operation, digest);
         }
@@ -1348,12 +1353,13 @@ internal static partial class AfterRunAuthorityHarness
         if (!Path.IsPathFullyQualified(contentRoot) || !Directory.Exists(Path.Combine(contentRoot, "data")))
             throw new ArgumentException("Supply an explicit Core directory containing data/.", nameof(contentRoot));
         await NativeRewardCommitReloadsRealPresenterAndShellAsync(contentRoot);
+        await NativeAfterRunPendingTransferRestartAsync(contentRoot);
         await NativeRewardRefreshFailureRecoversWithoutCreditAsync(contentRoot, cancel: false);
         await NativeRewardRefreshFailureRecoversWithoutCreditAsync(contentRoot, cancel: true);
         await NativeRewardConsequencesContinuationIsReadOnlyAsync(contentRoot);
         await NativeRewardGovernedConsequencesPersistOnceAsync(contentRoot);
         await NativeRewardDowntimePlansWithoutRecreditAsync(contentRoot);
-        Console.WriteLine("PASS 6 actual native/runtime/file-store integration cases");
+        Console.WriteLine("PASS 7 actual native/runtime/file-store integration cases");
         await RunRewardCalendarReceiptFencesAsync(contentRoot);
         await RunNativeReputationCasesAsync(contentRoot);
     }
@@ -1848,7 +1854,11 @@ internal static partial class AfterRunAuthorityHarness
         Require(PageButton(reviewPage, "sr5-after-run-confirm").IsEnabled, "Exact final review is not confirmable.");
         RequireSameRewardDocument(rewarded, store.Get(runtime.Id).Value!);
         await ui.BeginAsyncVoid(() => IssuedPageLifecycle(reviewPage, "OnAppearing"));
-        try { await InvokePageActionAsync(reviewPage, "ApplyAsync"); }
+        try
+        {
+            await CheckPendingTransferSettlementAdmissionAsync(runtime, reward, draft, reviewPage);
+            await InvokePageActionAsync(reviewPage, "ApplyAsync");
+        }
         finally
         {
             IssuedPageLifecycle(reviewPage, "OnDisappearing");
@@ -2093,6 +2103,190 @@ internal static partial class AfterRunAuthorityHarness
         catch (OperationCanceledException) when (canceled) { return; }
         catch (InvalidOperationException) when (!canceled) { return; }
         throw new InvalidOperationException("Stale, unconfirmed or canceled reward accepted consequence navigation.");
+    }
+
+    private static Sr5NaturalRecoveryJournal InstallAfterRunTransferJournal(NativeRewardRuntime runtime)
+    {
+        var journal = new Sr5NaturalRecoveryJournal(Path.Combine(runtime.StateDirectory, "natural-recovery"));
+        typeof(RunnerSessionCoordinator).GetField("_naturalRecoveryJournal", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(runtime.Coordinator, journal);
+        return journal;
+    }
+
+    private static Sr5ConditionTransferPending AfterRunTransferIntent(NativeRewardRuntime runtime,
+        string? runner = null, string? owner = null)
+    {
+        var stamp = runtime.Coordinator.State.DisplayOwnerContext
+            ?? throw new InvalidOperationException("Transfer fixture requires a displayed owner.");
+        var review = JsonSerializer.Deserialize<SessionConditionTransferReview>(JsonSerializer.Serialize(new
+        {
+            OwnerId = owner ?? stamp.Owner.NormalizedValue,
+            CharacterId = runner ?? runtime.Id.Value,
+            OperationId = Guid.NewGuid().ToString("D"), Digest = ""
+        }))!;
+        return new(review with { Digest = SessionPlayEncoding.Digest(review) }, stamp.Owner.IsLocalSingleUser);
+    }
+
+    private static async Task NativeAfterRunPendingTransferRestartAsync(string contentRoot)
+    {
+        string directory = Directory.CreateTempSubdirectory("chummer-after-run-transfer-restart-").FullName;
+        var preferences = new RuntimePreferences();
+        preferences.Set("sr5.career.owner.v1", OwnerId.ToString("D"));
+        try
+        {
+            CharacterWorkspaceId originalId;
+            Sr5ConditionTransferPending pending;
+            WorkspaceStoredDocument saved;
+            string path, bytes;
+            await using (var first = new NativeRewardRuntime(contentRoot,
+                retainedStateDirectory: directory, preferenceStore: preferences))
+            {
+                await first.Coordinator.InitializeAsync();
+                await first.LoadRunnerAsync();
+                originalId = first.Id;
+                saved = new FileWorkspaceStore(directory).Get(originalId).Value!;
+                pending = AfterRunTransferIntent(first);
+                InstallAfterRunTransferJournal(first).CreateTransfer(pending);
+                path = Directory.GetFiles(Path.Combine(directory, "natural-recovery"), "*.condition").Single();
+                bytes = File.ReadAllText(path);
+            }
+
+            RewardDoneService? service = null;
+            await using var reopened = new NativeRewardRuntime(contentRoot,
+                retainedStateDirectory: directory, preferenceStore: preferences,
+                rewardDecorator: inner => service = new RewardDoneService(inner));
+            var rewardService = service ?? throw new InvalidOperationException("Missing reward observation service.");
+            await reopened.Coordinator.InitializeAsync();
+            reopened.Id = originalId;
+            await reopened.Presenter.LoadAsync(originalId, default);
+            var journal = InstallAfterRunTransferJournal(reopened);
+            var owner = reopened.Coordinator.State.DisplayOwnerContext
+                ?? throw new InvalidOperationException("Restart lost the fixture owner.");
+            var model = await reopened.PrepareRewardAsync();
+            await model.ConfirmAsync();
+            Require(rewardService.CommitCalls == 0 && !model.HasRetainedIntent && model.Checkpoint is null
+                && pending.SameOriginal(journal.ReadTransfer(owner, originalId)) && File.ReadAllText(path) == bytes,
+                "Restart with a current revision and pending transfer must refuse a new reward before intent or Core dispatch.");
+            RequireSameRewardDocument(saved, new FileWorkspaceStore(directory).Get(originalId).Value!);
+
+            // A different runner remains usable while the first original waits.
+            await reopened.LoadRunnerAsync(saved.Document.Content.Replace("Native reward runner", "Unrelated transfer runner", StringComparison.Ordinal));
+            Require(reopened.Id != originalId, "The unrelated-runner control must select a distinct workspace.");
+            var otherReward = await reopened.PrepareRewardAsync();
+            await otherReward.ConfirmAsync();
+            Require(otherReward.CanContinue && rewardService.CommitCalls == 1 && File.ReadAllText(path) == bytes,
+                "A pending transfer must not block an unrelated runner or change the original.");
+
+            // Explicit fixture resolution plus an unrelated owner's record must
+            // allow the original runner again; no blocker may be cached.
+            reopened.Id = originalId;
+            await reopened.Presenter.LoadAsync(originalId, default);
+            journal.ClearTransfer(pending);
+            var unrelatedOwner = AfterRunTransferIntent(reopened, owner: pending.Review.OwnerId + "-other");
+            journal.CreateTransfer(unrelatedOwner);
+            var allowed = await reopened.PrepareRewardAsync();
+            await allowed.ConfirmAsync();
+            Require(allowed.CanContinue && rewardService.CommitCalls == 2 && journal.ReadTransfer(owner, originalId) is null,
+                "Resolved transfers and another owner's intent must allow a fresh reward for the original runner.");
+
+            // Exercise the final Commit fence independently of the first read:
+            // a transfer appearing during Core lookup must retain both originals.
+            await reopened.LoadRunnerAsync(saved.Document.Content.Replace("Native reward runner", "Late transfer runner", StringComparison.Ordinal));
+            var lateReward = await reopened.PrepareRewardAsync();
+            var lateTransfer = AfterRunTransferIntent(reopened);
+            var beforeLate = new FileWorkspaceStore(directory).Get(reopened.Id).Value!;
+            rewardService.BeforeLookup = () => { rewardService.BeforeLookup = null; journal.CreateTransfer(lateTransfer); };
+            await lateReward.ConfirmAsync();
+            var retainedReward = lateReward.Checkpoint;
+            Require(rewardService.CommitCalls == 2 && retainedReward?.Phase == Sr5AfterRunRewardCheckpointPhase.Applying
+                && lateTransfer.SameOriginal(journal.ReadTransfer(owner, reopened.Id)),
+                "A fresh pre-Commit read must stop dispatch and retain the already prepared reward and transfer.");
+            int lookups = rewardService.Lookups.Count;
+            await lateReward.RecoverAsync();
+            Require(rewardService.CommitCalls == 2 && rewardService.Lookups.Count == lookups + 1
+                && lateReward.Checkpoint?.CommandDigest == retainedReward!.CommandDigest
+                && lateTransfer.SameOriginal(journal.ReadTransfer(owner, reopened.Id)),
+                "Original reward inspection must remain read-only while the late transfer waits.");
+            RequireSameRewardDocument(beforeLate, new FileWorkspaceStore(directory).Get(reopened.Id).Value!);
+            Console.WriteLine("PASS cold host pending transfer: zero reward dispatch, original bytes retained, unrelated runner/owner and resolved controls");
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    public interface ITransferGuardSettlementService : ICharacterAfterRunSettlementService,
+        ICharacterAfterRunSettlementRecoveryService { }
+
+    public class TransferGuardSettlementProbe : DispatchProxy
+    {
+        internal ICharacterAfterRunSettlementService Inner = null!;
+        internal int Settles, Lookups;
+        protected override object? Invoke(MethodInfo? method, object?[]? args)
+        {
+            if (method!.Name == nameof(ICharacterAfterRunSettlementService.Settle)) Settles++;
+            if (method.Name == nameof(ICharacterAfterRunSettlementRecoveryService.Lookup)) Lookups++;
+            return method.Invoke(Inner, args);
+        }
+    }
+
+    private static async Task CheckPendingTransferSettlementAdmissionAsync(NativeRewardRuntime runtime,
+        Sr5AfterRunRewardPhoneModel originalReward, Sr5AfterRunSettlementDraft draft,
+        Sr5AfterRunSettlementReviewPage page)
+    {
+        var journal = InstallAfterRunTransferJournal(runtime);
+        var pending = AfterRunTransferIntent(runtime);
+        journal.CreateTransfer(pending);
+        string path = Directory.GetFiles(Path.Combine(runtime.StateDirectory, "natural-recovery"), "*.condition").Single();
+        string bytes = File.ReadAllText(path);
+        var saved = new FileWorkspaceStore(runtime.StateDirectory).Get(runtime.Id).Value!;
+        var field = typeof(RunnerSessionCoordinator).GetField("_afterRunSettlementService", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var originalService = (ICharacterAfterRunSettlementService)field.GetValue(runtime.Coordinator)!;
+        var service = DispatchProxy.Create<ITransferGuardSettlementService, TransferGuardSettlementProbe>();
+        var probe = (TransferGuardSettlementProbe)(object)service;
+        probe.Inner = originalService;
+        field.SetValue(runtime.Coordinator, service);
+        try
+        {
+            bool refused = false;
+            try { await runtime.Coordinator.SettleAfterRunAsync(draft.ToCommand()); }
+            catch (Sr5AfterRunMutationBlockedException ex)
+            {
+                refused = ex.Message.Contains(Sr5CareerFlowStrings.Text("Review recorded Play ammunition and wounds"), StringComparison.Ordinal);
+            }
+            Require(refused && probe.Settles == 0, "Current revision must not admit settlement dispatch over an unresolved transfer.");
+            await InvokePageActionAsync(page, "ApplyAsync");
+            var checkpoint = (Sr5AfterRunSettlementCheckpoint)typeof(Sr5AfterRunSettlementReviewPage)
+                .GetField("_checkpoint", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page)!;
+            Require(checkpoint.Phase == Sr5CareerCheckpointPhase.Reviewed && probe.Settles == 0
+                && IssuedElements(page).OfType<Label>().Single(label => label.AutomationId == "sr5-after-run-review-status")
+                    .Text?.Contains(Sr5CareerFlowStrings.Text("Review recorded Play ammunition and wounds"), StringComparison.Ordinal) == true,
+                "The page must refuse before Applying custody, preserve review, and show the specific Play recovery route.");
+            Require(await runtime.Coordinator.LookupAfterRunAsync(draft.ToCommand()) is not null && probe.Lookups == 1,
+                "An unresolved transfer must retain original settlement inspection.");
+            await originalReward.RecoverAsync();
+            Require(originalReward.CanContinue && File.ReadAllText(path) == bytes
+                && pending.SameOriginal(journal.ReadTransfer(runtime.Coordinator.State.DisplayOwnerContext
+                    ?? throw new InvalidOperationException("Fixture owner changed."), runtime.Id)),
+                "Acknowledged reward inspection must preserve the transfer's exact original.");
+            RequireSameRewardDocument(saved, new FileWorkspaceStore(runtime.StateDirectory).Get(runtime.Id).Value!);
+
+            File.WriteAllText(path, "invalid transfer fixture");
+            try
+            {
+                refused = false;
+                try { await runtime.Coordinator.SettleAfterRunAsync(draft.ToCommand()); }
+                catch (Sr5AfterRunMutationBlockedException) { refused = true; }
+                Require(refused && probe.Settles == 0, "Unreadable transfer intent must fail closed without dispatch.");
+            }
+            finally { File.WriteAllText(path, bytes); }
+
+            journal.ClearTransfer(pending); // Explicit fixture resolution, never application cleanup.
+            journal.CreateTransfer(AfterRunTransferIntent(runtime, runner: Guid.NewGuid().ToString("D")));
+            Require(runtime.Coordinator.ReadAfterRunConditionTransferBlocker(
+                    runtime.Coordinator.State.DisplayOwnerContext, runtime.Id) is null,
+                "An unrelated runner's intent must leave the following real settlement control usable.");
+            Console.WriteLine("PASS pending transfer settlement host/page refusal, zero dispatch, original inspection and corrupt-journal guard");
+        }
+        finally { field.SetValue(runtime.Coordinator, originalService); }
     }
 
     private static async Task NativeRewardCommitReloadsRealPresenterAndShellAsync(string contentRoot)

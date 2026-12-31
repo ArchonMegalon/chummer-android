@@ -5,6 +5,8 @@ using Chummer.Contracts.Workspaces;
 
 namespace Chummer.Android.Native;
 
+internal sealed class Sr5AfterRunMutationBlockedException(string message) : InvalidOperationException(message) { }
+
 public static class Sr5AfterRunProposalCatalogContract
 {
     public const int MaximumProposalCount = 1_000;
@@ -181,6 +183,12 @@ public sealed class Sr5AfterRunSettlementCoordinator(
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;
+        }
+        catch (Sr5AfterRunMutationBlockedException ex)
+        {
+            // Preserve Applying custody without hiding the specific Play
+            // recovery path behind the generic unknown-result message.
+            resolution = Unknown(applyingCheckpoint, ex.Message);
         }
         catch
         {

@@ -41,6 +41,53 @@ public sealed partial class RunnerSessionCoordinator
     private readonly ConditionalWeakTable<NativeRecoveryScreen, object> _recoveryScreens = new();
     private readonly ConditionalWeakTable<NativeRecoveryReview, object> _recoveryReviews = new();
 
+    // Read one bounded, owner/runner-specific record on the worker thread. A
+    // current saved revision does not prove an interrupted Play save resolved.
+    // This is a veto only: it never looks up, retries or clears the original.
+    internal string? ReadAfterRunConditionTransferBlocker(OwnerContextStamp? owner,
+        Chummer.Contracts.Workspaces.CharacterWorkspaceId workspace)
+    {
+        if (_naturalRecoveryJournal is null) return null;
+        try
+        {
+            if (owner is not { IsValid: true } current)
+                throw new InvalidDataException("The condition-transfer owner is unavailable.");
+            if (_naturalRecoveryJournal.ReadTransfer(current, workspace) is null) return null;
+            return Sr5CareerFlowStrings.Text("Your Play save is unconfirmed. Check the original result. Do not save these changes again.")
+                + " " + Sr5CareerFlowStrings.Text("Review recorded Play ammunition and wounds");
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            return PhoneStrings.Get("AfterRunRewardJournalUnavailable",
+                "A pending Career operation or unreadable journal prevents a new reward. Resolve that operation first; nothing has been cleared.");
+        }
+    }
+
+    internal async Task<IDisposable> AdmitAfterRunRewardMutationAsync(Sr5AfterRunRewardRunnerBinding expected,
+        CancellationToken token)
+    {
+        var owner = State.DisplayOwnerContext;
+        await _workspaceActivationGate.WaitAsync(token).ConfigureAwait(false);
+        try
+        {
+            await Task.Run(() =>
+            {
+                if (CaptureAfterRunRewardBinding(expected.OwnerId) != expected
+                    || State.DisplayOwnerContext != owner || !IsNativePersistenceOwnerCurrent(owner))
+                    throw new InvalidOperationException("The selected reward runner changed.");
+            }, token).ConfigureAwait(false);
+            // Transfer publication uses this same asynchronous gate. Retain it
+            // through preparation/dispatch, never through presenter reload.
+            return new AfterRunMutationAdmission(_workspaceActivationGate);
+        }
+        catch { _workspaceActivationGate.Release(); throw; }
+    }
+
+    private sealed class AfterRunMutationAdmission(SemaphoreSlim gate) : IDisposable
+    {
+        public void Dispose() => gate.Release();
+    }
+
     // Navigation must not inherit an unrelated legacy action-probe error (for
     // example, a portable runner with no legacy <weapons> collection). Keep
     // that diagnostic in the presenter. These saved owner/revision checks do

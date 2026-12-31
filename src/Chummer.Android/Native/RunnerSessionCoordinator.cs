@@ -6387,13 +6387,24 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
             return null;
         }
 
-        CharacterAfterRunSettlementResult result = await Task.Run(
+        // Transfer publication and new settlement dispatch share admission.
+        // Original receipt inspection remains available while a transfer waits.
+        if (!lookupOnly) await _workspaceActivationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        CharacterAfterRunSettlementResult result;
+        try
+        {
+            result = await Task.Run(
             () =>
             {
+                if (!lookupOnly && ReadAfterRunConditionTransferBlocker(
+                        original.DisplayOwnerContext, command.WorkspaceId) is { } blocker)
+                    throw new Sr5AfterRunMutationBlockedException(blocker);
                 RequireOriginalSelection(requireOriginalRevision: true);
                 return lookupOnly ? ((ICharacterAfterRunSettlementRecoveryService)service).Lookup(command) : service.Settle(command);
             },
             cancellationToken).ConfigureAwait(false);
+        }
+        finally { if (!lookupOnly) _workspaceActivationGate.Release(); }
         if (!string.Equals(
                 result.ContractName,
                 CharacterAfterRunSettlementServiceSchemas.ResultV1,
