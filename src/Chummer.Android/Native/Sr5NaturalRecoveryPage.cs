@@ -1230,8 +1230,10 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
                 return;
             }
 
+            // Reload renders its busy state before reading the journal. Keep the
+            // original request attached until that read can replace its status.
             _screen = null;
-            _transferStatus = null;
+            _transferStatus = new(screen.Entry, pending.Review, TransferStage.Refreshing);
             _inspectionCandidate = null;
             _notice = null;
             await ReloadAsync(generation, token, refreshWhenComplete: false);
@@ -1254,6 +1256,8 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
                 _transferAttempt = null;
                 if (_inspectionRefused)
                     _transferStatus = new(screen.Entry, pending.Review, TransferStage.Unresolved);
+                else if (_transferStatus?.Stage == TransferStage.Refreshing)
+                    _transferStatus = null;
                 _busy = false;
                 if (Current(generation)) Refresh();
             }

@@ -1901,7 +1901,8 @@ internal static partial class AfterRunAuthorityHarness
                 && !IssuedElements(page).OfType<Label>().Any(label => label.Text == Sr5CareerFlowStrings.Text(savedStatus)),
                 "An unresolved original must offer checking, without another save, a saved claim or a duplicate pending status.");
         }
-        async Task TapAsync(string id, TaskCompletionSource? historyBarrier = null)
+        async Task TapAsync(string id, TaskCompletionSource? historyBarrier = null,
+            bool expectDismissalRefresh = false)
         {
             var button = IssuedElements(page).OfType<Button>().Single(button => button.AutomationId == id && button.IsEnabled);
             var watch = System.Diagnostics.Stopwatch.StartNew();
@@ -1977,6 +1978,15 @@ internal static partial class AfterRunAuthorityHarness
                         && statuses.GroupBy(status => status.Render).All(render => render.Count() == 1)
                         && !genericProgress && busyControlsDisabled,
                         "Each transfer render must keep one accessible status and the existing disabled busy controls.");
+                    if (id == "sr5-healing-dismiss-transfer")
+                    {
+                        string refreshing = Sr5CareerFlowStrings.Text("Refreshing runner…");
+                        Check(statuses.Any(status => status.Text?.StartsWith(refreshing, StringComparison.Ordinal) == true)
+                                == expectDismissalRefresh
+                            && !IssuedElements(page).OfType<Label>().Any(label =>
+                                label.Text?.StartsWith(refreshing, StringComparison.Ordinal) == true),
+                            "Only dismissal with proof refreshes the runner. Its progress must clear after readback.");
+                    }
                     Check(statuses.Where(status => status.Text?.StartsWith(Sr5CareerFlowStrings.Text(savedStatus), StringComparison.Ordinal) == true)
                         .All(status => status.Lookups == lookups + 1 && status.LiveReads >= baselineLiveReads + 1),
                         "Saved feedback must wait for the original lookup and a fresh authoritative condition readback.");
@@ -2295,7 +2305,7 @@ internal static partial class AfterRunAuthorityHarness
                 throw new IOException("Synthetic directory sync failure after deletion.");
             });
             journalField.SetValue(runtime.Coordinator, uncertainJournal);
-            try { await TapAsync(dismiss); }
+            try { await TapAsync(dismiss, expectDismissalRefresh: true); }
             finally { journalField.SetValue(runtime.Coordinator, realJournal); }
             const string cleanupNotice = "Chummer could not confirm dismissal. Check the current review before continuing.";
             Check(syncs == 1 && probe.AbsenceReads == 3 && !File.Exists(unknownPath) && !OffersDismissal()
@@ -2312,7 +2322,7 @@ internal static partial class AfterRunAuthorityHarness
             Check(!OffersDismissal(), "A restored journal still needs an explicit original check.");
             await TapAsync("sr5-healing-condition-recover");
             Check(OffersDismissal() && probe.AbsenceReads == 3, "Restored reviews must obtain a new proof.");
-            await TapAsync(dismiss);
+            await TapAsync(dismiss, expectDismissalRefresh: true);
             Check(probe.AbsenceReads == 4 && probe.Submits == 4 && probe.Lookups == 7 && probe.Reviews == 5
                 && probe.NaturalSubmits == 0 && probe.NaturalLookups == 0
                 && journal.ReadTransfer(account.Owner.Capture(), runtime.Id) is null && !OffersDismissal()
