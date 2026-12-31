@@ -728,11 +728,11 @@ public sealed partial class RunnerSessionCoordinator
             var beforeRefresh = State;
             await refresh.LoadBeforeShellSyncAsync(entry.Owner, entry.Runner.WorkspaceId, token);
             if (!current() || !RecoveryIdentityCurrent(entry) || token.IsCancellationRequested || CaptureNaturalRecoveryEntry() is not { } fresh) return unknown;
-            // A direct wound checkpoint leaves navigation and commands unchanged.
-            // Reuse the shell only when the existing gate also matches the entire
-            // roster and the owner. Reopen, later saves and other transfers keep
-            // full synchronization. Always verify the live and saved wounds below.
-            if (pending.Review is { Condition: not null, AiCondition: null, Ammunition: null }
+            // Checkpointing damage or ammunition changes neither shell commands
+            // nor navigation. The presenter has already loaded the saved runner.
+            // Reuse only an exact owner and roster on a direct successor. The
+            // live and saved quantities must still match before clearing intent.
+            if (pending.Review is { Condition: not null, AiCondition: null }
                 && pending.Review.Canonical.SavedRevision == entry.Runner.SavedRevision
                 && beforeRefresh.ContentRevision == entry.Runner.SavedRevision
                 && beforeRefresh.SavedRevision == beforeRefresh.ContentRevision

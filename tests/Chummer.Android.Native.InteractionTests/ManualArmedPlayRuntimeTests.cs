@@ -10,6 +10,7 @@ using Chummer.Infrastructure.Files;
 using Chummer.Infrastructure.Workspaces;
 using Chummer.Presentation.Creation;
 using Chummer.Presentation.Overview;
+using Chummer.Presentation.Shell;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Maui.Controls;
 
@@ -31,7 +32,14 @@ internal static partial class AfterRunAuthorityHarness
             using var application = new LoadedDroneApplication();
             ProductionApplicationResources.Apply(Application.Current!);
             using var account = new ActualAccountFixture();
+            var shell = DispatchProxy.Create<IShellPresenter, LearningRecoveryShellProbe>();
+            var shellProbe = (LearningRecoveryShellProbe)(object)shell;
             await using var runtime = new NativeRewardRuntime(contentRoot, retainedRuleSources: true,
+                coordinatorShell: inner =>
+                {
+                    shellProbe.Inner = inner;
+                    return shell;
+                },
                 durablePlay: true, beforeRunGear: true, careerGearPurchases: true, runContacts: true,
                 creationFinalization: true, productionCreationOverview: true,
                 accountService: account.Account, linkedOwners: account.Owner, realNaturalRecovery: true);
@@ -196,6 +204,8 @@ internal static partial class AfterRunAuthorityHarness
             Check(coordinator.State.Profile?.Created == true && !coordinator.State.IsDirty
                 && coordinator.State.ContentRevision == coordinator.State.SavedRevision,
                 "clean-saved-career-required");
+            Check(shellProbe.SyncCalls > 0 && shell.State.ActiveWorkspaceId == runtime.Id
+                && shell.State.OwnerContext == owner, "active-runner-shell-sync-required");
             Console.WriteLine("PASS armed-play-manual code=manual-loadout-finalized; managed-maui-only");
 
             Progress("regular-ammunition-purchase");
@@ -393,8 +403,15 @@ internal static partial class AfterRunAuthorityHarness
                 Check(transfer?.Review.Ammunition is not null && ArmedPlayPersistence(runtime, owner) == beforeCheckpoint,
                     "ammunition-checkpoint-review-unavailable");
                 AssertCompletionFilesUnchanged(runtime, checkpointFiles);
+                int syncs = shellProbe.SyncCalls;
+                long revision = coordinator.State.SavedRevision;
                 var resolution = await coordinator.ConfirmRecoveryConditionTransferAsync(transfer!, () => true, default);
                 Check(resolution is { Pending: false, NotDispatched: false }, "ammunition-checkpoint-unverified");
+                Check(shellProbe.SyncCalls == syncs && shell.State.OwnerContext == owner
+                    && shell.State.ActiveWorkspaceId == runtime.Id && coordinator.State.WorkspaceId == runtime.Id
+                    && coordinator.State.SavedRevision == revision + 1
+                    && coordinator.State.ContentRevision == coordinator.State.SavedRevision,
+                    "ammunition-checkpoint-shell-refresh-mismatch");
                 var readback = await coordinator.LoadNaturalRecoveryAsync(resolution!.Entry, () => true, default);
                 var savedAmmo = readback?.Session?.CanonicalAmmunition;
                 Check(readback is { Pending: null, TransferPending: null,
