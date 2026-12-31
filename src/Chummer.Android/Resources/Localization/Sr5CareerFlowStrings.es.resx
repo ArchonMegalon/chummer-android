@@ -5860,4 +5860,8 @@ Coste de {3} Karma · Saldo previsto de {4} Karma</value></data>
   <data name="Lifestyle" xml:space="preserve"><value>Estilo de vida</value></data>
   <data name="Source" xml:space="preserve"><value>Fuente</value></data>
   <data name="Save this SR5 runner to view recorded changes." xml:space="preserve"><value>Guarda este runner SR5 para consultar los cambios registrados.</value></data>
+  <data name="Chummer could not rule out a save. The review is still pending." xml:space="preserve"><value>Chummer no pudo descartar que se guardaran los cambios. La revisión sigue pendiente.</value></data>
+  <data name="Chummer can dismiss this review only if it verifies the save never reached storage. Live Play changes stay on this device." xml:space="preserve"><value>Chummer solo puede descartar esta revisión si comprueba que no se guardó nada. Los cambios de la partida se conservan en este dispositivo.</value></data>
+  <data name="Check and dismiss unsaved review" xml:space="preserve"><value>Comprobar y descartar la revisión sin guardar</value></data>
+  <data name="Unsaved review dismissed. Your live Play changes are ready to review again." xml:space="preserve"><value>Se descartó la revisión sin guardar. Puedes volver a revisar los cambios de la partida.</value></data>
 </root>

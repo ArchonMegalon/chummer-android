@@ -1905,7 +1905,7 @@ internal static partial class AfterRunAuthorityHarness
         {
             var button = IssuedElements(page).OfType<Button>().Single(button => button.AutomationId == id && button.IsEnabled);
             var watch = System.Diagnostics.Stopwatch.StartNew();
-            bool transfer = id is "sr5-healing-condition-confirm" or "sr5-healing-condition-recover";
+            bool transfer = id is "sr5-healing-condition-confirm" or "sr5-healing-condition-recover" or "sr5-healing-dismiss-transfer";
             int submits = probe.Submits, lookups = probe.Lookups, baselineLiveReads = probe.LiveReads;
             var statuses = new List<(long Render, string? Text, string? Description, bool Visible, int Submits, int Lookups, int LiveReads)>();
             bool genericProgress = false;
@@ -1939,7 +1939,7 @@ internal static partial class AfterRunAuthorityHarness
                 bool busyControlsDisabled = busyField.GetValue(page) is not true
                     || IssuedElements(page).OfType<Button>().Where(control => control.AutomationId != "sr5-healing-back")
                         .All(control => !control.IsEnabled);
-                if (id is "sr5-healing-condition-confirm" or "sr5-healing-condition-recover")
+                if (id is "sr5-healing-condition-confirm" or "sr5-healing-condition-recover" or "sr5-healing-dismiss-transfer")
                 {
                     // Use the first saved rest budget for durable work. Keep observing
                     // the one issued click with the render listener still attached.
@@ -1966,7 +1966,7 @@ internal static partial class AfterRunAuthorityHarness
                 await ui.DrainDispatchedAsyncVoidAsync();
                 if (transfer)
                 {
-                    string initial = Sr5CareerFlowStrings.Text(id == "sr5-healing-condition-recover"
+                    string initial = Sr5CareerFlowStrings.Text(id is "sr5-healing-condition-recover" or "sr5-healing-dismiss-transfer"
                         ? "Checking the original condition save…" : "Saving the reviewed live condition…");
                     Check(statuses.Count > 0 && statuses[0].Text == initial
                         && statuses[0].Submits == submits && statuses[0].Lookups == lookups,
@@ -2262,6 +2262,31 @@ internal static partial class AfterRunAuthorityHarness
                 && probe.Submits == 4 && probe.Lookups == 5 && probe.Reviews == 5 && await SnapshotAsync() == hiddenSave
                 && probe.NaturalSubmits == 0 && probe.NaturalLookups == 0 && account.Requests == 0,
                 "Reloads must preserve the uncertain original and exact journal bytes without submitting, checking automatically or changing saved state.");
+            const string dismiss = "sr5-healing-dismiss-transfer";
+            bool OffersDismissal() => IssuedElements(page).OfType<Button>().Any(b => b.AutomationId == dismiss && b.IsEnabled);
+            Check(!OffersDismissal(), "Unknown results must not offer dismissal.");
+            probe.OriginalUnavailable = false;
+            await TapAsync("sr5-healing-condition-recover");
+            CheckUnresolvedTransfer();
+            Check(OffersDismissal() && probe.Submits == 4 && probe.Lookups == 6 && probe.AbsenceReads == 0
+                && File.ReadAllBytes(unknownPath).SequenceEqual(unknownBytes),
+                "A missing intent only permits a separate check. It cannot itself clear the phone review.");
+
+            probe.WrongAbsence = true;
+            await TapAsync(dismiss);
+            CheckUnresolvedTransfer();
+            Check(OffersDismissal() && probe.AbsenceReads == 1 && probe.Submits == 4 && probe.Lookups == 6
+                && File.ReadAllBytes(unknownPath).SequenceEqual(unknownBytes),
+                "An absence for another review must leave the exact original untouched.");
+            probe.WrongAbsence = false;
+            await TapAsync(dismiss);
+            Check(probe.AbsenceReads == 2 && probe.Submits == 4 && probe.Lookups == 6 && probe.Reviews == 5
+                && journal.ReadTransfer(account.Owner.Capture(), runtime.Id) is null && !OffersDismissal()
+                && screenField.GetValue(page) is NativeRecoveryScreen
+                    { Pending: null, TransferPending: null, Session: { NeedsTransfer: true, Blocker: null } }
+                && IssuedElements(page).OfType<Button>().Any(b => b.AutomationId == "sr5-healing-condition-review" && b.IsEnabled)
+                && await SnapshotAsync() == hiddenSave && account.Requests == 0,
+                "Only proven absence releases the phone review. Keep live changes available without another submission.");
             ui.AssertHealthy();
             Console.WriteLine("PASS one settled condition-confirm and condition-recover render, with no stale transfer publication.");
         }
@@ -2278,6 +2303,8 @@ internal static partial class AfterRunAuthorityHarness
     {
         internal ISr5SessionRecoveryBridge Inner { get; set; } = null!;
         internal bool DropTransferResponse { get; set; }
+        internal bool WrongAbsence { get; set; }
+        internal int AbsenceReads { get; private set; }
         internal bool TransferUnavailable { get; set; }
         internal bool OriginalUnavailable { get; set; }
         internal bool LiveUnavailable { get; set; }
@@ -2298,6 +2325,16 @@ internal static partial class AfterRunAuthorityHarness
                 var result = method.Invoke(Inner, args);
                 if (DropTransferResponse) throw new IOException("Condition transfer committed; response lost.");
                 return result;
+            }
+            if (method?.Name == nameof(ISr5SessionRecoveryBridge.InspectUnpublishedTransfer))
+            {
+                AbsenceReads++;
+                if (WrongAbsence)
+                {
+                    var requested = (SessionConditionTransferReview)args![2]!;
+                    return SessionApiResult<SessionConditionTransferAbsence>.Implemented(
+                        new(requested.OperationId, "mismatched-review"));
+                }
             }
             if (method?.Name == nameof(ISr5SessionRecoveryBridge.RecoverTransfer))
             {

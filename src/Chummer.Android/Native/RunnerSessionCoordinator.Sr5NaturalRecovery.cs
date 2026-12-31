@@ -16,8 +16,10 @@ internal sealed record NativeConditionTransferReview(NativeRecoveryScreen Screen
 internal sealed record NativeConditionTransferResolution(CareerSocialEntry Entry, bool Pending)
 {
     // Only the journal can prove creation failed without an earlier retained original.
-    // Pending remains true: this is not a verified saved result.
     internal bool NotDispatched { get; init; }
+
+    // A missing intent permits a separate check. The original stays pending.
+    internal bool MayInspectUnpublished { get; init; }
 }
 internal sealed record NativeRecoveryResolution(CareerSocialEntry Entry, Sr5RecoveryResult Result, bool Pending,
     NativeRecoveryScreen? PreparedScreen = null, NativeRecoveryPlanFailure? PlanFailure = null)
@@ -695,6 +697,35 @@ public sealed partial class RunnerSessionCoordinator
         return await ResolveRecoveryConditionTransferAsync(screen.Entry, pending, current, token, stageChanged);
     }, token);
 
+    internal Task<bool> DismissUnpublishedConditionTransferAsync(NativeRecoveryScreen screen,
+        Func<bool> current, CancellationToken token) => WithWorkspaceActivationGateAsync<bool>(async () =>
+    {
+        if (!current() || !RecoveryScreenCurrent(screen) || screen.Pending is not null
+            || screen.TransferPending is not { IsValid: true } pending) return false;
+        var entry = screen.Entry;
+        if (pending.Review.Canonical.SavedRevision != entry.Runner.SavedRevision) return false;
+        try
+        {
+            return await Task.Run(() => WithRecoveryOwner(entry, true, lease =>
+            {
+                bool OriginalCurrent() => current() && !token.IsCancellationRequested && RecoveryScreenCurrent(screen)
+                    && pending.Matches(entry.Owner, entry.Runner.WorkspaceId)
+                    && pending.SameOriginal(_naturalRecoveryJournal!.ReadTransfer(entry.Owner, entry.Runner.WorkspaceId))
+                    && _naturalRecoveryJournal.Read(entry.Owner, entry.Runner.WorkspaceId) is null;
+                if (!OriginalCurrent()) return false;
+                var proof = _sessionRecovery?.InspectUnpublishedTransfer(entry.Owner, lease, pending.Review);
+                if (proof is not { IsImplemented: true, Failure: null, Payload: { } absent }
+                    || absent.OperationId != pending.Review.OperationId || absent.ReviewDigest != pending.Review.Digest
+                    || !OriginalCurrent()) return false;
+                // Clear only the exact phone review. Neither the live operation
+                // ledger nor the saved runner is changed or redispatched.
+                _naturalRecoveryJournal!.ClearTransfer(pending);
+                return true;
+            }), token);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException) { return false; }
+    }, token);
+
     private async Task<NativeConditionTransferResolution> ResolveRecoveryConditionTransferAsync(CareerSocialEntry entry,
         Sr5ConditionTransferPending pending, Func<bool> current, CancellationToken token,
         Action<NativeRecoveryStage>? stageChanged)
@@ -713,14 +744,16 @@ public sealed partial class RunnerSessionCoordinator
                 return !token.IsCancellationRequested && current() && RecoveryIdentityCurrent(entry);
             }
             if (!Report(NativeRecoveryStage.CheckingOriginalResult)) return unknown;
-            var original = await Task.Run(() => WithRecoveryOwner(entry, false, lease =>
+            var lookup = await Task.Run(() => WithRecoveryOwner(entry, false, lease =>
             {
                 if (!current() || !pending.Matches(entry.Owner, entry.Runner.WorkspaceId)
                     || !pending.SameOriginal(_naturalRecoveryJournal!.ReadTransfer(entry.Owner, entry.Runner.WorkspaceId))) return null;
-                var result = _sessionRecovery?.RecoverTransfer(entry.Owner, lease, entry.Runner.WorkspaceId.Value, pending.Review.OperationId);
-                return result?.Failure is null ? result?.Payload : null;
+                return _sessionRecovery?.RecoverTransfer(entry.Owner, lease, entry.Runner.WorkspaceId.Value, pending.Review.OperationId);
             }));
-            if (!current() || !RecoveryIdentityCurrent(entry) || token.IsCancellationRequested || original is null
+            if (!current() || !RecoveryIdentityCurrent(entry) || token.IsCancellationRequested || lookup is null) return unknown;
+            if (lookup is { Payload: null, Failure.Code: "condition-transfer-not-prepared" })
+                return unknown with { MayInspectUnpublished = true };
+            if (lookup is not { IsImplemented: true, Failure: null, Payload: { } original }
                 || SessionPlayEncoding.Digest(original.Canonical.Intent.Review) != SessionPlayEncoding.Digest(pending.Review)
                 || _presenter is not IOwnerBoundWorkspaceRefreshPresenter refresh
                 || !CaptureAfterRunRewardBinding(entry.Runner.OwnerId).CanReloadSavedSr5()) return unknown;
