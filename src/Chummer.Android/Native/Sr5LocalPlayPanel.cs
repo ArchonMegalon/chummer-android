@@ -373,6 +373,8 @@ internal sealed partial class Sr5LocalPlayPanel(RunnerSessionCoordinator coordin
                                     }
                                 }
                             }
+                            if (OwnsOpening() && Capture() == context)
+                                ReportStage(Sr5LocalPlayLoadStage.Projection);
                             shown.TrySetResult();
                         }
                         catch (Exception error) { shown.TrySetException(error); }

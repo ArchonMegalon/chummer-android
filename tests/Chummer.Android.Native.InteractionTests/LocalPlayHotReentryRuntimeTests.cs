@@ -204,8 +204,38 @@ internal static partial class AfterRunAuthorityHarness
                         && Field(injuries, "_monitor") is not null,
                         "Same-owner return must reload the Edge card and one fresh injury read.");
                     session.BeforeProjection = () => { Interlocked.Increment(ref projections); return Task.CompletedTask; };
-                    await Click(play, "sr5-local-play-open-all-actions");
+                    using var openingProjection = new HotReentryReadDelay();
+                    projectionObservation.Next = openingProjection;
+                    string openingLedger = Ledger();
+                    string openingWorkspace = WorkspaceBytes();
+                    var openAll = IssuedElements(play).OfType<Button>()
+                        .Single(b => b.AutomationId == "sr5-local-play-open-all-actions");
+                    Require(openAll.IsEnabled && openAll.IsVisible, "Open all Play actions must be available.");
+                    var openingActions = ui.BeginAsyncVoid(() => ((IButtonController)openAll).SendClicked());
+                    try
+                    {
+                        await openingProjection.Held.Task.WaitAsync(TimeSpan.FromSeconds(30));
+                        Require(!openingProjection.Release.IsSet && !openingActions.IsCompleted && projections == 1,
+                            "Open all Play actions must hold exactly one real projection.");
+                        Require(IssuedElements(play).OfType<Label>().Any(label =>
+                            (label.AutomationId is "sr5-table-opening-status" or "sr5-local-play-progress")
+                            && label.IsVisible && label.Text?.StartsWith(
+                                Sr5CareerFlowStrings.Text("Reading runner rules…"), StringComparison.Ordinal) == true)
+                            && IssuedElements(play).OfType<Button>().Any(button =>
+                                button.AutomationId == "sr5-local-play-early-edge-review" && button.IsVisible && button.IsEnabled),
+                            "The held projection must show Reading runner rules progress with early Edge review available.");
+                    }
+                    finally
+                    {
+                        projectionObservation.Next = null;
+                        openingProjection.Release.Set();
+                        openingProjection.Deliver.TrySetResult();
+                        await JoinIssuedPageAsync(openingActions);
+                        await ui.DrainDispatchedAsyncVoidAsync();
+                    }
                     await Until(() => !(bool)Field(injuries, "_loading")!);
+                    Require(session.Requests.Count == 0 && Ledger() == openingLedger && WorkspaceBytes() == openingWorkspace,
+                        "Opening progress and early Edge review must not mutate saved bytes or the ledger.");
                 }
                 Require(CurrentFrame() && projections == initialProjections + 1 && account.Owner.Capture() == owner,
                     "Same-owner return did not load exactly one current projection after draining.");
