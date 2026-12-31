@@ -97,6 +97,43 @@ internal static partial class AfterRunAuthorityHarness
                 }
                 var karmaEditor = currency == "karma" ? await c.PrepareCareerKarmaExpenseEditAsync() : null;
                 var nuyenEditor = currency == "nuyen" ? await c.PrepareCareerNuyenExpenseEditAsync() : null;
+                if (scenario == "saved")
+                {
+                    // The wizard filters empty histories. Exercise the page's read-only
+                    // states directly, including a revision retired before construction.
+                    string historyId = $"career-{currency}-expense";
+                    foreach (bool stale in new[] { false, true })
+                    {
+                        NativePageBase history = currency == "karma"
+                            ? new CareerKarmaExpensePage(c, stale
+                                ? karmaEditor! with { ContentRevision = karmaEditor!.ContentRevision + 1 }
+                                : karmaEditor! with { Expenses = [] })
+                            : new CareerNuyenExpensePage(c, stale
+                                ? nuyenEditor! with { ContentRevision = nuyenEditor!.ContentRevision + 1 }
+                                : nuyenEditor! with { Expenses = [] });
+                        var historyNavigation = new NavigationPage(new ContentPage());
+                        await historyNavigation.PushAsync(history, false);
+                        _ = new Window(historyNavigation);
+                        await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(history, "OnAppearing")));
+                        if (stale)
+                        {
+                            Require(history.Content is Label warning && warning.Text == Sr5CareerFlowStrings.Text(
+                                "Reopen the runner and check the balance before trying again."),
+                                "A stale history must show guidance without the old balance or controls.");
+                        }
+                        else
+                        {
+                            var children = ((VerticalStackLayout)((ScrollView)history.Content!).Content!).Children;
+                            Require(children.OfType<Label>().Any(x => x.AutomationId == historyId + "-balance" && x.IsVisible)
+                                && children.OfType<Label>().Any(x => x.AutomationId == historyId + "-empty" && x.IsVisible)
+                                && !MinimalVisible(history).Any(x => x is Picker or Entry or Button or ActivityIndicator),
+                                "Empty history must show the balance and explanation without editing controls.");
+                        }
+                        IssuedPageLifecycle(history, "OnDisappearing");
+                        RequireSameRewardDocument(before, store.Get(runtime.Id).Value!);
+                    }
+                    Console.WriteLine($"PASS Career {currency}/history: empty and stale editor states survive appearance without a write.");
+                }
                 page = currency == "karma"
                     ? new CareerKarmaExpensePage(c, karmaEditor!)
                     : new CareerNuyenExpensePage(c, nuyenEditor!);
