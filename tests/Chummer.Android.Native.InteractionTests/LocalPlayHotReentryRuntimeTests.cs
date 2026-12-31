@@ -267,12 +267,12 @@ internal static partial class AfterRunAuthorityHarness
                         && beforeTarget.WorkspaceId == new CharacterWorkspaceId(workspace)
                         && continuation.IsLocalCaptureSuccessor(owner.Owner, beforeTarget, afterTarget))
                     {
-                        var changed = openingWorkspaceFiles.Single(file =>
+                        var changedFile = openingWorkspaceFiles.Single(file =>
                             !file.Value.AsSpan().SequenceEqual(openingWorkspaceFilesAfter[file.Key]));
-                        initialCapture = IsInitialPlayCaptureDelta(changed.Value, openingWorkspaceFilesAfter[changed.Key],
+                        initialCapture = IsInitialPlayCaptureDelta(changedFile.Value, openingWorkspaceFilesAfter[changedFile.Key],
                             beforeTarget, afterTarget);
                         if (initialCapture)
-                            VerifyInitialPlayCaptureDeltaGuards(changed.Value, openingWorkspaceFilesAfter[changed.Key],
+                            VerifyInitialPlayCaptureDeltaGuards(changedFile.Value, openingWorkspaceFilesAfter[changedFile.Key],
                                 beforeTarget, afterTarget);
                     }
                     long openingLedgerLengthDelta = (long)openingLedgerAfter.Length - openingLedger.Length;
