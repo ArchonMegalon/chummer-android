@@ -594,6 +594,7 @@ internal static partial class AfterRunAuthorityHarness
         CareerSkillGroupAdvanceEditorState editor) : ISr5CareerSkillGroupPresenter
     {
         internal int Advances, Lookups;
+        internal Func<CancellationToken, Task<CharacterCareerSkillGroupAdvanceResult?>>? Lookup;
         internal CharacterCareerSkillGroupAdvanceCommand? LastLookup;
         public Sr5CareerRunnerBinding Binding => new RunnerSessionSr5CareerSkillGroupPresenter(coordinator).Binding;
         public Task<CareerSkillGroupAdvanceEditorState?> LoadSkillGroupsAsync(CancellationToken token)
@@ -609,7 +610,7 @@ internal static partial class AfterRunAuthorityHarness
         {
             Lookups++;
             LastLookup = command;
-            return Task.FromResult<CharacterCareerSkillGroupAdvanceResult?>(null);
+            return Lookup?.Invoke(token) ?? Task.FromResult<CharacterCareerSkillGroupAdvanceResult?>(null);
         }
     }
 
@@ -642,7 +643,7 @@ internal static partial class AfterRunAuthorityHarness
             const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
             var pageType = typeof(Sr5DowntimeTrainingCompletionPage);
 
-            foreach (string failure in new[] { "checkpoint", "link-before", "link-after", "review", "pending", "missing", "different",
+            foreach (string failure in new[] { "checkpoint", "link-before", "link-after", "review", "pending", "leave-during-lookup", "missing", "different",
                 "cancel-marker", "cancel-before", "cancel-after", "cancel-delete" })
             {
                 var planBackend = new TrainingGroupHandoffBackend();
@@ -728,7 +729,7 @@ internal static partial class AfterRunAuthorityHarness
                     Require(linked.SkillGroupAdvancement is { Receipt: null } link
                         && JsonSerializer.Serialize(link.Checkpoint) == reviewPayload,
                         "The plan did not retain the exact durable owner, operation and review.");
-                    if (failure == "pending")
+                    if (failure is "pending" or "leave-during-lookup")
                         Require(groups.TryBeginApply(Sr5CareerSkillGroupCheckpointCas.From(reviewed), out _, out blocker), blocker);
                     if (failure is "missing" or "different")
                     {
@@ -744,6 +745,35 @@ internal static partial class AfterRunAuthorityHarness
                     }
                     string retainedCheckpoint = checkpointBackend.Payload, retainedMutation = mutationBackend.Payload;
                     await Open();
+                    if (failure == "leave-during-lookup")
+                    {
+                        var started = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
+                        var release = new TaskCompletionSource<CharacterCareerSkillGroupAdvanceResult?>(TaskCreationOptions.RunContinuationsAsynchronously);
+                        presenter.Lookup = token =>
+                        {
+                            started.TrySetResult(token);
+                            return release.Task; // Simulate a provider returning after cancellation.
+                        };
+                        var status = Find<Label>("status");
+                        var check = Click("recover");
+                        CancellationToken lookup;
+                        try
+                        {
+                            lookup = await started.Task.WaitAsync(TimeSpan.FromSeconds(15));
+                            Require(!lookup.IsCancellationRequested, "The active recovery was cancelled prematurely.");
+                            IssuedPageLifecycle(page!, "OnDisappearing");
+                            status.Text = "Retired recovery";
+                        }
+                        finally { release.TrySetResult(null); }
+                        await check.WaitAsync(TimeSpan.FromSeconds(45));
+                        Require(lookup.IsCancellationRequested && status.Text == "Retired recovery"
+                            && ReadPlan().Digest == linked.Digest && checkpointBackend.Payload == retainedCheckpoint
+                            && mutationBackend.Payload == retainedMutation && presenter.Lookups == 1 && presenter.Advances == 0,
+                            "A late group lookup published a result, retired a checkpoint or repeated an advancement.");
+                        page = null; // Already disappeared while the lookup was pending.
+                        Console.WriteLine("PASS retired skill-group recovery: ignored a late reply and preserved the original operation.");
+                        continue;
+                    }
                     await Click("recover");
                     Require(ReadPlan().Digest == linked.Digest && checkpointBackend.Payload == retainedCheckpoint
                         && mutationBackend.Payload == retainedMutation && presenter.Advances == 0,
