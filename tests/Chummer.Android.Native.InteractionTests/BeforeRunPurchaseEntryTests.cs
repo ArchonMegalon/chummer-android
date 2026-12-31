@@ -341,6 +341,9 @@ internal static partial class AfterRunAuthorityHarness
                 {
                     await ui.DrainDispatchedAsyncVoidAsync();
                     await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)button).SendClicked()));
+                    if (navigation.CurrentPage is CareerGearPurchasePage gear
+                        && Field(gear, "_catalogPreparationWork") is Task preparation)
+                        await JoinIssuedPageAsync(preparation);
                     await ui.DrainDispatchedAsyncVoidAsync();
                 }
                 Button Find(Page page, string id) => IssuedElements(page).OfType<Button>().Single(x => x.AutomationId == id);
@@ -419,7 +422,8 @@ internal static partial class AfterRunAuthorityHarness
                             IssuedPageLifecycle(shop, "OnDisappearing");
                             await loading.WaitAsync(TimeSpan.FromSeconds(5));
                             Require(Field(shop, "_screen") is null && !(bool)Field(shop, "_busy")!
-                                && Field(shop, "_openingSearch") is null && Field(shop, "_catalogWait") is null,
+                                && Field(shop, "_openingSearch") is null && Field(shop, "_catalogWait") is null
+                                && Field(shop, "_catalogPresentation") is null,
                                 "Leaving must discard the waiting screen and release its controls.");
                         }
                         finally { activation.Release(); }
@@ -449,6 +453,7 @@ internal static partial class AfterRunAuthorityHarness
                             await navigation.PushAsync(expired);
                             await Appear(expired);
                             Require(Field(expired, "_screen") is null
+                                && Field(expired, "_catalogPresentation") is null
                                 && IssuedElements(expired).Any(x => x.AutomationId == "sr5-career-gear-unavailable")
                                 && !IssuedElements(expired).Any(x => x.AutomationId is "sr5-career-gear-reload"
                                     or "sr5-career-gear-preview" or "sr5-career-gear-confirm"),
@@ -480,6 +485,7 @@ internal static partial class AfterRunAuthorityHarness
                                 .Single(x => x.AutomationId == "sr5-career-gear-opening-search");
                             search.Text = "  no-such-gear-in-stock  ";
                             Require(!loading.IsCompleted && Field(shop, "_screen") is null
+                                && Field(shop, "_catalogPresentation") is null
                                 && !IssuedElements(shop).Any(x => x.AutomationId?.StartsWith("sr5-career-gear-select-", StringComparison.Ordinal) == true),
                                 "Filtering during reload must not show or select a stale item.");
                         }
@@ -500,11 +506,80 @@ internal static partial class AfterRunAuthorityHarness
                         "The real catalog must bind the original saved owner, runner and revision.");
                     if (!linked)
                     {
+                        // Hold preparation admission, not a timer: Back must work before the gate opens.
+                        var preparing = new CareerGearPurchasePage(runtime.Coordinator, originalEntry);
+                        await navigation.PushAsync(preparing);
+                        await Appear(preparing);
+                        var preparingScreen = (CareerGearPurchaseScreen)Field(preparing, "_screen")!;
+                        var preparationVersion = preparingScreen.SelectionVersion;
+                        var preparationStore = new FileWorkspaceStore(runtime.StateDirectory);
+                        var beforePreparation = preparationStore.Get(runtime.Id).Value!;
+                        var retainedChoice = IssuedElements(preparing).OfType<Button>().First(button =>
+                            button.AutomationId?.StartsWith("sr5-career-gear-select-", StringComparison.Ordinal) == true);
+                        var preparationGate = (SemaphoreSlim)Field(preparing, "_catalogPreparationGate")!;
+                        await preparationGate.WaitAsync();
+                        try
+                        {
+                            IssuedElements(preparing).OfType<Entry>().Single(x => x.AutomationId == "sr5-career-gear-search")
+                                .Text = "Flashlight";
+                            ((IButtonController)retainedChoice).SendClicked();
+                            Require(preparingScreen.Input is null && !retainedChoice.IsVisible,
+                                "Editing a query must immediately hide and reject choices for the previous query.");
+                            ((IButtonController)Find(preparing, "sr5-career-gear-find")).SendClicked();
+                            var preparation = (Task)Field(preparing, "_catalogPreparationWork")!;
+                            await Task.Yield();
+                            var preparationCancellation = (CancellationTokenSource)Field(preparing, "_catalogPreparationCancellation")!;
+                            for (int request = 0; request < 16; request++)
+                            {
+                                var pendingSearch = IssuedElements(preparing).OfType<Entry>()
+                                    .Single(x => x.AutomationId == "sr5-career-gear-search");
+                                pendingSearch.Text = "pending gear " + request;
+                                ((IButtonController)Find(preparing, "sr5-career-gear-find")).SendClicked();
+                                Require(ReferenceEquals(Field(preparing, "_catalogPreparationWork"), preparation)
+                                    && pendingSearch.IsEnabled && ((ScrollView)preparing.Content!).Content!.IsEnabled,
+                                    "Repeated Find and typing must replace one request while leaving search enabled.");
+                            }
+                            Require(preparationCancellation.IsCancellationRequested && !preparation.IsCompleted
+                                && Field(preparing, "_catalogPresentation") is null
+                                && !IssuedElements(preparing).Any(x => x.AutomationId?.StartsWith("sr5-career-gear-select-", StringComparison.Ordinal) == true),
+                                "Pending searches must cancel superseded work without publishing mismatched rows.");
+                            var back = Find(preparing, "sr5-career-gear-back");
+                            Require(back.IsEnabled && !(bool)Field(preparing, "_busy")!,
+                                "Catalog preparation must leave Back available outside the purchase action gate.");
+                            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)back).SendClicked()));
+                            Require(ReferenceEquals(navigation.CurrentPage, shop), "Back must leave pending catalog preparation.");
+                            IssuedPageLifecycle(preparing, "OnDisappearing");
+                            await JoinIssuedPageAsync(preparation.WaitAsync(TimeSpan.FromSeconds(5)));
+                            Require(Field(preparing, "_catalogPresentation") is null
+                                && Field(preparing, "_catalogRequest") is null && Field(preparing, "_screen") is null
+                                && preparingScreen.Input is null && preparingScreen.SelectionVersion == preparationVersion,
+                                "Cancellation must finish before admission resumes, with no selection or stale publication.");
+                            ((IButtonController)retainedChoice).SendClicked();
+                            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)back).SendClicked()));
+                            Require(ReferenceEquals(navigation.CurrentPage, shop), "Detached preparation controls must remain inert.");
+                            RequireSameRewardDocument(beforePreparation, preparationStore.Get(runtime.Id).Value!);
+                        }
+                        finally { preparationGate.Release(); }
+                        Console.WriteLine("PASS pending gear preparation: bounded replacement, query guard, cancellation and Back without mutation.");
+
                         var catalogRows = screen.CatalogResult!.Catalog!.Rows
                             .OrderByDescending(row => CareerGearPurchaseScreen.CanSelect(row))
                             .ThenBy(row => row.Name, StringComparer.CurrentCultureIgnoreCase)
                             .ThenBy(row => row.SourceBook, StringComparer.CurrentCultureIgnoreCase).ToArray();
                         Require(catalogRows.Length > 80, "SETUP: browse the actual full Core catalog across multiple pages.");
+                        object Presentation() => Field(shop, "_catalogPresentation")
+                            ?? throw new InvalidOperationException("The current catalog must have a prepared presentation.");
+                        void RefreshShop() => typeof(CareerGearPurchasePage)
+                            .GetMethod("Refresh", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(shop, null);
+                        async Task AwaitCatalog()
+                        {
+                            if (Field(shop, "_catalogPreparationWork") is Task preparation)
+                                await JoinIssuedPageAsync(preparation);
+                        }
+                        var openingPresentation = Presentation();
+                        RefreshShop();
+                        Require(ReferenceEquals(Presentation(), openingPresentation),
+                            "The first refresh must reuse the presentation prepared during catalog loading.");
                         void RequireCatalogPage(int page)
                         {
                             var buttons = IssuedElements(shop).OfType<Button>()
@@ -525,6 +600,13 @@ internal static partial class AfterRunAuthorityHarness
                         search.Text = "";
                         await Click(Find(shop, "sr5-career-gear-find"));
                         RequireCatalogPage(0);
+                        var allPresentation = Presentation();
+                        Require(!ReferenceEquals(allPresentation, openingPresentation),
+                            "Changing the opening filter must replace its prepared result.");
+                        RefreshShop();
+                        await Click(Find(shop, "sr5-career-gear-find"));
+                        Require(ReferenceEquals(Presentation(), allPresentation),
+                            "Refresh and an unchanged Find must reuse the same prepared full catalog.");
                         Require(!IssuedElements(shop).Any(x => x.AutomationId == "sr5-career-gear-previous"),
                             "The first page must not offer a previous page.");
                         var firstChoice = IssuedElements(shop).OfType<Button>()
@@ -533,6 +615,8 @@ internal static partial class AfterRunAuthorityHarness
                         var firstScroll = shop.Content;
                         await Click(next);
                         RequireCatalogPage(1);
+                        Require(ReferenceEquals(Presentation(), allPresentation),
+                            "Next must page through the prepared catalog without filtering or sorting again.");
                         Require(ReferenceEquals(shop.Content, firstScroll)
                             && Find(shop, "sr5-career-gear-previous").Text == Sr5CareerFlowStrings.Text("Previous results")
                             && Find(shop, "sr5-career-gear-next").Text == Sr5CareerFlowStrings.Text("Next results"),
@@ -548,6 +632,8 @@ internal static partial class AfterRunAuthorityHarness
                         var previous = Find(shop, "sr5-career-gear-previous-bottom");
                         await Click(previous);
                         RequireCatalogPage(0);
+                        Require(ReferenceEquals(Presentation(), allPresentation),
+                            "Previous must reuse the same presentation and its original Core row indices.");
                         await Click(laterChoice);
                         await Click(previous);
                         RequireCatalogPage(0);
@@ -562,15 +648,91 @@ internal static partial class AfterRunAuthorityHarness
                             "A later-page button must select its exact Core row without reviewing or purchasing.");
                         await Click(Find(shop, "sr5-career-gear-change-item"));
                         RequireCatalogPage(1);
+                        Require(ReferenceEquals(Presentation(), allPresentation),
+                            "Returning from item options must reuse this screen's unchanged catalog presentation.");
                         IssuedElements(shop).OfType<Entry>().Single(x => x.AutomationId == "sr5-career-gear-search").Text = "no-such-gear-in-stock";
                         await Click(Find(shop, "sr5-career-gear-find"));
                         Require((int)Field(shop, "_catalogPage")! == 0
                             && IssuedElements(shop).Any(x => x.AutomationId == "sr5-career-gear-empty")
                             && !IssuedElements(shop).Any(x => x.AutomationId is "sr5-career-gear-next" or "sr5-career-gear-previous"),
                             "Searching from a later page must reset empty results and remove paging controls.");
+                        var emptyPresentation = Presentation();
+                        Require(!ReferenceEquals(emptyPresentation, allPresentation),
+                            "A changed filter must replace the full catalog presentation, even for an empty result.");
                         IssuedElements(shop).OfType<Entry>().Single(x => x.AutomationId == "sr5-career-gear-search").Text = "";
                         await Click(Find(shop, "sr5-career-gear-find"));
                         RequireCatalogPage(0);
+                        var rebuiltPresentation = Presentation();
+                        Require(!ReferenceEquals(rebuiltPresentation, emptyPresentation)
+                            && !ReferenceEquals(rebuiltPresentation, allPresentation),
+                            "Returning to All must prepare anew rather than retaining past filter lists.");
+                        var presentationCulture = System.Globalization.CultureInfo.CurrentCulture;
+                        var cultureGate = (SemaphoreSlim)Field(shop, "_catalogPreparationGate")!;
+                        try
+                        {
+                            System.Globalization.CultureInfo.CurrentCulture = System.Globalization.CultureInfo.GetCultureInfo(
+                                presentationCulture.Name == "tr-TR" ? "en-US" : "tr-TR");
+                            await cultureGate.WaitAsync();
+                            try
+                            {
+                                RefreshShop();
+                                var preparation = (Task)Field(shop, "_catalogPreparationWork")!;
+                                await Task.Yield();
+                                Require(!preparation.IsCompleted && Field(shop, "_catalogPresentation") is null
+                                    && Find(shop, "sr5-career-gear-back").IsEnabled
+                                    && ((ScrollView)shop.Content!).Content!.IsEnabled
+                                    && !IssuedElements(shop).Any(x => x.AutomationId?.StartsWith("sr5-career-gear-select-", StringComparison.Ordinal) == true),
+                                    "A culture cache miss must return immediately with cancellable preparation and no old choices.");
+                                RefreshShop();
+                                Require(ReferenceEquals(Field(shop, "_catalogPreparationWork"), preparation),
+                                    "Repeated refreshes during a cache miss must share one preparation.");
+                                var pendingSearch = IssuedElements(shop).OfType<Entry>()
+                                    .Single(x => x.AutomationId == "sr5-career-gear-search");
+                                pendingSearch.Text = "Flashlight";
+                                pendingSearch.Text = "";
+                                Require(Field(shop, "_catalogPresentation") is null
+                                    && ReferenceEquals(Field(shop, "_catalogPreparationWork"), preparation),
+                                    "Changing the pending query must replace the request without exposing intermediate choices.");
+                            }
+                            finally { cultureGate.Release(); }
+                            await AwaitCatalog();
+                            Require(!ReferenceEquals(Presentation(), rebuiltPresentation),
+                                "A culture change must not reuse ordering prepared with the previous comparer.");
+                            Require(Equals(Presentation().GetType().GetProperty("Culture")!.GetValue(Presentation()),
+                                System.Globalization.CultureInfo.CurrentCulture), "Only the requested culture may publish.");
+                            Require((string)Presentation().GetType().GetProperty("Search")!.GetValue(Presentation())! == ""
+                                && IssuedElements(shop).OfType<Entry>().Single(x => x.AutomationId == "sr5-career-gear-search").Text == "",
+                                "Only the latest pending query may publish after the preparation gate opens.");
+                            var culturePresentation = Presentation();
+                            RefreshShop();
+                            Require(ReferenceEquals(Presentation(), culturePresentation),
+                                "Repeated refreshes in the new culture must reuse its prepared ordering.");
+                        }
+                        finally
+                        {
+                            System.Globalization.CultureInfo.CurrentCulture = presentationCulture;
+                            RefreshShop();
+                            await AwaitCatalog();
+                        }
+                        var originalScreenPresentation = Presentation();
+                        var screenField = typeof(CareerGearPurchasePage).GetField("_screen", BindingFlags.Instance | BindingFlags.NonPublic)!;
+                        try
+                        {
+                            screenField.SetValue(shop, new CareerGearPurchaseScreen(screen.Entry, screen.Pending, screen.CatalogResult));
+                            RefreshShop();
+                            await AwaitCatalog();
+                            Require(!ReferenceEquals(Presentation(), originalScreenPresentation),
+                                "Even the same catalog and query must not reuse a former screen's presentation.");
+                            RequireCatalogPage(0);
+                        }
+                        finally
+                        {
+                            screenField.SetValue(shop, screen);
+                            RefreshShop();
+                            await AwaitCatalog();
+                        }
+                        Require(!ReferenceEquals(Presentation(), originalScreenPresentation),
+                            "Replacing the screen must discard its old presentation rather than cache it by runner.");
                         // Exercise clamping when a refreshed result set no longer has the old page.
                         typeof(CareerGearPurchasePage).GetField("_catalogPage", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(shop, int.MaxValue);
                         typeof(CareerGearPurchasePage).GetMethod("Refresh", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(shop, null);
@@ -579,6 +741,7 @@ internal static partial class AfterRunAuthorityHarness
                             "An out-of-range page must clamp to the last bounded result page.");
                         typeof(CareerGearPurchasePage).GetField("_search", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(shop, "no-such-gear-in-stock");
                         typeof(CareerGearPurchasePage).GetMethod("Refresh", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(shop, null);
+                        await AwaitCatalog();
                         Require((int)Field(shop, "_catalogPage")! == 0
                             && IssuedElements(shop).Any(x => x.AutomationId == "sr5-career-gear-empty")
                             && !IssuedElements(shop).Any(x => x.AutomationId is "sr5-career-gear-next" or "sr5-career-gear-previous"),
@@ -588,6 +751,7 @@ internal static partial class AfterRunAuthorityHarness
                             && screen.Pending is null && Field(shop, "_review") is null,
                             "Browsing and clamping must reuse the catalog without a query, quote, or purchase.");
                         Console.WriteLine("PASS Before Run gear catalog paging: forty-row bounds, next/previous, exact later Core selection, stale taps, search reset, clamp, unchanged workspace.");
+                        Console.WriteLine("PASS gear presentation reuse: load, refresh, unchanged search, paging, options return; filter, culture, screen and lifetime invalidation.");
                         var stock = screen.CatalogResult!.Catalog!.Rows.Single(row =>
                             row.Name == "Flashlight" && row.SourceBook == "SR5");
                         var variant = screen.CatalogResult.Catalog.Rows.Single(row =>
