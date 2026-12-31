@@ -283,7 +283,7 @@ public sealed partial class Sr5DrugDoseReviewPage : NativePageBase
                     var message = _notice;
                     try { await LoadAsync(token); }
                     catch (Exception recoveryError) when (recoveryError is not OutOfMemoryException && !token.IsCancellationRequested) { }
-                    _notice = message;
+                    if (StillHere() && Current(false)) _notice = message;
                 }
             }
             finally

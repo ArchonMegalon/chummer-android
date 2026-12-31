@@ -201,11 +201,10 @@ public sealed partial class RunnerSessionCoordinator
                 if (IsDrugDoseCurrent(entry, false) && State.ContentRevision >= result.Receipt!.CommittedRevision)
                 { await SyncShellAsync(token); NotifyChanged(); refreshed = true; }
             }
-            catch (Exception error) when (error is not OutOfMemoryException and not OperationCanceledException
-                && !token.IsCancellationRequested)
+            catch (Exception error) when (error is not OutOfMemoryException && !token.IsCancellationRequested)
             {
                 // The receipt and durable completion are already verified. Only
-                // the optional display refresh failed; retain saved/reopen feedback.
+                // the optional refresh failed or canceled independently of the page.
             }
         }
         return new(true, applied, false, applied

@@ -209,7 +209,10 @@ internal static partial class AfterRunAuthorityHarness
             }
             foreach (bool lostReply in new[] { false, true })
                 await VerifyLastSavedDrugDoseAsync(contentRoot, ui, lostReply);
-            await VerifyLastSavedDrugDoseAsync(contentRoot, ui, lostReply: false, refreshError: true);
+            await VerifyLastSavedDrugDoseAsync(contentRoot, ui, lostReply: false,
+                failRefresh: () => Task.FromException(new IOException("Test postcommit presenter refresh failure.")));
+            await VerifyLastSavedDrugDoseAsync(contentRoot, ui, lostReply: false,
+                failRefresh: () => Task.FromCanceled(new CancellationToken(canceled: true)));
         });
     }
 
@@ -276,6 +279,7 @@ public interface ISavedDoseRefreshPresenter : ICharacterOverviewPresenter, IOwne
 public class SavedDoseRefreshFailureProbe : DispatchProxy
 {
     public ICharacterOverviewPresenter Inner = null!;
+    public Func<Task> FailRefresh = null!;
     public int Refreshes;
 
     protected override object? Invoke(MethodInfo? method, object?[]? args)
@@ -283,7 +287,7 @@ public class SavedDoseRefreshFailureProbe : DispatchProxy
         if (method!.Name == nameof(IOwnerBoundWorkspaceRefreshPresenter.LoadBeforeShellSyncAsync))
         {
             Refreshes++;
-            return Task.FromException(new IOException("Test postcommit presenter refresh failure."));
+            return FailRefresh();
         }
         return method.Invoke(Inner, args);
     }

@@ -457,7 +457,7 @@ internal static partial class AfterRunAuthorityHarness
     }
 
     private static async Task VerifyLastSavedDrugDoseAsync(string contentRoot, IssuedPageUiContext ui, bool lostReply,
-        bool refreshError = false)
+        Func<Task>? failRefresh = null)
     {
         var culture = CultureInfo.CurrentUICulture;
         CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo("en-US");
@@ -599,11 +599,12 @@ internal static partial class AfterRunAuthorityHarness
                 var result = await reply.Persisted.Task.WaitAsync(TimeSpan.FromSeconds(30));
                 Require(result.Outcome == WorkspaceWizardOutcome.Applied && result.Receipt is not null,
                     "SETUP: Core must persist the actual reviewed dose before its reply is interrupted.");
-                if (refreshError)
+                if (failRefresh is not null)
                 {
                     var presenter = DispatchProxy.Create<ISavedDoseRefreshPresenter, SavedDoseRefreshFailureProbe>();
                     refreshFailure = (SavedDoseRefreshFailureProbe)(object)presenter;
                     refreshFailure.Inner = runtime.Presenter;
+                    refreshFailure.FailRefresh = failRefresh;
                     presenterField.SetValue(coordinator, presenter);
                 }
                 else
@@ -622,7 +623,7 @@ internal static partial class AfterRunAuthorityHarness
                 }
                 finally { presenterField.SetValue(coordinator, runtime.Presenter); }
             }
-            if (refreshError)
+            if (failRefresh is not null)
             {
                 const string savedNotice = "Dose change saved. Reopen the original runner and account to refresh.";
                 bool ShowsSaved() => IssuedElements(page).OfType<Label>().Any(x => x.Text == savedNotice);
