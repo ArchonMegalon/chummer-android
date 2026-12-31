@@ -479,6 +479,100 @@ internal static partial class AfterRunAuthorityHarness
         });
     }
 
+    private static void VerifyCareerContactsJournalCapacity(NativeRewardRuntime runtime, CareerContactsReview review)
+    {
+        var entry = review.Actions.Screen.Entry;
+        var pending = review.Pending;
+        Require(pending.IsValid && !pending.Command.ExplicitlyConfirmed
+            && pending.Matches(entry.Owner, entry.Runner.WorkspaceId),
+            "Capacity regression must use the real owner's valid unconfirmed review.");
+        string directory = Path.Combine(runtime.StateDirectory, "career-contacts-capacity");
+        var journal = new CareerContactsJournal(directory);
+        journal.CreateReview(pending);
+        string path = Directory.EnumerateFiles(directory).Single();
+        byte[] evidence = File.ReadAllBytes(path);
+        // Model abandoned durable staging files using a real validated envelope.
+        File.Move(path, path + ".abandoned-0.tmp");
+        for (int i = 1; i < 127; i++)
+            File.WriteAllBytes(Path.Combine(directory, $"abandoned-{i}.tmp"), evidence);
+        var preserved = Snapshot(directory);
+        Require(preserved.Count == 127 && journal.Read(entry.Owner, entry.Runner.WorkspaceId) is null,
+            "The last admission must start with exactly 127 abandoned entries and no current review.");
+        journal.CreateReview(pending);
+        Require(Directory.EnumerateFileSystemEntries(directory).Count() == 128
+            && new CareerContactsJournal(directory).Read(entry.Owner, entry.Runner.WorkspaceId) == pending,
+            "The 128th review must be admitted and survive reopening.");
+        RequirePreserved(directory, preserved);
+
+        CareerContactsPending Confirmed(CareerContactsPending original)
+        {
+            var command = original.Command with { ExplicitlyConfirmed = true };
+            return new(command, CharacterCareerContactsTransaction.CommandDigest(command), original.WasTrustedLocalSingleUser);
+        }
+        var confirmed = Confirmed(pending);
+        var stale = pending with { WasTrustedLocalSingleUser = !pending.WasTrustedLocalSingleUser };
+        Refuse<InvalidOperationException>(directory, () => journal.Confirm(stale, Confirmed(stale)));
+        var differentOperation = confirmed.Command with
+        {
+            Request = confirmed.Command.Request with { OperationId = Guid.NewGuid() }
+        };
+        var differentOperationPending = new CareerContactsPending(differentOperation,
+            CharacterCareerContactsTransaction.CommandDigest(differentOperation), pending.WasTrustedLocalSingleUser);
+        Refuse<InvalidDataException>(directory, () => journal.Confirm(pending, differentOperationPending));
+        var differentOwner = confirmed.Command with
+        {
+            Binding = confirmed.Command.Binding with { OwnerId = confirmed.Command.Binding.OwnerId + "-other" }
+        };
+        var differentOwnerPending = new CareerContactsPending(differentOwner,
+            CharacterCareerContactsTransaction.CommandDigest(differentOwner), pending.WasTrustedLocalSingleUser);
+        Refuse<InvalidDataException>(directory, () => journal.Confirm(pending, differentOwnerPending));
+
+        string extra = Path.Combine(directory, "abandoned-overcapacity.tmp");
+        File.WriteAllBytes(extra, evidence);
+        Refuse<IOException>(directory, () => journal.Confirm(pending, confirmed));
+        File.Delete(extra); // Remove only the extra entry introduced by this test.
+        journal.Confirm(pending, confirmed);
+        var reopened = new CareerContactsJournal(directory);
+        Require(reopened.Read(entry.Owner, entry.Runner.WorkspaceId) == confirmed
+            && Directory.EnumerateFileSystemEntries(directory).Count() == 128,
+            "Confirmation at capacity must durably replace exactly the review and leave no staging entry.");
+        RequirePreserved(directory, preserved);
+        Refuse<InvalidOperationException>(directory, () => reopened.Confirm(pending, confirmed));
+        Refuse<InvalidDataException>(directory, () => reopened.Confirm(confirmed, confirmed));
+
+        // A separate full journal has no record for this key, so refusal tests new admission.
+        string fullDirectory = Path.Combine(runtime.StateDirectory, "career-contacts-new-at-capacity");
+        Directory.CreateDirectory(fullDirectory);
+        for (int i = 0; i < 128; i++)
+            File.WriteAllBytes(Path.Combine(fullDirectory, $"abandoned-{i}.tmp"), evidence);
+        var full = new CareerContactsJournal(fullDirectory);
+        Refuse<IOException>(fullDirectory, () => full.CreateReview(pending));
+        Require(full.Read(entry.Owner, entry.Runner.WorkspaceId) is null,
+            "New admission at capacity must not create a review.");
+        File.WriteAllBytes(Path.Combine(fullDirectory, "abandoned-overcapacity.tmp"), evidence);
+        Refuse<IOException>(fullDirectory, () => full.CreateReview(pending));
+
+        static Dictionary<string, byte[]> Snapshot(string location) => Directory.EnumerateFiles(location)
+            .ToDictionary(file => Path.GetFileName(file)!, File.ReadAllBytes, StringComparer.Ordinal);
+        static void RequirePreserved(string location, Dictionary<string, byte[]> before)
+        {
+            var after = Snapshot(location);
+            Require(before.All(pair => after.TryGetValue(pair.Key, out var bytes) && pair.Value.SequenceEqual(bytes)),
+                "Journal writes must retain every preserved evidence byte.");
+        }
+        static void Refuse<T>(string location, Action action) where T : Exception
+        {
+            var before = Snapshot(location);
+            bool refused = false;
+            try { action(); }
+            catch (T) { refused = true; }
+            Require(refused, $"Journal must refuse with {typeof(T).Name}.");
+            Require(Directory.EnumerateFileSystemEntries(location).Count() == before.Count,
+                "A refused write must not add, remove or leave staging entries.");
+            RequirePreserved(location, before);
+        }
+    }
+
     private static async Task VerifyCareerContactsSamePageReturnAsync(NativeRewardRuntime runtime,
         IssuedPageUiContext ui, Guid contactId, ActualAccountFixture? account)
     {
@@ -538,6 +632,13 @@ internal static partial class AfterRunAuthorityHarness
             const string savedNotes = "Saved during contact return regression";
             retiredNotes.Text = savedNotes;
             await Click(Find("sr5-career-contact-preview"));
+            var capacityReview = Field("_review") as CareerContactsReview
+                ?? throw new InvalidOperationException("Journal capacity regression requires an actual contact preview.");
+            var beforeCapacity = ReadRunContactFixture(runtime);
+            int callsBeforeCapacity = probe.Calls;
+            VerifyCareerContactsJournalCapacity(runtime, capacityReview);
+            Require(probe.Calls == callsBeforeCapacity, "Journal capacity checks must never dispatch or replay a contact command.");
+            RequireSameRewardDocument(beforeCapacity, ReadRunContactFixture(runtime));
             var retiredConfirm = Find("sr5-career-contact-confirm");
             async Task TapRetiredConfirm()
             {
