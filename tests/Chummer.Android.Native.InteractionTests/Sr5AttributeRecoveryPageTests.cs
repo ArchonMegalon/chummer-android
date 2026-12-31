@@ -28,6 +28,7 @@ internal static partial class AfterRunAuthorityHarness
                     foreach (bool superseded in new[] { false, true })
                         await AttributeAccountRecoveryAsync(edge, superseded);
                     await AttributeInterruptedAbandonAsync(ui, edge);
+                    await AttributeRetainedWizardActionAsync(ui, edge);
                     await AttributeRetainedActionAsync(ui, edge, receipt: false);
                     string directory = Directory.CreateTempSubdirectory("chummer-attribute-receipt-").FullName;
                     try
@@ -437,6 +438,68 @@ internal static partial class AfterRunAuthorityHarness
             await pending;
             Require(f.Navigation.Stack.Count == 1 && f.Journal.Payload == journal && f.Presenter.Dispatches == 0,
                 $"A late {change} lookup disclosed or rewrote the original action.");
+        }
+    }
+
+    private static async Task AttributeRetainedWizardActionAsync(IssuedPageUiContext ui, bool edge)
+    {
+        foreach (string actionId in new[] { "review", "resume", "resolve-outcome" })
+        {
+            using var f = new AttributeRecoveryFixture(edge,
+                actionId == "resolve-outcome" ? Sr5CareerCheckpointPhase.Applying : Sr5CareerCheckpointPhase.Reviewed);
+            if (actionId == "review") f.Journal.Payload = string.Empty;
+            f.Presenter.Load = () => Task.FromResult<CareerAttributeAdvanceEditorState?>(f.Editor);
+            List<Page> stack = [f.Page];
+            List<Page> modals = [];
+            int pushes = 0;
+            ((NavigationProxy)f.Page.Navigation).Inner = ResourcesDisclosureDependencyProxy.Create<INavigation>((method, args) =>
+            {
+                if (method == "get_NavigationStack") return stack;
+                if (method == "get_ModalStack") return modals;
+                if (method == "PushAsync")
+                {
+                    pushes++;
+                    stack.Add((Page)args![0]!);
+                    return Task.CompletedTask;
+                }
+                throw new InvalidOperationException("Unexpected attribute wizard navigation: " + method);
+            });
+            await f.LoadAsync();
+            var action = f.Element<Button>(actionId);
+            string journal = f.Journal.Payload;
+            string runner = f.CharacterState;
+            foreach (string hidden in new[] { "departed", "covered", "modal" })
+            {
+                Require(action.IsVisible && action.IsEnabled, "The active attribute wizard action must be usable.");
+                if (hidden == "departed") AttributeRecoveryFixture.Depart(f.Page);
+                else if (hidden == "covered") stack.Add(new ContentPage());
+                else modals.Add(new ContentPage());
+                int depth = stack.Count;
+                // Retain the same runner, page and callback while another surface owns input.
+                action.IsEnabled = true;
+                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)action).SendClicked()));
+                Require(f.Presenter.Lookups == 0 && f.Presenter.Dispatches == 0
+                    && f.Journal.Payload == journal && f.CharacterState == runner
+                    && pushes == 0 && stack.Count == depth,
+                    $"A retained wizard {actionId} changed the checkpoint, runner or navigation while {hidden} (edge={edge}).");
+                if (hidden == "departed") AttributeRecoveryFixture.Admit(f.Page);
+                else if (hidden == "covered") stack.RemoveAt(stack.Count - 1);
+                else modals.Clear();
+                await f.LoadAsync();
+                Require(action.IsVisible && action.IsEnabled, "A hidden callback consumed the returned wizard action.");
+            }
+            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)action).SendClicked()));
+            Require(pushes == 1 && stack.Count == 2 && f.CharacterState == runner && f.Presenter.Dispatches == 0,
+                "The returned attribute wizard action must still navigate without dispatching advancement.");
+            if (actionId == "resolve-outcome")
+                Require(f.Presenter.Lookups == 1 && stack.Last() is Sr5CareerAttributeReceiptPage
+                    && f.Store.TryRead(out var applied, out _) && applied.Phase == Sr5CareerCheckpointPhase.Applied,
+                    "The returned result check must still recover the saved receipt.");
+            else
+                Require(f.Presenter.Lookups == 0 && stack.Last() is Sr5CareerAttributeReviewPage
+                    && f.Store.TryRead(out var reviewed, out _) && reviewed.Phase == Sr5CareerCheckpointPhase.Reviewed
+                    && (actionId != "resume" || f.Journal.Payload == journal),
+                    "The returned chooser must still create or resume its reviewed checkpoint.");
         }
     }
 

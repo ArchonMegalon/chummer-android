@@ -333,8 +333,9 @@ public sealed class Sr5CareerAttributeWizardPage : NativePageBase
 
     private async Task OpenReviewAsync()
     {
-        if (!RecoveryView().CanChoose || _selected is null) return;
         long appearance = CaptureAppearanceGeneration();
+        if (!CanHandleWizardAction(appearance)
+            || !RecoveryView().CanChoose || _selected is null) return;
         Sr5CareerRunnerGuard.RequireCreated(
             new RunnerSessionSr5CareerAttributePresenter(Coordinator).Binding);
         if (!Sr5CareerAttributeDraft.TryCreate(
@@ -391,7 +392,9 @@ public sealed class Sr5CareerAttributeWizardPage : NativePageBase
 
     private async Task ResumeReviewAsync()
     {
-        if (!RecoveryView().CanResume) return;
+        long appearance = CaptureAppearanceGeneration();
+        if (!CanHandleWizardAction(appearance)
+            || !RecoveryView().CanResume) return;
         if (_recoveryDraft is null
             || _checkpoint is null
             || !_checkpointAuthority.OwnsReviewed(_checkpoint)
@@ -417,8 +420,9 @@ public sealed class Sr5CareerAttributeWizardPage : NativePageBase
 
     private async Task ResolveCheckpointAsync()
     {
-        if (_checkingAdvancement || !RecoveryView().CanCheck || _checkpoint is not { } original) return;
         long appearance = CaptureAppearanceGeneration();
+        if (!CanHandleWizardAction(appearance)
+            || _checkingAdvancement || !RecoveryView().CanCheck || _checkpoint is not { } original) return;
         _checkingAdvancement = true;
         RefreshEnabledState();
         try
@@ -494,9 +498,12 @@ public sealed class Sr5CareerAttributeWizardPage : NativePageBase
             && live.CanDiscardSuperseded(_checkpoint);
 
     private bool IsCurrentReviewRequest(long appearance, long read, Sr5CareerRunnerBinding binding)
-        => IsCurrentAppearanceGeneration(appearance) && read == _checkpointReadGeneration
+        => read == _checkpointReadGeneration && CanHandleWizardAction(appearance)
+            && new RunnerSessionSr5CareerAttributePresenter(Coordinator).Binding == binding;
+
+    private bool CanHandleWizardAction(long appearance)
+        => IsCurrentAppearanceGeneration(appearance)
             && _checkpointAuthority.CurrentOwnerId != Guid.Empty
-            && new RunnerSessionSr5CareerAttributePresenter(Coordinator).Binding == binding
             && Navigation.ModalStack.Count == 0
             && (Navigation.NavigationStack.Count == 0 || Navigation.NavigationStack.Last() == this);
 
