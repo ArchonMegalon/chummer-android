@@ -529,12 +529,33 @@ public sealed class Sr5CareerAttributeWizardPage : NativePageBase
         {
             return;
         }
+        long? reservation = superseded ? null : await Task.Run(() => _store.CaptureReviewReservation(original));
+        if (!IsCurrentReviewRequest(appearance, read, binding) || !ReferenceEquals(_checkpoint, original)) return;
+        Sr5CareerAttributeRecoveryResolution? resolution = null;
+        if (reservation.HasValue)
+        {
+            var previous = _recovery.Text;
+            _recovery.Text = Text("Checking saved advancement…");
+            try
+            {
+                resolution = await _authority.ResolveAsync(original);
+            }
+            finally
+            {
+                if (IsCurrentReviewRequest(appearance, read, binding) && ReferenceEquals(_checkpoint, original))
+                    _recovery.Text = previous;
+            }
+            if (!IsCurrentReviewRequest(appearance, read, binding)
+                || !ReferenceEquals(_checkpoint, original) || !RecoveryView().CanResume) return;
+        }
         var removed = await Task.Run(() =>
         {
             string failure;
             bool success = superseded
                 ? _store.TryDiscardSuperseded(original, out failure)
-                : _store.TryDeleteReviewed(expected, out failure);
+                : reservation is long generation && resolution is not null
+                    ? _store.TryAbandonReservedReview(original, generation, resolution, out failure)
+                    : _store.TryDeleteReviewed(expected, out failure, original);
             return (Success: success, Blocker: failure);
         });
         if (!IsCurrentReviewRequest(appearance, read, binding) || !ReferenceEquals(_checkpoint, original)) return;

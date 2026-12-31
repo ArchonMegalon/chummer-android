@@ -623,9 +623,69 @@ public sealed class Sr5CareerAttributeCheckpointStore
         }, out blocker);
     }
 
+    // A crash between reserving the shared owner and writing Applying can
+    // leave the first review intact. Only an explicit Abandon may reconcile it.
+    internal long? CaptureReviewReservation(Sr5CareerAttributeCheckpoint review)
+    {
+        if (review is not { Phase: Sr5CareerCheckpointPhase.Reviewed, Version: 1, StandaloneReviewOwner: not null }
+            || _authority is not Sr5CareerAttributeLiveCheckpointAuthority live
+            || !live.OwnsReviewed(review)) return null;
+
+        long? generation = null;
+        _mutationOwners.TryInspectCurrent(owner =>
+        {
+            if (owner == MutationOwnerForNextApplying(review))
+            {
+                generation = Sr5CareerMutationOwnerStore.ExecutionGeneration;
+            }
+            return (true, string.Empty);
+        }, out _);
+        return generation;
+    }
+
+    internal bool TryAbandonReservedReview(
+        Sr5CareerAttributeCheckpoint review,
+        long generation,
+        Sr5CareerAttributeRecoveryResolution resolution,
+        out string blocker)
+    {
+        const string changed = "The runner revision, owner, quote, or durable checkpoint changed. This preview cannot apply.";
+        blocker = changed;
+        if (review is not { Phase: Sr5CareerCheckpointPhase.Reviewed, Version: 1, StandaloneReviewOwner: not null }
+            || _authority is not Sr5CareerAttributeLiveCheckpointAuthority live
+            || resolution.Status != Sr5CareerAttributeRecoveryStatus.NotAppliedVerified
+            || !ResolutionMatches(review, resolution)) return false;
+
+        using var lease = live.AcquireDiscardOwner();
+        if (lease is null) return false;
+        bool verified = false;
+        bool released = _mutationOwners.TryReconcileResolved(MutationOwnerForNextApplying(review), () =>
+        {
+            lock (Gate)
+            {
+                // A lease may have started and finished during the fresh read.
+                verified = generation == Sr5CareerMutationOwnerStore.ExecutionGeneration
+                    && TryReadLocked(out var current, out _)
+                    && DurablyEquivalent(current, review)
+                    && live.OwnsReviewed(current);
+                return verified;
+            }
+        }, out blocker);
+        if (!released || !verified)
+        {
+            if (string.IsNullOrWhiteSpace(blocker)) blocker = changed;
+            return false;
+        }
+
+        // If interrupted here, the review is unowned and can be abandoned normally.
+        // Another reservation or a change to the review must still block deletion.
+        return TryDeleteReviewed(Sr5CareerAttributeCheckpointCas.From(review), out blocker, review);
+    }
+
     internal bool TryDeleteReviewed(
         Sr5CareerAttributeCheckpointCas expected,
-        out string blocker)
+        out string blocker,
+        Sr5CareerAttributeCheckpoint? original = null)
     {
         ArgumentNullException.ThrowIfNull(expected);
         return _mutationOwners.TryRunWhenUnowned(
@@ -639,6 +699,7 @@ public sealed class Sr5CareerAttributeCheckpointStore
                             expected,
                             out Sr5CareerAttributeCheckpoint current,
                             out casBlocker)
+                        || original is not null && !DurablyEquivalent(current, original)
                         || _authority is null
                         || !_authority.OwnsReviewed(current))
                     {

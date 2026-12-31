@@ -238,7 +238,13 @@ public sealed class Sr5CareerAttributeCoordinator(
             && QuotesMatchExactly(matchingQuotes[0], checkpoint.Draft.Quote);
         bool notAppliedRevision = binding.ContentRevision == checkpoint.Draft.ExpectedContentRevision
             && binding.SavedRevision == checkpoint.Draft.ExpectedContentRevision;
+        // Abandoning a reserved first review requires a complete projection,
+        // including receipts whose expense aliases the original transaction.
+        bool completeReview = checkpoint.Phase != Sr5CareerCheckpointPhase.Reviewed
+            || (editor.OmittedAttributeCount == 0 && editor.OmittedReceiptCount == 0
+                && !editor.RecoverableReceipts.Any(row => row.ExpenseId == checkpoint.Draft.Plan.ExpenseId));
         if (notAppliedRevision
+            && completeReview
             && matchingReceipts.Length == 0
             && originalQuoteStillExact)
         {

@@ -27,6 +27,7 @@ internal static partial class AfterRunAuthorityHarness
                         await AttributeSupersededReviewAsync(ui, edge, empty);
                     foreach (bool superseded in new[] { false, true })
                         await AttributeAccountRecoveryAsync(edge, superseded);
+                    await AttributeInterruptedAbandonAsync(ui, edge);
                     await AttributeSavingFeedbackAsync(ui, edge);
                     foreach (var phase in new[] { Sr5CareerCheckpointPhase.Applying, Sr5CareerCheckpointPhase.Applied })
                         await AttributeSubmittedRecoveryAsync(edge, phase);
@@ -79,6 +80,40 @@ internal static partial class AfterRunAuthorityHarness
             Require(f.Presenter.Dispatches == 0 && f.Presenter.Lookups == 0 && f.Editor.Attributes.Count == 2,
                 "Displaying attributes must leave the saved character and catalog intact.");
         }
+    }
+
+    private static async Task AttributeInterruptedAbandonAsync(IssuedPageUiContext ui, bool edge)
+    {
+        using var f = new AttributeRecoveryFixture(edge);
+        f.InterruptReservation();
+        string journal = f.Journal.Payload;
+        f.Presenter.Load = () => Task.FromResult<CareerAttributeAdvanceEditorState?>(f.Editor);
+        foreach (bool confirm in new[] { false, true })
+        {
+            f.RestartAccountAuthority();
+            await f.LoadAsync();
+            string runner = f.CharacterState;
+            var abandon = f.Element<Button>("abandon-reviewed");
+            Require(abandon.IsVisible && abandon.IsEnabled && f.ReservationRetained
+                && f.Presenter.Lookups == 0, "Opening must leave the interrupted review alone.");
+            var window = new Window(f.Page);
+            ((NavigationProxy)f.Page.Navigation).Inner = f.Navigation;
+            using var alerts = new IssuedPageAlerts(f.Page, window, confirm: args => args.SetResult(confirm));
+            await alerts.PreflightAsync();
+            f.Journal.BeforeRemove = () => Require(f.Accounts.ActiveLeases == 1,
+                "Abandonment must hold the original account through journal removal.");
+            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)abandon).SendClicked()));
+            Require(f.CharacterState == runner && f.Accounts.ActiveLeases == 0 && f.Presenter.Dispatches == 0,
+                "Abandoning a reservation must not change the runner, leak a lease or dispatch.");
+            if (!confirm)
+                Require(f.ReservationRetained && f.Journal.Payload == journal && f.Presenter.Lookups == 0,
+                    "Keep must preserve the reservation and skip lookup.");
+            else
+                Require(!f.ReservationRetained && f.Journal.Payload.Length == 0
+                    && f.Presenter.Lookups == 1 && f.Element<Button>("review").IsVisible,
+                    "An exact clean lookup must return the chooser to fresh choices.");
+        }
+        Console.WriteLine($"PASS interrupted attribute review Keep and Abandon without dispatch edge={edge}");
     }
 
     private static async Task AttributeSupersededReviewAsync(IssuedPageUiContext ui, bool edge, bool empty)
@@ -634,6 +669,17 @@ internal static partial class AfterRunAuthorityHarness
                 && !Element<Label>("live-balance").IsVisible,
                 "A superseded unsubmitted review must offer only explicit discard and its original summary.");
         }
+        public bool ReservationRetained => _custody.Payload.Length > 0;
+        public void InterruptReservation()
+        {
+            var owner = new Sr5CareerMutationOwner(Sr5CareerMutationOwner.CurrentSchemaVersion,
+                Sr5CareerMutationDomains.AttributeAdvance, Draft.WorkspaceId.Value, Draft.OwnerId,
+                Draft.Plan.ExpenseId, Checkpoint.Version + 1, Draft.ExpectedContentRevision, Checkpoint.IdempotencyKey);
+            Require(!new Sr5CareerMutationOwnerStore(_custody).TryBegin(owner,
+                () => throw new IOException("Simulate interruption before Applying"), out _) && ReservationRetained,
+                "Expected an interrupted reservation.");
+        }
+
         public void SetMutationOwner(bool owned)
             => _custody.Payload = owned ? JsonSerializer.Serialize(new Sr5CareerMutationOwner(
                 Sr5CareerMutationOwner.CurrentSchemaVersion, Sr5CareerMutationDomains.AttributeAdvance,
