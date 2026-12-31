@@ -51,7 +51,9 @@ internal static class Program
             RecoveryViewPreservesReviewedResumeAndEmptyRead);
         await RunAsync(nameof(RecoveryViewKeepsJournalUntilExplicitActionAsync),
             RecoveryViewKeepsJournalUntilExplicitActionAsync);
-        Console.WriteLine("SR5 Career Attribute authority tests passed: 19");
+        await RunAsync(nameof(InterruptedReviewRequiresFreshAbandonmentAsync),
+            InterruptedReviewRequiresFreshAbandonmentAsync);
+        Console.WriteLine("SR5 Career Attribute authority tests passed: 20");
     }
 
     private static void Run(string name, Action test)
@@ -924,6 +926,95 @@ internal static class Program
                     && RecoveryView(presenter.Binding, presenter.Editor, null).CanChoose && presenter.ApplyCalls == 0,
                     "Explicitly abandoning a verified unsaved review may restore fresh choices without applying it.");
             }
+        }
+    }
+
+    private static async Task InterruptedReviewRequiresFreshAbandonmentAsync()
+    {
+        foreach (var draft in RecoveryDrafts())
+        {
+            var presenter = FakePresenter.Before(draft);
+            var account = new Chummer.Application.Owners.OwnerContextStamp(
+                new Chummer.Contracts.Owners.OwnerScope("account"), "session", 1);
+            long selection = 1;
+            bool available = true;
+            var live = new Sr5CareerAttributeLiveCheckpointAuthority(
+                new FixedOwner(OwnerId), presenter.Editor, () => presenter.Binding,
+                account: account, acquireOwner: () => available ? new MemoryStream() : null,
+                isAccountCurrent: () => true, standaloneReview: true, selectionGeneration: () => selection);
+            var journal = new MemoryBackend();
+            var shared = new MemoryBackend();
+            var owners = new Sr5CareerMutationOwnerStore(shared);
+            var store = new Sr5CareerAttributeCheckpointStore(journal, live, owners);
+            var coordinator = new Sr5CareerAttributeCoordinator(presenter, live);
+            var original = live.BindStandaloneReview(Sr5CareerAttributeCheckpoint.FromDraft(draft));
+            Require(store.TryCreate(original, out var review, out var blocker), blocker);
+            var expected = Sr5CareerAttributeCheckpointCas.From(review);
+            Require(store.CaptureReviewReservation(review) is null, "A normal review needs no owner recovery.");
+            var owner = new Sr5CareerMutationOwner(
+                Sr5CareerMutationOwner.CurrentSchemaVersion, Sr5CareerMutationDomains.AttributeAdvance,
+                draft.WorkspaceId.Value, draft.OwnerId, draft.Plan.ExpenseId,
+                review.Version + 1, draft.ExpectedContentRevision, review.IdempotencyKey);
+            Require(!owners.TryBegin(owner, () => throw new IOException("Stopped before Applying."), out _),
+                "A failed journal transition must not allow dispatch.");
+
+            var restarted = new Sr5CareerAttributeCheckpointStore(journal, live, new Sr5CareerMutationOwnerStore(shared));
+            string retained = journal.Read(), reserved = shared.Read();
+            Require(reserved.Length > 0 && restarted.TryRead(out _, out _)
+                && !restarted.TryDeleteReviewed(expected, out _),
+                "Reading or ordinary abandonment cannot remove a reserved review.");
+            long Capture() => restarted.CaptureReviewReservation(review)
+                ?? throw new InvalidOperationException("The exact reserved first review should be recognized.");
+            long generation = Capture();
+            var exact = await coordinator.ResolveAsync(review);
+            void Reject(Sr5CareerAttributeRecoveryResolution proof)
+            {
+                Require(!restarted.TryAbandonReservedReview(review, generation, proof, out _)
+                    && shared.Read() == reserved && journal.Read() == retained && presenter.ApplyCalls == 0,
+                    "Uncertain recovery must keep both journals without dispatch.");
+            }
+            Reject(exact with { Message = "altered" });
+            available = false;
+            Reject(exact);
+            available = true;
+            var editor = presenter.Editor;
+            var alias = Receipt(draft) with { TransactionId = Guid.NewGuid() };
+            foreach (var incomplete in new[]
+            {
+                editor with { OmittedAttributeCount = 1 },
+                editor with { OmittedReceiptCount = 1 },
+                editor with { RecoverableReceipts = [alias] }
+            })
+            {
+                presenter.Editor = incomplete;
+                Reject(await coordinator.ResolveAsync(review));
+            }
+            presenter.Editor = editor;
+            using (await owners.AcquireExecutionLeaseAsync(owner, CancellationToken.None))
+            {
+                Require(restarted.CaptureReviewReservation(review) is null, "Active execution must exclude recovery.");
+                Reject(exact);
+            }
+            Reject(exact);
+            generation = Capture();
+            var fresh = await coordinator.ResolveAsync(review);
+            available = false;
+            Reject(fresh);
+            available = true;
+            selection++;
+            Reject(fresh);
+
+            // Reopening under a new selection must resolve the action again.
+            var reopened = new Sr5CareerAttributeLiveCheckpointAuthority(
+                new FixedOwner(OwnerId), editor, () => presenter.Binding,
+                account: account, acquireOwner: () => new MemoryStream(), isAccountCurrent: () => true,
+                standaloneReview: true, selectionGeneration: () => selection);
+            restarted = new Sr5CareerAttributeCheckpointStore(journal, reopened, new Sr5CareerMutationOwnerStore(shared));
+            generation = Capture();
+            var verified = await new Sr5CareerAttributeCoordinator(presenter, reopened).ResolveAsync(review);
+            Require(restarted.TryAbandonReservedReview(review, generation, verified, out blocker), blocker);
+            Require(shared.Read().Length == 0 && journal.Read().Length == 0 && presenter.ApplyCalls == 0,
+                "Explicit abandonment must clear only the matching unsaved review without an apply.");
         }
     }
 
