@@ -1123,7 +1123,7 @@ internal static partial class AfterRunAuthorityHarness
 
         Require(journal.TryBeginApply(Sr5CareerQualityCheckpointCas.From(checkpoint), out _, out blocker), blocker);
         IssuedPageLifecycle(page, "OnDisappearing");
-        var lookup = delayed.HoldNextLoad();
+        var lookup = delayed.HoldNextRecoverySnapshot();
         pending = ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing"));
         try
         {
@@ -1134,6 +1134,7 @@ internal static partial class AfterRunAuthorityHarness
         }
         finally { lookup.Release.TrySetResult(); await JoinIssuedPageAsync(pending); }
         AssertLocked(showOriginal: true);
+        Require(delayed.RecoveryReads == 1, "Recovery must read one authoritative snapshot.");
         Require(journal.TryRead(out var reviewed, out blocker) && reviewed.Phase == Sr5CareerCheckpointPhase.Reviewed,
             "Read-only recovery did not restore the original uncommitted review: " + blocker);
         discard = true;
@@ -1656,25 +1657,25 @@ internal static partial class AfterRunAuthorityHarness
             internal CareerQualityReview? ReturnedReview;
         }
         private Gate? _next;
-        private Gate? _nextLoad;
+        private Gate? _nextRecovery;
         internal int ReviewCalls, ConfirmCalls, CorrectionCalls;
         internal CareerQualityDraft? Requested;
         internal Gate HoldNext(bool fail, CareerQualityDraft? reviewDraft = null) => _next = new(fail, reviewDraft);
-        internal Gate HoldNextLoad() => _nextLoad = new(fail: false);
+        internal Gate HoldNextRecoverySnapshot() => _nextRecovery = new(fail: false);
         public Sr5CareerRunnerBinding Binding => inner.Binding;
-        public async Task<CareerQualityEditorState?> LoadAsync(CancellationToken ct)
+        internal int RecoveryReads;
+        public Task<CareerQualityEditorState?> LoadAsync(CancellationToken ct) => inner.LoadAsync(ct);
+        public async Task<CareerQualityAuthoritySnapshot?> ReadRecoverySnapshotAsync(CancellationToken ct)
         {
-            var gate = _nextLoad;
-            _nextLoad = null;
+            Interlocked.Increment(ref RecoveryReads);
+            var gate = Interlocked.Exchange(ref _nextRecovery, null);
             if (gate is not null)
             {
                 gate.Entered.TrySetResult();
                 await gate.Release.Task.WaitAsync(ct);
             }
-            return await inner.LoadAsync(ct);
+            return await inner.ReadRecoverySnapshotAsync(ct);
         }
-        public Task<CareerQualityAuthoritySnapshot?> ReadRecoverySnapshotAsync(CancellationToken ct)
-            => inner.ReadRecoverySnapshotAsync(ct);
         public async Task<CareerQualityReview> ReviewAsync(CareerQualityDraft draft, CancellationToken ct)
         {
             ReviewCalls++; Requested = draft;
