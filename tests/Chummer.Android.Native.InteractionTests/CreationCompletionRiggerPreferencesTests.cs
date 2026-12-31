@@ -374,33 +374,58 @@ internal static partial class AfterRunAuthorityHarness
             Require(MinimalVisible(fresh).Contains(freshRequest) && freshRequest.IsEnabled,
                 "The freshly selected Rigger must offer an explicit request control.");
             await clickAsync(freshRequest).WaitAsync(timeout);
+            await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(timeout);
+            Require(ReferenceEquals(Shell.Current?.CurrentPage, fresh)
+                && DraftPageField<object>(fresh, "_busy") is false
+                && DraftPageFieldOrNull<object>(fresh, "_vehiclePreferenceReview") is not null,
+                "The fresh Rigger request must finish loading its current editable preference review.");
             T FreshField<T>(string id) where T : VisualElement => CompletionPageControl<T>(fresh, prefix + id);
             var freshTransport = FreshField<Picker>("transport");
             var freshDrones = FreshField<Picker>("drones");
-            var freshSeats = FreshField<Entry>("seats");
-            var freshPilot = FreshField<Entry>("pilot");
             var freshPurchases = FreshField<Switch>("purchases");
             var freshAccept = FreshField<Button>("continue");
             Require(freshTransport.SelectedIndex == -1 && freshDrones.SelectedIndex == -1
-                && freshSeats.Text == "1" && freshPilot.Text == "1" && !freshPurchases.IsToggled
+                && !freshPurchases.IsToggled
                 && !freshAccept.IsEnabled && freshAlerts.Titles.Count == 0
+                && MinimalVisible(fresh).Contains(freshAccept)
+                && FreshField<Label>("validation").Text == CreationAllocationStrings.Get(
+                    "Completion.VehiclePreference.NeedTransport", "missing")
+                && !MinimalVisible(fresh).Any(control => control.AutomationId is
+                    "creation-completion-vehicle-seats" or "creation-completion-vehicle-pilot")
                 && new VisualElement[] { freshTransport, freshDrones, freshPurchases }
                     .All(control => control.IsEnabled && MinimalVisible(fresh).Contains(control))
                 && oldControls.All(control => !IssuedElements(fresh).Any(element => ReferenceEquals(element, control))),
-                "The new editable form must start with unselected roles and defaults, without old controls or selections.");
+                "The new editable form must start with unselected roles and hidden minimums, without old controls or selections.");
             RequireNoEffects(freshEntryPreferenceReads);
+            // Minimum entries live inside role-dependent containers. Select the
+            // real pickers before resolving those entries through the visible UI.
             freshTransport.SelectedIndex = 1;
-            Require(!freshAccept.IsEnabled, "Choosing transport alone must still require an explicit drone role.");
+            var freshSeats = FreshField<Entry>("seats");
+            Require(freshSeats.IsEnabled && freshSeats.Text == "1" && !freshAccept.IsEnabled
+                && FreshField<Label>("validation").Text == CreationAllocationStrings.Get(
+                    "Completion.VehiclePreference.NeedDrone", "missing")
+                && !MinimalVisible(fresh).Any(control => control.AutomationId == "creation-completion-vehicle-pilot"),
+                "Owned transport must reveal default seats while still requiring an explicit drone role and hiding Pilot.");
             freshDrones.SelectedIndex = 1;
-            Require(new VisualElement[] { freshSeats, freshPilot }.All(control =>
+            var freshPilot = FreshField<Entry>("pilot");
+            Require(freshPilot.Text == "1" && freshAccept.IsEnabled
+                && ReferenceEquals(freshAccept, FreshField<Button>("continue"))
+                && new VisualElement[] { freshSeats, freshPilot }.All(control =>
                     control.IsEnabled && MinimalVisible(fresh).Contains(control)),
-                "Selecting both owned roles must expose editable native minimum fields.");
+                "Selecting both owned roles must expose editable native minimum fields with valid defaults on the same form.");
+            freshSeats.Text = "";
+            Require(!freshAccept.IsEnabled && FreshField<Label>("validation").Text == CreationAllocationStrings.Get(
+                    "Completion.VehiclePreference.InvalidSeats", "missing"),
+                "The reopened form must validate edits to the visible seats field.");
             freshSeats.Text = "3";
             freshPilot.Text = "";
-            Require(!freshAccept.IsEnabled, "The reopened form must validate edits to the visible Pilot field.");
+            Require(!freshAccept.IsEnabled && FreshField<Label>("validation").Text == CreationAllocationStrings.Get(
+                    "Completion.VehiclePreference.InvalidPilot", "missing"),
+                "The reopened form must validate edits to the visible Pilot field.");
             freshPilot.Text = "1";
             freshPurchases.IsToggled = true;
-            Require(freshAccept.IsEnabled && MinimalVisible(fresh).Contains(freshAccept)
+            Require(freshSeats.Text == "3" && freshPilot.Text == "1"
+                && freshAccept.IsEnabled && MinimalVisible(fresh).Contains(freshAccept)
                 && ReferenceEquals(freshAccept, FreshField<Button>("continue")) && freshAlerts.Titles.Count == 0,
                 "Re-entering both roles, three seats and Pilot 1 must enable the current visible form.");
             RequireNoEffects(freshEntryPreferenceReads);
