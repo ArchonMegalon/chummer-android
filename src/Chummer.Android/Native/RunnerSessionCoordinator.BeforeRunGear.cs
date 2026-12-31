@@ -21,6 +21,14 @@ public sealed partial class RunnerSessionCoordinator
 
     public bool SupportsBeforeRunGearEntry => !_disposed && _careerGearEquipmentService is not null && _beforeRunGearJournal is not null;
 
+    // Display only. The overview becomes busy while a confirmed swap reloads
+    // this runner. A matching selection never authorizes a read or a write.
+    internal bool IsBeforeRunGearSelectionCurrent(Sr5BeforeRunGearFrame frame)
+        => SupportsBeforeRunGearEntry && frame.Owner.IsValid
+            && CaptureCareerNavigationBinding() is { } current && current.SameSelection(frame.Selection)
+            && State.ConflictState is null && IsCareerNavigationOwnerCurrent(frame.Owner)
+            && _shellPresenter.State.OwnerContext == frame.Owner;
+
     internal bool IsBeforeRunGearCurrent(Sr5BeforeRunGearFrame frame, bool requireRevision = true)
     {
         // A failed unrelated presenter probe is not Gear authority. This frame

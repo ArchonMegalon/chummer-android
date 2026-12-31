@@ -15,6 +15,7 @@ public sealed class Sr5BeforeRunWeaponSwapPage : NativePageBase
     private bool _loading;
     private bool _reloadFailed;
     private long _callbackVersion;
+    private long? _confirmingVersion;
     private string? _message;
     private string? _savedSwap;
     private CancellationTokenSource? _pageLifetime;
@@ -97,6 +98,15 @@ public sealed class Sr5BeforeRunWeaponSwapPage : NativePageBase
         _body.Clear();
         _body.Add(NativeTheme.Title(WizardStrings.Get("RunPrep.WeaponSwap.Title", "Swap owned mounted weapons")));
         _body.Add(NativeTheme.Body(WizardStrings.Get("RunPrep.WeaponSwap.Intro", "Choose a mount and an inventory weapon. Both weapons keep accessories and settings. Nuyen, Karma and expenses stay unchanged.")));
+        // A confirmed change can publish both a busy overview and its new
+        // revision before Commit returns. Keep only the issuing callback alive,
+        // with no choices or result on screen until the full checks pass.
+        if (_confirmingVersion == _callbackVersion && CanUsePage()
+            && Coordinator.IsBeforeRunGearSelectionCurrent(_frame))
+        {
+            ShowLoading();
+            return;
+        }
         if (!Coordinator.IsBeforeRunGearCurrent(_frame, requireRevision: false))
         {
             InvalidateReview();
@@ -116,9 +126,7 @@ public sealed class Sr5BeforeRunWeaponSwapPage : NativePageBase
         }
         if (_loading)
         {
-            string status = Sr5CareerFlowStrings.Text(_frame.Catalog is null ? "Loading owned gear." : "Refreshing owned gear.");
-            _body.Add(NativeTheme.LoadingIndicator("weapon-swap-progress", status));
-            _body.Add(NativeTheme.Body(status));
+            ShowLoading();
             return;
         }
         if (_message is not null) _body.Add(NativeTheme.Body(_message));
@@ -168,8 +176,17 @@ public sealed class Sr5BeforeRunWeaponSwapPage : NativePageBase
             {
                 _review = null;
                 long version = _callbackVersion;
-                var result = await Coordinator.CommitBeforeRunGearAsync(_frame, command, PageToken,
-                    () => version == _callbackVersion && CanUsePage());
+                _confirmingVersion = version;
+                Sr5BeforeRunGearResolution result;
+                try
+                {
+                    result = await Coordinator.CommitBeforeRunGearAsync(_frame, command, PageToken,
+                        () => version == _callbackVersion && CanUsePage());
+                }
+                finally
+                {
+                    if (_confirmingVersion == version) _confirmingVersion = null;
+                }
                 if (!CanUsePage() || version != _callbackVersion
                     || !Coordinator.IsBeforeRunGearCurrent(_frame, requireRevision: false)) return;
                 ShowResult(command, result);
@@ -267,6 +284,13 @@ public sealed class Sr5BeforeRunWeaponSwapPage : NativePageBase
         bool numberRows = labels.Distinct(StringComparer.Ordinal).Count() != labels.Length;
         for (int i = 0; i < labels.Length; ++i)
             picker.Items.Add(numberRows ? $"{i + 1}. {labels[i]}" : labels[i]);
+    }
+
+    private void ShowLoading()
+    {
+        string status = Sr5CareerFlowStrings.Text(_frame.Catalog is null ? "Loading owned gear." : "Refreshing owned gear.");
+        _body.Add(NativeTheme.LoadingIndicator("weapon-swap-progress", status));
+        _body.Add(NativeTheme.Body(status));
     }
 
     private void AddMountLimits(CharacterOwnedWeaponSwapMount mount)

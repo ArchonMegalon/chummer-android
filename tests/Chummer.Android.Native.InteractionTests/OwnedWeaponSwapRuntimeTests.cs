@@ -276,21 +276,32 @@ internal static partial class AfterRunAuthorityHarness
                 var successPlan = successReview.WeaponSwap!;
                 var consumedConfirm = Button(successPage, "confirm");
                 int commitsBeforeSuccess = gear.Commits, readsBeforeSuccess = gear.Reads;
-                int immediateRepaints = 0;
+                int immediateRepaints = 0, busyRepaints = 0;
+                bool busyDisplaySafe = true;
                 void RepaintDuringConfirm(object? sender, EventArgs args)
                 {
-                    if (!runtime.Coordinator.IsBeforeRunGearCurrent(successFrame, requireRevision: false)
-                        || runtime.Coordinator.IsBeforeRunGearCurrent(successFrame)) return;
-                    // Run synchronously inside Changed, before Commit returns to
-                    // the real page's Confirm continuation, without dispatcher luck.
-                    immediateRepaints++;
+                    if (runtime.Coordinator.IsBeforeRunGearCurrent(successFrame)) return;
+                    // Exercise both the transient busy state and the clean successor
+                    // synchronously inside Changed, before Commit returns to Confirm.
+                    bool busy = runtime.Coordinator.State.IsBusy;
+                    if (!busy && !runtime.Coordinator.IsBeforeRunGearCurrent(successFrame, requireRevision: false)) return;
                     typeof(Sr5BeforeRunWeaponSwapPage).GetMethod("Refresh", BindingFlags.Instance | BindingFlags.NonPublic)!
                         .Invoke(successPage, null);
+                    if (busy)
+                    {
+                        busyRepaints++;
+                        busyDisplaySafe &= IssuedElements(successPage).Any(x => x.AutomationId == "weapon-swap-progress")
+                            && !IssuedElements(successPage).Any(x => x is Picker or Button
+                                || x.AutomationId == "weapon-swap-confirmed-result");
+                    }
+                    else immediateRepaints++;
                 }
                 runtime.Coordinator.Changed += RepaintDuringConfirm;
                 try { await Click(successPage, "confirm"); }
                 finally { runtime.Coordinator.Changed -= RepaintDuringConfirm; }
                 await ui.DrainDispatchedAsyncVoidAsync();
+                Require(busyRepaints > 0 && busyDisplaySafe,
+                    "The busy overview must show progress with no action or result while Confirm reloads the same runner.");
                 Require(immediateRepaints > 0, "SETUP: successful Confirm must repaint immediately after its own revision advances.");
                 Require(gear.Commits == commitsBeforeSuccess + 1 && gear.Reads == readsBeforeSuccess + 1,
                     "Successful Confirm must commit once and automatically reload once without a Reload gesture.");
