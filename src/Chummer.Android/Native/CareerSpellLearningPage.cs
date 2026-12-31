@@ -108,7 +108,11 @@ public sealed class CareerSpellLearningPage : NativePageBase
         };
         _body.Add(stop);
         var close = NativeTheme.SecondaryButton(PhoneStrings.Get("CommonClose", "Close"));
-        close.Clicked += async (_, _) => { if (Current()) await Navigation.PopAsync(); };
+        close.Clicked += async (_, _) =>
+        {
+            if (IsCurrentAppearanceGeneration(appearance) && render == _renderGeneration && IsTopPage())
+                await Navigation.PopAsync();
+        };
         _body.Add(close);
         try { await LoadAsync(Current, load.Token); }
         catch (Exception error) when (error is not OutOfMemoryException)
@@ -155,12 +159,13 @@ public sealed class CareerSpellLearningPage : NativePageBase
 
     protected override void Refresh()
     {
-        ++_renderGeneration;
+        long appearance = CaptureAppearanceGeneration(), render = ++_renderGeneration;
         var currentPage = CaptureCurrentPage();
         _body.Clear();
         _actions.Clear();
         _body.Add(NativeTheme.Title(Title));
-        if (!Coordinator.IsCareerSocialEntryCurrent(_entry))
+        bool entryCurrent = Coordinator.IsCareerSocialEntryCurrent(_entry);
+        if (!entryCurrent)
         {
             if (_review is { } stale) Coordinator.CancelCareerSpellLearning(stale);
             _screen = null;
@@ -224,6 +229,13 @@ public sealed class CareerSpellLearningPage : NativePageBase
             AddAction("Refresh available sources", "sr5-career-spell-learning-reload", "Checking spell learning…", currentPage,
                 _ => Task.CompletedTask); // ExecuteAsync reloads once after the action.
         }
+        else if (!entryCurrent)
+        {
+            // Retry cannot advance this appearance's entry. A new appearance must
+            // revalidate the original owner/workspace activation before reading.
+            AddNotice(Sr5CareerFlowStrings.Text("The runner changed. Close this page and reopen spell learning from Career."),
+                "sr5-career-spell-learning-reopen");
+        }
         else
         {
             AddNotice(Sr5CareerFlowStrings.Text("The available spell and ritual list cannot be loaded. New learning is unavailable."),
@@ -262,7 +274,13 @@ public sealed class CareerSpellLearningPage : NativePageBase
         _body.Add(_cancel);
         var close = NativeTheme.SecondaryButton(PhoneStrings.Get("CommonClose", "Close"));
         close.AutomationId = "sr5-career-spell-learning-close";
-        close.Clicked += async (_, _) => { if (currentPage()) await Navigation.PopAsync(); };
+        close.Clicked += async (_, _) =>
+        {
+            // Leaving the visible page needs no runner authority. Detached Close
+            // callbacks must still never pop a different page or appearance.
+            if (IsCurrentAppearanceGeneration(appearance) && render == _renderGeneration && IsTopPage())
+                await Navigation.PopAsync();
+        };
         _body.Add(close);
     }
 
