@@ -6363,7 +6363,7 @@ if (args.Length == 3 && args[0] == "--before-run-contacts-cloned-local")
         public CharacterVehicleWorkshopCommitResult Undo(string xml, long revision, CharacterVehicleWorkshopCatalog catalog,
             CharacterVehicleWorkshopUndoCommand command) => throw new InvalidOperationException("Unexpected Undo.");
         public Sr5CareerVehicleWorkshopWorkspaceSnapshot? Read(CharacterWorkspaceId id)
-            => id == _workspace ? new(id, _revision, _revision, new WorkspaceDocument(_xml)) : null;
+            => id == _workspace ? new(id, _revision, _revision, new WorkspaceDocument(_xml, RulesetDefaults.Sr5)) : null;
         public Sr5CareerVehicleWorkshopWorkspaceWriteResult ReplaceAndCheckpoint(Sr5CareerVehicleWorkshopWorkspaceSnapshot expected, string xml)
         { WorkspaceWrites++; _xml = xml; _revision++; return new(true, false, _revision, _revision, ""); }
         Sr5CareerVehicleWorkshopCheckpoint? ISr5CareerVehicleWorkshopCheckpointStore.Read(CharacterWorkspaceId id) => _checkpoint;
@@ -6510,7 +6510,7 @@ if (args.Length == 3 && args[0] == "--before-run-contacts-cloned-local")
                     await ui.DrainDispatchedAsyncVoidAsync();
                     var body = (VerticalStackLayout)((ScrollView)page.Content!).Content;
                     var reload = body.Children.OfType<Button>().Single();
-                    Require(ReferenceEquals(navigation.NavigationStack.Last(), page)
+            Require(ReferenceEquals(navigation.CurrentPage, page)
                         && reload.AutomationId == "career-vehicle-workshop-refresh-saved" && reload.IsEnabled
                         && !body.Children.OfType<Border>().Any(card => card.AutomationId == "career-vehicle-workshop-receipt")
                         && fixture.RefreshCalls == 0 && fixture.ShellSyncs == 0 && fixture.Mutations == 0,
@@ -6549,7 +6549,7 @@ if (args.Length == 3 && args[0] == "--before-run-contacts-cloned-local")
                     }
                     ResourcesDisclosureLifecycle(page, "OnDisappearing");
                     Require(ReferenceEquals(await navigation.PopAsync(animated: false), page)
-                        && ReferenceEquals(navigation.NavigationStack.Last(), root),
+                && ReferenceEquals(navigation.CurrentPage, root),
                         "Retained reload must be exercised after the workshop is dismissed from navigation.");
                     var dismissedChildren = body.Children.ToArray();
                     await ui.BeginAsyncVoid(() => ((IButtonController)reload).SendClicked())
@@ -6687,7 +6687,7 @@ if (args.Length == 3 && args[0] == "--before-run-contacts-cloned-local")
         public CharacterVehicleWorkshopCommitResult Undo(string xml, long revision, CharacterVehicleWorkshopCatalog catalog,
             CharacterVehicleWorkshopUndoCommand command) { Mutations++; throw new InvalidOperationException("Recovery attempted Undo."); }
         public Sr5CareerVehicleWorkshopWorkspaceSnapshot? Read(CharacterWorkspaceId id)
-            => id == _workspace ? new(id, 8, 8, new WorkspaceDocument("<character/>")) : null;
+            => id == _workspace ? new(id, 8, 8, new WorkspaceDocument("<character/>", RulesetDefaults.Sr5)) : null;
         public Sr5CareerVehicleWorkshopWorkspaceWriteResult ReplaceAndCheckpoint(Sr5CareerVehicleWorkshopWorkspaceSnapshot expected, string xml)
         { Mutations++; throw new InvalidOperationException("Recovery attempted a workspace write."); }
         Sr5CareerVehicleWorkshopCheckpoint? ISr5CareerVehicleWorkshopCheckpointStore.Read(CharacterWorkspaceId id) => _checkpoint;
