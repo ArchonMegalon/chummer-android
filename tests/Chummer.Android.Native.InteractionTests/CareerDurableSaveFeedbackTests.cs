@@ -3,6 +3,7 @@ using Chummer.Android.Native;
 using Chummer.Android.Platform;
 using Chummer.Application.Characters;
 using Chummer.Application.Owners;
+using Chummer.Application.Workspaces;
 using Chummer.Contracts.Characters;
 using Chummer.Contracts.Owners;
 using Chummer.Contracts.Rulesets;
@@ -20,6 +21,7 @@ internal static class CareerDurableSaveFeedbackTests
     internal static async Task RunAsync()
     {
         Require(!AndroidE2EAuthority.Enabled, "Run the focused cases with diagnostic authority disabled.");
+        await ExpenseCorrectionsAsync();
         foreach (bool attribute in new[] { false, true })
         {
             await RefreshFaultKeepsSavedOutcomeAsync(attribute, checkpointed: false);
@@ -38,6 +40,47 @@ internal static class CareerDurableSaveFeedbackTests
                 "A mismatched attribute expense receipt became durable success.");
         }
         Console.WriteLine("PASS native Career save feedback: exact successor, refresh faults/cancellation, incomplete saves, precommit errors, replacement and stale attempts");
+    }
+
+    private static async Task ExpenseCorrectionsAsync()
+    {
+        foreach (bool karma in new[] { false, true })
+        {
+            string notice = karma ? "Karma expense saved." : "Nuyen expense saved.";
+            foreach (string outcome in new[] { "dirty", "checkpointed", "wrong-command", "wrong-owner", "bad-digest",
+                "unknown", "unknown-clean", "rejected", "changed-runner",
+                "owner-return", "jumped", "foreign-save", "refresh-failure" })
+            {
+                using var host = new Host(expenseCorrection: true)
+                {
+                    CheckpointDuringMutation = outcome is "checkpointed" or "wrong-command" or "wrong-owner"
+                        or "bad-digest" or "unknown-clean",
+                    MutationRevisionDelta = outcome == "jumped" ? 2 : 1
+                };
+                if (outcome == "changed-runner")
+                    host.AfterCorrection = () => host.Publish(host.NewState(new CharacterWorkspaceId("other"), 8, 7));
+                if (outcome == "owner-return")
+                    host.AfterCorrection = () =>
+                    {
+                        host.Owner = new(host.Owner.Owner, host.Owner.AuthorityInstanceId, host.Owner.TransitionRevision + 2);
+                        host.Publish(host.NewState(host.Id, 8, 7));
+                    };
+                if (outcome == "foreign-save")
+                    host.OnSave = () => host.Save() with { Value = host.Receipt(new CharacterWorkspaceId("foreign"), 8, 8) };
+                if (outcome == "refresh-failure")
+                    host.OnRefresh = _ => throw new IOException("Synthetic post-save failure.");
+
+                bool recorded = await host.CorrectAsync(karma, outcome);
+                bool written = outcome is "dirty" or "checkpointed" or "refresh-failure";
+                Require(host.Mutations == 1
+                    && host.Saves == (outcome is "dirty" or "foreign-save" or "refresh-failure" ? 1 : 0)
+                    && recorded == written
+                    && host.Coordinator.HasDurableSaveNotice == written
+                    && host.Coordinator.Notice == (written ? notice : null),
+                    $"Incorrect save or feedback after expense correction: {karma}/{outcome}.");
+            }
+        }
+        Console.WriteLine("PASS Career corrections: exact Karma and Nuyen receipts, one owner-bound save, no stale return");
     }
 
     private static async Task RefreshFaultKeepsSavedOutcomeAsync(bool attribute, bool checkpointed)
@@ -228,21 +271,30 @@ internal static class CareerDurableSaveFeedbackTests
         internal int MutationRevisionDelta = 1;
         internal bool CheckpointDuringMutation;
         internal Action? BeforeMutation;
+        internal Action? AfterCorrection;
+        private WorkspaceWizardResult? _correctionResult;
         internal Func<CommandResult<WorkspaceSaveReceipt>>? OnSave;
         internal Func<CancellationToken, Task>? OnRefresh;
 
-        internal Host()
+        internal Host(bool expenseCorrection = false)
         {
             Display = NewState(Id, 7, 7);
             _attributeRequest = AttributeRequest(7);
             _nuyenRequest = NuyenRequest(7);
-            var presenter = CareerDurableSaveDependencyProxy.Create<ICareerDurableSaveTestPresenter>((method, args) =>
+            object? HandlePresenter(string method, object?[]? args)
             {
                 switch (method)
                 {
                     case "get_State": return Display;
                     case "add_StateChanged": _stateChanged += (EventHandler)args![0]!; return null;
                     case "remove_StateChanged": _stateChanged -= (EventHandler)args![0]!; return null;
+                    case "get_LastWizardMutationResult": return _correctionResult;
+                    case "get_WizardMutationDispatched": return Mutations != 0;
+                    case "ApplyCareerNuyenExpenseEditAsync":
+                    case "ApplyCareerKarmaExpenseEditAsync":
+                        Mutate();
+                        AfterCorrection?.Invoke();
+                        return Task.CompletedTask;
                     case "ApplyCareerManualNuyenEditAsync": Mutate(); return Task.CompletedTask;
                     case "ApplyCareerAttributeAdvanceAsync": Mutate(); return Task.FromResult<CharacterCareerAttributeAdvanceReceipt?>(AttributeReceipt);
                     case "SaveAsync":
@@ -252,7 +304,10 @@ internal static class CareerDurableSaveFeedbackTests
                         return Task.FromResult(OnSave?.Invoke() ?? Save());
                     default: throw new InvalidOperationException("Unexpected Career presenter call: " + method);
                 }
-            });
+            }
+            ICareerDurableSaveTestPresenter presenter = expenseCorrection
+                ? CareerDurableSaveDependencyProxy.Create<IExpenseCorrectionTestPresenter>(HandlePresenter)
+                : CareerDurableSaveDependencyProxy.Create<ICareerDurableSaveTestPresenter>(HandlePresenter);
             var client = ResourcesDisclosureDependencyProxy.Create<IResourcesDisclosureClient>((method, _) =>
                 method == "CaptureOwnerContext" ? Owner
                     : throw new InvalidOperationException("Unexpected Career client call: " + method));
@@ -292,6 +347,35 @@ internal static class CareerDurableSaveFeedbackTests
             await Coordinator.ApplyCareerManualNuyenEditAsync(
                 freshRequest ? NuyenRequest(Display.ContentRevision) : _nuyenRequest, token);
             return true; // Manual Nuyen's public contract has no durability return value.
+        }
+
+        internal Task<bool> CorrectAsync(bool karma, string outcome)
+        {
+            DateTime date = new(2080, 4, 12);
+            Guid expense = Guid.NewGuid();
+            string language = DesktopLocalizationCatalog.NormalizeOrDefault(Display.Preferences.Language);
+            var karmaRow = new CharacterCareerKarmaExpenseEntry(expense, date, 3, "Old", false, false, true, "ManualAdd", true);
+            var nuyenRow = new CharacterCareerNuyenExpenseEntry(expense, date, 3, "Old", false, false, "ManualAdd", true);
+            if (CheckpointDuringMutation)
+            {
+                WorkspaceWizardAction action = karma
+                    ? new WorkspaceKarmaExpenseEdit(10, karmaRow, 4, "Edit", date, language)
+                    : new WorkspaceNuyenExpenseEdit(10, nuyenRow, 4, "Edit", date);
+                Guid operation = WorkspaceWizardTransaction.OperationIdentity(Id, 7, action);
+                string command = WorkspaceWizardTransaction.RequestDigest(new(Id, 7, operation, action));
+                var receipt = new WorkspaceWizardReceipt(Id,
+                    outcome == "wrong-owner" ? "another-owner" : Owner.Owner.NormalizedValue, operation,
+                    outcome == "wrong-command" ? WorkspaceWizardTransaction.Hash("other") : command,
+                    7, 8, WorkspaceWizardTransaction.Hash("payload"), null, "");
+                _correctionResult = new(WorkspaceWizardOutcome.Applied,
+                    Receipt: receipt with { ReceiptDigest = outcome == "bad-digest"
+                        ? WorkspaceWizardTransaction.Hash("foreign") : WorkspaceWizardTransaction.Hash(receipt) });
+            }
+            if (outcome is "unknown" or "unknown-clean") _correctionResult = new(WorkspaceWizardOutcome.Unknown);
+            if (outcome == "rejected") _correctionResult = new(WorkspaceWizardOutcome.Rejected);
+            return karma
+                ? Coordinator.ApplyCareerKarmaExpenseEditAsync(new(Id, 7, 10, karmaRow, 4, "Edit", date, language))
+                : Coordinator.ApplyCareerNuyenExpenseEditAsync(new(Id, 7, 10, nuyenRow, 4, "Edit", date));
         }
 
         internal CharacterOverviewState NewState(CharacterWorkspaceId id, long revision, long savedRevision)
@@ -369,6 +453,7 @@ internal static class CareerDurableSaveFeedbackTests
 }
 
 public interface ICareerDurableSaveTestPresenter : ICharacterOverviewPresenter, IOwnerBoundWorkspacePersistencePresenter { }
+public interface IExpenseCorrectionTestPresenter : ICareerDurableSaveTestPresenter, ICharacterOverviewWizardMutationPresenter { }
 
 public class CareerDurableSaveDependencyProxy : DispatchProxy
 {

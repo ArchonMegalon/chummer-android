@@ -10,6 +10,7 @@ public sealed class CareerNuyenExpensePage : NativePageBase
 {
     private readonly CareerNuyenExpenseEditorState _editor;
     private readonly OwnerContextStamp? _ownerContext;
+    private readonly long _selection;
     private readonly Picker _expenses = null!;
     private readonly Entry _amount = null!;
     private readonly Editor _reason = null!;
@@ -41,13 +42,14 @@ public sealed class CareerNuyenExpensePage : NativePageBase
     {
         _editor = editor ?? throw new ArgumentNullException(nameof(editor));
         _ownerContext = expectedOwnerContext;
+        _selection = coordinator.SaveFeedbackContext.Selection;
         _selected = editor.Expenses.FirstOrDefault();
         Title = _selected is null ? Text("Nuyen history") : Text("Edit Nuyen entry");
         AutomationId = "career-nuyen-expense-page";
         if (!MatchesRunner())
         {
             _selected = null;
-            ShowUnavailable();
+            ShowEntryStatus();
             return;
         }
 
@@ -206,13 +208,27 @@ public sealed class CareerNuyenExpensePage : NativePageBase
     }
 
     private bool MatchesRunner()
-        => Coordinator.IsCareerNavigationOwnerCurrent(_ownerContext)
-           && Coordinator.State.WorkspaceId == _editor.WorkspaceId
-           && Coordinator.State.ContentRevision == _editor.ContentRevision;
+        => MatchesRevision(_editor.ContentRevision);
 
-    private void ShowUnavailable()
+    private bool MatchesRevision(long revision)
+        => Coordinator.SaveFeedbackContext.Selection == _selection
+           && Coordinator.IsCareerNavigationOwnerCurrent(_ownerContext)
+           && Coordinator.State.WorkspaceId == _editor.WorkspaceId
+           && Coordinator.State.ContentRevision == revision;
+
+    private bool MatchesSuccessor()
+        => _editor.ContentRevision < long.MaxValue && MatchesRevision(_editor.ContentRevision + 1);
+
+    private bool MatchesSavedEntry()
+        => MatchesSuccessor() && Coordinator.State.Error is null && !Coordinator.State.IsBusy
+           && Coordinator.State.ConflictState is null && !Coordinator.State.IsDirty
+           && Coordinator.State.SavedRevision == Coordinator.State.ContentRevision;
+
+    private void ShowEntryStatus()
     {
-        string message = Text("Reopen the runner and check the balance before trying again.");
+        string message = Text(_recorded && MatchesSavedEntry()
+            ? "Entry saved. Return to Career to continue."
+            : "Reopen the runner and check the balance before trying again.");
         if (_progress is not null)
         {
             _progress.IsRunning = false;
@@ -229,7 +245,9 @@ public sealed class CareerNuyenExpensePage : NativePageBase
     {
         if (!MatchesRunner())
         {
-            ShowUnavailable();
+            // The presenter can publish the successor before the save receipt arrives.
+            if (_saving && MatchesSuccessor()) return;
+            ShowEntryStatus();
             return;
         }
 
@@ -252,7 +270,6 @@ public sealed class CareerNuyenExpensePage : NativePageBase
         _save.Text = Text(_saving ? "Saving entry…" : "Save entry");
         _saveStatus.IsVisible = _attempted || !MatchesRunner() || !valid;
         _saveStatus.Text = Text(_saving ? "Saving entry…"
-            : _recorded ? "Entry saved. Return to Career to continue."
             : _attempted || !MatchesRunner() ? "Reopen the runner and check its balance before trying again."
             : "Check the amount, reason and date before saving.");
     }
@@ -311,14 +328,10 @@ public sealed class CareerNuyenExpensePage : NativePageBase
         RefreshEnabledState();
         try
         {
-            await Coordinator.ApplyCareerNuyenExpenseEditAsync(request);
-            _recorded = Coordinator.State.Error is null && !Coordinator.State.IsDirty
-                && Coordinator.State.WorkspaceId == _editor.WorkspaceId
-                && _editor.ContentRevision < long.MaxValue
-                && Coordinator.State.ContentRevision == _editor.ContentRevision + 1
-                && Coordinator.State.SavedRevision == Coordinator.State.ContentRevision;
-            if (_recorded && IsCurrentAppearanceGeneration(appearance)
-                && Coordinator.IsCareerNavigationOwnerCurrent(_ownerContext)
+            var feedback = await Coordinator.ApplyCareerNuyenExpenseWithFeedbackAsync(request);
+            _recorded = feedback.Recorded && MatchesSavedEntry();
+            if (_recorded && feedback.MayReturn && IsCurrentAppearanceGeneration(appearance)
+                && Navigation.ModalStack.Count == 0
                 && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this))
                 await Navigation.PopAsync();
         }
