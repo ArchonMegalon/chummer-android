@@ -1291,6 +1291,7 @@ internal static partial class AfterRunAuthorityHarness
         var initialOther = (service.ReviewCalls, service.CashCalls, service.CampaignApplyPreparations, service.DraftLookupCalls);
         var confirmedIds = peer.ConfirmedQualityOptionIds.ToArray();
         string fullReason = Reasons();
+        var verified = new Dictionary<StarterGroup, CharacterCreationCompletionDraftReview> { [StarterGroup.None] = full };
         RequireSelected(StarterGroup.None, originalRequest);
         var staleApply = CompletionPageControl<Button>(page, "creation-completion-apply-draft");
         var compare = CompletionPageControl<Button>(page, "creation-completion-compare-plans");
@@ -1346,6 +1347,7 @@ internal static partial class AfterRunAuthorityHarness
                 && CharacterCreationFinalizationDigest.Compute(reviewed.Review.Request) == CharacterCreationFinalizationDigest.Compute(expected),
                 "Core alternate did not preserve the source values for " + row.Key + " and every other full-plan selection.");
             valid.Add(row.Group, expected);
+            verified.Add(row.Group, reviewed);
             coordinator.RetireUnappliedDraftReview(reviewed);
         }
         Require(valid.ContainsKey(StarterGroup.Qualities),
@@ -1435,16 +1437,25 @@ internal static partial class AfterRunAuthorityHarness
         void RequireSelected(StarterGroup excluded, CharacterCreationCompletionReviewRequest expected)
         {
             var selected = DraftPageField<CharacterCreationCompletionDraftReview>(page, "_draftReview");
+            var reference = verified[excluded];
             Require(DraftPageField<object>(page, "_excludedGroups") is StarterGroup actual && actual == excluded
-                && coordinator.IsCreationCompletionDraftReviewCurrent(selected)
-                && selected.Binding == full.Binding
+                && coordinator.IsCreationCompletionDraftReviewCurrent(selected),
+                $"The selected {excluded} plan was not the current, issued review.");
+            // Core includes the selected witness in AuthorityDigest. Compare that
+            // value with the independent review for this plan, while still checking
+            // every workspace field against the original runner.
+            Require(selected.Binding == reference.Binding
+                && (selected.Binding with { AuthorityDigest = full.Binding.AuthorityDigest }) == full.Binding
+                && selected.SelectedWitnessDigest == reference.SelectedWitnessDigest
                 && selected.OwnerScopeDigest == full.OwnerScopeDigest && selected.OwnerStampDigest == full.OwnerStampDigest
-                && selected.Review.Request.InputsSnapshotDigest == inputs.SnapshotDigest
-                && CharacterCreationFinalizationDigest.Compute(selected.Review.Request) == CharacterCreationFinalizationDigest.Compute(expected)
+                && selected.Review.Request.InputsSnapshotDigest == inputs.SnapshotDigest,
+                $"The {excluded} plan changed workspace, owner or independently reviewed witness.");
+            Require(CharacterCreationFinalizationDigest.Compute(selected.Review.Request) == CharacterCreationFinalizationDigest.Compute(expected)
+                && selected.Review.ReviewDigest == reference.Review.ReviewDigest
                 && (selected.Review.ReviewDigest == full.Review.ReviewDigest) == (excluded == StarterGroup.None)
                 && selected.Review.ReviewDigest == CharacterCreationCompletionReviewRules.ComputeReviewDigest(selected.Review)
                 && selected.DraftReviewDigest == CharacterCreationCompletionDraftReviewRules.ComputeDigest(selected),
-                "Selected plan lost its issued, source-consistent Core review or changed an unrelated selection.");
+                $"The {excluded} plan changed its verified request, review or an unrelated selection.");
             foreach (var row in groups.Where(row => changed.HasFlag(row.Group)))
                 Require(CompletionPageControl<CheckBox>(page, "creation-completion-apply-" + row.Key).IsChecked == (row.Group != excluded),
                     "Plan selection did not update the corresponding " + row.Key + " checkbox.");
