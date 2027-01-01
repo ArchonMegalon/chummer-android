@@ -1376,22 +1376,24 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
             {
                 // The explicit result belongs only to this confirmed/checked original. Optional
                 // history/session reads cannot settle it or gate the next explicit check.
-                var retainedScreen = await Coordinator.LoadRetainedNaturalRecoveryCheckAsync(screen.Entry,
+                var checkEntry = result.Entry;
+                if (checkEntry.Owner != screen.Entry.Owner || !checkEntry.Runner.SameSelection(screen.Entry.Runner)) return;
+                var retainedScreen = await Coordinator.LoadRetainedNaturalRecoveryCheckAsync(checkEntry,
                     () => Current(generation) && ReferenceEquals(_transferAttempt, attempt), token,
                     checkedTransfer: screen.TransferPending, checkedTransferReview: recover ? null : original);
                 if (!Current(generation) || !ReferenceEquals(_transferAttempt, attempt)) return;
-                _transferStatus = new(screen.Entry, original, TransferStage.Unresolved);
+                _transferStatus = new(checkEntry, original, TransferStage.Unresolved);
                 _savedOutcome = null; _notice = null; _recoveryAttempt = null;
                 _checkedReservation = null; _completionCheck = null;
-                if (!Coordinator.IsNaturalRecoveryEntryCurrent(screen.Entry)) return;
-                _screen = retainedScreen; _context = screen.Entry;
+                if (!Coordinator.IsNaturalRecoveryEntryCurrent(checkEntry)) return;
+                _screen = retainedScreen; _context = checkEntry;
                 // A click or a rejected callback is not evidence that an original was checked.
                 // Keep this feedback only for the admitted, still-matching unresolved result.
-                if (recover && !result.MayInspectUnpublished && result.Entry == screen.Entry
+                if (recover && !result.MayInspectUnpublished
                     && screen.TransferPending is { } checkedOriginal
-                    && retainedScreen is { TransferPending: { } checkedPending } && retainedScreen.Entry == screen.Entry
+                    && retainedScreen is { TransferPending: { } checkedPending } && retainedScreen.Entry == checkEntry
                     && checkedOriginal.SameOriginal(checkedPending))
-                    _unverifiedTransferCheck = new(screen.Entry, checkedOriginal, generation, result.IncompleteCheck);
+                    _unverifiedTransferCheck = new(checkEntry, checkedOriginal, generation, result.IncompleteCheck);
                 if (recover && result.MayInspectUnpublished && retainedScreen?.TransferPending is { } retained)
                     _inspectionCandidate = retained;
                 return;

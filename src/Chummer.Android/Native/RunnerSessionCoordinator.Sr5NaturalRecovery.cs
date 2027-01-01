@@ -900,6 +900,14 @@ public sealed partial class RunnerSessionCoordinator
                 await SyncShellAsync(token);
             if (!current() || !RecoveryIdentityCurrent(entry) || !IsNaturalRecoveryEntryCurrent(fresh) || token.IsCancellationRequested) return unknown;
             unknown = unknown with { IncompleteCheck = NativeTransferCheckStep.VerifyRunner };
+            // The save may have advanced the presenter before readback failed.
+            // Keep the journal-only lookup on the exact refreshed successor.
+            // Its revision alone cannot prove settlement or allow a resubmission.
+            if (fresh.Owner == entry.Owner && fresh.Runner.SameSelection(entry.Runner)
+                && original.Canonical.RecordedRevision == fresh.Runner.SavedRevision
+                && pending.Review.Canonical.SavedRevision == entry.Runner.SavedRevision
+                && fresh.Runner.SavedRevision - 1 == entry.Runner.SavedRevision)
+                unknown = unknown with { Entry = fresh };
             Sr5SessionRecoveryView? verifiedReadback = null;
             bool cleared = await Task.Run(() => WithRecoveryOwner(fresh, true, lease =>
             {
