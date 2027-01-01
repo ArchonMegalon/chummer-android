@@ -2056,7 +2056,7 @@ internal static partial class AfterRunAuthorityHarness
         var body = (VerticalStackLayout)((ScrollView)page.Content!).Content!;
         const string savedStatus = "Play condition saved. Review natural recovery below.";
         const string unresolvedStatus = "Your Play save is unconfirmed. Check the original result. Do not save these changes again.";
-        const string unverifiedCheckStatus = "The check couldn't confirm your Play save. Your review is still here. Do not save these changes again.";
+        const string unverifiedCheckStatus = "Chummer couldn't retrieve the original Play save result. Your review is still here. Do not save these changes again.";
         void CheckTransferStatus(string expected)
         {
             var labels = IssuedElements(page).OfType<Label>().ToArray();
@@ -2656,6 +2656,9 @@ internal static partial class AfterRunAuthorityHarness
                     await checking;
                 }
                 CheckUnresolvedTransfer(checkedWithoutResult: unavailable);
+            Check(!IssuedElements(page).OfType<Label>().Any(label =>
+                    label.Text?.Contains("session_recovery_result_unknown", StringComparison.Ordinal) == true),
+                "A failed original check must not expose the internal error code.");
                 // Check original must finish from its journal alone. The following
                 // user-initiated Reload is a separate read of history and live state.
                 Check(settledWithoutOptional && busyField.GetValue(page) is false

@@ -5872,4 +5872,16 @@ Kosten {3} Karma · Erwarteter Rest {4} Karma</value></data>
   <data name="Chummer can dismiss this review only if it verifies the save never reached storage. Live Play changes stay on this device." xml:space="preserve"><value>Chummer kann die Prüfung nur verwerfen, wenn sicher nichts gespeichert wurde. Die Änderungen aus dem Spiel bleiben auf diesem Gerät.</value></data>
   <data name="Check and dismiss unsaved review" xml:space="preserve"><value>Prüfen und ungespeicherte Änderung verwerfen</value></data>
   <data name="Unsaved review dismissed. Your live Play changes are ready to review again." xml:space="preserve"><value>Die ungespeicherte Prüfung wurde verworfen. Du kannst die Änderungen aus dem Spiel erneut prüfen.</value></data>
+  <data name="Chummer couldn't retrieve the original Play save result. Your review is still here. Do not save these changes again." xml:space="preserve">
+    <value>Chummer konnte das ursprüngliche Speicherergebnis aus dem Spiel nicht abrufen. Deine Prüfung bleibt erhalten. Speichere diese Änderungen nicht erneut.</value>
+  </data>
+  <data name="Chummer couldn't match the Play save result to this review. Keep this review and do not save these changes again." xml:space="preserve">
+    <value>Chummer konnte das Speicherergebnis aus dem Spiel dieser Prüfung nicht zuordnen. Behalte die Prüfung und speichere diese Änderungen nicht erneut.</value>
+  </data>
+  <data name="Chummer found the original Play save result but couldn't refresh the runner. Do not save these changes again." xml:space="preserve">
+    <value>Chummer hat das ursprüngliche Speicherergebnis aus dem Spiel gefunden, konnte den Runner aber nicht aktualisieren. Speichere diese Änderungen nicht erneut.</value>
+  </data>
+  <data name="Chummer found the original Play save result but couldn't finish checking the saved runner. Do not save these changes again." xml:space="preserve">
+    <value>Chummer hat das ursprüngliche Speicherergebnis aus dem Spiel gefunden, konnte die Prüfung des gespeicherten Runners aber nicht abschließen. Speichere diese Änderungen nicht erneut.</value>
+  </data>
 </root>
