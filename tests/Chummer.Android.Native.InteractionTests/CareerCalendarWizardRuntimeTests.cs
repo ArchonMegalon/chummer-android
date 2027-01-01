@@ -30,12 +30,20 @@ internal static partial class AfterRunAuthorityHarness
             IssuedPageAlerts? alerts = null;
             bool accept = false, departDuringConfirmation = false;
 
-            async Task OpenAsync(Page? parent = null)
+            async Task OpenAsync(Page? parent = null, bool shellHost = false)
             {
                 alerts?.Dispose();
                 if (page is not null) IssuedPageLifecycle(page, "OnDisappearing");
                 page = new Sr5DowntimeCalendarWizardPage(runtime.Coordinator);
-                if (parent is null)
+                if (shellHost)
+                {
+                    var shell = new Shell();
+                    shell.Items.Add(new ShellContent { Content = page });
+                    window.Page = shell;
+                    await ui.DrainDispatchedAsyncVoidAsync();
+                    Require(ReferenceEquals(shell.CurrentPage, page), "Calendar must be the current Shell page.");
+                }
+                else if (parent is null)
                     window.Page = page;
                 else
                 {
@@ -126,7 +134,7 @@ internal static partial class AfterRunAuthorityHarness
                 var fresh = CalendarField<Sr5DowntimeCalendarJournal>(page!, "_journal");
                 Require(fresh.ActionId != old.ActionId && fresh.Review.Preview.Week == 14,
                     "Changing inputs reused the old reviewed operation.");
-                await OpenAsync();
+                await OpenAsync(shellHost: true);
                 RequireReview();
                 Require(!CalendarField<Sr5DowntimeCalendarDesktopSession>(page!, "_session").State.CanApply
                     && CalendarField<Entry>(page!, "_week").Text == "14",
@@ -631,11 +639,20 @@ internal static partial class AfterRunAuthorityHarness
                                 await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(TimeSpan.FromSeconds(45));
                                 Require(preview.Text.Contains(notes.Text, StringComparison.Ordinal) && preview.Text.Contains(color.Text, StringComparison.Ordinal),
                                     "The notes review differs from the checkpointed edit.");
+                                await VerifyCalendarCoveredSaveAsync(runtime, ui, page, journalStore, backend);
+                                await VerifyCalendarDepartedEditDraftAsync(runtime, ui, page, journalStore, backend);
+                                await ClickAsync(review);
                                 await ClickAsync(save);
                                 editor = await runtime.Coordinator.PrepareCareerCalendarEditAsync();
                                 Require(editor!.Weeks.Single() is { Notes: "A quiet training week.", NotesColor: "#112233" }
                                     && workspaceStore.Get(original.Id).Value!.ContentRevision == original.ContentRevision + 2,
                                     "Save did not apply exactly the visible notes review once.");
+                                await ClickAsync(Find<Button>("sr5-downtime-calendar-clear-applied"));
+                                Find<Picker>("sr5-downtime-calendar-operation").SelectedIndex = 1;
+                                notes.Text = "Retain this exact interrupted save.";
+                                color.Text = "#556677";
+                                await ClickAsync(review);
+                                await VerifyCalendarCoveredApplyingAsync(runtime, ui, page, journalStore, backend);
                             }
                         }
                         Console.WriteLine("PASS delayed Calendar Review checkpoint: " + transition);
@@ -665,6 +682,7 @@ internal static partial class AfterRunAuthorityHarness
         private readonly int _uiThread = Environment.CurrentManagedThreadId;
         private readonly ManualResetEventSlim _release = new(true);
         internal TaskCompletionSource WriteStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource RemoveStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal string Payload = string.Empty;
         internal int Writes, UiIo;
         internal bool FailWrite, LoseWriteResponse;
@@ -674,6 +692,11 @@ internal static partial class AfterRunAuthorityHarness
             _release.Reset();
         }
         internal void ReleaseWrite() => _release.Set();
+        internal void PauseNextRemove()
+        {
+            RemoveStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            _release.Reset();
+        }
         private void ObserveIo()
         {
             if (ReferenceEquals(SynchronizationContext.Current, _ui) || Environment.CurrentManagedThreadId == _uiThread)
@@ -689,7 +712,14 @@ internal static partial class AfterRunAuthorityHarness
             if (!_release.Wait(TimeSpan.FromSeconds(15))) throw new TimeoutException("Calendar checkpoint fixture was not released.");
             if (FailWrite || LoseWriteResponse) throw new IOException("Calendar checkpoint response unavailable.");
         }
-        public void Remove() { ObserveIo(); Payload = string.Empty; }
+        public void Remove()
+        {
+            ObserveIo();
+            Payload = string.Empty;
+            RemoveStarted.TrySetResult();
+            if (!_release.Wait(TimeSpan.FromSeconds(15)))
+                throw new TimeoutException("Calendar removal fixture not released.");
+        }
         public void Dispose() => _release.Dispose();
     }
 
