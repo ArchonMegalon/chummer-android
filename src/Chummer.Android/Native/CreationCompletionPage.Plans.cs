@@ -68,24 +68,13 @@ public sealed partial class CreationCompletionPage
         }
 
         _body.Add(StarterExplanation(proposal, review, _excludedGroups));
-        if (!ReferenceEquals(_lastExplained, review) && !_busy && _suggestionScroll.Handler is not null)
+        if (!ReferenceEquals(_lastExplained, review) && !_busy && !_leaving && !_applyStarted)
         {
             _lastExplained = review;
-            Dispatcher.Dispatch(async () =>
-            {
-                await Task.Yield();
-                if (!IsCurrentPage(appearance) || _suggestionScroll.Handler is null
-                    || !ReferenceEquals(SelectedStarterReview, review) || !ProposalCurrent(proposal)
-                    || _leaving || _applyStarted || _busy) return;
-                try
-                {
-                    await _suggestionScroll.ScrollToAsync(0, 0, animated: false);
-                }
-                catch (OperationCanceledException) { }
-                catch (InvalidOperationException) when (_suggestionScroll.Handler is null || !IsCurrentPage(appearance)) { }
-            });
+            // A new view starts at the top. Only reset a mounted preview that was scrolled down.
+            if (_suggestionScroll.IsLoaded && _suggestionScroll.Handler is not null && _suggestionScroll.ScrollY > 0)
+                _ = ShowStarterExplanationAsync(appearance);
         }
-
         if (_review is not null || _draftReview is not { } selected || _applyStarted
             || !Coordinator.IsCreationCompletionDraftReviewCurrent(selected)) return;
         if (_starterPlans.Count > 1 && ReferenceEquals(_comparedProposal, proposal)
@@ -210,6 +199,16 @@ public sealed partial class CreationCompletionPage
         }
     }
 
+    private async Task ShowStarterExplanationAsync(long appearance)
+    {
+        try
+        {
+            await _suggestionScroll.ScrollToAsync(0, 0, animated: false);
+        }
+        catch (OperationCanceledException) { }
+        catch (InvalidOperationException) when (_suggestionScroll.Handler is null || !IsCurrentPage(appearance)) { }
+    }
+
     private static VerticalStackLayout StarterExplanationHeader()
     {
         var summary = new VerticalStackLayout { AutomationId = "creation-completion-rook", Spacing = 6 };
@@ -217,6 +216,7 @@ public sealed partial class CreationCompletionPage
             { new ColumnDefinition(GridLength.Star), new ColumnDefinition(GridLength.Auto) } };
         Label heading = NativeTheme.Title(Copy("Plans.Heading", "Why this plan?"), 18);
         heading.AutomationId = "creation-completion-rook-heading";
+        SemanticProperties.SetHeadingLevel(heading, SemanticHeadingLevel.Level2);
         title.Add(heading, 0, 0);
         title.Add(NativeTheme.Body("Rook", NativeTheme.Muted), 1, 0);
         summary.Add(title);

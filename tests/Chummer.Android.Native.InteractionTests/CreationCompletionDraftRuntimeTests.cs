@@ -598,7 +598,8 @@ internal static partial class AfterRunAuthorityHarness
                                 && pageTitle.Text == page.Title && pendingBody.Children[1] is VerticalStackLayout
                                 { AutomationId: "creation-completion-rook" } pendingRook
                                 && pendingRook.Children.Count == 2 && pendingRook.Children[0] is Grid pendingHeader
-                                && pendingHeader.Children.FirstOrDefault() is Label { AutomationId: "creation-completion-rook-heading" }
+                                && pendingHeader.Children.FirstOrDefault() is Label { AutomationId: "creation-completion-rook-heading" } pendingHeading
+                                && SemanticProperties.GetHeadingLevel(pendingHeading) == Microsoft.Maui.SemanticHeadingLevel.Level2
                                 && pendingRook.Children[1] is Label { AutomationId: "creation-completion-rook-pending", Text.Length: > 0 }
                                 && !MinimalVisible(page).Any(view => view.AutomationId is "creation-completion-rook-budget" or "creation-completion-rook-reason"),
                                 "Manual edits must keep Why this plan first and hide the previous reasons and costs until review.");
@@ -1426,7 +1427,8 @@ internal static partial class AfterRunAuthorityHarness
             Require(body.Children.Count >= 2 && body.Children[0] is Label title && title.Text == page.Title
                 && body.Children[1] is VerticalStackLayout { AutomationId: "creation-completion-rook" } summary
                 && summary.Children.FirstOrDefault() is Grid header
-                && header.Children.FirstOrDefault() is Label { AutomationId: "creation-completion-rook-heading" },
+                && header.Children.FirstOrDefault() is Label { AutomationId: "creation-completion-rook-heading" } planHeading
+                && SemanticProperties.GetHeadingLevel(planHeading) == Microsoft.Maui.SemanticHeadingLevel.Level2,
                 "Why this plan? must be the first section below the page title.");
             var labels = MinimalVisible(page).OfType<Label>().ToArray();
             Require(labels.Count(label => label.AutomationId == "creation-completion-rook-heading" && label.Text == "Why this plan?") == 1,
