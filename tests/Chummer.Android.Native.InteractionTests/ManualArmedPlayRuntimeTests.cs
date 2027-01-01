@@ -524,11 +524,34 @@ internal static partial class AfterRunAuthorityHarness
                         "stun-combined-condition-ammunition-review-mismatch");
                 int syncs = shellProbe.SyncCalls;
                 long revision = coordinator.State.SavedRevision;
+                var recoveryJournal = Field<Sr5NaturalRecoveryJournal>(coordinator, "_naturalRecoveryJournal");
+                int clearedNotifications = 0;
+                void ThrowAfterTransferCleared(object? sender, EventArgs args)
+                {
+                    // Earlier refresh notifications still have the original intent.
+                    // Exercise the final Changed callback only after durable clearance.
+                    if (coordinator.State.SavedRevision != revision + 1
+                        || recoveryJournal.ReadTransfer(owner, runtime.Id) is not null) return;
+                    clearedNotifications++;
+                    throw new InvalidOperationException("The checkpoint presentation subscriber failed.");
+                }
                 var checkpointWatch = stunCondition ? Stopwatch.StartNew() : null;
-                var resolution = await MeasureAsync($"checkpoint-{count}-save", () =>
-                    coordinator.ConfirmRecoveryConditionTransferAsync(transfer!, () => true, default,
-                        stageChanged: stunCondition ? phase => Console.WriteLine(
-                            $"INFO armed-play-stun checkpoint={count}; stage={phase}; elapsed-ms={checkpointWatch!.ElapsedMilliseconds}") : null));
+                NativeConditionTransferResolution? resolution;
+                if (stunCondition) coordinator.Changed += ThrowAfterTransferCleared;
+                try
+                {
+                    resolution = await MeasureAsync($"checkpoint-{count}-save", () =>
+                        coordinator.ConfirmRecoveryConditionTransferAsync(transfer!, () => true, default,
+                            stageChanged: stunCondition ? phase => Console.WriteLine(
+                                $"INFO armed-play-stun checkpoint={count}; stage={phase}; elapsed-ms={checkpointWatch!.ElapsedMilliseconds}") : null));
+                }
+                finally
+                {
+                    if (stunCondition) coordinator.Changed -= ThrowAfterTransferCleared;
+                }
+                if (stunCondition)
+                    Check(clearedNotifications == 1 && recoveryJournal.ReadTransfer(owner, runtime.Id) is null,
+                        "stun-checkpoint-cleared-notification-not-exercised");
                 Check(resolution is { Pending: false, NotDispatched: false }, "ammunition-checkpoint-unverified");
                 Check(shellProbe.SyncCalls == syncs && shell.State.OwnerContext == owner
                     && shell.State.ActiveWorkspaceId == runtime.Id && coordinator.State.WorkspaceId == runtime.Id

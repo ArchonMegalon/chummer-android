@@ -857,7 +857,16 @@ public sealed partial class RunnerSessionCoordinator
                 _naturalRecoveryJournal!.ClearTransfer(pending); return true;
             }));
             if (!cleared || !current() || !RecoveryIdentityCurrent(entry) || !IsNaturalRecoveryEntryCurrent(fresh) || token.IsCancellationRequested) return unknown;
-            NotifyChanged(); return new(fresh, false);
+            // The original transfer and readback matched and the journal was
+            // cleared. A view subscriber cannot make that operation pending.
+            try { NotifyChanged(); }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                // A subscriber may have navigated away. Recheck before returning.
+            }
+            if (token.IsCancellationRequested || !current() || !RecoveryIdentityCurrent(entry)
+                || !IsNaturalRecoveryEntryCurrent(fresh)) return unknown;
+            return new(fresh, false);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException) { return unknown; }
     }
