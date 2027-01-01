@@ -6666,6 +6666,10 @@ if (args.Length == 3 && args[0] == "--before-run-contacts-cloned-local")
         }
         public ICharacterSourceDataContext? TryCreateContext(string xml) => this;
         public bool TryResolveVehicleWorkshopCatalog(out CharacterVehicleWorkshopCatalog catalog) { catalog = _catalog; return true; }
+        public bool TryResolveCyberwareGradeDeviceRating(string gradeName, string improvementSource, out int deviceRating)
+            => throw new InvalidOperationException("Workshop receipt recovery must not reprice cyberware.");
+        public bool TryResolveVehicleModBonuses(string sourceId, string name, out CharacterVehicleModSourceBonuses bonuses)
+            => throw new InvalidOperationException("Workshop receipt recovery must not resolve new modification bonuses.");
         public CharacterVehicleWorkshopPreparation Prepare(string xml, long revision, CharacterVehicleWorkshopCatalog catalog)
             => new(true, [], revision, _digest, 90000, catalog.Binding, _digest, [], [], [], []);
         public CharacterVehicleWorkshopQuote Quote(CharacterVehicleWorkshopPreparation preparation, CharacterVehicleWorkshopSelection selection)
