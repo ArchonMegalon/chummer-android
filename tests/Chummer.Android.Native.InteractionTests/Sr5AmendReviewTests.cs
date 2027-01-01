@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using Chummer.Android.Native;
+using Chummer.Android.Platform;
 using Chummer.Contracts.Characters;
 using Chummer.Contracts.Content;
 using Chummer.Contracts.Workspaces;
@@ -21,6 +22,7 @@ internal static class Sr5AmendReviewTests
             SameRunnerCannotConfirmCompleteBranch();
             SwitchingComparisonRejectsPendingConfirmation();
             ConfirmationStaysWithItsReviewPage();
+            CommittedRuleUpdatesMatchTheLocalProposal();
             Sr6ConfirmationScopeIsUnchanged();
             TypedValuesAndUnknownsStayDistinct();
             DuplicatesAndCoverageRemainVisible();
@@ -33,6 +35,54 @@ internal static class Sr5AmendReviewTests
             CultureInfo.CurrentCulture = culture;
             CultureInfo.CurrentUICulture = uiCulture;
         }
+    }
+
+    private static void CommittedRuleUpdatesMatchTheLocalProposal()
+    {
+        const string decision = "preserve-local-and-adopt-incoming/v1";
+        var binding = new WorkspacePrivateRuleSourceClosureBinding(WorkspacePrivateRuleSourceClosureBinding.SchemaV2,
+            "owner", new("runner"), 9, 8, new string('a', 64), "sha256:" + new string('b', 64), 1, 1024, 0)
+            { CurrentEnvironmentDigest = "sha256:" + new string('c', 64) };
+        var proposal = new WorkspaceRuleEnvironmentTransfer(WorkspaceRuleEnvironmentTransfer.SchemaV1, binding, 4096);
+        var pending = new AndroidRuleEnvironmentTransferJournal.PendingRestore(binding.OwnerId, binding.WorkspaceId.Value,
+            binding.ClosureDigest, Guid.NewGuid(), new string('d', 64)) { Decision = decision };
+        var receipt = new WorkspaceContinuationRestoreReceipt(pending.OperationId, pending.AdmissionDigest,
+            binding.ContinuationDigest, binding.ClosureDigest, Guid.NewGuid().ToString("N"), 9, 8, DateTimeOffset.UtcNow);
+        var applied = new WorkspaceContinuationRestoreResult(WorkspaceContinuationRestoreOutcome.Applied, receipt)
+        {
+            RuleUpdate = new(pending.OperationId, pending.AdmissionDigest, decision, WorkspaceRuleUpdateState.CommittedUpdate)
+        };
+        var recovered = applied with { Outcome = WorkspaceContinuationRestoreOutcome.Recovered };
+        void Check(WorkspaceContinuationRestoreResult reply, WorkspaceRuleEnvironmentTransfer? reviewed, bool recovering, bool accept)
+        {
+            var actual = RunnerSessionCoordinator.ReconcileRuleUpdateResult(reply, pending, reviewed, recovering);
+            Require(accept ? ReferenceEquals(actual, reply)
+                : actual.Outcome == WorkspaceContinuationRestoreOutcome.Unavailable && actual.Receipt is null
+                    && actual.RuleUpdate == new WorkspaceRuleUpdateProgress(pending.OperationId, pending.AdmissionDigest,
+                        decision, WorkspaceRuleUpdateState.Unknown),
+                "Only the reviewed local rules and revisions may settle an amendment.");
+        }
+        Check(applied, proposal, false, true);
+        Check(recovered, proposal, true, true);
+        Check(recovered, null, true, true); // Legacy journal retains only the original closure digest.
+        Check(applied, null, false, false);
+        Check(applied, proposal, true, false);
+        var wrongSource = receipt with { SourceDigest = "sha256:" + new string('f', 64) };
+        Check(recovered with { Receipt = wrongSource }, null, true, false);
+        foreach (var other in new[]
+        {
+            wrongSource, receipt with { SnapshotDigest = new string('1', 64) },
+            receipt with { SavedRevision = 7 }, receipt with { ContentRevision = 10 },
+            receipt with { OperationId = Guid.NewGuid() }, receipt with { AdmissionDigest = new string('2', 64) }
+        })
+        {
+            Check(applied with { Receipt = other }, proposal, false, false);
+            Check(recovered with { Receipt = other }, proposal, true, false);
+        }
+        foreach (var state in new[] { WorkspaceRuleUpdateState.NoMutation, WorkspaceRuleUpdateState.PreservedBranchOnly })
+            Check(new(WorkspaceContinuationRestoreOutcome.Conflict)
+                { RuleUpdate = new(pending.OperationId, pending.AdmissionDigest, decision, state) }, null, true, true);
+        Console.WriteLine("PASS amendment receipts match the proposed local rule data and revisions");
     }
 
     private static void ScopeAndNullAreNotAuthority()

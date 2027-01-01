@@ -1956,6 +1956,21 @@ internal static partial class AfterRunAuthorityHarness
             Require(new FileWorkspaceStore(fixture.Runtime.StateDirectory).List(fixture.Owner.Owner).Count == 1,
                 "Missing proof silently created a replacement or preserved branch.");
         }
+        // Keep the real missing-proof checks above. A contradictory success from the
+        // client must also leave the original journal and local branch untouched.
+        var spy = (NativeRecoveryResumeSpy)fixture.RecoveryRules!;
+        var wrongSource = new WorkspaceContinuationRestoreReceipt(operation, admission, binding.ContinuationDigest,
+            "sha256:" + new string('d', 64), Guid.NewGuid().ToString("N"), binding.ContentRevision,
+            binding.SavedRevision, DateTimeOffset.UtcNow);
+        spy.ControlledRecovery = new(WorkspaceContinuationRestoreOutcome.Recovered, wrongSource)
+            { RuleUpdate = new(operation, admission, decision, WorkspaceRuleUpdateState.CommittedUpdate) };
+        try { await fixture.Runtime.Coordinator.CheckSavedRestoresAsync(); }
+        finally { spy.ControlledRecovery = null; }
+        Require(spy.ControlledReads == 1
+            && new AndroidRuleEnvironmentTransferJournal(fixture.Runtime.StateDirectory)
+                .ReadRestore(fixture.Owner, fixture.Id) == original && fixture.TargetBytes() == before,
+            "A different source closure retired the restarted amendment or changed the runner.");
+        Console.WriteLine("PASS restarted amendment retains its journal on a contradictory source receipt");
         Require(fixture.ResumeOriginalMissingTargetCalls == 0,
             "A pre-confirm amendment attempted missing-target resume during restart or recovery retries.");
         Require(fixture.Account.SignedLists == lists && fixture.Account.SignedStatuses == statuses
@@ -2111,8 +2126,8 @@ internal static partial class AfterRunAuthorityHarness
         }
     }
 
-    // Keep the resume capability visible to the coordinator while forwarding every
-    // call, including RecoverAsync, to the real client. The fixture owns the count
+    // Keep the resume capability visible to the coordinator. Forward to the real
+    // client except for the explicit wrong-source control. The fixture owns the count
     // so replacing the client on restart cannot reset the observation.
     public interface INativeRecoveryRuleEnvironmentClient : IOwnerBoundWorkspaceRuleEnvironmentClient,
         IOwnerBoundWorkspaceRuleEnvironmentResumeClient
@@ -2123,6 +2138,8 @@ internal static partial class AfterRunAuthorityHarness
     {
         private IOwnerBoundWorkspaceRuleEnvironmentClient _inner = null!;
         private Action _onResume = null!;
+        internal WorkspaceContinuationRestoreResult? ControlledRecovery { get; set; }
+        internal int ControlledReads { get; private set; }
 
         internal static IOwnerBoundWorkspaceRuleEnvironmentClient Wrap(
             IOwnerBoundWorkspaceRuleEnvironmentClient inner, Action onResume)
@@ -2141,6 +2158,12 @@ internal static partial class AfterRunAuthorityHarness
             ArgumentNullException.ThrowIfNull(targetMethod);
             if (targetMethod.Name == nameof(IOwnerBoundWorkspaceRuleEnvironmentResumeClient.ResumeOriginalMissingTargetAsync))
                 _onResume();
+            if (targetMethod.Name == nameof(IOwnerBoundWorkspaceRuleEnvironmentClient.RecoverAsync)
+                && ControlledRecovery is { } reply)
+            {
+                ControlledReads++;
+                return Task.FromResult(reply);
+            }
             try { return targetMethod.Invoke(_inner, args); }
             catch (TargetInvocationException error) when (error.InnerException is not null)
             {

@@ -427,21 +427,23 @@ public sealed partial class AndroidRuleEnvironmentTransferJournal
         }
         return pending;
     }
-    internal void RecordRestore(OwnerContextStamp owner, WorkspaceRuleEnvironmentTransfer transfer, Guid operation, string admission,
+    internal PendingRestore RecordRestore(OwnerContextStamp owner, WorkspaceRuleEnvironmentTransfer transfer, Guid operation, string admission,
         string? decision = null, AndroidWorkspaceContinuationItem? remote = null, PortableImportSelection? portableImport = null)
     {
         using var writer = Enter();
         if (ReadRoamingWrite(owner, transfer.Binding.WorkspaceId) is not null) throw Invalid();
         if (Directory.EnumerateFiles(_root, "restore-*.json").Take(257).Count() >= 256) throw Invalid();
-        WriteNew(RestorePath(owner.Owner.NormalizedValue, transfer.Binding.WorkspaceId), JsonSerializer.SerializeToUtf8Bytes(new PendingRestore(
-            owner.Owner.NormalizedValue, transfer.Binding.WorkspaceId.Value, transfer.Binding.ClosureDigest, operation, admission)
-            {
-                Decision = decision,
-                PortableImport = portableImport,
-                OriginalOwnerAuthorityInstanceId = owner.AuthorityInstanceId,
-                OriginalOwnerTransitionRevision = owner.TransitionRevision,
-                Roaming = remote is null ? null : RoamingBase.FromSelection(owner, remote, transfer)
-            }));
+        var pending = new PendingRestore(owner.Owner.NormalizedValue, transfer.Binding.WorkspaceId.Value,
+            transfer.Binding.ClosureDigest, operation, admission)
+        {
+            Decision = decision,
+            PortableImport = portableImport,
+            OriginalOwnerAuthorityInstanceId = owner.AuthorityInstanceId,
+            OriginalOwnerTransitionRevision = owner.TransitionRevision,
+            Roaming = remote is null ? null : RoamingBase.FromSelection(owner, remote, transfer)
+        };
+        WriteNew(RestorePath(pending.Owner, transfer.Binding.WorkspaceId), JsonSerializer.SerializeToUtf8Bytes(pending));
+        return pending;
     }
     internal sealed class RestoreIdentityMismatchException() : IOException("The original restore identity could not be reconciled.");
 

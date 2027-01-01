@@ -581,16 +581,29 @@ public sealed partial class RunnerSessionCoordinator
 
     // Both the update progress and the receipt are observations from Core. A
     // generic restore receipt alone cannot reconcile an update's durability.
-    private static WorkspaceContinuationRestoreResult ReconcileRuleUpdateResult(
-        WorkspaceContinuationRestoreResult result, Guid operation, string admission, string decision, bool recovering)
+    internal static WorkspaceContinuationRestoreResult ReconcileRuleUpdateResult(
+        WorkspaceContinuationRestoreResult result, AndroidRuleEnvironmentTransferJournal.PendingRestore pending,
+        WorkspaceRuleEnvironmentTransfer? reviewed, bool recovering)
     {
-        if (result.RuleUpdate is { } progress && progress.OperationId == operation
-            && progress.AdmissionDigest == admission && progress.Decision == decision)
+        if (pending.Decision == RuleUpdateDecision && result.RuleUpdate is { } progress
+            && progress.OperationId == pending.OperationId && progress.AdmissionDigest == pending.AdmissionDigest
+            && progress.Decision == pending.Decision)
         {
+            // Core can propose a different local revision from the downloaded row.
+            // Check that proposal when available. Even older restore journals retain
+            // the exact source digest needed to reject a different rules closure.
             bool committed = progress.State == WorkspaceRuleUpdateState.CommittedUpdate
                 && (result.Outcome == WorkspaceContinuationRestoreOutcome.Recovered
                     || !recovering && result.Outcome == WorkspaceContinuationRestoreOutcome.Applied)
-                && result.Receipt?.OperationId == operation && result.Receipt.AdmissionDigest == admission;
+                && result.Receipt is { } receipt && receipt.OperationId == pending.OperationId
+                && receipt.AdmissionDigest == pending.AdmissionDigest
+                && WorkspaceRuleEnvironmentTransfer.IsArchiveDigest(pending.ClosureDigest)
+                && receipt.SourceDigest == pending.ClosureDigest
+                && (reviewed is null ? recovering
+                    : reviewed.IsValid(pending.Owner, pending.Workspace, receipt.SnapshotDigest)
+                        && reviewed.Binding.ClosureDigest == pending.ClosureDigest
+                        && reviewed.Binding.ContentRevision == receipt.ContentRevision
+                        && reviewed.Binding.SavedRevision == receipt.SavedRevision);
             bool noReplacement = (progress.State is WorkspaceRuleUpdateState.NoMutation or WorkspaceRuleUpdateState.PreservedBranchOnly)
                 && result.Receipt is null && (result.Outcome is WorkspaceContinuationRestoreOutcome.Conflict
                     or WorkspaceContinuationRestoreOutcome.Rejected or WorkspaceContinuationRestoreOutcome.Unavailable
@@ -602,7 +615,7 @@ public sealed partial class RunnerSessionCoordinator
         // identity. Unknown is recovery-only and must not reach success/activation UI.
         return new(WorkspaceContinuationRestoreOutcome.Unavailable, Blockers: ["rule-update-outcome-requires-recovery"])
         {
-            RuleUpdate = new(operation, admission, decision, WorkspaceRuleUpdateState.Unknown)
+            RuleUpdate = new(pending.OperationId, pending.AdmissionDigest, RuleUpdateDecision, WorkspaceRuleUpdateState.Unknown)
         };
     }
 
@@ -615,11 +628,11 @@ public sealed partial class RunnerSessionCoordinator
         Guid operation = review.OperationId;
         if (operation == Guid.Empty || review.AdmissionDigest is null) return review.Result;
         string? decision = review.UpdatePreview is null ? null : RuleUpdateDecision;
-        await Task.Run(() => _ruleEnvironmentJournal!.RecordRestore(owner, review.Transfer,
+        var original = await Task.Run(() => _ruleEnvironmentJournal!.RecordRestore(owner, review.Transfer,
             operation, review.AdmissionDigest, decision, _continuationRoaming is null ? null : selected), ct);
         var result = await _ruleEnvironments!.ConfirmAsync(owner, review, true, ct);
         if (decision is not null)
-            result = ReconcileRuleUpdateResult(result, operation, review.AdmissionDigest, decision, recovering: false);
+            result = ReconcileRuleUpdateResult(result, original, review.Transfer, recovering: false);
         // Core's ordinary restore returns these explicit refusals only before
         // workspace publication. Keeping their journal forever would turn a
         // known conflict/rejection into RecoveryProofMissing on every later
@@ -638,9 +651,8 @@ public sealed partial class RunnerSessionCoordinator
         {
             try
             {
-                var original = _ruleEnvironmentJournal!.ReadRestore(owner, review.Transfer.Binding.WorkspaceId);
                 RestoreJournalRetirement retirement;
-                if (original?.Roaming is not null && result.Receipt is not null)
+                if (original.Roaming is not null && result.Receipt is not null)
                 {
                     // Keep the remote/local join until its existing recovery path acknowledges it.
                     retirement = _continuationRoaming is not null
@@ -648,7 +660,7 @@ public sealed partial class RunnerSessionCoordinator
                         ? RestoreJournalRetirement.Completed : RestoreJournalRetirement.Failed;
                 }
                 else retirement = await CompleteOriginalRestoreJournalAsync(owner, review.Transfer.Binding.WorkspaceId,
-                    operation, review.AdmissionDigest, CancellationToken.None, ExactOrdinaryRestore(original));
+                    operation, review.AdmissionDigest, CancellationToken.None, ExactOrdinaryRestore(original), expected: original);
                 if (retirement != RestoreJournalRetirement.Completed) return RestoreRetirementPending(result, retirement);
             }
             catch (Exception ex) when (ex is not OutOfMemoryException) { return RestoreRetirementPending(result); }
@@ -768,7 +780,7 @@ public sealed partial class RunnerSessionCoordinator
         }
         if (pending.Decision is not null)
         {
-            result = ReconcileRuleUpdateResult(result, pending.OperationId, pending.AdmissionDigest, pending.Decision, recovering: true);
+            result = ReconcileRuleUpdateResult(result, pending, pending.Roaming?.Local.Environment, recovering: true);
             if (result.RuleUpdate?.State == WorkspaceRuleUpdateState.Unknown) return result;
         }
         else if (result.Outcome != WorkspaceContinuationRestoreOutcome.Recovered
