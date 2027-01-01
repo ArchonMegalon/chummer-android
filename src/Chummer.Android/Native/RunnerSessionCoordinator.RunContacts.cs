@@ -9,7 +9,10 @@ using Chummer.Presentation.Overview;
 namespace Chummer.Android.Native;
 
 internal sealed record Sr5RunContactsFrame(CareerSocialEntry Entry, CharacterRunContactsSnapshot? Snapshot,
-    Sr5RunContactsPending? Pending = null);
+    Sr5RunContactsPending? Pending = null)
+{
+    internal bool RequiresSavedRules { get; init; }
+}
 internal sealed record Sr5RunContactsReview(Sr5RunContactsFrame Frame, WorkspaceWizardCommand Command,
     CharacterRunContactsReview Selection);
 internal sealed record Sr5RunContactsResolution(bool Resolved, bool Applied, bool CanRetry, string Message);
@@ -78,8 +81,14 @@ public sealed partial class RunnerSessionCoordinator
             // Recovery does not depend on current rules being available.
             if (pending is not null) return new Sr5RunContactsFrame(entry, null, pending);
             var read = ReadRunContacts(entry, token);
-            if (read is not { Outcome: WorkspaceWizardOutcome.Available, Snapshot: { } snapshot }
+            if (read is not { Error: null, Snapshot: { } snapshot }
                 || snapshot.WorkspaceId != entry.Runner.WorkspaceId || snapshot.ContentRevision != entry.Runner.ContentRevision)
+                throw new InvalidOperationException("Contact selection could not be loaded. Reload the saved runner.");
+            // An unbound runner can record a reward, but Core cannot write a contact
+            // plan until the runner has retained rules. Never issue an editable snapshot.
+            if (IsUnboundRunWithoutPlan(read.Outcome, snapshot))
+                return new Sr5RunContactsFrame(entry, null) { RequiresSavedRules = true };
+            if (read.Outcome != WorkspaceWizardOutcome.Available)
                 throw new InvalidOperationException("Contact selection could not be loaded. Reload the saved runner.");
             return new Sr5RunContactsFrame(entry, snapshot);
         }, token);
@@ -87,6 +96,9 @@ public sealed partial class RunnerSessionCoordinator
         if (!IsRunContactsCurrent(entry)) throw new InvalidOperationException("Reopen the original saved runner and account.");
         return result;
     }
+
+    private static bool IsUnboundRunWithoutPlan(WorkspaceWizardOutcome outcome, CharacterRunContactsSnapshot snapshot) =>
+        outcome == WorkspaceWizardOutcome.Legacy && snapshot.Plan is null && !snapshot.Completed;
 
     internal async Task<Guid?> ReadPreparedRunRewardIdAsync(CancellationToken token)
     {
@@ -104,7 +116,7 @@ public sealed partial class RunnerSessionCoordinator
         if (read is not { Error: null, Snapshot: { } snapshot }
             || snapshot.WorkspaceId != entry.Runner.WorkspaceId || snapshot.ContentRevision != entry.Runner.ContentRevision)
             throw new InvalidOperationException("Run preparation could not be loaded. Reload the saved runner.");
-        if (read.Outcome == WorkspaceWizardOutcome.Legacy && snapshot.Plan is null && !snapshot.Completed)
+        if (IsUnboundRunWithoutPlan(read.Outcome, snapshot))
             return null;
         if (read.Outcome != WorkspaceWizardOutcome.Available)
             throw new InvalidOperationException("Run preparation could not be loaded. Reload the saved runner.");

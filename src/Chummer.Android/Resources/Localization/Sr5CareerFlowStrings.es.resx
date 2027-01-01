@@ -4793,6 +4793,7 @@ Nivel de dispositivo {2} · Procesamiento de datos {3} · Espacios de programa {
   <data name="Retry original confirmed selection" xml:space="preserve"><value>Reintentar la selección original confirmada</value></data>
   <data name="Reload saved selection" xml:space="preserve"><value>Recargar la selección guardada</value></data>
   <data name="Contact selection could not be loaded. Reload the saved runner." xml:space="preserve"><value>No se pudo cargar la selección de contactos. Recarga el runner guardado.</value></data>
+  <data name="Contact plans require a copy of the rules saved with this runner. You can still manage contacts and record rewards after a run." xml:space="preserve"><value>Para planificar los contactos, necesitas una copia de las reglas guardada con este runner. Puedes seguir gestionando contactos y registrar recompensas tras una misión.</value></data>
   <data name="Review complete selection" xml:space="preserve"><value>Revisar la selección completa</value></data>
   <data name="Selected for this run" xml:space="preserve"><value>Seleccionados para esta misión</value></data>
   <data name="Removed from selection" xml:space="preserve"><value>Eliminados de la selección</value></data>

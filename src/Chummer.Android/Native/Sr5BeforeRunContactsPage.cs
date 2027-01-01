@@ -28,6 +28,7 @@ public sealed class Sr5BeforeRunContactsPage : NativePageBase
     private const string Checking = "Checking saved contact selection…";
     private const string Unconfirmed = "Couldn’t confirm the contact selection. Check again before making changes.";
     private const string LoadFailure = "Contact selection could not be loaded. Reload the saved runner.";
+    internal static string SavedRulesNotice => Text("Contact plans require a copy of the rules saved with this runner. You can still manage contacts and record rewards after a run.");
     private string? _message;
     private static string Text(string source) => Sr5CareerFlowStrings.Text(source);
 
@@ -106,6 +107,12 @@ public sealed class Sr5BeforeRunContactsPage : NativePageBase
                 await ReloadAsync(!result.Applied);
             });
             AddButton("Reload saved selection", "reload", () => ReloadAsync(true));
+            return;
+        }
+        if (_frame is { RequiresSavedRules: true } && Coordinator.IsRunContactsCurrent(_entry))
+        {
+            InvalidateReview();
+            if (!_working) _body.Add(NativeTheme.Body(SavedRulesNotice));
             return;
         }
         if (!Coordinator.IsRunContactsCurrent(_entry) || _frame?.Snapshot is not { } snapshot || _draft is null)

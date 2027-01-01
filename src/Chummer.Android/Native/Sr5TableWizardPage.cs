@@ -1193,12 +1193,18 @@ public sealed class Sr5TableWizardPage : NativePageBase, ISr5QuickDiceHost
     private void AddRunContactSelectionRoute()
     {
         if (_beforeRunEntry is not { } entry || !Coordinator.SupportsRunContactSelection) return;
+        if (_beforeRunContacts is { RequiresSavedRules: true })
+        {
+            if (Coordinator.IsRunContactsCurrent(entry))
+                AddStatus(Sr5BeforeRunContactsPage.SavedRulesNotice, "sr5-before-run-contact-selection-rules", NativeTheme.Muted);
+            return;
+        }
         long version = _loadVersion;
         long appearance = CaptureAppearanceGeneration();
         bool Current() => !_loading && version == _loadVersion && IsCurrentAppearanceGeneration(appearance)
             && ReferenceEquals(_beforeRunEntry, entry) && _beforeRunJournalReadable
             && _transaction?.Phase is not (Sr5TableWizardTransactionPhase.Applying or Sr5TableWizardTransactionPhase.Applied)
-            && (_session is not null || _transaction is null) && _beforeRunContacts is not null
+            && (_session is not null || _transaction is null) && _beforeRunContacts is { RequiresSavedRules: false }
             && Coordinator.IsRunContactsCurrent(entry) && Navigation.ModalStack.Count == 0
             && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this);
         var row = NativeTheme.NavigationRow(Text("Contact selection for this run"),
@@ -1368,9 +1374,12 @@ public sealed class Sr5TableWizardPage : NativePageBase, ISr5QuickDiceHost
                 Sr5CareerRunCapabilityStatus.Unavailable => Text("unavailable"),
                 _ => throw new ArgumentOutOfRangeException()
             });
-            string authority = deferredCheck is not null
-                ? Text("Core checks supported changes when you open this route. Opening it makes no change.")
-                : capability.Authority;
+            string authority = capability.Id switch
+            {
+                "before-run-contacts" when _beforeRunContacts is { RequiresSavedRules: true } => Sr5BeforeRunContactsPage.SavedRulesNotice,
+                _ when deferredCheck is not null => Text("Core checks supported changes when you open this route. Opening it makes no change."),
+                _ => capability.Authority
+            };
             Label row = NativeTheme.Body(
                 Format("{0} · {1} · {2}", capability.Label, status, authority),
                 deferredCheck is null && effectiveStatus == Sr5CareerRunCapabilityStatus.Unavailable
