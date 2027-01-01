@@ -5870,4 +5870,16 @@ Cost {3} Karma · Expected balance {4} Karma</value></data>
   <data name="Chummer can dismiss this review only if it verifies the save never reached storage. Live Play changes stay on this device." xml:space="preserve"><value>Chummer can dismiss this review only if it verifies the save never reached storage. Live Play changes stay on this device.</value></data>
   <data name="Check and dismiss unsaved review" xml:space="preserve"><value>Check and dismiss unsaved review</value></data>
   <data name="Unsaved review dismissed. Your live Play changes are ready to review again." xml:space="preserve"><value>Unsaved review dismissed. Your live Play changes are ready to review again.</value></data>
+  <data name="Chummer couldn't retrieve the original Play save result. Your review is still here. Do not save these changes again." xml:space="preserve">
+    <value>Chummer couldn't retrieve the original Play save result. Your review is still here. Do not save these changes again.</value>
+  </data>
+  <data name="Chummer couldn't match the Play save result to this review. Keep this review and do not save these changes again." xml:space="preserve">
+    <value>Chummer couldn't match the Play save result to this review. Keep this review and do not save these changes again.</value>
+  </data>
+  <data name="Chummer found the original Play save result but couldn't refresh the runner. Do not save these changes again." xml:space="preserve">
+    <value>Chummer found the original Play save result but couldn't refresh the runner. Do not save these changes again.</value>
+  </data>
+  <data name="Chummer found the original Play save result but couldn't finish checking the saved runner. Do not save these changes again." xml:space="preserve">
+    <value>Chummer found the original Play save result but couldn't finish checking the saved runner. Do not save these changes again.</value>
+  </data>
 </root>

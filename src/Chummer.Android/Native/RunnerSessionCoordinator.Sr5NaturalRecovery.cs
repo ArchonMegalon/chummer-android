@@ -14,8 +14,12 @@ internal sealed record NativeRecoveryScreen(CareerSocialEntry Entry, Sr5Recovery
 internal sealed record NativeRecoveryReview(NativeRecoveryScreen Screen, Sr5RecoveryReview Review, SessionNaturalRecoveryReview? SessionReview = null);
 internal sealed record NativeConditionTransferReview(NativeRecoveryScreen Screen, SessionConditionTransferReview Review);
 internal enum NativeTransferDismissal { Refused, CleanupUnconfirmed, Dismissed }
+internal enum NativeTransferCheckStep { OriginalResult, MatchReview, RefreshRunner, VerifyRunner }
 internal sealed record NativeConditionTransferResolution(CareerSocialEntry Entry, bool Pending)
 {
+    // Feedback for a matching, unresolved review only. Never used to authorize an action.
+    internal NativeTransferCheckStep? IncompleteCheck { get; init; }
+
     // Only the journal can prove creation failed without an earlier retained original.
     internal bool NotDispatched { get; init; }
 
@@ -863,9 +867,13 @@ public sealed partial class RunnerSessionCoordinator
             if (!current() || !RecoveryIdentityCurrent(entry) || token.IsCancellationRequested || lookup is null) return unknown;
             if (lookup is { Payload: null, Failure.Code: "condition-transfer-not-prepared" })
                 return unknown with { MayInspectUnpublished = true };
-            if (lookup is not { IsImplemented: true, Failure: null, Payload: { } original }
-                || SessionPlayEncoding.Digest(original.Canonical.Intent.Review) != SessionPlayEncoding.Digest(pending.Review)
-                || _presenter is not IOwnerBoundWorkspaceRefreshPresenter refresh
+            if (lookup is not { IsImplemented: true, Failure: null, Payload: { } original })
+                return unknown with { IncompleteCheck = NativeTransferCheckStep.OriginalResult };
+            unknown = unknown with { IncompleteCheck = NativeTransferCheckStep.MatchReview };
+            if (SessionPlayEncoding.Digest(original.Canonical.Intent.Review) != SessionPlayEncoding.Digest(pending.Review))
+                return unknown;
+            unknown = unknown with { IncompleteCheck = NativeTransferCheckStep.RefreshRunner };
+            if (_presenter is not IOwnerBoundWorkspaceRefreshPresenter refresh
                 || !CaptureAfterRunRewardBinding(entry.Runner.OwnerId).CanReloadSavedSr5()) return unknown;
             if (!Report(NativeRecoveryStage.RefreshingRunner)) return unknown;
             var beforeRefresh = State;
@@ -884,6 +892,7 @@ public sealed partial class RunnerSessionCoordinator
             else
                 await SyncShellAsync(token);
             if (!current() || !RecoveryIdentityCurrent(entry) || !IsNaturalRecoveryEntryCurrent(fresh) || token.IsCancellationRequested) return unknown;
+            unknown = unknown with { IncompleteCheck = NativeTransferCheckStep.VerifyRunner };
             bool cleared = await Task.Run(() => WithRecoveryOwner(fresh, true, lease =>
             {
                 if (!current() || token.IsCancellationRequested || !ConditionTransferReadbackMatches10984(fresh, lease, pending.Review)) return false;

@@ -22,7 +22,8 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
     private RecoveryAttempt? _recoveryAttempt;
     private sealed record TransferAttempt(CareerSocialEntry Entry, long Generation);
     private TransferAttempt? _transferAttempt;
-    private sealed record UnverifiedTransferCheck(CareerSocialEntry Entry, Sr5ConditionTransferPending Pending, long Generation);
+    private sealed record UnverifiedTransferCheck(CareerSocialEntry Entry, Sr5ConditionTransferPending Pending,
+        long Generation, NativeTransferCheckStep? IncompleteCheck);
     private UnverifiedTransferCheck? _unverifiedTransferCheck;
     private enum TransferStage { Saving, Checking, Refreshing, NotDispatched, Unresolved, Saved }
     private sealed record TransferStatus(CareerSocialEntry Entry, SessionConditionTransferReview Original, TransferStage Stage);
@@ -1119,6 +1120,15 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
         label.Text = text;
     }
 
+    private static string IncompleteTransferText(NativeTransferCheckStep? step) => step switch
+    {
+        NativeTransferCheckStep.OriginalResult => Text("Chummer couldn't retrieve the original Play save result. Your review is still here. Do not save these changes again."),
+        NativeTransferCheckStep.MatchReview => Text("Chummer couldn't match the Play save result to this review. Keep this review and do not save these changes again."),
+        NativeTransferCheckStep.RefreshRunner => Text("Chummer found the original Play save result but couldn't refresh the runner. Do not save these changes again."),
+        NativeTransferCheckStep.VerifyRunner => Text("Chummer found the original Play save result but couldn't finish checking the saved runner. Do not save these changes again."),
+        _ => Text("The check couldn't confirm your Play save. Your review is still here. Do not save these changes again.")
+    };
+
     private string TransferStatusText(TransferStatus status)
     {
         string message = status.Stage switch
@@ -1134,7 +1144,7 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
             TransferStage.Unresolved when _notice is null && _unverifiedTransferCheck is { } check
                 && _screen is { TransferPending: { } pending } screen && screen.Entry == check.Entry
                 && check.Pending.SameOriginal(pending)
-                => Text("The check couldn't confirm your Play save. Your review is still here. Do not save these changes again.")
+                => IncompleteTransferText(check.IncompleteCheck)
                     + " " + Text(RunnerSessionCoordinator.PendingPlayReadOnlyNotice),
             _ => PendingPlaySaveNotice() + " " + (_screen?.TransferPending is not null
                 ? Text(RunnerSessionCoordinator.PendingPlayReadOnlyNotice)
@@ -1353,7 +1363,7 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
                     && screen.TransferPending is { } checkedOriginal
                     && retainedScreen is { TransferPending: { } checkedPending } && retainedScreen.Entry == screen.Entry
                     && checkedOriginal.SameOriginal(checkedPending))
-                    _unverifiedTransferCheck = new(screen.Entry, checkedOriginal, generation);
+                    _unverifiedTransferCheck = new(screen.Entry, checkedOriginal, generation, result.IncompleteCheck);
                 if (recover && result.MayInspectUnpublished && retainedScreen?.TransferPending is { } retained)
                     _inspectionCandidate = retained;
                 return;
