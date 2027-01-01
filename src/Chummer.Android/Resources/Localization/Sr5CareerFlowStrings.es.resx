@@ -2472,6 +2472,7 @@ Estado: {6}
   <data name="Checking the saved result…" xml:space="preserve"><value>Comprobando el resultado guardado…</value></data>
   <data name="Cancel loading" xml:space="preserve"><value>Cancelar carga</value></data>
   <data name="Loading canceled. Retry when you are ready." xml:space="preserve"><value>Carga cancelada. Reinténtalo cuando estés listo.</value></data>
+  <data name="The cost could not be checked. Retry with your current choices." xml:space="preserve"><value>No se pudo comprobar el coste. Vuelve a intentarlo con las opciones elegidas.</value></data>
   <data name="Magic could not be checked. Retry to reload this runner." xml:space="preserve"><value>No se pudo comprobar la Magia. Reinténtalo para recargar este runner.</value></data>
   <data name="This runner changed or Magic is unavailable. Reload to continue." xml:space="preserve"><value>Este runner ha cambiado o la Magia no está disponible. Recarga para continuar.</value></data>
   <data name="This runner needs campaign authorization. Magic changes are unavailable here." xml:space="preserve"><value>Este runner necesita autorización de la campaña. Aquí no se pueden realizar cambios de Magia.</value></data>

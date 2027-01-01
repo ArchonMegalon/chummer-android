@@ -15,6 +15,7 @@ public sealed partial class CareerMagicPage : NativePageBase
     private CancellationTokenSource? _work;
     private bool _busy;
     private bool _initiationOpen;
+    private bool _retryInitiationQuote;
     private bool _cancelableRead;
     private string? _message;
     private long _render;
@@ -65,7 +66,7 @@ public sealed partial class CareerMagicPage : NativePageBase
         // A canceled return visit cannot reuse a catalog from before the page went away.
         _screen = null;
         _review = null; _initiation = null; _power = null; _target = null;
-        _initiationSelection = new(Guid.Empty); _initiationOpen = false;
+        _initiationSelection = new(Guid.Empty); _initiationOpen = false; _retryInitiationQuote = false;
         var loaded = await Coordinator.LoadCareerMagicAsync(() => Here(appearance), token);
         token.ThrowIfCancellationRequested();
         if (Here(appearance)) _screen = loaded;
@@ -85,8 +86,10 @@ public sealed partial class CareerMagicPage : NativePageBase
             catch (OperationCanceledException) { if (Here(appearance)) _message = S("Loading canceled. Retry when you are ready."); }
             catch (Exception error) when (error is not OutOfMemoryException)
             {
-                if (Here(appearance)) _message = S(FamilyText("Magic could not be checked. Retry to reload this runner.",
-                    "Resonance could not be checked. Retry to reload this runner."));
+                if (Here(appearance)) _message = S(_retryInitiationQuote
+                    ? "The cost could not be checked. Retry with your current choices."
+                    : FamilyText("Magic could not be checked. Retry to reload this runner.",
+                        "Resonance could not be checked. Retry to reload this runner."));
             }
             finally
             {

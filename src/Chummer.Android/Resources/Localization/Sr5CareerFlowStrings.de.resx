@@ -1060,6 +1060,7 @@ Vorschau: {3}…</value></data>
   <data name="Checking the saved result…" xml:space="preserve"><value>Das gespeicherte Ergebnis wird geprüft…</value></data>
   <data name="Cancel loading" xml:space="preserve"><value>Laden abbrechen</value></data>
   <data name="Loading canceled. Retry when you are ready." xml:space="preserve"><value>Laden abgebrochen. Versuche es erneut, wenn du bereit bist.</value></data>
+  <data name="The cost could not be checked. Retry with your current choices." xml:space="preserve"><value>Die Kosten konnten nicht geprüft werden. Versuche es mit deiner aktuellen Auswahl erneut.</value></data>
   <data name="Magic could not be checked. Retry to reload this runner." xml:space="preserve"><value>Magie konnte nicht geprüft werden. Versuche erneut, diesen Runner zu laden.</value></data>
   <data name="This runner changed or Magic is unavailable. Reload to continue." xml:space="preserve"><value>Dieser Runner wurde geändert oder Magie ist nicht verfügbar. Lade ihn erneut.</value></data>
   <data name="This runner needs campaign authorization. Magic changes are unavailable here." xml:space="preserve"><value>Dieser Runner benötigt eine Kampagnenfreigabe. Magieänderungen sind hier nicht verfügbar.</value></data>
