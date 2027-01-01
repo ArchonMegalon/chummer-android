@@ -1308,15 +1308,15 @@ internal static partial class AfterRunAuthorityHarness
             if (result is not { Outcome: CharacterCreationFoundationOutcomes.Success, Value: { } reviewed, Blockers.Count: 0 })
             {
                 string denial = row.Key + " " + result.Outcome + " / " + string.Join(",", result.Blockers);
-                // Keeping the original skills can remove a prerequisite. A blocked
-                // review is not an alternate. Never accept a stale or missing owner
-                // as evidence that Core actually evaluated this combination.
+                // This fixture has no native language until the proposal supplies one.
+                // Only admit this specific refusal and its downstream findings.
                 Require(result.Outcome == CharacterCreationFoundationOutcomes.Invalid
                     || row.Group == StarterGroup.Skills && valid.ContainsKey(StarterGroup.Qualities)
                     && result is { Outcome: CharacterCreationFoundationOutcomes.Blocked, Value: null, Blockers.Count: > 0 }
                     && service.CampaignDraftPreparations > beforePrepare
-                    && !result.Blockers.Contains(CharacterCreationFinalizationBlockers.StaleWorkspaceRevision)
-                    && !result.Blockers.Contains("completion.android.campaign-expired")
+                    && result.Blockers.Contains(CharacterCreationSkillsBlockers.NativeLanguageRequired)
+                    && result.Blockers.All(code => code == CharacterCreationSkillsBlockers.NativeLanguageRequired
+                        || code is "creation-effective-policy-coverage-unavailable" or "creation-essence-source-validation1222")
                     && coordinator.IsCreationCompletionDraftReviewCurrent(full),
                     "Authority unavailable during independent " + denial);
                 Console.WriteLine("Excluded comparison candidate " + denial);
