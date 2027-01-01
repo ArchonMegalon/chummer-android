@@ -1321,9 +1321,36 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
         _inspectionCandidate = null; _inspectionRefused = false;
         _transferAttempt = attempt;
         _transferStatus = new(screen.Entry, original, recover ? TransferStage.Checking : TransferStage.Saving);
+        bool refreshed = false;
         try
         {
             _busy = true; _notice = null;
+            bool AttemptCurrent() => Current(generation) && ReferenceEquals(_transferAttempt, attempt);
+            bool RefreshVerifiedTransfer(NativeConditionTransferRefresh display)
+            {
+                // Called only by this original's resolver, while it still owns
+                // the activation gate. Never retain a reusable live snapshot.
+                if (!AttemptCurrent() || token.IsCancellationRequested || _recoveryAttempt is not null
+                    || !Coordinator.IsNaturalRecoveryEntryCurrent(display.Entry)
+                    || _transferStatus?.Original != original) return false;
+                if (!display.Complete)
+                {
+                    _checkedReservation = null; _completionCheck = null;
+                    if (_review is not null) Coordinator.DiscardNaturalRecoveryReview(_review);
+                    _review = null; _transferReview = null; _screen = null;
+                    _context = display.Entry; _savedOutcome = null; _notice = null;
+                    BindCampaignTime(display.Entry);
+                    _transferStatus = new(display.Entry, original, TransferStage.Saved);
+                    Refresh();
+                    return AttemptCurrent() && Coordinator.IsNaturalRecoveryEntryCurrent(display.Entry);
+                }
+                if (display.Screen is not { Pending: null, TransferPending: null } prepared
+                    || prepared.Entry != display.Entry || _context != display.Entry) return false;
+                _screen = prepared; _savedOutcome = display.SavedOutcome;
+                _campaignTime.Seed(prepared.State.Calendar.FirstOrDefault()?.Start);
+                refreshed = true;
+                return true;
+            }
             void StageChanged(NativeRecoveryStage stage)
             {
                 if (!ReferenceEquals(_transferAttempt, attempt) || !Current(generation) || !_busy) return;
@@ -1335,10 +1362,11 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
             StartRecoveryProgress(generation, token);
             Refresh();
             var result = recover
-                ? await Coordinator.RecoverRecoveryConditionTransferAsync(screen, () => Current(generation), token, StageChanged)
-                : await Coordinator.ConfirmRecoveryConditionTransferAsync(_transferReview!, () => Current(generation), token, StageChanged);
+                ? await Coordinator.RecoverRecoveryConditionTransferAsync(screen, AttemptCurrent, token, StageChanged, RefreshVerifiedTransfer)
+                : await Coordinator.ConfirmRecoveryConditionTransferAsync(_transferReview!, AttemptCurrent, token, StageChanged, RefreshVerifiedTransfer);
             if (!Current(generation) || !ReferenceEquals(_transferAttempt, attempt)) return;
-            _transferReview = null; _screen = null;
+            _transferReview = null;
+            if (!refreshed) _screen = null;
             if (result is { NotDispatched: true })
             {
                 _transferStatus = new(screen.Entry, original, TransferStage.NotDispatched);
@@ -1377,7 +1405,7 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
                 _notice = current ? null : Text("The saved runner changed. Reload to view current condition.");
             }
             else _transferStatus = new(screen.Entry, original, TransferStage.Unresolved);
-            await ReloadAsync(generation, token, refreshWhenComplete: false);
+            if (!refreshed) await ReloadAsync(generation, token, refreshWhenComplete: false);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {

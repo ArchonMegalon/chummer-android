@@ -2340,13 +2340,26 @@ internal static partial class AfterRunAuthorityHarness
             await SettledTapAsync("sr5-healing-condition-confirm");
             var confirmed = await SnapshotAsync();
             Check(probe.Submits == 1 && probe.Lookups == 1 && probe.Reviews == 1
-                && probe.LiveReads == liveReads + 2 && probe.HistoryReads == historyReads + 1
+                && probe.LiveReads == liveReads + 1 && probe.HistoryReads == historyReads + 1
                 && confirmed.Revision == original.Revision + 1 && confirmed is { Physical: 3, Stun: 1, Count: 1 },
-                "Confirm must save once, check the original once and reload once without another transaction or wound change.");
+                "Confirm must save once, check the original once and reuse its one verified live read while refreshing history.");
             CheckSettled(3, 1);
+            Check(ReferenceEquals(((NativeRecoveryScreen)screenField.GetValue(page)!).Session, probe.LastLiveRead),
+                "The automatic screen must bind the exact verified live readback.");
+            liveReads = probe.LiveReads; historyReads = probe.HistoryReads;
+            probe.LiveUnavailable = true;
+            try { await TapAsync("sr5-healing-reload"); }
+            finally { probe.LiveUnavailable = false; }
+            Check(screenField.GetValue(page) is null && probe.LiveReads == liveReads + 1
+                && probe.HistoryReads == historyReads + 1 && await SnapshotAsync() == confirmed,
+                "Explicit reload must perform a fresh read and expose its failure instead of restoring the transfer snapshot.");
 
             await RecordHealingAsync(3, 0);
+            liveReads = probe.LiveReads; historyReads = probe.HistoryReads;
             await TapAsync("sr5-healing-reload");
+            Check(probe.LiveReads == liveReads + 1 && probe.HistoryReads == historyReads + 1
+                && screenField.GetValue(page) is NativeRecoveryScreen { Session: { NeedsTransfer: true, Live.Stun: 0 } },
+                "A later explicit reload must observe newly recorded live condition.");
             await TapAsync("sr5-healing-condition-review");
             probe.DropTransferResponse = true;
             probe.OriginalUnavailable = true;
@@ -2390,9 +2403,9 @@ internal static partial class AfterRunAuthorityHarness
             liveReads = probe.LiveReads; historyReads = probe.HistoryReads;
             await SettledTapAsync("sr5-healing-condition-recover");
             Check(probe.Submits == 2 && probe.Lookups == 3 && probe.Reviews == 2
-                && probe.LiveReads == liveReads + 2 && probe.HistoryReads == historyReads + 1
+                && probe.LiveReads == liveReads + 1 && probe.HistoryReads == historyReads + 1
                 && await SnapshotAsync() == committed,
-                "Check original result must do one lookup and one reload without resubmitting or changing saved wounds or receipts.");
+                "Check original result must reuse its one exact readback and read history without resubmitting or changing saved wounds or receipts.");
             CheckSettled(3, 0);
 
             await RecordHealingAsync(2, 0);
@@ -2402,6 +2415,9 @@ internal static partial class AfterRunAuthorityHarness
             var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             probe.BeforeHistoryRead = () =>
             {
+                var activation = (SemaphoreSlim)typeof(RunnerSessionCoordinator)
+                    .GetField("_workspaceActivationGate", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(runtime.Coordinator)!;
+                Check(activation.CurrentCount == 0, "The post-transfer history and screen preparation must retain the resolving activation gate.");
                 reading.TrySetResult();
                 release.Task.WaitAsync(TimeSpan.FromSeconds(30)).GetAwaiter().GetResult();
             };
@@ -2763,6 +2779,50 @@ internal static partial class AfterRunAuthorityHarness
                 && IssuedElements(page).OfType<Button>().Any(b => b.AutomationId == "sr5-healing-condition-review" && b.IsEnabled)
                 && await SnapshotAsync() == hiddenSave && account.Requests == 0,
                 "Only proven absence releases the phone review. Keep live changes available without another submission.");
+
+            // A committed save still needs exact fresh readback before either
+            // settlement or the automatic display handoff is allowed.
+            probe.TransferUnavailable = false; probe.OriginalUnavailable = false;
+            await TapAsync("sr5-healing-condition-review");
+            var exactReview = (NativeConditionTransferReview)typeof(Sr5NaturalRecoveryPage)
+                .GetField("_transferReview", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page)!;
+            probe.TransformLiveRead = value => value with { CanonicalRevision = value.CanonicalRevision + 1 };
+            liveReads = probe.LiveReads; historyReads = probe.HistoryReads;
+            await TapAsync("sr5-healing-condition-confirm");
+            var mismatchedSave = await SnapshotAsync();
+            var mismatchedPending = journal.ReadTransfer(account.Owner.Capture(), runtime.Id);
+            Check(mismatchedPending is not null
+                && SessionPlayEncoding.Digest(mismatchedPending.Review) == SessionPlayEncoding.Digest(exactReview.Review)
+                && probe.LiveReads == liveReads + 1 && probe.HistoryReads == historyReads,
+                "A different saved revision must retain the exact original and skip automatic history and screen preparation.");
+            probe.TransformLiveRead = null;
+            await TapAsync("sr5-healing-reload");
+            int settledSubmits = probe.Submits;
+            foreach (string failure in new[] { "live", "canonical", "blocked", "throw" })
+            {
+                probe.TransformLiveRead = value => failure switch
+                {
+                    "live" => value with { Live = null },
+                    "canonical" => value with { Canonical = null },
+                    "blocked" => value with { Blocker = "Synthetic readback failure" },
+                    _ => throw new IOException("Synthetic readback failure")
+                };
+                liveReads = probe.LiveReads; historyReads = probe.HistoryReads;
+                int lookups = probe.Lookups;
+                await TapAsync("sr5-healing-condition-recover");
+                Check(mismatchedPending!.SameOriginal(journal.ReadTransfer(account.Owner.Capture(), runtime.Id))
+                    && probe.Submits == settledSubmits && probe.Lookups == lookups + 1
+                    && probe.LiveReads == liveReads + 1 && probe.HistoryReads == historyReads
+                    && await SnapshotAsync() == mismatchedSave,
+                    "Failed exact readback must retain the original without replay or automatic display preparation: " + failure);
+            }
+            probe.TransformLiveRead = null;
+            liveReads = probe.LiveReads; historyReads = probe.HistoryReads;
+            await SettledTapAsync("sr5-healing-condition-recover");
+            Check(probe.Submits == settledSubmits && probe.LiveReads == liveReads + 1
+                && probe.HistoryReads == historyReads + 1 && await SnapshotAsync() == mismatchedSave,
+                "Retrying original verification must read freshly once and settle without another apply.");
+            CheckSettled(1, 0);
             ui.AssertHealthy();
             Console.WriteLine("PASS one settled condition-confirm and condition-recover render, with no stale transfer publication.");
         }
@@ -2788,6 +2848,8 @@ internal static partial class AfterRunAuthorityHarness
         internal bool LiveUnavailable { get; set; }
         internal Action? BeforeLiveRead { get; set; }
         internal Action? BeforeHistoryRead { get; set; }
+        internal Func<Sr5SessionRecoveryView, Sr5SessionRecoveryView>? TransformLiveRead { get; set; }
+        internal Sr5SessionRecoveryView? LastLiveRead { get; private set; }
         internal int Submits { get; private set; }
         internal int Lookups { get; private set; }
         internal int Reviews { get; private set; }
@@ -2829,6 +2891,8 @@ internal static partial class AfterRunAuthorityHarness
                 LiveReads++;
                 BeforeLiveRead?.Invoke();
                 if (LiveUnavailable) throw new IOException("Optional condition observation unavailable.");
+                var readback = (Sr5SessionRecoveryView)method.Invoke(Inner, args)!;
+                return LastLiveRead = TransformLiveRead?.Invoke(readback) ?? readback;
             }
             if (method?.Name == nameof(ISr5SessionRecoveryBridge.ReadSavedOutcome))
             {
