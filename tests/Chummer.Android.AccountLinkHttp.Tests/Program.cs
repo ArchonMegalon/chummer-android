@@ -65,6 +65,7 @@ internal static class Program
         await MalformedCollectionsFailClosedWithoutEchoingResponseData();
         await BrowserLaunchAndFirstPollShareOperationAcrossRestartAsync();
         await ReopeningPendingLinkReusesBrowserOperationAsync();
+        await ObsoleteCallbackCannotReplaceCurrentPendingLinkAsync();
         await BrowserOpenFailureRetainsRecoverableOperationAsync();
         await CallerCancellationCannotInterruptCredentialCommitAsync();
         await StagedRecoveryQueueCanCancelBeforeCommitAsync();
@@ -1808,6 +1809,69 @@ internal static class Program
         Require(fixture.Metadata.GetRaw(PendingPollOperationKey) == originalOperation);
         Require(fixture.Metadata.GetRaw(PendingStateKey) == originalState);
         Require(fixture.Keys.Contains(fixture.Identity.Alias));
+    }
+
+    private static async Task ObsoleteCallbackCannotReplaceCurrentPendingLinkAsync()
+    {
+        LinkFixture fixture = await CreatePendingFixtureAsync();
+        using var keys = fixture.Keys;
+        fixture.Metadata.SetRaw(PendingStateKey, "synthetic-pending-B");
+        var browser = new StubSystemService();
+        int polls = 0;
+        var terminal = new RecordingHandler(request => ++polls == 1
+            ? JsonResponse("{}", HttpStatusCode.Accepted)
+            : BootstrapGrantResponse(fixture.Identity, RequestOperationId(request), alreadyClaimed: false));
+        using AndroidAccountLinkHttpTransport transport = CreateTransport(terminal);
+        AndroidAccountLinkService service = CreateService(transport, fixture, systemService: browser);
+        await service.BeginLinkAsync();
+        Require(browser.OpenedUris.Count == 1 && terminal.Requests.Count == 0);
+        Uri currentCallback = new(QueryValues(browser.OpenedUris[0])["installLinkCallbackUri"]);
+        Require(QueryValues(currentCallback)["state"] == "synthetic-pending-B");
+        await service.ResumePendingLinkAsync(callbackUri: currentCallback);
+        AndroidAccountLinkSnapshot pendingSnapshot = service.Snapshot;
+        Require(pendingSnapshot.Status == AndroidAccountLinkStatus.Pending && terminal.Requests.Count == 1);
+        IReadOnlyDictionary<string, string> pendingStorage = fixture.Metadata.Snapshot();
+        string operationId = RequestOperationId(RequireSingle(terminal.Requests));
+        int changes = 0;
+        service.Changed += (_, _) => changes++;
+
+        Uri obsoleteCallback = new("https://chummer.run/app/install-link?state=synthetic-pending-A");
+        Uri[] unboundCallbacks =
+        [
+            obsoleteCallback,
+            new UriBuilder(currentCallback) { Scheme = "http", Port = -1 }.Uri,
+            new UriBuilder(currentCallback) { Host = "unbound.invalid" }.Uri,
+            new UriBuilder(currentCallback) { Port = 444 }.Uri,
+            new UriBuilder(currentCallback) { Path = "/app/unbound" }.Uri,
+            new UriBuilder(currentCallback) { Query = "" }.Uri
+        ];
+        foreach (Uri callback in unboundCallbacks)
+        {
+            await service.ResumePendingLinkAsync(callbackUri: callback);
+            Require(ReferenceEquals(service.Snapshot, pendingSnapshot) && changes == 0);
+            Require(terminal.Requests.Count == 1 && polls == 1 && browser.OpenedUris.Count == 1);
+            IReadOnlyDictionary<string, string> retained = fixture.Metadata.Snapshot();
+            Require(retained.Count == pendingStorage.Count && pendingStorage.All(item =>
+                retained.TryGetValue(item.Key, out string? value) && value == item.Value));
+            AndroidAccountLinkKeyIdentity identity = await fixture.Authority
+                .RequirePendingIdentityAsync(fixture.Identity.InstallationId);
+            Require(identity.InstallationId == fixture.Identity.InstallationId
+                && identity.Alias == fixture.Identity.Alias && identity.PublicKey == fixture.Identity.PublicKey
+                && identity.GrantId is null && fixture.Keys.Contains(identity.Alias));
+        }
+
+        await service.ResumePendingLinkAsync(callbackUri: currentCallback);
+        Require(service.Snapshot.IsLinked && terminal.Requests.Count == 2 && polls == 2);
+        Require(RequestOperationId(terminal.Requests[1]) == operationId);
+        Require(!fixture.Metadata.Contains(PendingStateKey) && !fixture.Metadata.Contains(PendingPollOperationKey));
+        await RequireCommittedGrantAsync(fixture, "grant-after-response-loss");
+        AndroidAccountLinkSnapshot linkedSnapshot = service.Snapshot;
+        int linkedChanges = changes;
+        await service.ResumePendingLinkAsync(callbackUri: obsoleteCallback);
+        await service.ResumePendingLinkAsync(callbackUri: currentCallback);
+        Require(ReferenceEquals(service.Snapshot, linkedSnapshot) && changes == linkedChanges
+            && terminal.Requests.Count == 2 && polls == 2);
+        Console.WriteLine("PASS obsolete and unbound callbacks preserve the pending link; its matching return completes without replay");
     }
 
     private static async Task BrowserOpenFailureRetainsRecoverableOperationAsync()
@@ -3595,6 +3659,9 @@ internal static class Program
         internal bool Contains(string key) => _values.ContainsKey(key);
 
         internal string? GetRaw(string key) => _values.GetValueOrDefault(key);
+
+        internal IReadOnlyDictionary<string, string> Snapshot()
+            => new Dictionary<string, string>(_values, StringComparer.Ordinal);
 
         internal void SetRaw(string key, string value) => _values[key] = value;
     }

@@ -538,10 +538,8 @@ public sealed partial class AndroidAccountLinkService : IAndroidAccountLinkServi
 
             if (callbackUri is not null && !IsExpectedCallback(callbackUri, pendingState))
             {
-                SetSnapshot(new(
-                    AndroidAccountLinkStatus.Error,
-                    AccountText("AccountReturnRejected", "Return rejected"),
-                    AccountText("AccountStartLinkingAgain", "Start linking again from this app.")));
+                // An obsolete or unbound return says nothing about the current link.
+                // Leave its snapshot and pending operation intact for the matching return.
                 return;
             }
 
