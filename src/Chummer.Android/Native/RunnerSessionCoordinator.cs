@@ -5786,19 +5786,24 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
             && !State.IsDirty && State.SavedRevision == revision;
     }
 
-    private async Task PublishCareerNonstructuralSaveAsync(
+    internal readonly record struct CareerSaveFeedback(bool Recorded, bool MayReturn);
+
+    // A verified edit stays saved even when refreshing the next screen fails.
+    private async Task<CareerSaveFeedback> PublishCareerNonstructuralSaveAsync(
         CareerNonstructuralSaveAttempt attempt, string notice)
     {
         // Only callers holding exact durable proof enter this observation path.
         // Departure/cancellation cannot turn its outcome into permission to retry.
         try
         {
-            if (!IsCareerNonstructuralSuccessorCurrent(attempt)) return;
+            if (!IsCareerNonstructuralSuccessorCurrent(attempt)) return default;
             long feedbackContext = Volatile.Read(ref _saveFeedbackContextGeneration);
+            bool refreshed = false;
             using var postCommitBudget = new CancellationTokenSource(TimeSpan.FromSeconds(5));
             try
             {
                 await RefreshShellAfterCareerNonstructuralSaveAsync(attempt.Original, postCommitBudget.Token);
+                refreshed = true;
             }
             catch (Exception error) when (error is not OutOfMemoryException)
             {
@@ -5807,14 +5812,16 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
             if (!IsCareerNonstructuralSuccessorCurrent(attempt)
                 || Volatile.Read(ref _saveFeedbackContextGeneration) != feedbackContext
                 || State.IsDirty || State.SavedRevision != attempt.Original.ContentRevision + 1
-                || _notice is not null) return;
+                || _notice is not null) return default;
             ShowDurableSaveFeedback(new(attempt.Original.WorkspaceId!.Value, State.SavedRevision)
                 { OriginalOwner = attempt.Original.DisplayOwnerContext }, notice);
             NotifySaveFeedbackProgress();
+            return IsCareerNonstructuralSuccessorCurrent(attempt) ? new(true, refreshed) : default;
         }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
             // Lost display observations/subscribers cannot undo a verified save.
+            return default;
         }
     }
 
@@ -5843,27 +5850,29 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         CancellationToken cancellationToken = default)
         => _presenter.PrepareCareerNuyenExpenseEditAsync(cancellationToken);
 
-    public async Task ApplyCareerNuyenExpenseEditAsync(
+    public async Task<bool> ApplyCareerNuyenExpenseEditAsync(
+        CareerNuyenExpenseEditRequest request,
+        CancellationToken cancellationToken = default)
+        => (await ApplyCareerNuyenExpenseWithFeedbackAsync(request, cancellationToken)).Recorded;
+
+    internal async Task<CareerSaveFeedback> ApplyCareerNuyenExpenseWithFeedbackAsync(
         CareerNuyenExpenseEditRequest request,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
-        if (State.WorkspaceId != request.WorkspaceId
-            || State.ContentRevision != request.ExpectedContentRevision)
+        CharacterOverviewState original = State;
+        if (original.WorkspaceId != request.WorkspaceId
+            || original.ContentRevision != request.ExpectedContentRevision)
         {
             throw new InvalidOperationException(
                 "This runner changed while a Nuyen expense was open. Reopen it before saving.");
         }
 
-        CharacterOverviewState original = State;
+        CareerNonstructuralSaveAttempt attempt = BeginCareerNonstructuralSave(original);
         await _presenter.ApplyCareerNuyenExpenseEditAsync(request, cancellationToken);
-        if (State.Error is null)
-        {
-            await _presenter.SaveAsync(cancellationToken);
-        }
-        _notice = State.Error is null ? "Nuyen expense saved." : null;
-        await RefreshShellAfterCareerNonstructuralSaveAsync(original, cancellationToken);
-        NotifyChanged();
+        return await CompleteExpenseCorrectionAsync(attempt, new WorkspaceNuyenExpenseEdit(
+            request.ExpectedAvailableNuyen, request.ExpectedExpense, request.Amount,
+            request.Reason, request.ExpenseDateLocal), "Nuyen expense saved.", cancellationToken);
     }
 
     public Task<CareerKarmaExpenseEditorState?> PrepareCareerKarmaExpenseEditAsync(
@@ -5873,12 +5882,18 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
     public async Task<bool> ApplyCareerKarmaExpenseEditAsync(
         CareerKarmaExpenseEditRequest request,
         CancellationToken cancellationToken = default)
+        => (await ApplyCareerKarmaExpenseWithFeedbackAsync(request, cancellationToken)).Recorded;
+
+    internal async Task<CareerSaveFeedback> ApplyCareerKarmaExpenseWithFeedbackAsync(
+        CareerKarmaExpenseEditRequest request,
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
+        CharacterOverviewState original = State;
         string currentReasonNormalizationLanguage = DesktopLocalizationCatalog.NormalizeOrDefault(
-            State.Preferences.Language);
-        if (State.WorkspaceId != request.WorkspaceId
-            || State.ContentRevision != request.ExpectedContentRevision
+            original.Preferences.Language);
+        if (original.WorkspaceId != request.WorkspaceId
+            || original.ContentRevision != request.ExpectedContentRevision
             || !string.Equals(
                 request.ExpectedReasonNormalizationLanguage,
                 currentReasonNormalizationLanguage,
@@ -5888,38 +5903,62 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
                 "This runner changed while a Karma expense was open. Reopen it before saving.");
         }
 
-        CharacterOverviewState original = State;
+        CareerNonstructuralSaveAttempt attempt = BeginCareerNonstructuralSave(original);
         await _presenter.ApplyCareerKarmaExpenseEditAsync(request, cancellationToken);
-        bool exactMutationApplied = State.Error is null
-            && State.WorkspaceId == request.WorkspaceId
-            && request.ExpectedContentRevision < long.MaxValue
-            && State.ContentRevision == request.ExpectedContentRevision + 1
-            && State.IsDirty;
-        long appliedContentRevision = exactMutationApplied ? State.ContentRevision : 0;
-        if (exactMutationApplied)
+        return await CompleteExpenseCorrectionAsync(attempt, new WorkspaceKarmaExpenseEdit(
+            request.ExpectedAvailableKarma, request.ExpectedExpense, request.Amount,
+            request.Reason, request.ExpenseDateLocal, request.ExpectedReasonNormalizationLanguage),
+            "Karma expense saved.", cancellationToken);
+    }
+
+    private async Task<CareerSaveFeedback> CompleteExpenseCorrectionAsync(
+        CareerNonstructuralSaveAttempt attempt, WorkspaceWizardAction action,
+        string notice, CancellationToken cancellationToken)
+    {
+        CharacterOverviewState original = attempt.Original;
+        bool durable = false;
+        if (IsCareerNonstructuralSuccessorCurrent(attempt) && original.WorkspaceId is { } id)
         {
-            await _presenter.SaveAsync(cancellationToken);
+            // Typed corrections checkpoint in Core. A clean revision alone could be a
+            // different edit, and a missing or uncertain receipt cannot authorize Save.
+            var wizard = _presenter as ICharacterOverviewWizardMutationPresenter;
+            WorkspaceWizardResult? result = wizard?.LastWizardMutationResult;
+            if (result is { Applied: true, Receipt: { } receipt, Error: null })
+            {
+                long revision = original.ContentRevision;
+                Guid operation = WorkspaceWizardTransaction.OperationIdentity(id, revision, action);
+                durable = original.DisplayOwnerContext is { IsValid: true } owner
+                    && receipt.OwnerId == owner.Owner.NormalizedValue && receipt.OperationId == operation
+                    && receipt.PreviousRevision == revision && receipt.CommittedRevision == revision + 1
+                    && receipt.CommandDigest == WorkspaceWizardTransaction.RequestDigest(new(id, revision, operation, action))
+                    && WorkspaceWizardTransaction.ValidLedger(id, revision + 1, [receipt])
+                    && !State.IsDirty && State.SavedRevision == revision + 1;
+            }
+            // A legacy replacement leaves a dirty successor. The concrete
+            // presenter clears the result on Legacy and retains its pre-dispatch
+            // sentinel when the client has no wizard interface at all.
+            else if (State.IsDirty && (wizard is null || wizard.WizardMutationDispatched
+                && (result is null || _client is not IWorkspaceWizardMutationClient
+                    && _presenter is CharacterOverviewPresenter
+                    && result is { Outcome: WorkspaceWizardOutcome.Rejected, Receipt: null })))
+            {
+                durable = await SaveExactCareerNonstructuralSuccessorAsync(attempt, cancellationToken);
+            }
         }
 
-        bool durableState = exactMutationApplied
-            && State.Error is null
-            && State.WorkspaceId == request.WorkspaceId
-            && State.ContentRevision == appliedContentRevision
-            && State.SavedRevision == appliedContentRevision
-            && !State.IsDirty;
-        NativeWorkspaceAuthoritySnapshot? authority = durableState
+        NativeWorkspaceAuthoritySnapshot? authority = durable && IsCareerNonstructuralSuccessorCurrent(attempt)
             ? await TryRefreshWorkspaceAuthorityAsync(
-                expectedWorkspaceId: request.WorkspaceId,
+                expectedWorkspaceId: original.WorkspaceId,
                 expectedPayloadSha256: null,
-                cancellationToken)
+                cancellationToken, expectedOwner: original.DisplayOwnerContext)
             : null;
-        bool persisted = durableState
-            && (!AndroidE2EAuthority.Enabled
-                || authority is not null && authority.Matches(State));
-        _notice = persisted ? "Karma expense saved." : null;
-        await RefreshShellAfterCareerNonstructuralSaveAsync(original, cancellationToken);
+        if (durable && (!AndroidE2EAuthority.Enabled || authority is not null && authority.Matches(State)))
+            return await PublishCareerNonstructuralSaveAsync(attempt, notice);
+
+        if (IsCareerNonstructuralSuccessorCurrent(attempt))
+            await RefreshShellAfterCareerNonstructuralSaveAsync(original, cancellationToken);
         NotifyChanged();
-        return persisted;
+        return default;
     }
 
     public Task<CareerCalendarEditorState?> PrepareCareerCalendarEditAsync(

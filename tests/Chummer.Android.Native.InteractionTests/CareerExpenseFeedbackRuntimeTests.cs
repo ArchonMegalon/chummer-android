@@ -21,7 +21,7 @@ internal static partial class AfterRunAuthorityHarness
             foreach (string currency in new[] { "karma", "nuyen" })
             foreach (string scenario in new[]
             {
-                "saved", "departure", "shell-failure", "owner-aba-before", "owner-aba-during",
+                "saved", "departure", "modal-during-save", "shell-failure", "owner-aba-before", "owner-aba-during",
                 "review-confirm", "review-cancel", "review-amount", "review-reason",
                 "review-date", "review-date-cleared", "review-time", "review-input-aba", "review-selection",
                 "review-selection-aba", "review-selection-cleared", "review-owner-aba",
@@ -30,6 +30,8 @@ internal static partial class AfterRunAuthorityHarness
             })
             {
                 NativePageBase? page = null;
+                ContentPage? modal = null;
+                Task? presentingModal = null;
                 bool observing = false;
                 int pendingObservations = 0;
                 int shellListsAfterSave = 0;
@@ -50,6 +52,13 @@ internal static partial class AfterRunAuthorityHarness
                             "Pending expense edit allows editing or another submission.");
                         ((IButtonController)gain!).SendClicked();
                         if (scenario == "departure") IssuedPageLifecycle(page!, "OnDisappearing");
+                        if (scenario == "modal-during-save")
+                        {
+                            modal = new ContentPage();
+                            presentingModal = page!.Navigation.PushModalAsync(modal, animated: false);
+                            Require(ReferenceEquals(page.Navigation.ModalStack.LastOrDefault(), modal),
+                                "The modal must cover the editor before the save completes.");
+                        }
                         if (scenario == "owner-aba-during")
                         {
                             OwnerScope original = owners.Current;
@@ -341,11 +350,23 @@ internal static partial class AfterRunAuthorityHarness
                     "Booking did not show bounded save feedback or left its spinner active.");
                 Require(navigation.Navigation.NavigationStack.Count == (scenario is "saved" or "review-confirm" or "review-cancel" ? 1 : 2),
                     "Booking failed to continue, or a late completion navigated a departed/failed page.");
-                var after = store.Get(runtime.Id).Value!;
+                if (scenario == "modal-during-save")
+                {
+                    await presentingModal!;
+                    Require(modal is not null && ReferenceEquals(page.Navigation.ModalStack.LastOrDefault(), modal)
+                        && ReferenceEquals(navigation.Navigation.NavigationStack.LastOrDefault(), page),
+                        "A late save dismissed or replaced the covering page or its editor.");
+                    await page.Navigation.PopModalAsync(animated: false);
+                }
+                if (scenario is "modal-during-save" or "shell-failure")
+                    Require(page.Content is Label saved && saved.Text == Sr5CareerFlowStrings.Text(
+                        "Entry saved. Return to Career to continue.") && !gain.IsEnabled,
+                        "An exact saved correction left a retry prompt on the retained editor.");
+                var after = new FileWorkspaceStore(runtime.StateDirectory).Get(runtime.Id).Value!;
                 ((IButtonController)gain).SendClicked();
                 await ui.DrainDispatchedAsyncVoidAsync();
                 RequireSameRewardDocument(after, store.Get(runtime.Id).Value!);
-                if (scenario is not ("shell-failure" or "owner-aba-during"))
+                if (scenario != "owner-aba-during")
                 {
                     var oldXml = XElement.Parse(before.Document.Content);
                     var savedXml = XElement.Parse(after.Document.Content);

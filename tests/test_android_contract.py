@@ -3154,6 +3154,41 @@ class AndroidContractTests(unittest.TestCase):
         self.assertIn("enteredAmount * percent / 100m", rules)
         self.assertIn("decimal.ToInt32(nuyenAmount / conversionRate)", rules)
 
+    def _check_expense_correction(self, currency, coordinator, page):
+        begin = coordinator.index(f"internal async Task<CareerSaveFeedback> ApplyCareer{currency}ExpenseWithFeedbackAsync")
+        route = coordinator[begin:coordinator.index("\n    }", begin)]
+        guard = route.index("original.ContentRevision != request.ExpectedContentRevision")
+        attempt = route.index("BeginCareerNonstructuralSave(original)", guard)
+        mutation = route.index(f"_presenter.ApplyCareer{currency}ExpenseEditAsync", attempt)
+        if currency == "Karma":
+            self.assertIn("request.ExpectedReasonNormalizationLanguage", route[guard:mutation])
+        self.assertIn(f"CompleteExpenseCorrectionAsync(attempt, new Workspace{currency}ExpenseEdit(", route[mutation:])
+        self.assertNotIn("_presenter.SaveAsync", route)
+        start = coordinator.index("private async Task<CareerSaveFeedback> CompleteExpenseCorrectionAsync(")
+        finish = coordinator[start:coordinator.index("\n    }", start)]
+        for token in ("IsCareerNonstructuralSuccessorCurrent(attempt)", "WorkspaceWizardTransaction.RequestDigest",
+                      "WorkspaceWizardTransaction.ValidLedger", "receipt.OwnerId == owner.Owner.NormalizedValue",
+                      "receipt.OperationId == operation", "receipt.CommittedRevision == revision + 1",
+                      "!State.IsDirty && State.SavedRevision == revision + 1"):
+            self.assertIn(token, finish)
+        save = finish.index("SaveExactCareerNonstructuralSuccessorAsync", finish.index("else if (State.IsDirty"))
+        authority = finish.index("TryRefreshWorkspaceAuthorityAsync", save)
+        authority_match = finish.index("authority.Matches(State)", authority)
+        self.assertIn("PublishCareerNonstructuralSaveAsync", finish[authority_match:])
+        start = coordinator.index("private async Task<bool> SaveExactCareerNonstructuralSuccessorAsync(")
+        persistence = coordinator[start:coordinator.index("\n    }", start)]
+        self.assertIn("persistence.SaveAsync(", persistence)
+        self.assertIn("owner, workspaceId, revision, cancellationToken", persistence)
+        self.assertIn("receipt.ContentRevision == revision && receipt.SavedRevision == revision", persistence)
+        self.assertIn("Coordinator.SaveFeedbackContext.Selection == _selection", page)
+        self.assertIn(f"await Coordinator.ApplyCareer{currency}ExpenseWithFeedbackAsync(request)", page)
+        self.assertIn("_recorded = feedback.Recorded && MatchesSavedEntry()", page)
+        self.assertIn("_recorded && feedback.MayReturn && IsCurrentAppearanceGeneration(appearance)", page)
+        self.assertIn("_recorded && MatchesSavedEntry()", page)
+        self.assertIn("MatchesRevision(_editor.ContentRevision + 1)", page)
+        self.assertIn("Coordinator.State.SavedRevision == Coordinator.State.ContentRevision", page)
+        self.assertIn("Navigation.ModalStack.Count == 0", page[page.index("if (_recorded"):])
+
     def test_phone_nuyen_expense_edit_is_guid_revision_and_atomic_persistence_bound(self) -> None:
         page = (PROJECT / "Native" / "CareerNuyenExpensePage.cs").read_text(encoding="utf-8")
         build = (PROJECT / "Native" / "BuildPage.cs").read_text(encoding="utf-8")
@@ -3175,14 +3210,14 @@ class AndroidContractTests(unittest.TestCase):
             'AutomationId = "career-nuyen-expense-date"',
             'AutomationId = "career-nuyen-expense-time"',
             'AutomationId = "career-nuyen-expense-save"',
-            "_selected.AmountEditable",
+            "_amount.IsEnabled = current && _selected is { AmountEditable: true }",
         ):
             self.assertIn(token, page)
         self.assertIn('automationId: "build-career-nuyen-expenses"', build)
         self.assertIn("new CareerNuyenExpensePage", build)
         self.assertIn("PrepareCareerNuyenExpenseEditAsync", coordinator + presenter)
         self.assertIn("ApplyCareerNuyenExpenseEditAsync", coordinator + presenter)
-        self.assertIn("_presenter.SaveAsync", coordinator)
+        self._check_expense_correction("Nuyen", coordinator, page)
         self.assertIn("ExpectedContentRevision", request + presenter)
         self.assertIn("CharacterCareerNuyenExpenseEntry ExpectedExpense", request)
         self.assertIn('ReadRequiredGuid(expense, "guid")', request)
@@ -3225,7 +3260,7 @@ class AndroidContractTests(unittest.TestCase):
             'AutomationId = "career-karma-expense-time"',
             'AutomationId = "career-karma-expense-save-progress"',
             'AutomationId = "career-karma-expense-save"',
-            "_amount.IsEnabled = current && _selected.AmountEditable",
+            "_amount.IsEnabled = current && _selected is { AmountEditable: true }",
             "CharacterCareerKarmaExpenseEditRules.TryEdit",
             "_editor.ReasonNormalizationLanguage",
             "Coordinator.State.Preferences.Language",
@@ -3249,44 +3284,14 @@ class AndroidContractTests(unittest.TestCase):
         self.assertIn("ExpectedContentRevision", request + coordinator)
         self.assertIn("ExpectedReasonNormalizationLanguage", request + coordinator)
         self.assertIn("_editor.ReasonNormalizationLanguage", page)
-        self.assertIn("State.Preferences.Language", coordinator)
+        route_start = coordinator.index("internal async Task<CareerSaveFeedback> ApplyCareerKarmaExpenseWithFeedbackAsync")
+        locale_guard = coordinator.index("original.Preferences.Language", route_start)
+        self.assertLess(locale_guard, coordinator.index("BeginCareerNonstructuralSave(original)", route_start))
         self.assertIn("DesktopLocalizationCatalog.NormalizeOrDefault", page + coordinator)
         self.assertIn("KarmaUndoTypeElementPresent", request + rules)
         self.assertIn("RawKarmaUndoType", request + rules)
 
-        guard = coordinator.index(
-            "State.ContentRevision != request.ExpectedContentRevision",
-            coordinator.index("ApplyCareerKarmaExpenseEditAsync"),
-        )
-        mutation = coordinator.index(
-            "_presenter.ApplyCareerKarmaExpenseEditAsync",
-            guard,
-        )
-        locale_guard = coordinator.index(
-            "request.ExpectedReasonNormalizationLanguage",
-            guard,
-        )
-        mutation_postcondition = coordinator.index(
-            "State.ContentRevision == request.ExpectedContentRevision + 1",
-            mutation,
-        )
-        save = coordinator.index("_presenter.SaveAsync", mutation_postcondition)
-        durable_postcondition = coordinator.index(
-            "State.ContentRevision == appliedContentRevision",
-            save,
-        )
-        self.assertLess(guard, mutation)
-        self.assertLess(locale_guard, mutation)
-        self.assertLess(mutation, mutation_postcondition)
-        self.assertLess(mutation_postcondition, save)
-        self.assertLess(save, durable_postcondition)
-        self.assertIn("State.SavedRevision == appliedContentRevision", coordinator[durable_postcondition:])
-        self.assertIn("&& !State.IsDirty", coordinator[durable_postcondition:])
-        authority = coordinator.index("TryRefreshWorkspaceAuthorityAsync", durable_postcondition)
-        authority_match = coordinator.index("authority.Matches(State)", authority)
-        self.assertLess(durable_postcondition, authority)
-        self.assertLess(authority, authority_match)
-        self.assertIn("_recorded = persisted &&", page)
+        self._check_expense_correction("Karma", coordinator, page)
         self.assertNotIn("{expense.ExpenseId:D}", page)
         locale_page_guard = page.index("_editor.ReasonNormalizationLanguage")
         page_request = page.rindex("_editor.ReasonNormalizationLanguage")
