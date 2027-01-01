@@ -1302,13 +1302,25 @@ internal static partial class AfterRunAuthorityHarness
         var rejected = new List<string>();
         foreach (var row in groups.Where(row => changed.HasFlag(row.Group)).Take(2))
         {
+            int beforePrepare = service.CampaignDraftPreparations;
             var result = await coordinator.ReviewSelectedDraftAsync(proposal, row.Group, CancellationToken.None)
                 .WaitAsync(TimeSpan.FromSeconds(CompletionRoundLimits.MaximumCompleteSeconds));
             if (result is not { Outcome: CharacterCreationFoundationOutcomes.Success, Value: { } reviewed, Blockers.Count: 0 })
             {
-                Require(result.Outcome == CharacterCreationFoundationOutcomes.Invalid,
-                    "Authority unavailable during independent " + row.Key + " review: " + result.Outcome);
-                rejected.Add(row.Key + ": " + result.Outcome + " / " + string.Join(",", result.Blockers));
+                string denial = row.Key + " " + result.Outcome + " / " + string.Join(",", result.Blockers);
+                // Keeping the original skills can remove a prerequisite. A blocked
+                // review is not an alternate. Never accept a stale or missing owner
+                // as evidence that Core actually evaluated this combination.
+                Require(result.Outcome == CharacterCreationFoundationOutcomes.Invalid
+                    || row.Group == StarterGroup.Skills && valid.ContainsKey(StarterGroup.Qualities)
+                    && result is { Outcome: CharacterCreationFoundationOutcomes.Blocked, Value: null, Blockers.Count: > 0 }
+                    && service.CampaignDraftPreparations > beforePrepare
+                    && !result.Blockers.Contains(CharacterCreationFinalizationBlockers.StaleWorkspaceRevision)
+                    && !result.Blockers.Contains("completion.android.campaign-expired")
+                    && coordinator.IsCreationCompletionDraftReviewCurrent(full),
+                    "Authority unavailable during independent " + denial);
+                Console.WriteLine("Excluded comparison candidate " + denial);
+                rejected.Add(denial);
                 continue;
             }
             var selections = originalRequest.Selections;
