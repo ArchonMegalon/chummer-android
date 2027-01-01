@@ -728,24 +728,41 @@ public sealed partial class RunnerSessionCoordinator
         // Recheck within the queued journal work, then again before dispatch. Core
         // still owns owner leases, target/revision checks and the single publication.
         SetPortableConfirmationStatus(portable, PhoneStrings.Get("PortableImportPreparingSave", "Preparing to save the runner…"));
-        var identity = await Task.Run(() =>
-        {
-            ct.ThrowIfCancellationRequested();
-            if (!portable.IsCurrent) throw new OperationCanceledException();
-            return _ruleEnvironmentJournal!.RecordRestore(owner, core.Transfer, core.OperationId, core.AdmissionDigest, decision, portableImport: selection);
-        }, ct);
-        _portablePendingRestores[key] = identity;
-        SetPortableConfirmationStatus(portable, PhoneStrings.Get("PortableImportCheckingSaving", "Checking frozen rules and saving the runner locally…"));
-        if (ct.IsCancellationRequested || !portable.IsCurrent)
-        {
-            // We have not called Core: this is a known non-dispatch, not an unknown result.
-            var canceled = new WorkspaceContinuationRestoreResult(WorkspaceContinuationRestoreOutcome.Canceled);
-            var retirement = await RetirePortableRestoreAsync(owner, identity);
-            return retirement == RestoreJournalRetirement.Completed ? canceled : RestoreRetirementPending(canceled, retirement);
-        }
-        var result = await _ruleEnvironments!.ConfirmAsync(owner, core, true, ct);
+        AndroidRuleEnvironmentTransferJournal.PendingRestore identity;
+        WorkspaceContinuationRestoreResult result;
         if (decision is not null)
-            result = ReconcileRuleUpdateResult(result, identity, core.Transfer, recovering: false);
+        {
+            if (_account is not AndroidAccountLinkService account) return new(WorkspaceContinuationRestoreOutcome.Unavailable);
+            SetPortableConfirmationStatus(portable, PhoneStrings.Get("PortableImportCheckingSaving", "Checking frozen rules and saving the runner locally…"));
+            var attempt = await ConfirmAmendmentAsync(account, _ruleEnvironmentJournal!, owner, core.Transfer, core.OperationId,
+                core.AdmissionDigest, null, () => portable.IsCurrent, original =>
+                {
+                    _portablePendingRestores[key] = original;
+                    return _ruleEnvironments!.ConfirmAsync(owner, core, true, ct);
+                }, ct);
+            if (attempt.Identity is null) return attempt.Result;
+            identity = attempt.Identity;
+            result = ReconcileRuleUpdateResult(attempt.Result, identity, core.Transfer, recovering: false);
+        }
+        else
+        {
+            identity = await Task.Run(() =>
+            {
+                ct.ThrowIfCancellationRequested();
+                if (!portable.IsCurrent) throw new OperationCanceledException();
+                return _ruleEnvironmentJournal!.RecordRestore(owner, core.Transfer, core.OperationId, core.AdmissionDigest, portableImport: selection);
+            }, ct);
+            _portablePendingRestores[key] = identity;
+            SetPortableConfirmationStatus(portable, PhoneStrings.Get("PortableImportCheckingSaving", "Checking frozen rules and saving the runner locally…"));
+            if (ct.IsCancellationRequested || !portable.IsCurrent)
+            {
+                // We have not called Core: this is a known non-dispatch, not an unknown result.
+                var canceled = new WorkspaceContinuationRestoreResult(WorkspaceContinuationRestoreOutcome.Canceled);
+                var retirement = await RetirePortableRestoreAsync(owner, identity);
+                return retirement == RestoreJournalRetirement.Completed ? canceled : RestoreRetirementPending(canceled, retirement);
+            }
+            result = await _ruleEnvironments!.ConfirmAsync(owner, core, true, ct);
+        }
         bool knownUnapplied = result.Receipt is null && result.RuleUpdate is null
             && result.Outcome is WorkspaceContinuationRestoreOutcome.Conflict or WorkspaceContinuationRestoreOutcome.Rejected
                 or WorkspaceContinuationRestoreOutcome.ReviewExpired or WorkspaceContinuationRestoreOutcome.Canceled;

@@ -440,7 +440,7 @@ public sealed partial class RunnerSessionCoordinator
                     return new(new(WorkspaceContinuationRestoreOutcome.Conflict), null);
                 if (!IsContinuationSelectionCurrent(review.Owner, review.Selection))
                     return new(new(WorkspaceContinuationRestoreOutcome.Conflict), null);
-                result = await ConfirmRuleEnvironmentAsync(review.Owner, privateReview, ct, review.RemoteSelection);
+                result = await ConfirmRuleEnvironmentAsync(review.Owner, review.Selection, privateReview, ct, review.RemoteSelection);
             }
             else result = review.Result.Outcome == WorkspaceContinuationRestoreOutcome.AlreadyCurrent
                 ? review.Result
@@ -619,8 +619,58 @@ public sealed partial class RunnerSessionCoordinator
         };
     }
 
+    // Only the thread that just created this entry can prove that Core has not
+    // seen it yet. A restart, a missing receipt or a canceled Core task cannot.
+    internal static Task<(AndroidRuleEnvironmentTransferJournal.PendingRestore? Identity, WorkspaceContinuationRestoreResult Result)>
+        ConfirmAmendmentAsync(AndroidAccountLinkService account, AndroidRuleEnvironmentTransferJournal journal,
+            OwnerContextStamp owner, WorkspaceRuleEnvironmentTransfer transfer, Guid operation, string admission,
+            AndroidWorkspaceContinuationItem? remote, Func<bool> isCurrent,
+            Func<AndroidRuleEnvironmentTransferJournal.PendingRestore, Task<WorkspaceContinuationRestoreResult>> confirm,
+            CancellationToken ct)
+    {
+        return Task.Run(PrepareAndConfirmAsync, ct);
+
+        async Task<(AndroidRuleEnvironmentTransferJournal.PendingRestore?, WorkspaceContinuationRestoreResult)> PrepareAndConfirmAsync()
+        {
+            var authority = new AndroidAccountOwnerContextAccessor(account);
+            AndroidRuleEnvironmentTransferJournal.PendingRestore original;
+            using (var wait = CancellationTokenSource.CreateLinkedTokenSource(ct))
+            {
+                wait.CancelAfter(TimeSpan.FromSeconds(2));
+                IOwnerContextLease? lease;
+                try
+                {
+                    if (!authority.TryAcquireForImport(owner, wait.Token, out lease))
+                        return (null, new(WorkspaceContinuationRestoreOutcome.Conflict, ReopenRequired: true));
+                }
+                catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+                {
+                    return (null, new(WorkspaceContinuationRestoreOutcome.Unavailable, Blockers: ["restore-journal-owner-busy"]));
+                }
+                using (lease)
+                {
+                    if (!isCurrent() || ct.IsCancellationRequested)
+                        return (null, new(WorkspaceContinuationRestoreOutcome.Canceled));
+                    original = journal.RecordRestore(owner, transfer, operation, admission, RuleUpdateDecision, remote);
+                    if (!isCurrent() || ct.IsCancellationRequested)
+                    {
+                        var canceled = new WorkspaceContinuationRestoreResult(WorkspaceContinuationRestoreOutcome.Canceled);
+                        try { journal.CompleteRestore(owner, transfer.Binding.WorkspaceId, operation, admission, expected: original); }
+                        catch (Exception error) when (error is not OutOfMemoryException)
+                        { return (null, RestoreRetirementPending(canceled, ClassifyRestoreRetirementFailure(error))); }
+                        return (null, canceled);
+                    }
+                }
+            }
+
+            // Release the synchronous credential lease on this thread. Core
+            // acquires its own lease. Every outcome from here needs Core proof.
+            return (original, await confirm(original).ConfigureAwait(false));
+        }
+    }
+
     private async Task<WorkspaceContinuationRestoreResult> ConfirmRuleEnvironmentAsync(OwnerContextStamp owner,
-        IWorkspaceRuleEnvironmentReview review, CancellationToken ct, AndroidWorkspaceContinuationItem? selected = null)
+        WorkspaceSessionState selection, IWorkspaceRuleEnvironmentReview review, CancellationToken ct, AndroidWorkspaceContinuationItem? selected)
     {
         var pending = await Task.Run(() => _ruleEnvironmentJournal!.ReadRestore(owner, review.Transfer.Binding.WorkspaceId), ct);
         if (pending is not null) return await RecoverSavedRestoreAsync(owner, pending, ct);
@@ -628,11 +678,26 @@ public sealed partial class RunnerSessionCoordinator
         Guid operation = review.OperationId;
         if (operation == Guid.Empty || review.AdmissionDigest is null) return review.Result;
         string? decision = review.UpdatePreview is null ? null : RuleUpdateDecision;
-        var original = await Task.Run(() => _ruleEnvironmentJournal!.RecordRestore(owner, review.Transfer,
-            operation, review.AdmissionDigest, decision, _continuationRoaming is null ? null : selected), ct);
-        var result = await _ruleEnvironments!.ConfirmAsync(owner, review, true, ct);
+        var remote = _continuationRoaming is null ? null : selected;
+        AndroidRuleEnvironmentTransferJournal.PendingRestore original;
+        WorkspaceContinuationRestoreResult result;
         if (decision is not null)
-            result = ReconcileRuleUpdateResult(result, original, review.Transfer, recovering: false);
+        {
+            if (_account is not AndroidAccountLinkService account) return new(WorkspaceContinuationRestoreOutcome.Unavailable);
+            var attempt = await ConfirmAmendmentAsync(account, _ruleEnvironmentJournal!, owner, review.Transfer, operation,
+                review.AdmissionDigest, remote, () => !_lifetime.IsCancellationRequested && IsContinuationSelectionCurrent(owner, selection),
+                _ => _ruleEnvironments!.ConfirmAsync(owner, review, true, ct), ct);
+            if (attempt.Identity is null) return attempt.Result;
+            original = attempt.Identity;
+            result = ReconcileRuleUpdateResult(attempt.Result, original, review.Transfer, recovering: false);
+        }
+        else
+        {
+            original = await Task.Run(() => _ruleEnvironmentJournal!.RecordRestore(owner, review.Transfer, operation,
+                review.AdmissionDigest, remote: remote), ct);
+            result = await _ruleEnvironments!.ConfirmAsync(owner, review, true, ct);
+        }
+
         // Core's ordinary restore returns these explicit refusals only before
         // workspace publication. Keeping their journal forever would turn a
         // known conflict/rejection into RecoveryProofMissing on every later
