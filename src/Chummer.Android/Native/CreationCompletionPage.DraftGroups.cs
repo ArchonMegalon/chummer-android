@@ -8,13 +8,17 @@ public sealed partial class CreationCompletionPage
     private StarterGroup _excludedGroups;
     private bool Includes(StarterGroup group) => (_excludedGroups & group) == 0;
 
-    private void RenderDraftGroups(CompletionAssistantProposal proposal, long appearance, long render)
+    private void PrepareDraftGroups(CompletionAssistantProposal proposal)
     {
         if (!ReferenceEquals(proposal, _groupProposal))
         {
             _groupProposal = proposal;
             _excludedGroups = StarterGroup.None;
         }
+    }
+
+    private void RenderDraftGroups(CompletionAssistantProposal proposal, long appearance, long render)
+    {
         var changes = Coordinator.ChangedStarterGroups(proposal);
         if (changes == StarterGroup.None) return;
         _body.Add(NativeTheme.Eyebrow(Copy("Draft.Groups", "Choose what to apply")));
@@ -50,6 +54,7 @@ public sealed partial class CreationCompletionPage
             {
                 if (!Current(appearance, render) || !box.IsEnabled || _busy || _confirming || _applyStarted
                     || !_body.Contains(row) || !ReferenceEquals(_proposal, proposal) || args.Value == Includes(group)) return;
+                ForgetStarterPlans();
                 _excludedGroups = args.Value ? _excludedGroups & ~group : _excludedGroups | group;
                 Coordinator.RetireUnappliedDraftReview(_draftReview);
                 _draftReview = null;

@@ -1,11 +1,20 @@
 using System.Text.Json;
 using Chummer.Android.Native;
 using Chummer.Contracts.Characters;
+using Chummer.Presentation.Creation;
 
 internal static class RookSubjectTests
 {
     public static void Run()
     {
+        StarterAlternatives();
+        var culture = System.Globalization.CultureInfo.CurrentUICulture;
+        try
+        {
+            System.Globalization.CultureInfo.CurrentUICulture = System.Globalization.CultureInfo.GetCultureInfo("en-US");
+            SkillExplanations();
+        }
+        finally { System.Globalization.CultureInfo.CurrentUICulture = culture; }
         CharacterCreationLegalOption elf = Option("heritage-elf", "Elf", false);
         CharacterCreationLegalOption dwarf = Option("heritage-dwarf", "Dwarf", true);
         CharacterCreationWizardSnapshot snapshot = Snapshot(elf, dwarf, Option("D", "D", false));
@@ -128,6 +137,176 @@ internal static class RookSubjectTests
             Has(answer, "Projection.Blocked", "Life Modules authoritative blocker was lost.");
         }
     }
+
+    private static void StarterAlternatives()
+    {
+        foreach (var changes in Enumerable.Range(0, 16).Select(mask => (StarterGroup)mask))
+        foreach (bool otherChanges in new[] { false, true })
+        {
+            var options = CreationCompletionPage.AlternativeStarterPlans(changes, otherChanges);
+            int count = System.Numerics.BitOperations.PopCount((uint)changes);
+            Check(options.Length == (count == 1 && !otherChanges ? 0 : Math.Min(count, 2))
+                && options.Distinct().Count() == options.Length
+                && options.All(group => group != StarterGroup.None && changes.HasFlag(group)
+                    && (otherChanges || changes != group)),
+                "Only distinct alternatives with remaining suggestions may be offered.");
+        }
+        Check(CreationCompletionPage.AlternativeStarterPlans(
+                StarterGroup.Attributes | StarterGroup.Qualities | StarterGroup.Skills, false)
+            .SequenceEqual(new[] { StarterGroup.Qualities, StarterGroup.Attributes }),
+            "Prefer alternatives retaining primary skill recommendations.");
+    }
+
+    private static void SkillExplanations()
+    {
+        const string con = "6d7f48d3-84a1-4fce-90d3-58d566f70fa6";
+        const string negotiation = "729c9cee-ef8f-492d-aa7f-17ec1bc3816e";
+        var first = Skill(con, "Con", 3);
+        var second = Skill(negotiation, "Negotiation", 4);
+        var review = SkillReview(first, second);
+        var proposal = SkillProposal(negotiation) with
+        {
+            Evaluation = new(CharacterCreationFoundationOutcomes.Success,
+                new(null!, review.Request.Selections, null, null, null, null, review, [], "plan"), [])
+        };
+        string Explain(CompletionAssistantProposal p, CharacterCreationCompletionReview r)
+            => string.Join(" ", StarterRookSkills.Explain(p, r));
+        var summary = CreationCompletionPage.StarterExplanation(proposal, review, StarterGroup.None);
+        Check(summary.Children[0] is Microsoft.Maui.Controls.Grid header
+            && header.Children[0] is Microsoft.Maui.Controls.Label
+                { Text: "Why this plan?", AutomationId: "creation-completion-rook-heading" }
+            && header.Children[1] is Microsoft.Maui.Controls.Label { Text: "Rook" },
+            "Rook must lead the suggestion with a visible Why this plan? heading.");
+        var reason = (Microsoft.Maui.Controls.Label)summary.Children[1];
+        Has(reason.Text, "Negotiation", "Show the actual primary skill before other details.");
+        var changed = CreationCompletionPage.StarterExplanation(proposal, review with
+            { Balances = review.Balances with { RemainingCreationKarma = 13 } }, StarterGroup.Qualities);
+        Check(((Microsoft.Maui.Controls.Label)changed.Children[1]).Text != reason.Text,
+            "An alternative must explain the difference from the full suggestion.");
+        Has(((Microsoft.Maui.Controls.Label)changed.Children.Last()).Text, "13", "Use the selected plan’s budget.");
+        Check(changed.Children.OfType<Microsoft.Maui.Controls.Label>().Any(l => l.Text.Contains("10 more Karma")),
+            "Describe the difference between the two reviewed balances.");
+        string answer = Explain(proposal, review);
+        Check(answer.StartsWith("Your primary skill, Negotiation, is rated 4", StringComparison.Ordinal),
+            "Typed primary skill must outrank the first role goal.");
+        Has(answer, "Charisma 5", "Use the selected review's current linked attribute.");
+        Has(answer, "Con 3 also uses Charisma", "Shared attributes must come from exact projections.");
+        Has(answer, "4 skill points and 2 Karma", "Quote projection costs without recomputing.");
+        Lacks(answer, negotiation, "Do not expose raw source identities.");
+        Lacks(answer, "dice", "Do not invent dice or specialization bonuses.");
+        Check(StarterRookSkills.Explain(proposal, review).Count <= 3, "Keep explanations short.");
+
+        var target = new CompletionSuggestion(new(CompletionChoiceDomain.ActiveSkill, negotiation),
+            6, "private-reason", CompletionChoiceOrigin.AcceptedAssistant,
+            CompletionSuggestionState.TargetMet, 99);
+        var targeted = proposal with { Suggestions = [target] };
+        answer = Explain(targeted, review);
+        Has(answer, "is rated 4", "A stale proposal cannot supply the selected rating.");
+        Has(answer, "below its proposed target of 6", "Re-evaluate targets against the selected review.");
+        Lacks(answer, "99", "Never render stale evaluated ratings.");
+        Lacks(answer, "private-reason", "Do not render model or reason-key prose.");
+        Lacks(Explain(targeted with { Suggestions = [target, target] }, review), "target of",
+            "Duplicate targets are ambiguous.");
+        Lacks(Explain(targeted with { Suggestions = [target with
+        { Choice = new(CompletionChoiceDomain.KnowledgeSkill, negotiation) }] }, review), "target of",
+            "Target identities include their domain.");
+
+        var neutral = proposal with { Intent = proposal.Intent with { RolePriority = null } };
+        var rigger = neutral with { Intent = neutral.Intent with { ArchetypeId = "rigger" } };
+        var pilot = Skill("ae91a8a6-80e7-4f52-b9eb-21725a5528a4", "Pilot Ground Craft", 4)
+            with { DefaultAttribute = "REA" };
+        var driving = SkillReview(pilot);
+        var drivingSkills = driving.Skills!;
+        driving = driving with { Skills = drivingSkills with { Attributes = drivingSkills.Attributes with
+            { Attributes = [drivingSkills.Attributes.Attributes[0] with { AttributeId = "REA" }] } } };
+        Has(Explain(rigger, driving), "piloting your vehicle or drone", "Use a Rigger goal with the actual retained skill.");
+        Has(Explain(rigger, driving), "Reaction 5", "Use the selected vehicle skill’s linked attribute.");
+        Has(Explain(neutral, review), "Con 3 supports deception", "Resolve canonical role goal identities.");
+        var unknown = neutral with { Intent = neutral.Intent with { ArchetypeId = "unknown" } };
+        Check(Explain(unknown, review).Length == 0, "No role or target evidence means no explanation.");
+        Has(Explain(unknown with { Suggestions = [target] }, review), "Negotiation is rated 4",
+            "An evaluated typed target can anchor an unknown role.");
+        Check(Explain(proposal with { Intent = proposal.Intent with
+        { RolePriority = new(CompletionRolePriorityKind.PrimarySkill, "Negotiation") } }, review).Length == 0,
+            "Never resolve typed identities by display name.");
+        Check(Explain(proposal with { Intent = proposal.Intent with
+        { RolePriority = new(CompletionRolePriorityKind.PrimarySkill, negotiation, "missing") } }, review).Length == 0,
+            "A missing specialization cannot establish the selected primary choice.");
+
+        foreach (var unsafeSkill in new[]
+        {
+            second with { IsEnabled = false }, second with { Blockers = ["blocked"] },
+            second with { SourceAnchorIds = [] }, second with { EffectiveRating = null },
+            second with { DefaultAttribute = "UNKNOWN" }, second with { Name = negotiation },
+            second with { IsNativeLanguage = true }, second with { Name = "Con" }
+        })
+            Check(Explain(proposal, SkillReview(first, unsafeSkill)).Length == 0,
+                "Unsafe primary evidence must not fall through to a different role goal.");
+        Check(Explain(proposal, SkillReview(first, second, second with { IsEnabled = false })).Length == 0,
+            "Filtering must not hide an ambiguous disabled duplicate.");
+        var projected = review.Skills!;
+        var attribute = projected.Attributes.Attributes[0];
+        foreach (var attributes in new IReadOnlyList<CharacterCreationAttributeProjection>[]
+        {
+            [], [attribute, attribute], [attribute with { IsEnabled = false }],
+            [attribute with { DisableReasons = ["blocked"] }], [attribute with { SourceAnchorIds = [] }]
+        })
+            Check(Explain(proposal, review with { Skills = projected with
+            { Attributes = projected.Attributes with { Attributes = attributes } } }).Length == 0,
+                "Missing, ambiguous or blocked attributes cannot support a relationship.");
+        Check(Explain(proposal, review with { Skills = null }).Length == 0, "Missing projection must be silent.");
+        Check(Explain(proposal, review with { InputsSnapshotDigest = "other" }).Length == 0,
+            "Do not combine scopes.");
+        Check(Explain(proposal, review with { Request = review.Request with
+        { InputsSnapshotDigest = "other" } }).Length == 0, "The review request must share the scope.");
+        Check(Explain(proposal, review with { Skills = projected with { Blockers = ["blocked"] } }).Length == 0,
+            "Blocked skill reviews must be silent.");
+        var previousCulture = System.Globalization.CultureInfo.CurrentUICulture;
+        try
+        {
+            foreach (var (culture, primaryWord) in new[] { ("de-AT", "Hauptfertigkeit"), ("es-MX", "habilidad principal") })
+            {
+                System.Globalization.CultureInfo.CurrentUICulture = System.Globalization.CultureInfo.GetCultureInfo(culture);
+                Has(Explain(proposal, review), primaryWord, "Localize the explanation.");
+                Lacks(Explain(proposal, review), "Your primary skill", "Do not fall back to English.");
+                Has(Explain(neutral, review), CreationFlowStrings.Get("Completion.RookSkill.Goal.Deception", "missing"),
+                    "Localize the role goal.");
+            }
+        }
+        finally { System.Globalization.CultureInfo.CurrentUICulture = previousCulture; }
+    }
+
+    private static CharacterCreationSkillProjection Skill(string id, string name, int rating)
+        => new(id, CharacterCreationSkillKinds.Active, name, "Social", "CHA", null,
+            rating, rating, rating, null, null, false, true, [], ["source"])
+        { KarmaCost = 2 };
+
+    private static CompletionAssistantProposal SkillProposal(string id)
+        => new("test", new(default!, "scope", "face", new([], []), new())
+            { RolePriority = new(CompletionRolePriorityKind.PrimarySkill, id) },
+            null, null, null, null!, null!, [], [], [], "proposal");
+
+    private static CharacterCreationCompletionReview SkillReview(params CharacterCreationSkillProjection[] skills)
+        => Parse<CharacterCreationCompletionReview>(JsonSerializer.Serialize(new
+        {
+            Schema = "test", InputsSnapshotDigest = "scope",
+            Request = new { InputsSnapshotDigest = "scope", Selections = new { } },
+            Balances = new { RemainingCreationKarma = 3, RemainingNuyen = 400 },
+            Blockers = Array.Empty<string>(),
+            Skills = new
+            {
+                Skills = skills, Blockers = Array.Empty<string>(),
+                Attributes = new
+                {
+                    Blockers = Array.Empty<string>(),
+                    Attributes = new[]
+                    {
+                        new CharacterCreationAttributeProjection("CHA", "normal", 1, 6, 9,
+                            5, 4, 0, 4, 0, true, [], ["attribute-source"])
+                    }
+                }
+            }
+        }));
 
     private static CharacterCreationWizardSnapshot Snapshot(params CharacterCreationLegalOption[] options)
         => new(CharacterCreationWizardSchemas.SnapshotV1, "rook-subject-test", 1,

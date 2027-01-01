@@ -79,6 +79,8 @@ public sealed partial class CreationCompletionPage : NativePageBase
     // settling its journal must never turn this route into a new request.
     internal bool OriginalRequestOnly { get; set; }
 
+    private readonly ScrollView _suggestionScroll = new();
+
     public CreationCompletionPage(RunnerSessionCoordinator coordinator) : base(coordinator)
     {
         Title = Copy("Title", "Finish this character");
@@ -87,7 +89,8 @@ public sealed partial class CreationCompletionPage : NativePageBase
         {
             RowDefinitions = { new RowDefinition(GridLength.Star), new RowDefinition(GridLength.Auto) }
         };
-        layout.Add(new ScrollView { Content = _body });
+        _suggestionScroll.Content = _body;
+        layout.Add(_suggestionScroll);
         layout.Add(_footer, 0, 1);
         Content = layout;
         _body.Add(NativeTheme.Body(CreationKarmaCopy.Loading, NativeTheme.Muted));
@@ -140,6 +143,7 @@ public sealed partial class CreationCompletionPage : NativePageBase
 
     protected override void OnDisappearing()
     {
+        ForgetStarterPlans();
         Coordinator.AccountAiPreferenceChanged -= OnAccountAiPreferenceChanged;
         ResetPlayStylePreference();
         Suggestions.ForgetObservation();
@@ -422,6 +426,9 @@ public sealed partial class CreationCompletionPage : NativePageBase
         if (!PlayStylePreferenceCurrent()) ResetPlayStylePreference();
         long appearance = CaptureAppearanceGeneration();
         RetireStaleProposal(appearance);
+        if (_applyStarted || _proposal is null
+            || (_comparedProposal is not null && !ReferenceEquals(_comparedProposal, _proposal)))
+            ForgetStarterPlans();
         if (Suggestions.Observed is not null && !AiRecoveryObservationCurrent()) Suggestions.ForgetObservation();
         TryRefreshAccountLink(appearance);
         long render = ++_render;
@@ -649,8 +656,16 @@ public sealed partial class CreationCompletionPage : NativePageBase
             RenderVehiclePreference(vehicleReview, render);
             return;
         }
-        if (_proposal is null) RenderSavedDraftQualities(_inputs);
-        _body.Add(NativeTheme.Body(Copy("Scope", "Starter suggestions can help you spend unused points and choose contacts, a lifestyle, basic supplies, a weapon and armor. Points or money may remain unspent, and some equipment and magic choices need manual review. Only Apply changes your character."), NativeTheme.Muted));
+        if (_proposal is null)
+        {
+            RenderSavedDraftQualities(_inputs);
+            _body.Add(NativeTheme.Body(Copy("Scope", "Starter suggestions can help you spend unused points and choose contacts, a lifestyle, basic supplies, a weapon and armor. Points or money may remain unspent, and some equipment and magic choices need manual review. Only Apply changes your character."), NativeTheme.Muted));
+        }
+        else
+        {
+            PrepareDraftGroups(_proposal);
+            RenderStarterPlans(_proposal, appearance, render);
+        }
         if (_inputs.Magic.SelectedTalent.Kind == CharacterCreationMagicResonanceKinds.MysticAdept)
         {
             Label boundary = NativeTheme.Body(CreationAllocationStrings.Get("Completion.MysticFoundation",
@@ -1442,6 +1457,10 @@ public sealed partial class CreationCompletionPage : NativePageBase
 
     private void RenderProposal()
     {
+        // A selected draft has its own projection. Never show the original quote or
+        // a proposed rating as the result of a different (or still unchecked) plan.
+        var selectedReview = SelectedStarterReview;
+        if (_excludedGroups != StarterGroup.None && selectedReview is null) return;
         _body.Add(NativeTheme.Eyebrow(Copy("Proposal", "Proposed ratings")));
         if (_proposal!.Request.Skills.ConcentrateActiveSkills)
             _body.Add(NativeTheme.Body(Copy("Draft.SkillPolicy", "New active skill points go to full ratings first. A single rank can unlock a trained-only skill."), NativeTheme.Muted));
@@ -1450,6 +1469,12 @@ public sealed partial class CreationCompletionPage : NativePageBase
             if (!Includes(suggestion.Choice.Domain == CompletionChoiceDomain.Attribute
                     ? StarterGroup.Attributes : StarterGroup.Skills)) continue;
             string label = SuggestionLabel(suggestion.Choice);
+            if (_excludedGroups != StarterGroup.None)
+            {
+                if (SelectedRating(selectedReview!, suggestion.Choice) is int rating && rating > 0)
+                    _body.Add(NativeTheme.Metric(label, Number(rating)));
+                continue;
+            }
             string actual = suggestion.EvaluatedRating?.ToString(CultureInfo.CurrentCulture) ?? "—";
             if (_proposal.FillsRemainingResources)
             {
@@ -1474,10 +1499,10 @@ public sealed partial class CreationCompletionPage : NativePageBase
         if (Includes(StarterGroup.Skills)) RenderKarmaSkillProposal();
         RenderResourceProposal();
         RenderLoadoutProposal();
-        if (Includes(StarterGroup.Attributes)) RenderOptionalAttributeKarmaGoals();
+        if (_excludedGroups == StarterGroup.None) RenderOptionalAttributeKarmaGoals();
         if (_excludedGroups != StarterGroup.None)
         {
-            if (_draftReview?.Review.Balances is { } updated)
+            if (selectedReview?.Balances is { } updated)
             {
                 _body.Add(NativeTheme.Metric(Copy("KarmaBefore", "Remaining Karma"), Number(updated.RemainingCreationKarma)));
                 _body.Add(NativeTheme.Metric(Copy("NuyenBefore", "Remaining nuyen"), Number(updated.RemainingNuyen)));
@@ -1504,7 +1529,7 @@ public sealed partial class CreationCompletionPage : NativePageBase
     private void RenderKarmaQualityProposal()
     {
         if (_inputs is not { } inputs || _proposal is not { } proposal) return;
-        var qualities = proposal.Evaluation.Value?.Review.UpstreamBudget?.Qualities.Qualities;
+        var qualities = SelectedStarterReview?.UpstreamBudget?.Qualities.Qualities;
         VerticalStackLayout changes = new() { AutomationId = "creation-completion-quality-changes", Spacing = 6 };
         var savedIds = RunnerSessionCoordinator.RetainedCompletionQualityIds(inputs);
         var retained = savedIds.ToHashSet(StringComparer.Ordinal);
@@ -1513,7 +1538,7 @@ public sealed partial class CreationCompletionPage : NativePageBase
             // Missing combined review does not erase captured selections. Catalog
             // prices are base costs only; they cannot establish the net budget.
             var authority = inputs.Lifestyles.Qualities.Authority;
-            var requested = proposal.Evaluation.Value?.Selections.QualityOptionIds ?? proposal.Request.QualityOptionIds;
+            var requested = SelectedStarterReview?.Request.Selections.QualityOptionIds ?? proposal.Request.QualityOptionIds;
             foreach (bool kept in new[] { true, false })
             {
                 var ids = requested.Where(id => retained.Contains(id) == kept)
@@ -1585,9 +1610,10 @@ public sealed partial class CreationCompletionPage : NativePageBase
     private void RenderKarmaSkillProposal()
     {
         if (_inputs is not { } inputs) return;
-        var plan = _proposal?.Evaluation.Value;
-        IReadOnlyList<FinalReviewRow> rows = plan is null ? [] : SkillKarmaPurchaseRows(inputs, plan);
-        bool unavailable = inputs.Skills.KarmaPurchasePolicy is null || plan?.Review.Skills is null;
+        var review = SelectedStarterReview;
+        IReadOnlyList<FinalReviewRow> rows = review is null ? [] :
+            SkillKarmaPurchaseRows(inputs, review, review.Request.Selections.SkillKarmaPurchases);
+        bool unavailable = inputs.Skills.KarmaPurchasePolicy is null || review?.Skills is null;
         bool limited = _proposal?.Coverage.Any(row => row.Category == "karma-skills" && row.CoreBlockers.Count > 0) == true;
         if (rows.Count == 0 && !unavailable && !limited) return;
         _body.Add(NativeTheme.Eyebrow(Copy("Karma.Skills", "Proposed skill Karma purchases")));
@@ -1609,9 +1635,14 @@ public sealed partial class CreationCompletionPage : NativePageBase
     // infer a specialization from the first catalog option. Null is unavailable.
     internal static IReadOnlyList<FinalReviewRow> SkillKarmaPurchaseRows(
         CharacterCreationCompletionReviewInputs inputs, CharacterCreationCompletionPlan plan)
-        => (plan.Selections.SkillKarmaPurchases ?? []).Select(purchase =>
+        => SkillKarmaPurchaseRows(inputs, plan.Review, plan.Selections.SkillKarmaPurchases);
+
+    private static IReadOnlyList<FinalReviewRow> SkillKarmaPurchaseRows(
+        CharacterCreationCompletionReviewInputs inputs, CharacterCreationCompletionReview review,
+        IReadOnlyList<CharacterCreationSkillKarmaPurchase>? purchases)
+        => (purchases ?? []).Select(purchase =>
         {
-            var skill = ReviewedSkillKarmaPurchase(inputs, plan, purchase);
+            var skill = ReviewedSkillKarmaPurchase(inputs, review, purchase);
             return new FinalReviewRow(Copy("Review.Skills", "Skills and languages"),
                 skill is null ? Copy("UnknownSkill", "Unavailable skill") : SkillKarmaName(skill),
                 skill is null ? Copy("Karma.PurchaseUnavailable", "The exact skill purchase and its Karma cost could not be reviewed.")
@@ -1620,13 +1651,13 @@ public sealed partial class CreationCompletionPage : NativePageBase
         }).ToArray();
 
     private static CharacterCreationSkillProjection? ReviewedSkillKarmaPurchase(
-        CharacterCreationCompletionReviewInputs inputs, CharacterCreationCompletionPlan plan,
+        CharacterCreationCompletionReviewInputs inputs, CharacterCreationCompletionReview review,
         CharacterCreationSkillKarmaPurchase purchase)
     {
         var sources = inputs.Skills.Authority.ActiveSkills.Concat(inputs.Skills.Authority.KnowledgeSkills)
             .Where(row => row.Kind == purchase.Kind && row.SourceSkillId == purchase.SourceSkillId).Take(2).ToArray();
         var source = sources.Length == 1 ? sources[0] : null;
-        var skills = plan.Review.Skills?.Skills
+        var skills = review.Skills?.Skills
             .Where(row => row.Kind == purchase.Kind && row.SourceSkillId == purchase.SourceSkillId).Take(2).ToArray();
         var skill = skills is { Length: 1 } ? skills[0] : null;
         return inputs.Skills.KarmaPurchasePolicy is not null && source is not null
@@ -1690,9 +1721,9 @@ public sealed partial class CreationCompletionPage : NativePageBase
 
     private void RenderMagicProposal()
     {
-        if (_inputs is not { } inputs || _proposal?.Evaluation.Value is not { } plan) return;
+        if (_inputs is not { } inputs || SelectedStarterReview is not { } review) return;
         var original = inputs.Magic.Selections;
-        var proposed = plan.Selections.MagicSelections;
+        var proposed = review.Request.Selections.MagicSelections;
         VerticalStackLayout changes = new() { AutomationId = "creation-completion-magic-changes", Spacing = 6 };
         if (original.Tradition is null && proposed.Tradition is { } tradition)
             Add(tradition, Copy("MagicTradition", "Tradition"), "creation-completion-proposed-tradition");
@@ -1733,9 +1764,10 @@ public sealed partial class CreationCompletionPage : NativePageBase
 
     private void RenderResourceProposal()
     {
-        if (_inputs is not { } inputs || _proposal?.Evaluation.Value is not { } plan) return;
+        if (_inputs is not { } inputs || SelectedStarterReview is not { } review) return;
+        var selections = review.Request.Selections;
         if (Includes(StarterGroup.Skills) && !inputs.Skills.Allocations.Any(row => row.IsNativeLanguage)
-            && plan.Selections.SkillAllocations.SingleOrDefault(row => row.IsNativeLanguage) is { } native
+            && selections.SkillAllocations.SingleOrDefault(row => row.IsNativeLanguage) is { } native
             && inputs.Skills.Authority.KnowledgeSkills.FirstOrDefault(row => row.SourceSkillId == native.SourceSkillId) is { } language)
         {
             Label value = NativeTheme.Body(CreationKarmaCopy.NativeLanguage + ": "
@@ -1743,16 +1775,16 @@ public sealed partial class CreationCompletionPage : NativePageBase
             value.AutomationId = "creation-completion-proposed-native-language";
             _body.Add(value);
         }
-        foreach (var contact in plan.Selections.Contacts.Where(row =>
+        foreach (var contact in selections.Contacts.Where(row =>
                      !inputs.Contacts.Contacts.Any(original => original.ContactId == row.ContactId)))
         {
             Label value = NativeTheme.Body(CreationFlowStrings.Format("Completion.ContactAddition",
                 "{0} · Connection {1}, Loyalty {2}", contact.Identity.Name, contact.Connection, contact.Loyalty)
-                + ContactPointPrice(plan, contact.ContactId));
+                + ContactPointPrice(review, contact.ContactId));
             value.AutomationId = "creation-completion-proposed-contact";
             _body.Add(value);
         }
-        if (plan.Review.Lifestyles is not { } purchases) return;
+        if (review.Lifestyles is not { } purchases) return;
         foreach (var home in purchases.Lifestyles.Where(row =>
                      !inputs.Lifestyles.Lifestyles.Any(original => original.LifestyleId == row.Configuration.LifestyleId)))
         {
@@ -1772,7 +1804,8 @@ public sealed partial class CreationCompletionPage : NativePageBase
 
     private void RenderLoadoutProposal()
     {
-        if (_proposal?.Loadout is not { Lines.Count: > 0 } loadout) return;
+        var basket = _excludedGroups == StarterGroup.None ? _proposal?.Loadout : SelectedStarterReview?.Loadout;
+        if (basket is not { Lines.Count: > 0 } loadout) return;
         _body.Add(NativeTheme.Eyebrow(Copy("LoadoutItems", "Proposed weapons and armor (including retained choices)")));
         foreach (var item in loadout.Lines)
         {
@@ -2876,7 +2909,7 @@ public sealed partial class CreationCompletionPage : NativePageBase
                             row.Kind == skill.Kind && row.SourceSkillId == skill.SourceSkillId);
                         if (purchase is not null)
                         {
-                            if (ReviewedSkillKarmaPurchase(inputs, plan, purchase) is null
+                            if (ReviewedSkillKarmaPurchase(inputs, plan.Review, purchase) is null
                                 || delta.TargetId != skill.SourceSkillId || delta.KarmaCost != skill.KarmaCost
                                 || delta.AfterValue != skill.EffectiveRating?.ToString(CultureInfo.InvariantCulture))
                             {
@@ -2947,7 +2980,7 @@ public sealed partial class CreationCompletionPage : NativePageBase
                     var oldContact = inputs.Contacts.Contacts.FirstOrDefault(row => row.ContactId.ToString("D") == delta.TargetId);
                     label = Copy("Review.Contact", "Contact");
                     before = oldContact is null ? null : ContactValue(oldContact);
-                    after = contact is null ? delta.AfterValue : ContactValue(contact) + ContactPointPrice(plan, contact.ContactId);
+                    after = contact is null ? delta.AfterValue : ContactValue(contact) + ContactPointPrice(plan.Review, contact.ContactId);
                     retained = oldContact is not null && oldContact == contact;
                     names = true;
                     break;
@@ -3073,9 +3106,9 @@ public sealed partial class CreationCompletionPage : NativePageBase
         return rows;
     }
 
-    private static string ContactPointPrice(CharacterCreationCompletionPlan plan, Guid id)
+    private static string ContactPointPrice(CharacterCreationCompletionReview review, Guid id)
     {
-        var priced = plan.Review.Contacts?.Contacts.SingleOrDefault(row => row.ContactId == id);
+        var priced = review.Contacts?.Contacts.SingleOrDefault(row => row.ContactId == id);
         if (priced is not { CountsAgainstHighPlacesBudget: true }) return string.Empty;
         return CreationFlowStrings.Format("Completion.ContactPointPrice", " · {0} Friends in High Places contact points",
             priced.ContactPointCost);
