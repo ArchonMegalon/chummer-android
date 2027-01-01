@@ -172,8 +172,21 @@ def test_character_exports_keep_bytes_and_explain_the_phone_round_trip_limit() -
     original = source.split("public async Task DownloadOriginalCharacterAsync", 1)[1].split(
         "public async Task ExportAsync", 1
     )[0]
-    assert 'await _presenter.ExecuteCommandAsync("save_character_as", cancellationToken)' in original
-    assert "await ProcessPendingOutputsAsync(cancellationToken)" in original
+    request = (
+        'await PrepareOutputRequestAsync(() => _presenter.ExecuteCommandAsync('
+        '"save_character_as", cancellationToken), cancellationToken);'
+    )
+    assert original.index(request) < original.index("await ProcessPendingOutputsAsync(cancellationToken);")
+    prepare = source.split("private async Task PrepareOutputRequestAsync", 1)[1].split(
+        "private void CaptureOutputCancellation", 1
+    )[0]
+    assert (
+        prepare.index("new OutputRequest(State.PendingOutputBinding, cancellationToken)")
+        < prepare.index("await prepare();")
+        < prepare.index("CaptureOutputCancellation();")
+        < prepare.index("finally")
+        < prepare.index("_outputRequest.Value = previous;")
+    )
     assert "MimeType(download.Format), download.ContentBase64, IsCurrent, deliveryToken" in source
     for page in ("HomePage.cs", "MorePage.cs"):
         page_source = COORDINATOR.with_name(page).read_text(encoding="utf-8")

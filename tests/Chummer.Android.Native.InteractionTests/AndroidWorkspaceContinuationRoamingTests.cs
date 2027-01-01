@@ -34,7 +34,8 @@ internal static partial class AfterRunAuthorityHarness
             await RunRoamingUnknownOutcomeAsync(existing, committed);
         await RunRoamingUnknownRestartAsync();
         await RunRoamingNewerAfterExplicitRecoveryAsync();
-        await RunRoamingRecoveredAdoptionJournalIdentityAsync();
+        await RunRoamingRecoveredAdoptionJournalIdentityAsync(interruptedAfterBaseWrite: false);
+        await RunRoamingRecoveredAdoptionJournalIdentityAsync(interruptedAfterBaseWrite: true);
         await RunRoamingRemoteDeletionAsync();
         await RunAndroidSyncRecoveryNoticeCasesAsync();
         await RunRoamingRecoveryProcessesAsync();
@@ -157,7 +158,7 @@ internal static partial class AfterRunAuthorityHarness
         Console.WriteLine("PASS explicit original recovery with newer saved edits and a conflicting online version");
     }
 
-    private static async Task RunRoamingRecoveredAdoptionJournalIdentityAsync()
+    private static async Task RunRoamingRecoveredAdoptionJournalIdentityAsync(bool interruptedAfterBaseWrite)
     {
         using var fixture = await RoamingFixture.CreateAsync();
         var exported = fixture.Export();
@@ -212,12 +213,25 @@ internal static partial class AfterRunAuthorityHarness
             && restarted.ReadRestore(fixture.Stamp, fixture.Id) == pending,
             "A stale recovered adoption identity must throw before changing the prior base or pending restore.");
 
+        if (interruptedAfterBaseWrite)
+        {
+            // Simulate process exit after the base is durable and before retiring the request.
+            restarted.WriteRoamingBase(fixture.Stamp, fixture.Id, admitted);
+            restarted = new AndroidRuleEnvironmentTransferJournal(fixture.Directory);
+            Require(restarted.ReadRoamingBase(fixture.Stamp, fixture.Id) == admitted
+                && restarted.ReadRestore(fixture.Stamp, fixture.Id) == pending
+                && File.ReadAllBytes(pendingPath).SequenceEqual(pendingBefore),
+                "The saved base must leave the exact original operation available for recovery.");
+        }
+
         restarted.CommitRecoveredAdoption(fixture.Stamp, fixture.Id, pending, admitted);
         var committed = new AndroidRuleEnvironmentTransferJournal(fixture.Directory);
         Require(committed.ReadRoamingBase(fixture.Stamp, fixture.Id) == admitted
             && committed.ReadRestore(fixture.Stamp, fixture.Id) is null && !File.Exists(pendingPath),
             "The exact recovered adoption identity must durably write the admitted base and retire pending.");
-        Console.WriteLine("PASS recovered adoption journal rejects stale original owner identity before writes and commits the exact pair");
+        Console.WriteLine(interruptedAfterBaseWrite
+            ? "PASS recovered adoption journal retires the exact pending operation after a durable base write and reopen"
+            : "PASS recovered adoption journal rejects stale original owner identity before writes and commits the exact pair");
     }
 
     public static async Task RunSavedRunnerSyncAdmissionCasesAsync()
