@@ -1231,6 +1231,7 @@ Group name: {8}</value></data>
   <data name="Choose a supported rating and enter numbers for quantity and markup." xml:space="preserve"><value>Choose a supported rating and enter numbers for quantity and markup.</value></data>
   <data name="Choose an action. Review its options and cost before confirming." xml:space="preserve"><value>Choose an action. Review its options and cost before confirming.</value></data>
   <data name="Choose an item, check its options, then review the cost before confirming." xml:space="preserve"><value>Choose an item, check its options, then review the cost before confirming.</value></data>
+  <data name="Resume item draft" xml:space="preserve"><value>Resume item draft</value></data>
   <data name="Choose another item" xml:space="preserve"><value>Choose another item</value></data>
   <data name="Choose gear, review its cost, and confirm a purchase." xml:space="preserve"><value>Choose gear, review its cost, and confirm a purchase.</value></data>
   <data name="Choose item" xml:space="preserve"><value>Choose item</value></data>

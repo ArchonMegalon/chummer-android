@@ -474,6 +474,15 @@ internal static partial class AfterRunAuthorityHarness
                         await Click(Find(shop, "sr5-career-gear-next"));
                         Require((int)Field(shop, "_catalogPage")! == 1,
                             "SETUP: an opening search must reset a real later catalog page.");
+                        var draftStore = new FileWorkspaceStore(runtime.StateDirectory);
+                        var beforeDraftSearch = draftStore.Get(runtime.Id).Value!;
+                        var originalShop = (CareerGearPurchaseScreen)Field(shop, "_screen")!;
+                        var chooseDraft = IssuedElements(shop).OfType<Button>().First(button =>
+                            button.AutomationId?.StartsWith("sr5-career-gear-select-", StringComparison.Ordinal) == true);
+                        await Click(chooseDraft);
+                        IssuedElements(shop).OfType<Entry>().Single(x => x.AutomationId == "sr5-career-gear-markup").Text = "17";
+                        var draftItem = originalShop.Input!.Row;
+                        Require(originalShop.Input.MarkupPercent == "17", "SETUP: change options before reloading the catalog.");
                         var activation = (SemaphoreSlim)Field(runtime.Coordinator, "_workspaceActivationGate")!;
                         await activation.WaitAsync();
                         Task loading;
@@ -498,6 +507,25 @@ internal static partial class AfterRunAuthorityHarness
                             && (int)Field(shop, "_catalogPage")! == 0
                             && Field(shop, "_screen") is CareerGearPurchaseScreen { Input: null, Pending: null },
                             "The first verified catalog must apply the waiting filter without selecting or buying anything.");
+                        var searched = (CareerGearPurchaseScreen)Field(shop, "_screen")!;
+                        var resumeDraft = Find(shop, "sr5-career-gear-resume-draft");
+                        Require(searched.PausedDraft?.Row.SourceId == draftItem.SourceId
+                            && !IssuedElements(shop).Any(x => x.AutomationId is "sr5-career-gear-preview" or "sr5-career-gear-confirm"),
+                            "A waiting search must take precedence over a restored draft without making it actionable as a purchase.");
+                        await Click(resumeDraft);
+                        Require(searched.PausedDraft is null && searched.Input is { MarkupPercent: "17" } restoredDraft
+                            && restoredDraft.Row.SourceId == draftItem.SourceId
+                            && searched.CatalogResult!.Catalog!.Rows.Any(row => ReferenceEquals(row, restoredDraft.Row))
+                            && IssuedElements(shop).OfType<Entry>().Single(x => x.AutomationId == "sr5-career-gear-markup").Text == "17"
+                            && !IssuedElements(shop).Any(x => x.AutomationId == "sr5-career-gear-confirm"),
+                            "Explicit resume must use the current catalog row and retain the draft without restoring a quote.");
+                        await Click(Find(shop, "sr5-career-gear-change-item"));
+                        await Click(resumeDraft);
+                        Require(searched.Input is null && searched.PausedDraft is null
+                            && IssuedElements(shop).Any(x => x.AutomationId == "sr5-career-gear-empty"),
+                            "A detached Resume button cannot restore an abandoned draft or remove the filter.");
+                        RequireSameRewardDocument(beforeDraftSearch, draftStore.Get(runtime.Id).Value!);
+                        Console.WriteLine("PASS gear draft search, explicit resume and no stale quote or write.");
                         Console.WriteLine("PASS gear search during catalog load and cancellation.");
                     }
                     else await Appear(shop);
