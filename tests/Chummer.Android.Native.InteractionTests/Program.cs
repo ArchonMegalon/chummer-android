@@ -684,6 +684,11 @@ if (args.Length == 3 && args[0] == "--before-run-contacts-cloned-local")
             await AfterRunAuthorityHarness.VerifyUnsupportedAlbinismPredicateAsync(albinismRoot);
             return;
         }
+        if (args is ["--starter-plan-edits", var editedPlanRoot])
+        {
+            await AfterRunAuthorityHarness.RunStarterPlanEditsAsync(editedPlanRoot);
+            return;
+        }
         if (args is ["--starter-plan-comparison", var starterPlanRoot])
         {
             await AfterRunAuthorityHarness.RunStarterPlanComparisonAsync(starterPlanRoot);

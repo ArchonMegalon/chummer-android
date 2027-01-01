@@ -126,8 +126,7 @@ internal static partial class AfterRunAuthorityHarness
     internal static async Task RunPreviewCustodyRecoveryAsync(string contentRoot)
     {
         await RunAttachedProposalStatusRecoveryAsync(contentRoot);
-        await RunCreationCompletionHostedDraftSelectionAsync(contentRoot, deselectOptionalQuality: false,
-            checkSelectedDraftReviewRejection: true);
+        await RunStarterPlanEditsAsync(contentRoot);
         await RunCreationCompletionHostedDraftSelectionAsync(contentRoot, deselectOptionalQuality: false,
             checkPreviewCustodyRecovery: true);
         foreach (var stopCleanupCase in new[] { HostedPreviewStopCleanupCase.Current, HostedPreviewStopCleanupCase.Departed })
@@ -151,6 +150,10 @@ internal static partial class AfterRunAuthorityHarness
             reviewCashAfterCampaignRefusal: true, expireCampaignReviewAdmission: true);
 
     // Opt-in: alternative Core reviews must not change the older journeys' counts or deadlines.
+    internal static Task RunStarterPlanEditsAsync(string contentRoot)
+        => RunCreationCompletionHostedDraftSelectionAsync(contentRoot, deselectOptionalQuality: false,
+            checkSelectedDraftReviewRejection: true);
+
     internal static Task RunStarterPlanComparisonAsync(string contentRoot)
         => RunCreationCompletionHostedDraftSelectionAsync(contentRoot, deselectOptionalQuality: false,
             checkStarterPlanComparison: true);
