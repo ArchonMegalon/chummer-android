@@ -2786,17 +2786,42 @@ internal static partial class AfterRunAuthorityHarness
             await TapAsync("sr5-healing-condition-review");
             var exactReview = (NativeConditionTransferReview)typeof(Sr5NaturalRecoveryPage)
                 .GetField("_transferReview", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page)!;
+            var beforeMismatchedSave = await SnapshotAsync();
+            int beforeMismatchedSubmits = probe.Submits, beforeMismatchedLookups = probe.Lookups,
+                beforeMismatchedReviews = probe.Reviews, beforeMismatchedAbsence = probe.AbsenceReads,
+                beforeMismatchedNaturalSubmits = probe.NaturalSubmits, beforeMismatchedNaturalLookups = probe.NaturalLookups;
             probe.TransformLiveRead = value => value with { CanonicalRevision = value.CanonicalRevision + 1 };
             liveReads = probe.LiveReads; historyReads = probe.HistoryReads;
             await TapAsync("sr5-healing-condition-confirm");
             var mismatchedSave = await SnapshotAsync();
             var mismatchedPending = journal.ReadTransfer(account.Owner.Capture(), runtime.Id);
+            CheckUnresolvedTransfer();
+            var originalChecks = IssuedElements(page).OfType<Button>()
+                .Where(button => button.AutomationId == "sr5-healing-condition-recover").ToArray();
             Check(mismatchedPending is not null
                 && SessionPlayEncoding.Digest(mismatchedPending.Review) == SessionPlayEncoding.Digest(exactReview.Review)
-                && probe.LiveReads == liveReads + 1 && probe.HistoryReads == historyReads,
-                "A different saved revision must retain the exact original and skip automatic history and screen preparation.");
-            probe.TransformLiveRead = null;
-            await TapAsync("sr5-healing-reload");
+                && busyField.GetValue(page) is false
+                && screenField.GetValue(page) is NativeRecoveryScreen { Pending: null, Session: null, TransferPending: { } retainedMismatch } mismatchScreen
+                && mismatchedPending.SameOriginal(retainedMismatch)
+                && mismatchScreen.Entry.Owner == exactReview.Screen.Entry.Owner
+                && mismatchScreen.Entry.Runner.SameSelection(exactReview.Screen.Entry.Runner)
+                && mismatchScreen.Entry.Runner.SavedRevision == exactReview.Screen.Entry.Runner.SavedRevision + 1
+                && mismatchScreen.Entry.Runner.ContentRevision == mismatchScreen.Entry.Runner.SavedRevision
+                && mismatchScreen.Entry.Runner.SavedRevision == mismatchedSave.Revision
+                && runtime.Coordinator.IsNaturalRecoveryEntryCurrent(mismatchScreen.Entry)
+                && originalChecks.Length == 1 && originalChecks[0].IsEnabled && originalChecks[0].IsVisible
+                && originalChecks[0].Text == Sr5CareerFlowStrings.Text("Check original Play save result")
+                && !OffersDismissal()
+                && !IssuedElements(page).OfType<Button>().Any(button => button.AutomationId == dismiss && button.IsVisible)
+                && mismatchedSave.Revision == beforeMismatchedSave.Revision + 1
+                && mismatchedSave.Count == beforeMismatchedSave.Count + 1
+                && probe.Submits == beforeMismatchedSubmits + 1 && probe.Lookups == beforeMismatchedLookups + 1
+                && probe.Reviews == beforeMismatchedReviews && probe.AbsenceReads == beforeMismatchedAbsence
+                && probe.NaturalSubmits == beforeMismatchedNaturalSubmits && probe.NaturalLookups == beforeMismatchedNaturalLookups
+                && probe.LiveReads == liveReads + 1 && probe.HistoryReads == historyReads && account.Requests == 0,
+                "A different saved revision must retain the exact original and skip automatic history and screen preparation; "
+                + "before Reload, the clean saved successor must immediately offer one visible original-result check, "
+                + "without another operation, dismissal, saved claim or account request.");
             int settledSubmits = probe.Submits;
             foreach (string failure in new[] { "live", "canonical", "blocked", "throw" })
             {
@@ -2815,6 +2840,21 @@ internal static partial class AfterRunAuthorityHarness
                     && probe.LiveReads == liveReads + 1 && probe.HistoryReads == historyReads
                     && await SnapshotAsync() == mismatchedSave,
                     "Failed exact readback must retain the original without replay or automatic display preparation: " + failure);
+                if (failure == "live")
+                {
+                    // The first visible check must work directly from the automatic
+                    // successor handoff. Reload remains a separate, later action.
+                    probe.TransformLiveRead = null;
+                    await TapAsync("sr5-healing-reload");
+                    Check(mismatchedPending!.SameOriginal(journal.ReadTransfer(account.Owner.Capture(), runtime.Id))
+                        && screenField.GetValue(page) is NativeRecoveryScreen { TransferPending: { } reloadedMismatch }
+                        && mismatchedPending.SameOriginal(reloadedMismatch)
+                        && probe.Submits == settledSubmits && probe.Lookups == lookups + 1
+                        && probe.Reviews == beforeMismatchedReviews && probe.AbsenceReads == beforeMismatchedAbsence
+                        && probe.NaturalSubmits == beforeMismatchedNaturalSubmits && probe.NaturalLookups == beforeMismatchedNaturalLookups
+                        && !OffersDismissal() && await SnapshotAsync() == mismatchedSave && account.Requests == 0,
+                        "Manual Reload after the first failed visible check must retain the exact original without replay or dismissal.");
+                }
             }
             probe.TransformLiveRead = null;
             liveReads = probe.LiveReads; historyReads = probe.HistoryReads;
