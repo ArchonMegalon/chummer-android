@@ -147,6 +147,8 @@ public sealed partial class CreationCompletionPage
         var token = ReadToken;
         _busy = true;
         var analysis = BeginReadAnalysis(new(CompletionAnalysisStage.FinalReview, 0, choices.Length), CurrentPlan, token);
+        analysis.StarterSummary = () => !token.IsCancellationRequested && _proposalNeedingStatus is null
+            && !_leaving && CurrentPlan() ? StarterExplanation(proposal, original.Review, StarterGroup.None) : null;
         var prepared = new List<StarterPlan>();
         try
         {

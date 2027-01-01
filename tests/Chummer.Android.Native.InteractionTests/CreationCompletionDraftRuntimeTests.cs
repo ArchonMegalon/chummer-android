@@ -1342,7 +1342,19 @@ internal static partial class AfterRunAuthorityHarness
         RequireNoWritesOrPaidReplay();
         int reviews = service.DraftReviewCalls, preparations = service.CampaignDraftPreparations;
         int statusReads = peer.ConfirmedQualityReads;
-        await clickAsync(compare);
+        // Observe the actual loading render before the first review can return.
+        // The spinner is in the footer and must not replace the original explanation.
+        var footer = DraftPageField<VerticalStackLayout>(page, "_footer");
+        string? busyReason = null;
+        void ObserveProgress(object? sender, ElementEventArgs args)
+        {
+            if (args.Element is Grid { AutomationId: "creation-completion-read-busy" })
+                busyReason = Reasons();
+        }
+        footer.ChildAdded += ObserveProgress;
+        try { await clickAsync(compare); }
+        finally { footer.ChildAdded -= ObserveProgress; }
+        Require(busyReason == fullReason, "Compare must retain the current explanation above the busy footer.");
         Require(service.DraftReviewCalls > reviews && service.CampaignDraftPreparations > preparations
             && peer.ConfirmedQualityReads > statusReads,
             "Compare must prepare alternatives through current original-request status and real Core review.");

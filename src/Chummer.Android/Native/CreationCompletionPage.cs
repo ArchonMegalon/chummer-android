@@ -62,6 +62,7 @@ public sealed partial class CreationCompletionPage : NativePageBase
     {
         public CompletionReadProgress Progress { get; } = progress;
         public string? IndeterminateStatus { get; set; }
+        public Func<VerticalStackLayout?>? StarterSummary { get; set; }
         public CompletionAnalysisProgress? Status => Progress.Deterministic;
         public Action<CompletionAnalysisProgress> Report { get; set; } = null!;
         public Action<CompletionRoundProgress> ReportRound { get; set; } = null!;
@@ -526,7 +527,15 @@ public sealed partial class CreationCompletionPage : NativePageBase
             AddReturnToCreation(appearance, render);
             return;
         }
-        if (_busy && _analysis is not null) AddReadProgress();
+        if (_busy && _analysis is not null)
+        {
+            // Comparing hides the interactive choices. Keep the current explanation
+            // above the footer until an alternative has actually been selected.
+            if (_analysis.StarterSummary is { } renderSummary && !Suggestions.Recovering
+                && Suggestions.Pending is null && !Coordinator.IsAccountAiDisabled && renderSummary() is { } summary)
+                _body.Add(summary);
+            AddReadProgress();
+        }
         // Leaving an original check only cancels observation on this page.
         // Never offer discard or start a competing remote action during the read.
         if (_busy && Suggestions.Recovering && _analysis?.IndeterminateStatus is not null)
