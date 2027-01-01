@@ -147,6 +147,109 @@ internal static partial class AfterRunAuthorityHarness
                     "Original-operation lookup did not recover the exact saved receipt.");
                 Check(await SavedDocumentAsync() == savedBeforeLookup && RecoveryRows() == rowsBeforeLookup
                     && journal.Read(owner, runtime.Id) is null, "Receipt lookup changed the saved reservation or requeued it.");
+
+                Progress("cancel-start-after-pending-write");
+                var startRequest = request with { OperationId = Guid.NewGuid(), Action = Sr5RecoveryAction.Start };
+                var startReview = await coordinator.PreviewNaturalRecoveryAsync(reloaded!, startRequest, () => true, default);
+                Check(startReview is { SessionReview: not null }, "The first saved reservation could not be reviewed for Start.");
+                var journalField = typeof(RunnerSessionCoordinator).GetField("_naturalRecoveryJournal", BindingFlags.Instance | BindingFlags.NonPublic)!;
+                var bridgeField = typeof(RunnerSessionCoordinator).GetField("_sessionRecovery", BindingFlags.Instance | BindingFlags.NonPublic)!;
+                var originalJournal = journalField.GetValue(coordinator);
+                var originalBridge = bridgeField.GetValue(coordinator);
+                var observedBridge = DispatchProxy.Create<ISr5SessionRecoveryBridge, CommittedHealingResponseLossProbe>();
+                var observer = (CommittedHealingResponseLossProbe)(object)observedBridge;
+                observer.Inner = (ISr5SessionRecoveryBridge)originalBridge!;
+                observer.ReturnReceipt = true;
+                string journalDirectory = Path.Combine(runtime.StateDirectory, "natural-recovery");
+                var published = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                using var releaseCreate = new ManualResetEventSlim();
+                using var cancellation = new CancellationTokenSource();
+                bool pageCurrent = true;
+                int paused = 0;
+                var pausingJournal = new Sr5NaturalRecoveryJournal(journalDirectory, path =>
+                {
+                    Chummer.Android.Platform.AndroidPrivateFileDurability.SyncDirectory(path);
+                    if (path != journalDirectory || Interlocked.Exchange(ref paused, 1) != 0) return;
+                    // Create has moved the real pending file, but has not returned.
+                    published.TrySetResult();
+                    if (!releaseCreate.Wait(TimeSpan.FromSeconds(15)))
+                        throw new TimeoutException("The canceled Start did not release journal publication.");
+                });
+                Task<NativeRecoveryResolution?>? confirming = null;
+                try
+                {
+                    journalField.SetValue(coordinator, pausingJournal);
+                    bridgeField.SetValue(coordinator, observedBridge);
+                    confirming = coordinator.ConfirmNaturalRecoveryAsync(startReview!, () => Volatile.Read(ref pageCurrent), cancellation.Token);
+                    try
+                    {
+                        await published.Task.WaitAsync(TimeSpan.FromSeconds(15));
+                        Check(journal.Read(owner, runtime.Id)?.Command.Request == startRequest && observer.Submits == 0,
+                            "The pause must occur after pending publication and before Execute.");
+                        Volatile.Write(ref pageCurrent, false);
+                        cancellation.Cancel(); // The same lifetime guards invalidated by Back.
+                    }
+                    finally { releaseCreate.Set(); }
+                    var canceled = await confirming.WaitAsync(TimeSpan.FromSeconds(15));
+                    Check(canceled is { Pending: false, Result.Outcome: Sr5RecoveryOutcome.Unknown }
+                        && journal.Read(owner, runtime.Id) is null && observer.Submits == 0 && observer.Recoveries == 0,
+                        "Canceled, undispatched Start must clear only its own pending file without executing or looking up an operation.");
+                    Check(await SavedDocumentAsync() == savedBeforeLookup && RecoveryRows() == rowsBeforeLookup,
+                        "Cancellation before dispatch changed the saved reservation.");
+                }
+                finally
+                {
+                    releaseCreate.Set();
+                    try { if (confirming is not null) await confirming.WaitAsync(TimeSpan.FromSeconds(15)); }
+                    finally
+                    {
+                        journalField.SetValue(coordinator, originalJournal);
+                        bridgeField.SetValue(coordinator, originalBridge);
+                    }
+                }
+
+                Progress("reopen-start-after-cancellation");
+                var reopenedEntry = coordinator.CaptureNaturalRecoveryEntry();
+                Check(reopenedEntry is not null, "Back left the saved runner unavailable.");
+                var reopened = await coordinator.LoadNaturalRecoveryAsync(reopenedEntry!, () => true, default);
+                Check(reopened is { Pending: null, TransferPending: null }, "Back left the runner blocked by an undispatched Start.");
+                var nextRequest = startRequest with { OperationId = Guid.NewGuid() };
+                var nextReview = await coordinator.PreviewNaturalRecoveryAsync(reopened!, nextRequest, () => true, default);
+                Check(nextReview is { SessionReview: not null } && nextReview.Review.Command.Request == nextRequest,
+                    "Reopening must allow a new explicit review without replaying the canceled Start.");
+                var competingReview = await coordinator.PreviewNaturalRecoveryAsync(reopened!, nextRequest with { OperationId = Guid.NewGuid() }, () => true, default);
+                Check(competingReview is { SessionReview: not null }, "The preexisting-pending control needs an issued review.");
+                Check(await coordinator.ConfirmNaturalRecoveryAsync(startReview!, () => true, default) is null
+                    && observer.Submits == 0 && journal.Read(owner, runtime.Id) is null,
+                    "The canceled review remained reusable.");
+
+                Progress("retain-start-after-dispatch-response-loss");
+                observer.ReturnReceipt = false;
+                try
+                {
+                    bridgeField.SetValue(coordinator, observedBridge);
+                    var uncertain = await coordinator.ConfirmNaturalRecoveryAsync(nextReview!, () => true, default);
+                    var retained = journal.Read(owner, runtime.Id);
+                    Check(uncertain is { Pending: true } && observer.Submits == 1 && observer.Recoveries == 1
+                        && observer.Committed is not null && retained?.Command.Request == nextRequest,
+                        "An Execute response loss must retain the exact original for checking.");
+                    var pendingScreen = await coordinator.LoadNaturalRecoveryAsync(coordinator.CaptureNaturalRecoveryEntry()!, () => true, default);
+                    Check(pendingScreen?.Pending is { } original && retained!.SameOriginal(original),
+                        "Reopening dropped the uncertain dispatched original.");
+                    var checkedOriginal = await coordinator.RecoverNaturalRecoveryAsync(pendingScreen!, () => true, default);
+                    Check(checkedOriginal is { Pending: true } && observer.Submits == 1 && observer.Recoveries == 2
+                        && retained!.SameOriginal(journal.Read(owner, runtime.Id)),
+                        "Checking an uncertain Start cleared or replayed it.");
+                    Check(await coordinator.PreviewNaturalRecoveryAsync(pendingScreen!, nextRequest with { OperationId = Guid.NewGuid() }, () => true, default) is null,
+                        "An uncertain dispatched Start admitted a replacement review.");
+                    bool rejected = false;
+                    try { await coordinator.ConfirmNaturalRecoveryAsync(competingReview!, () => true, default); }
+                    catch (InvalidOperationException) { rejected = true; }
+                    Check(rejected && observer.Submits == 1 && observer.Recoveries == 2
+                        && retained!.SameOriginal(journal.Read(owner, runtime.Id)),
+                        "A previously issued review cleared or dispatched over a preexisting uncertain original.");
+                }
+                finally { bridgeField.SetValue(coordinator, originalBridge); }
                 ui.AssertHealthy();
                 Progress("passed");
             }
