@@ -271,6 +271,7 @@ Not saved yet.</value></data>
   <data name="ReputationWizardInvalidInput" xml:space="preserve"><value>Enter at least one signed whole-number change. Empty fields stay unchanged.</value></data>
   <data name="ReputationWizardReviewUnavailable" xml:space="preserve"><value>This change cannot be confirmed yet. Adjust it or reload the runner.</value></data>
   <data name="ReputationWizardUnavailable" xml:space="preserve"><value>Saved reputation or history is unavailable. Reload, or check a pending change's saved result. Nothing was cleared.</value></data>
+  <data name="ReputationWizardOtherRunnerPending" xml:space="preserve"><value>Another runner has a pending Reputation change. Reopen the original runner and check its pending Reputation change before editing this runner.</value></data>
   <data name="ReputationWizardPending" xml:space="preserve"><value>A confirmed change is still pending. Check saved reputation first.</value></data>
   <data name="ReputationWizardOutcomeUnknown" xml:space="preserve"><value>We couldn’t verify the save. Check saved reputation without repeating the change. Dismiss it only if the app confirms it never took effect.</value></data>
   <data name="ReputationWizardRecorded" xml:space="preserve"><value>Saved</value></data>

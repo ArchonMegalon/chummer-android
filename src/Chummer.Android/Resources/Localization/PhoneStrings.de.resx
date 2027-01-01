@@ -262,6 +262,7 @@ Noch nicht gespeichert.</value></data>
   <data name="ReputationWizardInvalidInput" xml:space="preserve"><value>Mindestens eine Änderung als ganze Zahl mit Vorzeichen eingeben. Leere Felder bleiben unverändert.</value></data>
   <data name="ReputationWizardReviewUnavailable" xml:space="preserve"><value>Diese Änderung lässt sich noch nicht bestätigen. Passe sie an oder lade den Runner neu.</value></data>
   <data name="ReputationWizardUnavailable" xml:space="preserve"><value>Gespeicherter Ruf oder Verlauf nicht verfügbar. Neu laden oder zuerst das gespeicherte Ergebnis einer offenen Änderung prüfen. Nichts wurde gelöscht.</value></data>
+  <data name="ReputationWizardOtherRunnerPending" xml:space="preserve"><value>Ein anderer Runner hat eine offene Rufänderung. Öffne den ursprünglichen Runner erneut und prüfe seine offene Rufänderung, bevor du diesen Runner bearbeitest.</value></data>
   <data name="ReputationWizardPending" xml:space="preserve"><value>Eine bestätigte Änderung ist noch offen. Prüfe zuerst den gespeicherten Ruf.</value></data>
   <data name="ReputationWizardOutcomeUnknown" xml:space="preserve"><value>Ergebnis unklar. Prüfe den gespeicherten Ruf. Dabei wird die Änderung nicht wiederholt. Schließe sie erst, wenn die App bestätigt, dass sie nie angewendet wurde.</value></data>
   <data name="ReputationWizardRecorded" xml:space="preserve"><value>Gespeichert</value></data>

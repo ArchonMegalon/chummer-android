@@ -156,7 +156,8 @@ public sealed class Sr5CareerReputationView : ContentView
             // A disabled editor still exposes its text to the next runner.
             var pending = current ? _model.PendingOperation : null;
             bool pendingBurn = pending == CharacterCareerReputationOperation.BurnStreetCred;
-            _inputs.IsVisible = current && !_model.CanFinish && !pendingBurn;
+            _inputs.IsVisible = current && !_model.CanFinish && !pendingBurn
+                && _model.Status != Sr5CareerReputationPhoneStatus.OtherRunnerPending;
             _working.IsVisible = _working.IsRunning = current && (busy || _model.Status == Sr5CareerReputationPhoneStatus.Loading);
             _status.Text = !current ? T("RunnerChanged") : busy ? T("Working") : T(_model.Status.ToString());
             var draft = current ? _model.Draft : null;

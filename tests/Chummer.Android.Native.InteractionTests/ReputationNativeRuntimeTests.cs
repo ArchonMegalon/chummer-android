@@ -23,6 +23,7 @@ internal static partial class AfterRunAuthorityHarness
         await ui.RunAsync(() => NativeReputationContinuationPersistsAndReturnsOnUiAsync(contentRoot, ui));
         await ui.RunAsync(() => NativeReputationActionsOnUiAsync(contentRoot, ui));
         await ui.RunAsync(() => NativeReputationAccountScopeAsync(contentRoot));
+        await ui.RunAsync(() => NativeReputationOtherRunnerPendingAsync(contentRoot));
         foreach (bool beforeApplying in new[] { true, false })
             await ui.RunAsync(() => NativeReputationPrecommitColdRestartAsync(contentRoot, beforeApplying));
         await ui.RunAsync(() => NativeReputationAccountStartupAsync(contentRoot, ui)).WaitAsync(TimeSpan.FromSeconds(60));
@@ -498,6 +499,90 @@ internal static partial class AfterRunAuthorityHarness
         }
         finally { Directory.Delete(directory, recursive: true); }
         Console.WriteLine("PASS reputation same-ID account isolation, epoch fencing and cold no-replay recovery");
+    }
+
+    private static async Task NativeReputationOtherRunnerPendingAsync(string contentRoot)
+    {
+        using var account = new ActualAccountFixture();
+        await account.Owner.InitializeAsync();
+        await account.LinkAsync("reputation-pending-a", "reputation-pending-a-1");
+        ReputationActionProbe? observed = null;
+        await using var runtime = new NativeRewardRuntime(contentRoot, reputation: true,
+            linkedOwners: account.Owner, reputationDecorator: service => observed = new(service));
+        await runtime.LoadRunnerAsync();
+        var runnerA = runtime.Id;
+        var pending = await ReviewScopedReputationAsync(runtime, "Private original pending reason");
+        observed!.FailCommit = true;
+        await pending.ConfirmAsync();
+        Require(pending.Checkpoint is { IsTerminal: false } && pending.HasRetainedIntent,
+            "SETUP: original runner did not retain its pending Reputation change.");
+        observed.FailCommit = false;
+        var unchanged = ReputationJournalUnchangedCheck(runtime);
+        await runtime.LoadRunnerAsync();
+        var runnerB = runtime.Id;
+        Require(runnerB != runnerA, "SETUP: second runner reused the original workspace.");
+        var store = new FileWorkspaceStore(runtime.StateDirectory);
+        var savedB = store.Get(account.Owner.Capture().Owner, runnerB).Value!;
+        var journal = runtime.Services.GetRequiredService<Sr5CareerReputationJournal>();
+        var scopedJournal = journal.ForOwner(account.Owner.Capture(), service => service);
+        Require(!scopedJournal.TryInspect(Guid.NewGuid(), runnerB, out var foreignState, out _, out var foreignBlock)
+            && foreignState is null && foreignBlock == Sr5CareerReputationInspectionBlock.None
+            && !journal.TryInspect(runtime.Owner.CurrentOwnerId, runnerB, out var unknownState, out _, out var unknownBlock)
+            && unknownState is null && unknownBlock == Sr5CareerReputationInspectionBlock.None,
+            "An incompatible owner or unknown account scope received another runner's recovery guidance.");
+        var blocked = await runtime.Coordinator.PrepareCareerReputationEntryAsync(owner: runtime.Owner);
+        var view = new Sr5CareerReputationView(blocked, action => action(), () => Task.CompletedTask);
+        int reads = observed.Reads, previews = observed.Previews, commits = observed.Commits, lookups = observed.Lookups;
+        var culture = CultureInfo.CurrentUICulture;
+        try
+        {
+            foreach (string language in new[] { "en", "es", "de" })
+            {
+                CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(language);
+                await blocked.InitializeAsync();
+                view.Refresh();
+                Require(blocked.Status == Sr5CareerReputationPhoneStatus.OtherRunnerPending && !blocked.CanEdit
+                    && !blocked.CanCloseSuperseded && !blocked.UpdateDraft(new("1", "", "", "blocked")),
+                    "Another runner's pending change became editable after reload.");
+                RequireReputationOperationHidden(blocked, pending.OperationId);
+                Require(ReputationElement<Label>(view, "status").Text == PhoneStrings.Get("ReputationWizardOtherRunnerPending", "missing")
+                    && ReputationElement<Label>(view, "status").Text != "missing"
+                    && !ReputationElement<VerticalStackLayout>(view, "inputs").IsVisible
+                    && ReputationElement<Button>(view, "reload").IsEnabled
+                    && !ReputationElement<Button>(view, "confirm").IsEnabled,
+                    "The native block lost its localized recovery guidance or action fences.");
+                await blocked.PreviewAsync();
+                await blocked.PreviewAsync(burnStreetCred: true);
+                await blocked.ConfirmAsync();
+                blocked.CancelReview();
+                await blocked.ResumeHistoryAsync(pending.OperationId);
+                await blocked.RecoverAsync();
+                await blocked.RetryAsync();
+                await blocked.CloseSupersededAsync();
+                unchanged();
+            }
+        }
+        finally { CultureInfo.CurrentUICulture = culture; }
+        Require(observed.Reads == reads && observed.Previews == previews && observed.Commits == commits && observed.Lookups == lookups,
+            "Reload or a blocked action dispatched Reputation work for the second runner.");
+        RequireSameRewardDocument(savedB, store.Get(account.Owner.Capture().Owner, runnerB).Value!);
+
+        await account.LinkAsync("reputation-pending-b", "reputation-pending-b-1");
+        var otherOwner = account.Owner.Capture().Owner;
+        Require(store.CreateWorkspaceDocument(otherOwner, runnerB, savedB.Document).Success
+            && store.SaveCheckpoint(otherOwner, runnerB, 1).Success, "SETUP: other-account runner failed.");
+        await OpenReputationRunnerAsync(runtime, runnerB);
+        view.Refresh();
+        RequireReputationOwnerHidden(blocked);
+        var privateBlock = await runtime.Coordinator.PrepareCareerReputationEntryAsync(owner: runtime.Owner);
+        await privateBlock.InitializeAsync();
+        Require(privateBlock.Status == Sr5CareerReputationPhoneStatus.Unavailable && !privateBlock.CanEdit,
+            "Another account received guidance revealing the pending runner.");
+        RequireReputationOperationHidden(privateBlock, pending.OperationId);
+        unchanged();
+        Require(observed.Reads == reads && observed.Previews == previews && observed.Commits == commits && observed.Lookups == lookups,
+            "A separate account dispatched work for another account's pending Reputation change.");
+        Console.WriteLine("PASS reputation other-runner guidance, repeated reload fencing and separate-account privacy");
     }
 
     private static async Task NativeReputationPrecommitColdRestartAsync(string contentRoot, bool beforeApplying)
@@ -1110,10 +1195,13 @@ internal static partial class AfterRunAuthorityHarness
     {
         public bool FailRead, FailPreview, FailCommit;
         public Action? BeforeCommit, AfterCommit;
-        public int Previews, Commits, Lookups;
+        public int Previews, Commits, Lookups, Reads;
         public string? ReviewModuleDigest => inner.ReviewModuleDigest;
         public CharacterCareerReputationReadResult Read(CharacterWorkspaceId id)
-            => FailRead ? throw new IOException("Controlled reputation read failure") : inner.Read(id);
+        {
+            Interlocked.Increment(ref Reads);
+            return FailRead ? throw new IOException("Controlled reputation read failure") : inner.Read(id);
+        }
         public CharacterCareerReputationPreviewResult Preview(CharacterCareerReputationRequest request)
         {
             Interlocked.Increment(ref Previews);
