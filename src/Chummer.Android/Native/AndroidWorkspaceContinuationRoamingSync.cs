@@ -683,13 +683,7 @@ public sealed class AndroidWorkspaceContinuationRoamingSync(
                 AdoptionSlotGeneration = recovered.Target!.SlotGeneration, Decision = pending.Decision,
                 LocalIncarnationId = recovered.Target.IncarnationId, LocalSlotGeneration = recovered.Target.SlotGeneration };
             await Task.Run(() => MarkRemoteSeen(owner, id, requireNew: false), ct).ConfigureAwait(false);
-            Persist(owner, () =>
-            {
-                _journal.WriteRoamingBase(owner, id, admitted);
-                // Base durability precedes retirement. A crash between these is
-                // idempotent receipt lookup, not a new adoption or publication.
-                _journal.CompleteRestore(owner, id, pending.OperationId, pending.AdmissionDigest);
-            });
+            Persist(owner, () => _journal.CommitRecoveredAdoption(owner, id, pending, admitted));
             return true;
         }
         catch (Exception ex) when (ex is not OutOfMemoryException) { return false; }

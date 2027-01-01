@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Chummer.Android.Native;
+using Chummer.Android.Platform;
 using Chummer.Application.Owners;
 using Chummer.Application.Workspaces;
 using Chummer.Contracts.Owners;
@@ -33,6 +34,7 @@ internal static partial class AfterRunAuthorityHarness
             await RunRoamingUnknownOutcomeAsync(existing, committed);
         await RunRoamingUnknownRestartAsync();
         await RunRoamingNewerAfterExplicitRecoveryAsync();
+        await RunRoamingRecoveredAdoptionJournalIdentityAsync();
         await RunRoamingRemoteDeletionAsync();
         await RunAndroidSyncRecoveryNoticeCasesAsync();
         await RunRoamingRecoveryProcessesAsync();
@@ -153,6 +155,69 @@ internal static partial class AfterRunAuthorityHarness
                 && fixture.LocalBytes() == before, "One explicit Sync must publish newer saved work, while a changed online copy must retain both branches.");
         }
         Console.WriteLine("PASS explicit original recovery with newer saved edits and a conflicting online version");
+    }
+
+    private static async Task RunRoamingRecoveredAdoptionJournalIdentityAsync()
+    {
+        using var fixture = await RoamingFixture.CreateAsync();
+        var exported = fixture.Export();
+        fixture.SetRemote(exported);
+        var selected = (await fixture.Account.Transport.ListContinuationsAsync(fixture.Stamp)).Single();
+        var workspace = exported.Snapshot.Workspace;
+        var binding = new WorkspacePrivateRuleSourceClosureBinding(WorkspacePrivateRuleSourceClosureBinding.SchemaV2,
+            fixture.Stamp.Owner.NormalizedValue, fixture.Id, workspace.ContentRevision, workspace.SavedRevision,
+            exported.SnapshotDigest, "sha256:" + new string('a', 64), 1, 1024, 0)
+            { CurrentEnvironmentDigest = "sha256:" + new string('b', 64) };
+        var transfer = new WorkspaceRuleEnvironmentTransfer(WorkspaceRuleEnvironmentTransfer.SchemaV1, binding, 4096);
+        var journal = new AndroidRuleEnvironmentTransferJournal(fixture.Directory);
+        var pending = journal.RecordRestore(fixture.Stamp, transfer, Guid.NewGuid(), new string('c', 64),
+            decision: "preserve-local-and-adopt-incoming/v1", remote: selected);
+        var prior = pending.Roaming! with { Token = "previous-roaming-base" };
+        journal.WriteRoamingBase(fixture.Stamp, fixture.Id, prior);
+
+        string incarnation = Guid.NewGuid().ToString("N");
+        string generation = Guid.NewGuid().ToString("N");
+        var receipt = new WorkspaceContinuationRestoreReceipt(pending.OperationId, pending.AdmissionDigest,
+            binding.ContinuationDigest, binding.ClosureDigest, incarnation,
+            binding.ContentRevision, binding.SavedRevision, DateTimeOffset.UtcNow);
+        var admitted = pending.Roaming! with
+        {
+            AdoptionReceipt = receipt,
+            AdoptionTransfer = transfer,
+            AdoptionSlotGeneration = generation,
+            LocalIncarnationId = incarnation,
+            LocalSlotGeneration = generation,
+            Decision = pending.Decision
+        };
+        Require(admitted.Valid(fixture.Stamp.Owner.NormalizedValue, fixture.Id.Value),
+            "Recovered adoption fixture must contain a structurally valid admitted roaming base.");
+        string root = Path.Combine(fixture.Directory, "rule-environment-transfers-v1");
+        string pendingPath = System.IO.Directory.GetFiles(root, "restore-*.json").Single();
+        string basePath = System.IO.Directory.GetFiles(root, "roaming-*.base.json").Single();
+        byte[] pendingBefore = File.ReadAllBytes(pendingPath);
+        byte[] baseBefore = File.ReadAllBytes(basePath);
+        // Keep operation, admission and roaming proof identical; only the
+        // remembered owner transition differs from the durable original.
+        var stale = pending with
+        {
+            OriginalOwnerTransitionRevision = pending.OriginalOwnerTransitionRevision!.Value + 1
+        };
+        bool rejected = false;
+        try { journal.CommitRecoveredAdoption(fixture.Stamp, fixture.Id, stale, admitted); }
+        catch (IOException) { rejected = true; }
+        var restarted = new AndroidRuleEnvironmentTransferJournal(fixture.Directory);
+        Require(rejected && File.ReadAllBytes(basePath).SequenceEqual(baseBefore)
+            && File.ReadAllBytes(pendingPath).SequenceEqual(pendingBefore)
+            && restarted.ReadRoamingBase(fixture.Stamp, fixture.Id) == prior
+            && restarted.ReadRestore(fixture.Stamp, fixture.Id) == pending,
+            "A stale recovered adoption identity must throw before changing the prior base or pending restore.");
+
+        restarted.CommitRecoveredAdoption(fixture.Stamp, fixture.Id, pending, admitted);
+        var committed = new AndroidRuleEnvironmentTransferJournal(fixture.Directory);
+        Require(committed.ReadRoamingBase(fixture.Stamp, fixture.Id) == admitted
+            && committed.ReadRestore(fixture.Stamp, fixture.Id) is null && !File.Exists(pendingPath),
+            "The exact recovered adoption identity must durably write the admitted base and retire pending.");
+        Console.WriteLine("PASS recovered adoption journal rejects stale original owner identity before writes and commits the exact pair");
     }
 
     public static async Task RunSavedRunnerSyncAdmissionCasesAsync()
