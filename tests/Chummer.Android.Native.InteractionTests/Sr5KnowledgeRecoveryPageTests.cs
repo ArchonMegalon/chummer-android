@@ -31,6 +31,7 @@ internal static partial class AfterRunAuthorityHarness
             await KnowledgeRecoveryBlocksBadJournalAsync(ui);
             await KnowledgeRecoveryReviewedActionsAsync();
             await KnowledgeRetainedCancelAsync(ui);
+            await KnowledgeReviewModalDismissalAsync(ui);
             await KnowledgeRetainedChooserCancelAsync(ui);
             await KnowledgeRetainedConfirmAsync(ui);
             await KnowledgeRetainedReceiptContinueAsync(ui);
@@ -328,6 +329,73 @@ internal static partial class AfterRunAuthorityHarness
         }
     }
 
+    private static async Task KnowledgeReviewModalDismissalAsync(IssuedPageUiContext ui)
+    {
+        foreach (bool confirmAction in new[] { false, true })
+        {
+            using var f = new KnowledgeRecoveryFixture(Sr5CareerCheckpointPhase.Reviewed);
+            await f.LoadAsync();
+            await f.CallAsync("ResumeReviewAsync");
+            var review = (Sr5CareerKnowledgeSkillReviewPage)f.Navigation.Stack.Last();
+            f.ConnectCancelNavigation(review);
+            f.Depart();
+            f.Admit(review);
+            var cancel = IssuedElements(review).OfType<Button>()
+                .Single(button => button.AutomationId == "sr5-career-knowledge-skill-review-cancel");
+            var confirm = IssuedElements(review).OfType<Button>()
+                .Single(button => button.AutomationId == "sr5-career-knowledge-skill-apply");
+            string journal = f.Journal.Payload;
+            string character = f.CharacterState;
+            int reads = 0, removals = 0;
+            f.Journal.OnRead = () => reads++;
+            f.Journal.BeforeRemove = () => removals++;
+            f.CoverWithModal(review);
+            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)cancel).SendClicked()));
+            Require(reads == 0 && removals == 0 && f.CancelNavigations == 0
+                && f.Journal.Payload == journal && f.CharacterState == character
+                && f.Presenter.Dispatches == 0 && f.Presenter.Lookups == 0,
+                "A modal-covered Cancel changed the original knowledge review.");
+
+            // Dismiss only the modal: keep the original page, controls and appearance.
+            f.ConnectCancelNavigation(review);
+            Require(f.Navigation.Stack.Count == 2 && ReferenceEquals(f.Navigation.Stack.Last(), review)
+                && ReferenceEquals(cancel, IssuedElements(review).OfType<Button>()
+                    .Single(button => button.AutomationId == cancel.AutomationId))
+                && ReferenceEquals(confirm, IssuedElements(review).OfType<Button>()
+                    .Single(button => button.AutomationId == confirm.AutomationId))
+                && cancel.IsVisible && cancel.IsEnabled && confirm.IsVisible && confirm.IsEnabled,
+                "Modal dismissal stranded Cancel or Confirm on the original knowledge review.");
+            if (confirmAction)
+            {
+                ((NavigationProxy)review.Navigation).Inner = f.Navigation;
+                f.AllowSuccessfulApply();
+                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)confirm).SendClicked()));
+                Require(f.Presenter.Dispatches == 1 && f.Presenter.Lookups == 1 && removals == 0
+                    && f.Store.TryRead(out var applied, out _) && applied.Phase == Sr5CareerCheckpointPhase.Applied
+                    && applied.MatchesActionDraft(f.Draft)
+                    && f.Navigation.Stack.Last() is Sr5CareerKnowledgeSkillReceiptPage,
+                    "The original Confirm could not apply once after modal dismissal.");
+            }
+            else
+            {
+                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)cancel).SendClicked()));
+                Require(removals == 1 && f.CancelNavigations == 1 && string.IsNullOrWhiteSpace(f.Journal.Payload)
+                    && f.Navigation.Stack.Count == 1 && ReferenceEquals(f.Navigation.Stack.Last(), f.Page)
+                    && f.CharacterState == character && f.Presenter.Dispatches == 0 && f.Presenter.Lookups == 0,
+                    "The original live Cancel did not delete and return to the chooser exactly once.");
+                // A retained callback after the pop must not delete or navigate again.
+                int cancelReads = reads;
+                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)cancel).SendClicked()));
+                Require(reads == cancelReads && removals == 1 && f.CancelNavigations == 1
+                    && string.IsNullOrWhiteSpace(f.Journal.Payload) && f.Navigation.Stack.Count == 1
+                    && ReferenceEquals(f.Navigation.Stack.Last(), f.Page) && f.CharacterState == character
+                    && f.Presenter.Dispatches == 0 && f.Presenter.Lookups == 0,
+                    "A retained Cancel repeated storage access or navigation after the live Cancel returned.");
+            }
+            f.Depart(review);
+        }
+    }
+
     private static async Task KnowledgeRetainedChooserCancelAsync(IssuedPageUiContext ui)
     {
         foreach (string mode in new[] { "empty", "reviewed", "superseded" })
@@ -348,6 +416,7 @@ internal static partial class AfterRunAuthorityHarness
             });
             await alerts.PreflightAsync();
             confirmations = 0;
+            var actionButton = f.Element<Button>(action);
             string journal = f.Journal.Payload;
             f.Journal.OnRead = () => reads++;
             f.Journal.BeforeRemove = () => removals++;
@@ -356,11 +425,35 @@ internal static partial class AfterRunAuthorityHarness
             else f.Change(change);
             string character = f.CharacterState;
             var stack = f.Navigation.Stack.ToArray();
-            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)f.Element<Button>(action)).SendClicked()));
+            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)actionButton).SendClicked()));
             Require(confirmations == 0 && reads == 0 && removals == 0 && f.Journal.Payload == journal
                 && f.CharacterState == character && f.Presenter.Dispatches == 0 && f.Presenter.Lookups == 0
                 && f.Navigation.Stack.SequenceEqual(stack) && f.Accounts.ActiveLeases == 0,
                 $"Retained {mode}/{action}/{change} chooser callback prompted, accessed storage, mutated or navigated.");
+            if (change != "modal") continue;
+
+            f.ConnectCancelNavigation(f.Page);
+            f.Refresh();
+            Require(ReferenceEquals(actionButton, f.Element<Button>(action))
+                && actionButton.IsVisible && actionButton.IsEnabled && f.Navigation.Stack.SequenceEqual(stack)
+                && f.Journal.Payload == journal && reads == 0 && removals == 0 && confirmations == 0,
+                $"Modal dismissal stranded the original {mode}/{action} chooser control.");
+            var resume = f.Element<Button>("resume");
+            var abandon = f.Element<Button>("abandon-reviewed");
+            Require(f.Element<VerticalStackLayout>("selection").IsVisible == (mode == "empty")
+                && f.Element<Button>("review").IsVisible == (mode == "empty")
+                && f.Element<Button>("review").IsEnabled == (mode == "empty")
+                && resume.IsVisible == (mode == "reviewed") && resume.IsEnabled == (mode == "reviewed")
+                && abandon.IsVisible == (mode != "empty") && abandon.IsEnabled == (mode != "empty"),
+                $"Modal dismissal restored incorrect choices for a {mode} review; superseded reviews allow discard only.");
+            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)actionButton).SendClicked()));
+            Require(string.IsNullOrWhiteSpace(f.Journal.Payload)
+                && confirmations == (mode == "empty" ? 0 : 1) && removals == (mode == "empty" ? 0 : 1)
+                && f.CancelNavigations == (mode == "empty" ? 1 : 0)
+                && (mode == "empty" ? f.Navigation.Stack.Count == 0 : f.Navigation.Stack.SequenceEqual(stack))
+                && f.CharacterState == character && f.Presenter.Dispatches == 0 && f.Presenter.Lookups == 0
+                && f.Accounts.ActiveLeases == 0,
+                $"The original {mode}/{action} chooser control was unusable after modal dismissal.");
         }
     }
 
@@ -714,6 +807,7 @@ internal static partial class AfterRunAuthorityHarness
         public readonly KnowledgeRecoveryPresenter Presenter;
         public Sr5CareerKnowledgeSkillWizardPage Page { get; private set; } = null!;
         public ResultCheckNavigation Navigation { get; private set; } = null!;
+        public int CancelNavigations { get; private set; }
         public RunnerSessionCoordinator Coordinator => _host.Coordinator;
         public Action? BeforeLease { get; set; }
         public string CharacterState => JsonSerializer.Serialize(_host.State);
@@ -894,6 +988,7 @@ internal static partial class AfterRunAuthorityHarness
                 if (method == "get_ModalStack") return coveredByModal ? new Page[] { new ContentPage() } : Array.Empty<Page>();
                 if (method == "PopAsync")
                 {
+                    CancelNavigations++;
                     var popped = Navigation.Stack.Last();
                     Navigation.Stack.RemoveAt(Navigation.Stack.Count - 1);
                     return Task.FromResult(popped);
