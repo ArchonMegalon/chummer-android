@@ -57,7 +57,13 @@ public sealed partial class CreationCompletionPage
         if (review is null)
         {
             if (_excludedGroups != StarterGroup.None)
-                _body.Add(NativeTheme.Body(Copy("Plans.Changed", "Review your changes to update Rook’s explanation and the costs.")));
+            {
+                var pending = StarterExplanationHeader();
+                var guidance = NativeTheme.Body(Copy("Plans.Changed", "Review your changes to update Rook’s explanation and the costs."));
+                guidance.AutomationId = "creation-completion-rook-pending";
+                pending.Add(guidance);
+                _body.Add(pending);
+            }
             return;
         }
 
@@ -204,8 +210,7 @@ public sealed partial class CreationCompletionPage
         }
     }
 
-    internal static VerticalStackLayout StarterExplanation(CompletionAssistantProposal proposal,
-        CharacterCreationCompletionReview review, StarterGroup keep)
+    private static VerticalStackLayout StarterExplanationHeader()
     {
         var summary = new VerticalStackLayout { AutomationId = "creation-completion-rook", Spacing = 6 };
         var title = new Grid { ColumnSpacing = 8, ColumnDefinitions =
@@ -215,6 +220,13 @@ public sealed partial class CreationCompletionPage
         title.Add(heading, 0, 0);
         title.Add(NativeTheme.Body("Rook", NativeTheme.Muted), 1, 0);
         summary.Add(title);
+        return summary;
+    }
+
+    internal static VerticalStackLayout StarterExplanation(CompletionAssistantProposal proposal,
+        CharacterCreationCompletionReview review, StarterGroup keep)
+    {
+        var summary = StarterExplanationHeader();
         var reasons = StarterRookSkills.Explain(proposal, review);
         string? kept = KeepReason(keep);
         var reason = NativeTheme.Body(kept ?? reasons.FirstOrDefault()

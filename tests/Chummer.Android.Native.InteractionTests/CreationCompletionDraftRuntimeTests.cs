@@ -590,6 +590,15 @@ internal static partial class AfterRunAuthorityHarness
                                 "SETUP: the live draft must include the newly suggested Qualities group.");
                             includedQualities.IsChecked = false;
                             var reviewSelected = CompletionPageControl<Button>(page, "creation-completion-review-selected");
+                            var pendingBody = DraftPageField<VerticalStackLayout>(page, "_body");
+                            Require(pendingBody.Children.Count >= 2 && pendingBody.Children[0] is Label pageTitle
+                                && pageTitle.Text == page.Title && pendingBody.Children[1] is VerticalStackLayout
+                                { AutomationId: "creation-completion-rook" } pendingRook
+                                && pendingRook.Children.Count == 2 && pendingRook.Children[0] is Grid pendingHeader
+                                && pendingHeader.Children.FirstOrDefault() is Label { AutomationId: "creation-completion-rook-heading" }
+                                && pendingRook.Children[1] is Label { AutomationId: "creation-completion-rook-pending", Text.Length: > 0 }
+                                && !MinimalVisible(page).Any(view => view.AutomationId is "creation-completion-rook-budget" or "creation-completion-rook-reason"),
+                                "Manual edits must keep Why this plan first and hide the previous reasons and costs until review.");
                             Require(reviewSelected.IsEnabled
                                 && reviewSelected.Text == CreationCompletionPage.Copy("Draft.ReviewSelected", "Review selected changes")
                                 && DraftPageField<object>(page, "_excludedGroups") is StarterGroup.Qualities
