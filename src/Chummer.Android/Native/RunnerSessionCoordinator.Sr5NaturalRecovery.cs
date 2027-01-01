@@ -15,6 +15,8 @@ internal sealed record NativeRecoveryReview(NativeRecoveryScreen Screen, Sr5Reco
 internal sealed record NativeConditionTransferReview(NativeRecoveryScreen Screen, SessionConditionTransferReview Review);
 internal enum NativeTransferDismissal { Refused, CleanupUnconfirmed, Dismissed }
 internal enum NativeTransferCheckStep { OriginalResult, MatchReview, RefreshRunner, VerifyRunner }
+internal sealed record NativeConditionTransferRefresh(CareerSocialEntry Entry, bool Complete = false,
+    NativeRecoveryScreen? Screen = null, Sr5RecoveryActivity? SavedOutcome = null);
 internal sealed record NativeConditionTransferResolution(CareerSocialEntry Entry, bool Pending)
 {
     // Feedback for a matching, unresolved review only. Never used to authorize an action.
@@ -153,13 +155,17 @@ public sealed partial class RunnerSessionCoordinator
 
     internal Task<Sr5RecoveryActivity?> LoadSavedNaturalRecoveryOutcomeAsync(CareerSocialEntry entry,
         Func<bool> current, CancellationToken token)
-        => WithWorkspaceActivationGateAsync<Sr5RecoveryActivity?>(async () =>
+        => WithWorkspaceActivationGateAsync<Sr5RecoveryActivity?>(
+            () => LoadSavedNaturalRecoveryOutcomeWithinActivationAsync(entry, current, token), token);
+
+    private async Task<Sr5RecoveryActivity?> LoadSavedNaturalRecoveryOutcomeWithinActivationAsync(CareerSocialEntry entry,
+        Func<bool> current, CancellationToken token)
     {
         if (!current() || !IsNaturalRecoveryEntryCurrent(entry) || _sessionRecovery is null) return null;
         var result = await ReadNaturalRecoveryDisplayAsync(entry, () => WithRecoveryOwner(entry, true, lease =>
             _sessionRecovery.ReadSavedOutcome(entry.Owner, lease, entry.Runner.WorkspaceId.Value, entry.Runner.SavedRevision)), token);
         return current() && IsNaturalRecoveryEntryCurrent(entry) && !token.IsCancellationRequested ? result : null;
-    }, token);
+    }
 
     // A completion can advance the saved revision before the app receives its reply.
     // Offer only the original lookup on reopening. Its receipt and fresh condition
@@ -729,11 +735,10 @@ public sealed partial class RunnerSessionCoordinator
                 && SessionAmmunitionSettlementRules5712.SameQuantities(readback.LiveAmmunition, expectedAmmunition));
     }
 
-    private bool ConditionTransferReadbackMatches10984(CareerSocialEntry fresh, IOwnerContextLease lease, SessionConditionTransferReview review)
+    private static bool ConditionTransferReadbackMatches10984(CareerSocialEntry fresh, Sr5SessionRecoveryView readback, SessionConditionTransferReview review)
     {
         if (review.AiCondition is not { } ai)
-            return RecoveryReadbackMatches(fresh, lease, review.Condition!.Current, expectedAmmunition: review.Ammunition?.After);
-        var readback = ReadRecoverySession(fresh, lease);
+            return RecoveryReadbackMatches(fresh, readback, review.Condition!.Current, expectedAmmunition: review.Ammunition?.After);
         return readback.HasJournal && readback.Blocker is null && readback.CanonicalRevision == fresh.Runner.SavedRevision
             && readback.LiveAi == ai.Current && readback.CanonicalAi == ai.Current;
     }
@@ -760,7 +765,8 @@ public sealed partial class RunnerSessionCoordinator
     }, token);
 
     internal Task<NativeConditionTransferResolution?> ConfirmRecoveryConditionTransferAsync(NativeConditionTransferReview review,
-        Func<bool> current, CancellationToken token, Action<NativeRecoveryStage>? stageChanged = null)
+        Func<bool> current, CancellationToken token, Action<NativeRecoveryStage>? stageChanged = null,
+        Func<NativeConditionTransferRefresh, bool>? refreshDisplay = null)
         => WithWorkspaceActivationGateAsync<NativeConditionTransferResolution?>(async () =>
     {
         if (!current() || !RecoveryScreenCurrent(review.Screen) || !_conditionTransferReviews.TryGetValue(review, out _)) return null;
@@ -791,15 +797,16 @@ public sealed partial class RunnerSessionCoordinator
         }
         catch (Exception ex) when (ex is not OutOfMemoryException) { }
         if (!current() || !RecoveryIdentityCurrent(entry) || token.IsCancellationRequested) return new(entry, true);
-        return await ResolveRecoveryConditionTransferAsync(entry, pending, current, token, stageChanged);
+        return await ResolveRecoveryConditionTransferAsync(entry, pending, current, token, stageChanged, refreshDisplay);
     }, token);
 
     internal Task<NativeConditionTransferResolution?> RecoverRecoveryConditionTransferAsync(NativeRecoveryScreen screen,
-        Func<bool> current, CancellationToken token, Action<NativeRecoveryStage>? stageChanged = null)
+        Func<bool> current, CancellationToken token, Action<NativeRecoveryStage>? stageChanged = null,
+        Func<NativeConditionTransferRefresh, bool>? refreshDisplay = null)
         => WithWorkspaceActivationGateAsync<NativeConditionTransferResolution?>(async () =>
     {
         if (!current() || !RecoveryScreenCurrent(screen) || screen.TransferPending is not { } pending) return null;
-        return await ResolveRecoveryConditionTransferAsync(screen.Entry, pending, current, token, stageChanged);
+        return await ResolveRecoveryConditionTransferAsync(screen.Entry, pending, current, token, stageChanged, refreshDisplay);
     }, token);
 
     internal Task<NativeTransferDismissal> DismissUnpublishedConditionTransferAsync(NativeRecoveryScreen screen,
@@ -842,7 +849,7 @@ public sealed partial class RunnerSessionCoordinator
 
     private async Task<NativeConditionTransferResolution> ResolveRecoveryConditionTransferAsync(CareerSocialEntry entry,
         Sr5ConditionTransferPending pending, Func<bool> current, CancellationToken token,
-        Action<NativeRecoveryStage>? stageChanged)
+        Action<NativeRecoveryStage>? stageChanged, Func<NativeConditionTransferRefresh, bool>? refreshDisplay)
     {
         var unknown = new NativeConditionTransferResolution(entry, true);
         if (!current() || !RecoveryIdentityCurrent(entry) || token.IsCancellationRequested) return unknown;
@@ -893,9 +900,13 @@ public sealed partial class RunnerSessionCoordinator
                 await SyncShellAsync(token);
             if (!current() || !RecoveryIdentityCurrent(entry) || !IsNaturalRecoveryEntryCurrent(fresh) || token.IsCancellationRequested) return unknown;
             unknown = unknown with { IncompleteCheck = NativeTransferCheckStep.VerifyRunner };
+            Sr5SessionRecoveryView? verifiedReadback = null;
             bool cleared = await Task.Run(() => WithRecoveryOwner(fresh, true, lease =>
             {
-                if (!current() || token.IsCancellationRequested || !ConditionTransferReadbackMatches10984(fresh, lease, pending.Review)) return false;
+                if (!current() || token.IsCancellationRequested) return false;
+                var readback = ReadRecoverySession(fresh, lease);
+                if (!ConditionTransferReadbackMatches10984(fresh, readback, pending.Review)) return false;
+                verifiedReadback = readback;
                 _naturalRecoveryJournal!.ClearTransfer(pending); return true;
             }));
             if (!cleared || !current() || !RecoveryIdentityCurrent(entry) || !IsNaturalRecoveryEntryCurrent(fresh) || token.IsCancellationRequested) return unknown;
@@ -908,6 +919,34 @@ public sealed partial class RunnerSessionCoordinator
             }
             if (token.IsCancellationRequested || !current() || !RecoveryIdentityCurrent(entry)
                 || !IsNaturalRecoveryEntryCurrent(fresh)) return unknown;
+            // This one display handoff never escapes the resolving activation gate.
+            // Only the exact original successor can lend its verified live read;
+            // history, planning and owner admission still run afresh. Callers that
+            // cannot bind now keep the ordinary fresh reload path.
+            if (refreshDisplay is not null && verifiedReadback is not null
+                && original.Canonical.RecordedRevision == fresh.Runner.SavedRevision
+                && fresh.Runner.SavedRevision > 0
+                && pending.Review.Canonical.SavedRevision == fresh.Runner.SavedRevision - 1)
+            {
+                try
+                {
+                    if (refreshDisplay(new(fresh)))
+                    {
+                        Sr5RecoveryActivity? outcome = null;
+                        try { outcome = await LoadSavedNaturalRecoveryOutcomeWithinActivationAsync(fresh, current, token); }
+                        catch (Exception ex) when (ex is not OutOfMemoryException && ex is not OperationCanceledException) { }
+                        var prepared = await LoadNaturalRecoveryWithinActivationAsync(fresh, current, token, verifiedReadback);
+                        if (current() && !token.IsCancellationRequested && RecoveryIdentityCurrent(entry)
+                            && IsNaturalRecoveryEntryCurrent(fresh)
+                            && prepared is { Pending: null, TransferPending: null } && prepared.Entry == fresh)
+                            refreshDisplay(new(fresh, true, prepared, outcome));
+                    }
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException) { }
+                // Optional display failure cannot undo the settled original.
+                if (token.IsCancellationRequested || !current() || !RecoveryIdentityCurrent(entry)
+                    || !IsNaturalRecoveryEntryCurrent(fresh)) return unknown;
+            }
             return new(fresh, false);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException) { return unknown; }
