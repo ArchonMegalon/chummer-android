@@ -20,6 +20,7 @@ internal static partial class AfterRunAuthorityHarness
         {
             await VerifyCoreSpecializationRecoveryAsync(ui, contentRoot);
             await VerifyCoreSpecializationRecoveryAsync(ui, contentRoot, loseCommitResponse: false);
+            await VerifyCoreSpecializationRuntimeReopenAsync(ui, contentRoot);
             var owners = new ControlledLinkedOwner();
             owners.Set(OwnerScope.LocalSingleUser);
             await using var runtime = new NativeRewardRuntime(contentRoot, linkedOwners: owners);
@@ -292,12 +293,14 @@ internal static partial class AfterRunAuthorityHarness
         Console.WriteLine("PASS specialization choices recovered in place, duplicate taps ignored, departure, journal and owner changes rejected.");
     }
 
-    private static async Task VerifyCoreSpecializationRecoveryAsync(IssuedPageUiContext ui, string contentRoot,
-        bool loseCommitResponse = true)
+    private static async Task<RetainedCoreSpecialization?> VerifyCoreSpecializationRecoveryAsync(
+        IssuedPageUiContext ui, string contentRoot, bool loseCommitResponse = true,
+        string? retainedStateDirectory = null, RuntimePreferences? preferences = null)
     {
         var owners = new ControlledLinkedOwner();
         owners.Set(OwnerScope.LocalSingleUser);
-        await using var runtime = new NativeRewardRuntime(contentRoot, linkedOwners: owners, retainedRuleSources: true);
+        await using var runtime = new NativeRewardRuntime(contentRoot, linkedOwners: owners, retainedRuleSources: true,
+            retainedStateDirectory: retainedStateDirectory, preferenceStore: preferences);
         await runtime.Coordinator.InitializeAsync();
         await AccountStartupTask(runtime.Coordinator).WaitAsync(TimeSpan.FromSeconds(10));
         var sources = XDocument.Load(Path.Combine(contentRoot, "data", "skills.xml"));
@@ -330,6 +333,8 @@ internal static partial class AfterRunAuthorityHarness
         int savedRefreshes = 0;
         var host = new SpecializationReadHost(runtime.Coordinator)
         {
+            LocalOwnerId = retainedStateDirectory is null ? Guid.NewGuid()
+                : new PreferencesSr5CareerCheckpointOwnerAuthority().CurrentOwnerId,
             // This managed harness installs a dispatcher, not a platform MainThread.
             // Refresh the real presenter on that pump so a missing platform dispatcher
             // cannot be swallowed by recovery as an unverified receipt.
@@ -342,6 +347,14 @@ internal static partial class AfterRunAuthorityHarness
             })
         };
         var owner = host.DisplayOwner ?? throw new InvalidOperationException("Missing Core specialization owner.");
+        if (retainedStateDirectory is not null)
+            journal = Sr5CareerSpecializationJournal.CreateForStateDirectory(runtime.StateDirectory).ForRunner(owner, runtime.Id);
+        string? ReadJournalRecord()
+        {
+            if (retainedStateDirectory is null) return store.Read();
+            Require(journal.TryRead(out var entry, out string blocker), blocker);
+            return entry is null ? null : System.Text.Json.JsonSerializer.Serialize(entry);
+        }
         var authority = new Sr5CareerSpecializationDurableCoordinator(service, host, journal, owner, runtime.Id);
         var page = new Sr5CareerSpecializationWizardPage(runtime.Coordinator, authority);
         var navigation = new NavigationPage(new ContentPage());
@@ -412,7 +425,7 @@ internal static partial class AfterRunAuthorityHarness
             await pending;
             pending = null;
             RequireNoChoices("A Core catalog from before the saved revision change became selectable.");
-            Require(service.Previews == 1 && service.Confirms == 0 && service.Commits == 0 && string.IsNullOrEmpty(store.Read()),
+            Require(service.Previews == 1 && service.Confirms == 0 && service.Commits == 0 && string.IsNullOrEmpty(ReadJournalRecord()),
                 "A delayed read replayed the previous review or purchase.");
 
             IssuedPageLifecycle(page, "OnDisappearing");
@@ -433,7 +446,7 @@ internal static partial class AfterRunAuthorityHarness
             Require(journal.TryRead(out var applying, out _) && applying is { Phase: SpecializationJournalPhase.Applying }
                 && CharacterCareerSpecializationTransaction.Same(applying.Command, preview with { ExplicitlyConfirmed = true }),
                 "Confirmation did not retain the exact original Core command before dispatch.");
-            string? applyingRecord = store.Read();
+            string? applyingRecord = ReadJournalRecord();
             var paid = files.Get(runtime.Id).Value!;
             var document = XDocument.Parse(paid.Document.Content);
             var skill = document.Descendants("skill").Single(item => (string?)item.Element("guid")
@@ -457,7 +470,7 @@ internal static partial class AfterRunAuthorityHarness
             if (loseCommitResponse)
                 Require(string.IsNullOrEmpty(Control<Label>("review-status").Text)
                     && !Control<Button>("receipt-acknowledge").IsVisible && journal.TryRead(out var unresolved, out _)
-                    && unresolved is { Phase: SpecializationJournalPhase.Applying } && store.Read() == applyingRecord,
+                    && unresolved is { Phase: SpecializationJournalPhase.Applying } && ReadJournalRecord() == applyingRecord,
                     "A lost commit/lookup response exposed a receipt or changed original custody.");
             else
                 Require(journal.TryRead(out var completed, out _) && completed is { Phase: SpecializationJournalPhase.Resolved }
@@ -465,6 +478,27 @@ internal static partial class AfterRunAuthorityHarness
                     && Sr5CareerSpecializationDurableCoordinator.IsTerminal(completed, completedResult),
                     "An admitted purchase did not retain its verified result after page departure.");
             RequireSameRewardDocument(paid, files.Get(runtime.Id).Value!);
+
+            if (retainedStateDirectory is not null)
+            {
+                Require(loseCommitResponse && journal.TryRead(out var persistedEntry, out _)
+                    && persistedEntry is { Phase: SpecializationJournalPhase.Applying }
+                    && persistedEntry.CommandDigest == applying!.CommandDigest
+                    && CharacterCareerSpecializationTransaction.Same(persistedEntry.Command, applying.Command),
+                    "The file journal lost the exact unresolved command after Core saved the purchase.");
+                owners.Set(new OwnerScope("departed-core-specialist"));
+                typeof(RunnerSessionCoordinator).GetMethod("NotifyChanged",
+                    System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.Invoke(runtime.Coordinator, null);
+                await ui.DrainDispatchedAsyncVoidAsync();
+                RequireDeparted("Owner departure restored the lost-response purchase details.");
+                Require(!authority.IsCurrent && journal.TryRead(out var departed, out _)
+                    && System.Text.Json.JsonSerializer.Serialize(departed) == System.Text.Json.JsonSerializer.Serialize(applying)
+                    && service.Reads == 3 && service.Previews == 2 && service.Confirms == 1 && service.Commits == 1
+                    && service.Lookups == 1 && service.Cancellations == 0 && savedRefreshes == 0,
+                    "Owner departure changed durable custody or repeated the paid specialization.");
+                RequireSameRewardDocument(paid, files.Get(runtime.Id).Value!);
+                return new(applying!, paid, service.Committed!, owner, service);
+            }
 
             await SaveLaterRevisionAsync();
             var later = files.Get(runtime.Id).Value!;
@@ -533,6 +567,101 @@ internal static partial class AfterRunAuthorityHarness
             await ui.DrainDispatchedAsyncVoidAsync();
         }
         Console.WriteLine($"PASS specialization Core recovery (lost response={loseCommitResponse}): stale choices and late outcomes retired; purchase charged once; later-revision retries and stale owner never replay.");
+        return null;
+    }
+
+    private sealed record RetainedCoreSpecialization(SpecializationJournalEntry Entry, WorkspaceStoredDocument Saved,
+        CharacterCareerSpecializationResult Result, OwnerContextStamp Owner, CoreSpecializationRecoveryProbe Service);
+
+    private static async Task VerifyCoreSpecializationRuntimeReopenAsync(IssuedPageUiContext ui, string contentRoot)
+    {
+        string directory = Directory.CreateTempSubdirectory("chummer-specialization-runtime-reopen-").FullName;
+        var preferences = new RuntimePreferences();
+        preferences.Set("sr5.career.owner.v1", OwnerId.ToString("D"));
+        try
+        {
+            var retained = await VerifyCoreSpecializationRecoveryAsync(ui, contentRoot,
+                retainedStateDirectory: directory, preferences: preferences)
+                ?? throw new InvalidOperationException("Missing retained Core specialization.");
+            // The first runtime is disposed. Recreate managed services over its files/preferences;
+            // this exercises runtime recreation, not a process restart.
+            var owners = new ControlledLinkedOwner();
+            owners.Set(OwnerScope.LocalSingleUser);
+            await using var reopened = new NativeRewardRuntime(contentRoot, linkedOwners: owners,
+                retainedRuleSources: true, retainedStateDirectory: directory, preferenceStore: preferences);
+            await reopened.Coordinator.InitializeAsync();
+            await AccountStartupTask(reopened.Coordinator).WaitAsync(TimeSpan.FromSeconds(10));
+            reopened.Id = retained.Entry.Command.Request.WorkspaceId;
+            await reopened.Presenter.LoadAsync(reopened.Id, default);
+            await reopened.Coordinator.SwitchWorkspaceAsync(reopened.Coordinator.State.OpenWorkspaces.Single(x => x.Id == reopened.Id));
+            var files = (FileWorkspaceStore)reopened.Services.GetRequiredService<IWorkspaceStore>();
+            var service = new CoreSpecializationRecoveryProbe(
+                new WorkspaceCharacterCareerSpecializationService(files, reopened.SourceResolver, owners));
+            int refreshes = 0;
+            var host = new SpecializationReadHost(reopened.Coordinator)
+            {
+                LocalOwnerId = new PreferencesSr5CareerCheckpointOwnerAuthority().CurrentOwnerId,
+                RefreshSaved = token => Microsoft.Maui.Dispatching.DispatcherExtensions.DispatchAsync(ui, async () =>
+                {
+                    await reopened.Presenter.LoadAsync(reopened.Id, token);
+                    refreshes++;
+                })
+            };
+            var owner = host.DisplayOwner ?? throw new InvalidOperationException("Missing returning specialization owner.");
+            var journal = Sr5CareerSpecializationJournal.CreateForStateDirectory(directory).ForRunner(owner, reopened.Id);
+            Require(owner.Owner == retained.Owner.Owner && owner.AuthorityInstanceId != retained.Owner.AuthorityInstanceId
+                && host.LocalOwnerId == retained.Entry.LocalOwnerId && journal.TryRead(out var pending, out _)
+                && System.Text.Json.JsonSerializer.Serialize(pending) == System.Text.Json.JsonSerializer.Serialize(retained.Entry),
+                "A fresh runtime did not retain the same owner's exact Applying command for the same runner.");
+            RequireSameRewardDocument(retained.Saved, files.Get(reopened.Id).Value!);
+            var authority = new Sr5CareerSpecializationDurableCoordinator(service, host, journal, owner, reopened.Id);
+            var page = new Sr5CareerSpecializationWizardPage(reopened.Coordinator, authority);
+            var navigation = new NavigationPage(new ContentPage());
+            await navigation.PushAsync(page, false);
+            var window = new Window(navigation);
+            using var alerts = new IssuedPageAlerts(page, window);
+            T Control<T>(string suffix) where T : Element => IssuedElements(page).OfType<T>()
+                .Single(element => element.AutomationId == "sr5-career-specialization-" + suffix);
+            try
+            {
+                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+                var command = retained.Entry.Command;
+                string expected = Sr5CareerFlowStrings.Format("{0}: {1}\nKarma spent: {2} (charged once)",
+                    command.Quote.SkillName, command.Quote.Selection.Name,
+                    command.Quote.KarmaCost.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                Require(journal.TryRead(out var resolved, out _) && resolved is { Phase: SpecializationJournalPhase.Resolved }
+                    && resolved.LocalOwnerId == retained.Entry.LocalOwnerId && resolved.CommandDigest == retained.Entry.CommandDigest
+                    && CharacterCareerSpecializationTransaction.Same(resolved.Command, command)
+                    && service.LastLookup is { } result && Sr5CareerSpecializationDurableCoordinator.IsTerminal(resolved, result)
+                    && System.Text.Json.JsonSerializer.Serialize(result.Receipt) == System.Text.Json.JsonSerializer.Serialize(retained.Result.Receipt)
+                    && Control<Label>("review-status").Text == expected && Control<Button>("receipt-acknowledge").IsEnabled
+                    && !Control<VerticalStackLayout>("choices").IsVisible && !Control<Button>("apply").IsEnabled,
+                    "The returning owner did not recover the exact original Core command and paid receipt.");
+                Require(service.Lookups == 1 && refreshes == 1 && service.Reads == 0 && service.Previews == 0
+                    && service.Confirms == 0 && service.Commits == 0 && service.Cancellations == 0
+                    && retained.Service.Confirms == 1 && retained.Service.Commits == 1,
+                    "Runtime recovery repeated confirmation, purchase, or unrelated catalog work.");
+                var saved = files.Get(reopened.Id).Value!;
+                RequireSameRewardDocument(retained.Saved, saved);
+                var document = XDocument.Parse(saved.Document.Content);
+                var specialization = document.Descendants("spec").Single();
+                var expense = document.Root!.Element("expenses")!.Elements("expense").Single();
+                Require((string?)specialization.Element("guid") == command.Request.SpecializationId.ToString("D")
+                    && (string?)specialization.Element("name") == command.Request.Selection.Name
+                    && (string?)expense.Element("guid") == command.Request.ExpenseId.ToString("D")
+                    && (decimal)expense.Element("amount")! == -command.Quote.KarmaCost
+                    && (int)document.Root.Element("karma")! == command.Quote.AvailableKarma - command.Quote.KarmaCost
+                    && saved.ContentRevision == retained.Saved.ContentRevision && saved.SavedRevision == retained.Saved.SavedRevision,
+                    "Reopening changed the single paid specialization, expense, exact Karma, or durable revision.");
+            }
+            finally
+            {
+                if (IssuedPageField<int>(page, "_subscribed") != 0) IssuedPageLifecycle(page, "OnDisappearing");
+                await ui.DrainDispatchedAsyncVoidAsync();
+            }
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+        Console.WriteLine("PASS specialization retained-directory runtime recreation: returning owner recovers the exact Core receipt without another confirmation, commit, charge or saved revision.");
     }
 
     private static async Task VerifySpecializationReceiptNavigationAsync(IssuedPageUiContext ui,
