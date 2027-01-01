@@ -240,7 +240,9 @@ public sealed class Sr5CareerKnowledgeSkillWizardPage : NativePageBase
         cancel.AutomationId = "sr5-career-knowledge-skill-cancel";
         cancel.Clicked += async (_, _) => await RunAsync(async () =>
         {
-            if (!_checkpointLoaded || !OwnsPageRunner()) return;
+            long appearance = CaptureAppearanceGeneration();
+            var binding = new RunnerSessionSr5CareerKnowledgeSkillPresenter(Coordinator).Binding;
+            if (!_checkpointLoaded || !IsCurrentRequest(appearance, _checkpointLoadGeneration, binding)) return;
             if (_checkpoint is null) await Navigation.PopAsync();
             else if (_checkpoint.Phase == Sr5CareerCheckpointPhase.Reviewed) await AbandonReviewedAsync();
         });
@@ -835,16 +837,20 @@ public sealed class Sr5CareerKnowledgeSkillReviewPage : NativePageBase
         cancel.AutomationId = "sr5-career-knowledge-skill-review-cancel";
         cancel.Clicked += async (_, _) => await RunAsync(async () =>
         {
-            if (Volatile.Read(ref _attempted) != 0 || !_checkpoint.MatchesActionDraft(_draft)
-                || !_checkpointAuthority.OwnsReviewed(_checkpoint)) return;
             long appearance = CaptureAppearanceGeneration();
+            // RunAsync admits the action before checking page lifetime. A retained
+            // Cancel must not schedule deletion for a hidden or covered review.
+            if (!IsCurrentReviewAppearance(appearance)
+                || Volatile.Read(ref _attempted) != 0 || !_checkpoint.MatchesActionDraft(_draft)
+                || !_checkpointAuthority.OwnsReviewed(_checkpoint)) return;
             var expected = Sr5CareerKnowledgeSkillCheckpointCas.From(_checkpoint);
             var removed = await Task.Run(() =>
             {
                 bool success = _store.TryDeleteReviewed(expected, out var failure);
                 return (Success: success, Blocker: failure);
             });
-            if (!IsCurrentAppearanceGeneration(appearance) || _checkpointAuthority.CurrentOwnerId == Guid.Empty) return;
+            if (!IsCurrentReviewAppearance(appearance) || _checkpointAuthority.CurrentOwnerId == Guid.Empty
+                || !_checkpointAuthority.OwnsReviewed(_checkpoint)) return;
             if (removed.Success) await Navigation.PopAsync();
             else await DisplayAlertAsync(Text("Review remains pending"), removed.Blocker, Text("OK"));
         });
@@ -877,6 +883,11 @@ public sealed class Sr5CareerKnowledgeSkillReviewPage : NativePageBase
     }
 
     protected override void Refresh() => RefreshEnabledState();
+
+    private bool IsCurrentReviewAppearance(long appearance)
+        => IsCurrentAppearanceGeneration(appearance)
+            && Navigation.ModalStack.Count == 0
+            && (Navigation.NavigationStack.Count == 0 || Navigation.NavigationStack.Last() == this);
 
     private void RefreshEnabledState()
     {

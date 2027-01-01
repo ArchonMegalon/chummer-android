@@ -42,8 +42,19 @@ internal static partial class AfterRunAuthorityHarness
             await ui.DrainDispatchedAsyncVoidAsync();
             T Control<T>(string id) where T : VisualElement =>
                 IssuedElements(page).OfType<T>().Single(x => x.AutomationId == id);
+            // Retain actual controls across a departure and an in-place render.
+            var staleAppearanceButton = Control<Button>("character-sheet-share-pdf");
+            IssuedPageLifecycle(page, "OnDisappearing");
+            await ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing"));
+            await ui.DrainDispatchedAsyncVoidAsync();
+            var staleRenderButton = Control<Button>("character-sheet-share-pdf");
+            IssuedPageLifecycle(page, "Refresh");
+            await ui.DrainDispatchedAsyncVoidAsync();
             var picker = Control<Picker>("build-workspace-picker");
             var button = Control<Button>("character-sheet-share-pdf");
+            Require(!ReferenceEquals(staleAppearanceButton, staleRenderButton)
+                && !ReferenceEquals(staleRenderButton, button),
+                "Each appearance and render must issue a fresh PDF share control.");
             var workspaces = runtime.Coordinator.State.OpenWorkspaces.ToList();
             int originalIndex = workspaces.FindIndex(w => w.Id == original);
             int otherIndex = workspaces.FindIndex(w => w.Id == other);
@@ -57,6 +68,16 @@ internal static partial class AfterRunAuthorityHarness
                 await Task.WhenAny(pdf.Started.Task, first).WaitAsync(TimeSpan.FromSeconds(60));
                 Require(pdf.Started.Task.IsCompletedSuccessfully && !picker.IsEnabled && button.IsEnabled,
                     "Preparing a PDF must disable switching while keeping Cancel available.");
+                foreach (var stale in new[] { staleAppearanceButton, staleRenderButton })
+                {
+                    ((IButtonController)stale).SendClicked();
+                    Require(!pdf.PreparationCancellation.IsCancellationRequested && !first.IsCompleted
+                        && pdf.Sheets.Count == 1 && !picker.IsEnabled && button.IsEnabled
+                        && button.Text == PhoneStrings.Get("CharacterPdfCancelAction", "Cancel PDF preparation")
+                        && Control<ActivityIndicator>("character-sheet-pdf-progress").IsRunning
+                        && Control<ActivityIndicator>("character-sheet-pdf-progress").IsVisible,
+                        "A stale PDF share control cancelled or disturbed the current preparation.");
+                }
                 // Model the late native callback from a picker opened before preparation.
                 picker.SelectedIndex = otherIndex;
                 Require(picker.SelectedIndex == originalIndex && runtime.Coordinator.State.WorkspaceId == original,
@@ -93,7 +114,7 @@ internal static partial class AfterRunAuthorityHarness
                 && Control<Picker>("build-workspace-picker").IsEnabled, "Switching did not resume after sharing.");
             IssuedPageLifecycle(page, "OnDisappearing");
         });
-        Console.WriteLine("PASS PDF cancellation, typed chooser refusal without resend, retained runner, retry and subsequent workspace selection.");
+        Console.WriteLine("PASS stale PDF share controls, live cancellation, typed chooser refusal without resend, retained runner, retry and subsequent workspace selection.");
     }
 
     private static void RunPdfHandoffCleanupCases()
@@ -409,6 +430,7 @@ internal static partial class AfterRunAuthorityHarness
         internal readonly TaskCompletionSource Started = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal readonly List<string> Sheets = [];
         internal bool Cancelled { get; private set; }
+        internal CancellationToken PreparationCancellation { get; private set; }
 
         public async Task<bool> ShareHtmlAsPdfAsync(string html, Func<bool> isOriginalContextCurrent,
             Func<IDisposable?> acquireOriginalOwnerLease, CancellationToken cancellationToken)
@@ -417,6 +439,7 @@ internal static partial class AfterRunAuthorityHarness
             Sheets.Add(html);
             if (Sheets.Count == 1)
             {
+                PreparationCancellation = cancellationToken;
                 Started.SetResult();
                 try { await Task.Delay(TimeSpan.FromSeconds(60), cancellationToken); }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)

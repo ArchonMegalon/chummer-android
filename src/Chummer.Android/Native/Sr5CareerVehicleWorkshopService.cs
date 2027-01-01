@@ -265,7 +265,7 @@ public sealed class Sr5CareerVehicleWorkshopService(
 
     // A delayed tap must not recover or close a different purchase. Verify the
     // displayed receipt against the saved checkpoint and Core before any write.
-    private (LiveAuthority Live, Sr5CareerVehicleWorkshopCheckpoint Saved)? ResolveDisplayedPurchase(
+    private Sr5CareerVehicleWorkshopCheckpoint? ReadDisplayedPurchaseCheckpoint(
         Sr5CareerVehicleWorkshopSnapshot displayed)
     {
         CharacterWorkspaceId id = displayed.WorkspaceId;
@@ -283,15 +283,24 @@ public sealed class Sr5CareerVehicleWorkshopService(
                 CharacterVehicleWorkshopRules.ComputeCommandDigest(command), StringComparison.Ordinal))
             return null;
 
+        return saved;
+    }
+
+    private (LiveAuthority Live, Sr5CareerVehicleWorkshopCheckpoint Saved)? ResolveDisplayedPurchase(
+        Sr5CareerVehicleWorkshopSnapshot displayed)
+    {
+        if (ReadDisplayedPurchaseCheckpoint(displayed) is not { Command: { } command } saved)
+            return null;
+
         LiveAuthority live;
-        try { live = RequireLiveAuthority(id); }
+        try { live = RequireLiveAuthority(displayed.WorkspaceId); }
         catch (InvalidOperationException) { return null; }
         if (!live.Preparation.Exact || !saved.Matches(live.Preparation))
             return null;
         CharacterVehicleWorkshopCommitResult recovered = authority.Recover(
             live.Stored.Document.Content, live.Stored.ContentRevision, live.Catalog, command);
         if (recovered.Status != CharacterVehicleWorkshopCommitStatus.Recovered
-            || recovered.Receipt != receipt)
+            || recovered.Receipt != displayed.Checkpoint!.Receipt)
             return null;
         return (live, saved);
     }
@@ -299,6 +308,34 @@ public sealed class Sr5CareerVehicleWorkshopService(
     private static Sr5CareerVehicleWorkshopSnapshot ExpiredPurchase(CharacterWorkspaceId id)
         => Sr5CareerVehicleWorkshopSnapshot.Blocked(id, CharacterVehicleWorkshopBlockers.StaleRevision)
             with { Notice = Sr5CareerVehicleWorkshopNotices.ConfirmationExpired };
+
+    // Read-only admission for an explicit presenter reload. Revalidate the exact
+    // receipt against the saved bytes through Core; never replay the purchase.
+    internal bool IsCurrentAppliedPurchase(Sr5CareerVehicleWorkshopSnapshot displayed)
+    {
+        lock (_gate)
+            return ResolveDisplayedPurchase(displayed with { RequiresPresenterRefresh = false }) is not null;
+    }
+
+    // Only retain the result of this operation's successful Confirm. Core has
+    // already recovered its receipt from these saved bytes. After an await,
+    // check that the durable receipt and bytes are unchanged without resolving
+    // the catalog or repeating Prepare/Recover. This is not mutation admission.
+    internal bool IsUnchangedConfirmedPurchase(Sr5CareerVehicleWorkshopSnapshot confirmed)
+    {
+        lock (_gate)
+        {
+            if (confirmed.Notice != Sr5CareerVehicleWorkshopNotices.CommitApplied
+                || ReadDisplayedPurchaseCheckpoint(confirmed) is null
+                || workspaces.Read(confirmed.WorkspaceId) is not { } stored
+                || stored.WorkspaceId != confirmed.WorkspaceId
+                || stored.ContentRevision != confirmed.Preparation!.ContentRevision
+                || stored.SavedRevision != stored.ContentRevision)
+                return false;
+            return string.Equals(CharacterVehicleWorkshopRules.ComputeCharacterDigest(stored.Document.Content),
+                confirmed.Preparation.CharacterDigest, StringComparison.Ordinal);
+        }
+    }
 
     public Sr5CareerVehicleWorkshopSnapshot Undo(Sr5CareerVehicleWorkshopSnapshot displayed)
     {

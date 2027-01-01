@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Chummer.Contracts.Characters;
+using Chummer.Presentation.Creation;
 
 namespace Chummer.Android.Native;
 
@@ -490,4 +491,177 @@ public static class RookLocalGroundedResponder
 
     private static string Format(decimal value)
         => value.ToString("0.##", CultureInfo.InvariantCulture);
+}
+
+/// <summary>Selected-review facts only; intent supplies priorities, never ratings.</summary>
+internal static class StarterRookSkills
+{
+    internal static IReadOnlyList<string> Explain(
+        CompletionAssistantProposal proposal, CharacterCreationCompletionReview review)
+    {
+        var intent = proposal.Intent;
+        var projection = review.Skills;
+        if (intent is null || projection?.Attributes is null
+            || string.IsNullOrWhiteSpace(intent.InputsSnapshotDigest)
+            || intent.InputsSnapshotDigest != review.InputsSnapshotDigest
+            || review.Request?.InputsSnapshotDigest != review.InputsSnapshotDigest
+            || review.Blockers is not { Count: 0 }
+            || projection.Blockers is not { Count: 0 }
+            || projection.Attributes.Blockers is not { Count: 0 }
+            || projection.Skills is null || projection.Attributes.Attributes is null)
+            return [];
+
+        // Resolve duplicates before filtering: a disabled duplicate is still ambiguous.
+        var names = projection.Skills.ToLookup(s => s.Name, StringComparer.OrdinalIgnoreCase);
+        var attributes = projection.Attributes.Attributes.ToLookup(a => a.AttributeId, StringComparer.Ordinal);
+        var skills = projection.Skills.GroupBy(s => s.SourceSkillId, StringComparer.Ordinal)
+            .Where(g => g.Count() == 1).Select(g => g.Single())
+            .Where(s => s.IsEnabled && s.Blockers is { Count: 0 } && Anchored(s.SourceAnchorIds)
+                && !string.IsNullOrWhiteSpace(s.SourceSkillId) && Label(s.Name)
+                && s.Name != s.SourceSkillId && !Guid.TryParse(s.Name, out _)
+                && !s.IsNativeLanguage && s.EffectiveRating is >= 0
+                && s.Kind is CharacterCreationSkillKinds.Active or CharacterCreationSkillKinds.Knowledge
+                && names[s.Name].Count() == 1)
+            .ToArray();
+        var facts = new List<SkillFact>();
+        foreach (var skill in skills)
+        {
+            var matches = attributes[skill.DefaultAttribute].Take(2).ToArray();
+            string attribute = AttributeName(skill.DefaultAttribute);
+            if (matches.Length != 1 || attribute.Length == 0) continue;
+            var current = matches[0];
+            if (!current.IsEnabled || current.DisableReasons is not { Count: 0 }
+                || !Anchored(current.SourceAnchorIds) || current.Current < 0) continue;
+            facts.Add(new(skill, current, attribute));
+        }
+
+        var goals = CompletionOodaRoleGoals.ForArchetype(intent.ArchetypeId)
+            .OrderBy(g => g.Priority).ToArray();
+        var primary = intent.RolePriority;
+        if (primary is not null && !primary.IsValid()) return [];
+        bool hasPrimary = primary?.Kind == CompletionRolePriorityKind.PrimarySkill;
+        SkillFact? anchor = null;
+        string goalLabel = string.Empty;
+        if (hasPrimary)
+        {
+            anchor = facts.SingleOrDefault(f => f.Skill.SourceSkillId == primary!.SourceSkillId);
+            if (anchor is null || (primary!.SpecializationOptionId is not null
+                && primary.SpecializationOptionId != anchor.Skill.SpecializationOptionId)) return [];
+        }
+        else
+        {
+            foreach (var goal in goals)
+            {
+                goalLabel = GoalName(goal.Capability);
+                if (goalLabel.Length == 0) continue;
+                anchor = goal.AlternativeSkillIds.Select(id => facts.SingleOrDefault(f =>
+                    f.Skill.Kind == CharacterCreationSkillKinds.Active && f.Skill.SourceSkillId == id))
+                    .FirstOrDefault(f => f is not null && f.Skill.EffectiveRating > 0);
+                if (anchor is not null) break;
+            }
+            if (anchor is null)
+            {
+                goalLabel = string.Empty;
+                anchor = facts.FirstOrDefault(f => Target(proposal, f.Skill) is not null);
+            }
+        }
+        if (anchor is null) return [];
+
+        var skillFact = anchor.Skill;
+        var sentences = new List<string>(3)
+        {
+            hasPrimary
+                ? Say("Primary", "Your primary skill, {0}, is rated {1} and normally uses {2} {3}.",
+                    skillFact.Name, skillFact.EffectiveRating!, anchor.AttributeName, anchor.Attribute.Current)
+                : goalLabel.Length > 0
+                    ? Say("Role", "{0} {1} supports {4} and normally uses {2} {3}.",
+                        skillFact.Name, skillFact.EffectiveRating!, anchor.AttributeName, anchor.Attribute.Current, goalLabel)
+                    : Say("Target", "{0} is rated {1} toward its proposed target and normally uses {2} {3}.",
+                        skillFact.Name, skillFact.EffectiveRating!, anchor.AttributeName, anchor.Attribute.Current)
+        };
+        int? target = Target(proposal, skillFact);
+        if (target is not null && skillFact.EffectiveRating < target)
+            sentences.Add(Say("Missed", "{0} is below its proposed target of {1}.", skillFact.Name, target.Value));
+        var shared = facts.FirstOrDefault(f => f.Skill.SourceSkillId != skillFact.SourceSkillId
+            && f.Skill.DefaultAttribute == skillFact.DefaultAttribute && f.Skill.EffectiveRating > 0
+            && (Target(proposal, f.Skill) is not null || goals.Any(g => GoalName(g.Capability).Length > 0
+                && f.Skill.Kind == CharacterCreationSkillKinds.Active
+                && g.AlternativeSkillIds.Contains(f.Skill.SourceSkillId, StringComparer.Ordinal))));
+        if (shared is not null)
+            sentences.Add(Say("Shared", "{0} {1} also uses {2}, sharing that attribute with {3}.",
+                shared.Skill.Name, shared.Skill.EffectiveRating!, anchor.AttributeName, skillFact.Name));
+        if (sentences.Count < 3 && skillFact.PointCost >= 0 && skillFact.KarmaCost >= 0
+            && (skillFact.PointCost > 0 || skillFact.KarmaCost > 0))
+            sentences.Add(Say("Cost", "The review quotes {0} skill points and {1} Karma for {2}.",
+                skillFact.PointCost, skillFact.KarmaCost, skillFact.Name));
+        return sentences;
+    }
+
+    private sealed record SkillFact(CharacterCreationSkillProjection Skill,
+        CharacterCreationAttributeProjection Attribute, string AttributeName);
+
+    private static int? Target(CompletionAssistantProposal proposal, CharacterCreationSkillProjection skill)
+    {
+        var domain = skill.Kind == CharacterCreationSkillKinds.Active
+            ? CompletionChoiceDomain.ActiveSkill : CompletionChoiceDomain.KnowledgeSkill;
+        var matches = proposal.Suggestions?.Where(s => s.Choice.Domain == domain
+            && s.Choice.SourceId == skill.SourceSkillId).ToArray();
+        return matches is { Length: 1 } && matches[0].TargetRating >= 0
+            && matches[0].State is CompletionSuggestionState.TargetMet or CompletionSuggestionState.TargetUnmet
+            ? matches[0].TargetRating : null;
+    }
+
+    private static bool Anchored(IReadOnlyList<string>? anchors)
+        => anchors is { Count: > 0 } && anchors.All(a => !string.IsNullOrWhiteSpace(a));
+    private static bool Label(string? value)
+        => !string.IsNullOrWhiteSpace(value) && value.Length <= 60
+            && !value.Any(c => char.IsControl(c) || c is '.' or '!' or '?' or '\u2028' or '\u2029');
+    private static string Say(string key, string fallback, params object[] values)
+        => CreationFlowStrings.Format("Completion.RookSkill." + key, fallback, values);
+    private static string Word(string key, string fallback)
+        => CreationFlowStrings.Get("Completion.RookSkill." + key, fallback);
+    private static string AttributeName(string id) => id switch
+    {
+        "BOD" => Word("Attribute.BOD", "Body"),
+        "AGI" => Word("Attribute.AGI", "Agility"),
+        "REA" => Word("Attribute.REA", "Reaction"),
+        "STR" => Word("Attribute.STR", "Strength"),
+        "CHA" => Word("Attribute.CHA", "Charisma"),
+        "INT" => Word("Attribute.INT", "Intuition"),
+        "LOG" => Word("Attribute.LOG", "Logic"),
+        "WIL" => Word("Attribute.WIL", "Willpower"),
+        "MAG" => Word("Attribute.MAG", "Magic"),
+        "RES" => Word("Attribute.RES", "Resonance"),
+        _ => string.Empty
+    };
+    // Shared capability identities only; provider focus prose is never rendered.
+    private static string GoalName(string capability) => capability switch
+    {
+        "primary-piloting" => Word("Goal.Piloting", "piloting your vehicle or drone"),
+        "mounted-weapons" => Word("Goal.Mounted", "using mounted weapons"),
+        "electronic-control" => Word("Goal.Electronic", "electronic control of a vehicle network"),
+        "platform-maintenance" => Word("Goal.Maintenance", "vehicle maintenance"),
+        "matrix-specialty" => Word("Goal.MatrixSpecialty", "your Matrix specialty"),
+        "platform-specialty" => Word("Goal.Platform", "your platform specialty"),
+        "power-supported-specialty" => Word("Goal.Adept", "your adept specialty"),
+        "practical-support" => Word("Goal.Support", "practical team support"),
+        "resonance-specialty" => Word("Goal.Resonance", "your Resonance specialty"),
+        "sprite-retention" => Word("Goal.Sprites", "sprite registration"),
+        "primary-weapon" or "self-defense" => Word("Goal.Combat", "personal combat"),
+        "physical-mobility" => Word("Goal.Mobility", "physical mobility"),
+        "social-specialty" or "social-entry" => Word("Goal.Social", "social interaction"),
+        "spirit-support" or "bound-spirit-support" => Word("Goal.Spirits", "spirit support"),
+        "astral-assessment" => Word("Goal.Astral", "astral assessment"),
+        "deception" => Word("Goal.Deception", "deception"),
+        "negotiation" => Word("Goal.Negotiation", "negotiation"),
+        "social-access" => Word("Goal.SocialAccess", "social access"),
+        "threat-awareness" => Word("Goal.Awareness", "threat awareness"),
+        "infiltration" or "avoid-conflict" => Word("Goal.Stealth", "moving unnoticed"),
+        "spellcasting" => Word("Goal.Spellcasting", "spellcasting"),
+        "magical-defense" => Word("Goal.MagicDefense", "magical defense"),
+        "matrix-intrusion" => Word("Goal.MatrixIntrusion", "Matrix intrusion"),
+        "matrix-observation" => Word("Goal.MatrixObservation", "Matrix observation"),
+        "matrix-control" => Word("Goal.MatrixControl", "Matrix control"),
+        _ => string.Empty
+    };
 }

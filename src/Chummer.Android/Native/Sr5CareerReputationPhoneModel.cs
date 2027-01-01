@@ -12,7 +12,7 @@ internal interface ISr5CareerReputationOwnerFrame
 }
 
 public enum Sr5CareerReputationPhoneStatus
-{ Loading, Editing, Review, InvalidInput, ReviewUnavailable, Unavailable, Pending, OutcomeUnknown, Recorded, Superseded, RefreshRequired, RunnerChanged }
+{ Loading, Editing, Review, InvalidInput, ReviewUnavailable, Unavailable, Pending, OutcomeUnknown, Recorded, Superseded, RefreshRequired, RunnerChanged, OtherRunnerPending }
 
 /// <summary>Empty means unchanged, not zero. Signed deltas are user intent, never calculated totals.</summary>
 public sealed record Sr5CareerReputationPhoneDraft(string StreetCred, string Notoriety, string PublicAwareness, string Reason);
@@ -68,7 +68,8 @@ public sealed class Sr5CareerReputationPhoneModel
         => HasCurrentSelection && Checkpoint?.IsTerminal != true ? _intent?.Request.Operation : null;
     public bool HasCurrentSelection => OwnsReloadableSelection();
     public bool CanEdit => _initialized && !_busy && _intent is null && OwnsSelection()
-        && Status != Sr5CareerReputationPhoneStatus.Unavailable;
+        && Status is Sr5CareerReputationPhoneStatus.Editing or Sr5CareerReputationPhoneStatus.Review
+            or Sr5CareerReputationPhoneStatus.InvalidInput or Sr5CareerReputationPhoneStatus.ReviewUnavailable;
     public bool CanConfirm => CanEdit && Status == Sr5CareerReputationPhoneStatus.Review && Review?.Runner == _authority.Current;
     public bool CanRecover => !_busy && _intent is not null && OwnsReloadableSelection();
     internal bool ExpiredReview => Checkpoint is { IsTerminal: false } entry && _coordinator.Expired(entry);
@@ -116,6 +117,7 @@ public sealed class Sr5CareerReputationPhoneModel
             if (Status != Sr5CareerReputationPhoneStatus.Review) Review = null;
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (Sr5CareerReputationOtherRunnerPendingException) { BlockForOtherRunner(); }
         catch (Exception) { Review = null; Status = Sr5CareerReputationPhoneStatus.Unavailable; }
         finally { _busy = false; }
     }
@@ -142,6 +144,7 @@ public sealed class Sr5CareerReputationPhoneModel
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         { Review = null; Status = Sr5CareerReputationPhoneStatus.Editing; }
+        catch (Sr5CareerReputationOtherRunnerPendingException) { BlockForOtherRunner(); }
         catch (Exception) { Status = Sr5CareerReputationPhoneStatus.ReviewUnavailable; }
         finally
         {
@@ -172,6 +175,7 @@ public sealed class Sr5CareerReputationPhoneModel
             { _intent = null; Review = null; Status = Sr5CareerReputationPhoneStatus.ReviewUnavailable; return; }
             await AcceptAsync(result, token);
         }
+        catch (Sr5CareerReputationOtherRunnerPendingException) { _intent = null; BlockForOtherRunner(); }
         catch (Exception) { Status = Sr5CareerReputationPhoneStatus.OutcomeUnknown; }
         finally { _busy = false; }
     }
@@ -194,6 +198,7 @@ public sealed class Sr5CareerReputationPhoneModel
             Retain(selected);
             await AcceptAsync(await _coordinator.RecoverAsync(OperationId, token), token);
         }
+        catch (Sr5CareerReputationOtherRunnerPendingException) { BlockForOtherRunner(); }
         catch (Exception) { Status = HasRetainedIntent ? Sr5CareerReputationPhoneStatus.OutcomeUnknown : Sr5CareerReputationPhoneStatus.Unavailable; }
         finally { _busy = false; }
     }
@@ -304,6 +309,13 @@ public sealed class Sr5CareerReputationPhoneModel
         request = new(_selection.WorkspaceId, OperationId, burn ? CharacterCareerReputationOperation.BurnStreetCred
             : CharacterCareerReputationOperation.AdjustManualAwards, adjustment, Draft.Reason);
         return CharacterCareerReputationTransaction.IsValidRequest(request);
+    }
+
+    private void BlockForOtherRunner()
+    {
+        if (!OwnsSelection() || !CanExposeOwnerData) { ChangedRunner(); return; }
+        Review = null; Snapshot = null; _freshBinding = null; History = []; SupersededHistory = [];
+        Status = Sr5CareerReputationPhoneStatus.OtherRunnerPending;
     }
 
     private bool OwnsSelection()

@@ -1445,6 +1445,7 @@ public sealed class BuildPage : NativePageBase
         }
         share.Clicked += async (_, _) =>
         {
+            if (!PageCurrent()) return;
             // Cancellation bypasses the page gate; a repeated tap cannot enqueue a render.
             if (_pdfShareCancellation is { } pending) { pending.Cancel(); return; }
             await RunWithConditionalRefreshAsync(async () =>

@@ -126,8 +126,7 @@ internal static partial class AfterRunAuthorityHarness
     internal static async Task RunPreviewCustodyRecoveryAsync(string contentRoot)
     {
         await RunAttachedProposalStatusRecoveryAsync(contentRoot);
-        await RunCreationCompletionHostedDraftSelectionAsync(contentRoot, deselectOptionalQuality: false,
-            checkSelectedDraftReviewRejection: true);
+        await RunStarterPlanEditsAsync(contentRoot);
         await RunCreationCompletionHostedDraftSelectionAsync(contentRoot, deselectOptionalQuality: false,
             checkPreviewCustodyRecovery: true);
         foreach (var stopCleanupCase in new[] { HostedPreviewStopCleanupCase.Current, HostedPreviewStopCleanupCase.Departed })
@@ -150,6 +149,15 @@ internal static partial class AfterRunAuthorityHarness
         => RunCreationCompletionHostedDraftSelectionAsync(contentRoot, deselectOptionalQuality: false,
             reviewCashAfterCampaignRefusal: true, expireCampaignReviewAdmission: true);
 
+    // Opt-in: alternative Core reviews must not change the older journeys' counts or deadlines.
+    internal static Task RunStarterPlanEditsAsync(string contentRoot)
+        => RunCreationCompletionHostedDraftSelectionAsync(contentRoot, deselectOptionalQuality: false,
+            checkSelectedDraftReviewRejection: true);
+
+    internal static Task RunStarterPlanComparisonAsync(string contentRoot)
+        => RunCreationCompletionHostedDraftSelectionAsync(contentRoot, deselectOptionalQuality: false,
+            checkStarterPlanComparison: true);
+
     private static async Task RunCreationCompletionHostedDraftSelectionAsync(string contentRoot, bool deselectOptionalQuality,
         bool reviewCashAfterCampaignRefusal = false, bool checkPreviewCustodyRecovery = false,
         HostedPreviewStopCleanupCase? stopCleanupCase = null, bool checkAttachedProposalValidationRecovery = false,
@@ -157,7 +165,7 @@ internal static partial class AfterRunAuthorityHarness
         bool checkColdPageRestart = false, bool checkColdPageUnavailable = false, bool checkColdPageOwnerChange = false,
         bool checkRiggerPreferences = false,
         RiggerPreferenceContinuationCase riggerContinuation = RiggerPreferenceContinuationCase.RenewedSession,
-        bool? trollAlbinism = null)
+        bool? trollAlbinism = null, bool checkStarterPlanComparison = false)
     {
         using var ui = new IssuedPageUiContext();
 
@@ -257,7 +265,10 @@ internal static partial class AfterRunAuthorityHarness
                 if (checkColdPageOwnerChange)
                     await PreconditionHostedColdPageOwnerSettingsAsync(runtime, fixture);
                 var starter = trollAlbinism is { } albinism ? PrepareTrollStarterBuild(runtime, albinism) : null;
-                var ready = starter?.Stored ?? PrepareActualFinalizationReadyContext(runtime, stopBeforeAttributes: false);
+                // Only comparison starts before allocations, so leaving Qualities unchanged
+                // still leaves actual suggested Attributes/Skills to compare and apply.
+                var ready = starter?.Stored ?? PrepareActualFinalizationReadyContext(runtime,
+                    stopBeforeAttributes: checkStarterPlanComparison);
                 CloneFinalizationRecordFixture(runtime, fixture.Owner.Capture().Owner, ready);
                 CharacterWorkspaceId? riggerOtherWorkspace = null;
                 // Both switches use the shell's real roster, which is loaded once on initialization.
@@ -582,6 +593,15 @@ internal static partial class AfterRunAuthorityHarness
                                 "SETUP: the live draft must include the newly suggested Qualities group.");
                             includedQualities.IsChecked = false;
                             var reviewSelected = CompletionPageControl<Button>(page, "creation-completion-review-selected");
+                            var pendingBody = DraftPageField<VerticalStackLayout>(page, "_body");
+                            Require(pendingBody.Children.Count >= 2 && pendingBody.Children[0] is Label pageTitle
+                                && pageTitle.Text == page.Title && pendingBody.Children[1] is VerticalStackLayout
+                                { AutomationId: "creation-completion-rook" } pendingRook
+                                && pendingRook.Children.Count == 2 && pendingRook.Children[0] is Grid pendingHeader
+                                && pendingHeader.Children.FirstOrDefault() is Label { AutomationId: "creation-completion-rook-heading" }
+                                && pendingRook.Children[1] is Label { AutomationId: "creation-completion-rook-pending", Text.Length: > 0 }
+                                && !MinimalVisible(page).Any(view => view.AutomationId is "creation-completion-rook-budget" or "creation-completion-rook-reason"),
+                                "Manual edits must keep Why this plan first and hide the previous reasons and costs until review.");
                             Require(reviewSelected.IsEnabled
                                 && reviewSelected.Text == CreationCompletionPage.Copy("Draft.ReviewSelected", "Review selected changes")
                                 && DraftPageField<object>(page, "_excludedGroups") is StarterGroup.Qualities
@@ -1028,6 +1048,42 @@ internal static partial class AfterRunAuthorityHarness
                         && draft.Review.UpstreamBudget?.Qualities.Qualities.Selections.Select(option => option.OptionId)
                             .Order(StringComparer.Ordinal).SequenceEqual(expected) == true,
                         "The excluded quality survived in the preview or the independently issued draft review.");
+                var confirmedOptions = expected;
+                int draftPreparations = 1;
+                if (checkStarterPlanComparison)
+                {
+                    try
+                    {
+                        await CheckStarterPlanComparisonAsync(runtime, page, proposal, draft, loaded.Value!,
+                            peer, service, files, Observe, ClickHostedAsync,
+                            button =>
+                            {
+                                ((IButtonController)button).SendClicked();
+                                return JoinHostedReviewAsync(ui.DrainDispatchedAsyncVoidAsync());
+                            });
+                        // Complete the standard save and reopen checks with the retained qualities.
+                        // The server's original confirmed choices must remain unchanged.
+                        draft = DraftPageField<CharacterCreationCompletionDraftReview>(page, "_draftReview");
+                        expected = draft.Review.Request.Selections.QualityOptionIds.Order(StringComparer.Ordinal).ToArray();
+                        Require(!expected.SequenceEqual(confirmedOptions), "The alternate must differ from the full proposal.");
+                        draftPreparations = service.CampaignDraftPreparations;
+                        confirmedReads = peer.ConfirmedQualityReads;
+                    }
+                    catch
+                    {
+                        Depart(page);
+                        Depart(root);
+                        if (pending is not null) await JoinIssuedPageAsync(pending);
+                        await JoinIssuedPageAsync(ui.DrainDispatchedAsyncVoidAsync());
+                        var gate = (SemaphoreSlim)typeof(RunnerSessionCoordinator)
+                            .GetField("_workspaceActivationGate", BindingFlags.Instance | BindingFlags.NonPublic)!
+                            .GetValue(coordinator)!;
+                        Require(await gate.WaitAsync(TimeSpan.FromSeconds(CompletionRoundLimits.MaximumCompleteSeconds)),
+                            "Starter comparison cleanup did not join the last owner-bound read.");
+                        gate.Release();
+                        throw;
+                    }
+                }
                 Require((await coordinator.ApplyCreationCompletionDraftAsync(draft with { }, "hosted-draft-unissued-clone", true))
                         .Value is null && service.CampaignApplyPreparations == 0 && Observe().DraftApplyCalls == 0,
                     "A copied draft review bypassed issued-review admission.");
@@ -1147,13 +1203,14 @@ internal static partial class AfterRunAuthorityHarness
                         "The second persisted draft read changed the accepted hosted quality IDs.");
                     var finalCalls = Observe();
                     Require((finalCalls with { ConfirmedQualityOptionIds = savedCalls.ConfirmedQualityOptionIds }) == savedCalls
-                        && service.CampaignDraftPreparations == 1 && service.CampaignApplyPreparations == 1
-                        && finalCalls.ConfirmedQualityOptionIds.Order(StringComparer.Ordinal).SequenceEqual(expected)
+                        && service.CampaignDraftPreparations == draftPreparations && service.CampaignApplyPreparations == 1
+                        && finalCalls.ConfirmedQualityOptionIds.Order(StringComparer.Ordinal).SequenceEqual(confirmedOptions)
                         && !coordinator.TryGetPendingCreationCompletion(out _, out _, out _),
                         "Reopening or a stale Apply repeated work or left unresolved completion custody.");
                     AssertCompletionFilesUnchanged(runtime, persisted);
                     ui.AssertHealthy();
-                    Console.WriteLine("PASS hosted request, " + (deselectOptionalQuality ? "live quality deselection" : "all proposed qualities")
+                    Console.WriteLine("PASS hosted request, " + (checkStarterPlanComparison ? "selected alternative" :
+                        deselectOptionalQuality ? "live quality deselection" : "all proposed qualities")
                         + ", one draft Apply and persisted reopen; count=" + expected.Length);
                 }
                 catch (Exception failure)
@@ -1217,6 +1274,239 @@ internal static partial class AfterRunAuthorityHarness
                 CultureInfo.CurrentUICulture = previousCulture;
             }
         });
+    }
+
+    private static async Task CheckStarterPlanComparisonAsync(NativeRewardRuntime runtime,
+        CreationCompletionPage page, CompletionAssistantProposal proposal, CharacterCreationCompletionDraftReview full,
+        CharacterCreationCompletionReviewInputs inputs, NativeQualityPeerCounters peer, CompletionServiceProbe service,
+        IReadOnlyDictionary<string, string> files, Func<HostedDraftPageObservation> observe,
+        Func<Button, Task> clickAsync, Func<Button, Task> dispatchAsync)
+    {
+        var coordinator = runtime.Coordinator;
+        var groups = new[]
+        {
+            (Group: StarterGroup.Qualities, Key: "qualities"),
+            (Group: StarterGroup.Attributes, Key: "attributes"),
+            (Group: StarterGroup.Spells, Key: "spells"),
+            (Group: StarterGroup.Skills, Key: "skills")
+        };
+        var changed = coordinator.ChangedStarterGroups(proposal);
+        Require(changed.HasFlag(StarterGroup.Qualities) && groups.Count(row => changed.HasFlag(row.Group)) >= 2,
+            "SETUP: comparison needs changed Qualities and another changed group; observed " + changed + ".");
+        var retained = runtime.CompletionCustody.ReadActiveRounds().Single();
+        Require(retained.Quality is { PendingCommand: null } && retained.LastCommand.Round == 2
+            && retained.InputsDigest == inputs.SnapshotDigest && coordinator.IsCreationCompletionProposalCurrent(proposal)
+            && coordinator.IsCreationCompletionDraftReviewCurrent(full),
+            "SETUP: comparison requires a settled original request and its current source-bound Core review.");
+        var originalRequest = full.Review.Request;
+        var initial = observe();
+        var initialOther = (service.ReviewCalls, service.CashCalls, service.CampaignApplyPreparations, service.DraftLookupCalls);
+        var confirmedIds = peer.ConfirmedQualityOptionIds.ToArray();
+        string fullReason = Reasons();
+        var verified = new Dictionary<StarterGroup, CharacterCreationCompletionDraftReview> { [StarterGroup.None] = full };
+        RequireSelected(StarterGroup.None, originalRequest);
+        var staleApply = CompletionPageControl<Button>(page, "creation-completion-apply-draft");
+        var compare = CompletionPageControl<Button>(page, "creation-completion-compare-plans");
+        Require(compare.IsEnabled, "A settled successful draft must offer Compare starter plans.");
+
+        // Establish valid alternatives with real Core, independently of what the UI offers.
+        // These are read-only status/review calls; none generates another hosted suggestion.
+        var valid = new Dictionary<StarterGroup, CharacterCreationCompletionReviewRequest>();
+        var rejected = new List<string>();
+        foreach (var row in groups.Where(row => changed.HasFlag(row.Group)).Take(2))
+        {
+            int beforePrepare = service.CampaignDraftPreparations;
+            var result = await coordinator.ReviewSelectedDraftAsync(proposal, row.Group, CancellationToken.None)
+                .WaitAsync(TimeSpan.FromSeconds(CompletionRoundLimits.MaximumCompleteSeconds));
+            if (result is not { Outcome: CharacterCreationFoundationOutcomes.Success, Value: { } reviewed, Blockers.Count: 0 })
+            {
+                string denial = row.Key + " " + result.Outcome + " / " + string.Join(",", result.Blockers);
+                // This fixture has no native language until the proposal supplies one.
+                // Only admit this specific refusal and its downstream findings.
+                Require(result.Outcome == CharacterCreationFoundationOutcomes.Invalid
+                    || row.Group == StarterGroup.Skills && valid.ContainsKey(StarterGroup.Qualities)
+                    && result is { Outcome: CharacterCreationFoundationOutcomes.Blocked, Value: null, Blockers.Count: > 0 }
+                    && service.CampaignDraftPreparations > beforePrepare
+                    && result.Blockers.Contains(CharacterCreationSkillsBlockers.NativeLanguageRequired)
+                    && result.Blockers.All(code => code == CharacterCreationSkillsBlockers.NativeLanguageRequired
+                        || code is "creation-effective-policy-coverage-unavailable" or "creation-essence-source-validation1222")
+                    && coordinator.IsCreationCompletionDraftReviewCurrent(full),
+                    "Authority unavailable during independent " + denial);
+                Console.WriteLine("Excluded comparison candidate " + denial);
+                rejected.Add(denial);
+                continue;
+            }
+            var selections = originalRequest.Selections;
+            var baseline = inputs.CompositeBaseline?.Selections;
+            selections = row.Group switch
+            {
+                StarterGroup.Qualities => selections with
+                { QualityOptionIds = baseline?.QualityOptionIds ?? inputs.Lifestyles.Qualities.SelectedOptionIds },
+                StarterGroup.Attributes => selections with
+                { AttributeAllocations = inputs.Skills.Attributes.Attributes.Select(attribute =>
+                    new CharacterCreationAttributeAllocation(attribute.AttributeId, attribute.PriorityPointsSpent, attribute.KarmaLevels)).ToArray() },
+                StarterGroup.Skills => selections with
+                {
+                    SkillAllocations = inputs.Skills.Allocations, GroupAllocations = inputs.Skills.GroupAllocations,
+                    SkillKarmaPurchases = baseline?.SkillKarmaPurchases ?? (inputs.Skills.KarmaPurchasePolicy is null ? null : [])
+                },
+                StarterGroup.Spells => selections with
+                { MagicSelections = selections.MagicSelections with { Spells = (baseline?.MagicSelections ?? inputs.Magic.Selections).Spells } },
+                _ => throw new InvalidOperationException("Unknown comparison group.")
+            };
+            var expected = originalRequest with { Selections = selections };
+            Require(coordinator.IsCreationCompletionDraftReviewCurrent(reviewed)
+                && CharacterCreationFinalizationDigest.Compute(reviewed.Review.Request) == CharacterCreationFinalizationDigest.Compute(expected),
+                "Core alternate did not preserve the source values for " + row.Key + " and every other full-plan selection.");
+            valid.Add(row.Group, expected);
+            verified.Add(row.Group, reviewed);
+            coordinator.RetireUnappliedDraftReview(reviewed);
+        }
+        Require(valid.ContainsKey(StarterGroup.Qualities),
+            "SETUP: leaving the changed qualities at their source values must produce a successful altered Core review. "
+                + string.Join("; ", rejected));
+        RequireNoWritesOrPaidReplay();
+        int reviews = service.DraftReviewCalls, preparations = service.CampaignDraftPreparations;
+        int statusReads = peer.ConfirmedQualityReads;
+        // Observe the actual loading render before the first review can return.
+        // The spinner is in the footer and must not replace the original explanation.
+        var footer = DraftPageField<VerticalStackLayout>(page, "_footer");
+        string? busyReason = null;
+        void ObserveProgress(object? sender, ElementEventArgs args)
+        {
+            if (args.Element is Grid { AutomationId: "creation-completion-read-busy" })
+                busyReason = Reasons();
+        }
+        footer.ChildAdded += ObserveProgress;
+        try { await clickAsync(compare); }
+        finally { footer.ChildAdded -= ObserveProgress; }
+        Require(busyReason == fullReason, "Compare must retain the current explanation above the busy footer.");
+        Require(service.DraftReviewCalls > reviews && service.CampaignDraftPreparations > preparations
+            && peer.ConfirmedQualityReads > statusReads,
+            "Compare must prepare alternatives through current original-request status and real Core review.");
+        var plans = MinimalVisible(page).OfType<Button>()
+            .Where(button => button.AutomationId?.StartsWith("creation-completion-plan-", StringComparison.Ordinal) == true).ToArray();
+        var expectedIds = groups.Where(row => valid.ContainsKey(row.Group))
+            .Select(row => "creation-completion-plan-" + row.Key).Append("creation-completion-plan-full")
+            .Order(StringComparer.Ordinal).ToArray();
+        Require(plans.Select(button => button.AutomationId!).Order(StringComparer.Ordinal).SequenceEqual(expectedIds),
+            "Compare must offer exactly one original and one button per Core-valid alternate, with no invalid or duplicate group.");
+        RequireSelected(StarterGroup.None, originalRequest);
+        Require(Reasons() == fullReason, "Preparing comparisons changed the selected full-plan explanation.");
+        RequirePlanButtons("full");
+        var preparedCounts = (service.CampaignDraftPreparations, service.DraftReviewCalls, peer.ConfirmedQualityReads);
+        await AssertStaleAsync(compare);
+        await AssertStaleAsync(staleApply);
+
+        foreach (var row in groups.Where(row => valid.ContainsKey(row.Group)))
+        {
+            var alternate = CompletionPageControl<Button>(page, "creation-completion-plan-" + row.Key);
+            var detachedFull = CompletionPageControl<Button>(page, "creation-completion-plan-full");
+            await dispatchAsync(alternate);
+            RequireSelected(row.Group, valid[row.Group]);
+            Require(Reasons() != fullReason, "Selecting " + row.Key + " did not change the top explanation.");
+            RequirePlanButtons(row.Key);
+            await AssertStaleAsync(detachedFull);
+            await dispatchAsync(CompletionPageControl<Button>(page, "creation-completion-plan-full"));
+            RequireSelected(StarterGroup.None, originalRequest);
+            Require(Reasons() == fullReason, "Returning to the original plan did not restore its explanation.");
+            RequirePlanButtons("full");
+            await AssertStaleAsync(alternate);
+        }
+        await dispatchAsync(CompletionPageControl<Button>(page, "creation-completion-plan-qualities"));
+        RequireSelected(StarterGroup.Qualities, valid[StarterGroup.Qualities]);
+        Require((service.CampaignDraftPreparations, service.DraftReviewCalls, peer.ConfirmedQualityReads) == preparedCounts,
+            "Selecting already prepared plans repeated status or Core preparation.");
+        RequireNoWritesOrPaidReplay();
+        Console.WriteLine($"PASS Starter plan comparison: original + {valid.Count} source-consistent Core alternatives; stale controls inert; no paid replay or Apply.");
+
+        string Reasons()
+        {
+            var body = DraftPageField<VerticalStackLayout>(page, "_body");
+            Require(body.Children.Count >= 2 && body.Children[0] is Label title && title.Text == page.Title
+                && body.Children[1] is VerticalStackLayout { AutomationId: "creation-completion-rook" } summary
+                && summary.Children.FirstOrDefault() is Grid header
+                && header.Children.FirstOrDefault() is Label { AutomationId: "creation-completion-rook-heading" },
+                "Why this plan? must be the first section below the page title.");
+            var labels = MinimalVisible(page).OfType<Label>().ToArray();
+            Require(labels.Count(label => label.AutomationId == "creation-completion-rook-heading" && label.Text == "Why this plan?") == 1,
+                "The current draft must show one English Why this plan? heading.");
+            var reasons = labels.Where(label => label.AutomationId == "creation-completion-rook-reason").ToArray();
+            Require(reasons.Length > 0 && reasons.All(label => !string.IsNullOrWhiteSpace(label.Text)),
+                "The current draft must show at least one nonempty top reason.");
+            return string.Join("\n", reasons.Select(label => label.Text));
+        }
+
+        void RequirePlanButtons(string selected)
+        {
+            var buttons = MinimalVisible(page).OfType<Button>()
+                .Where(button => button.AutomationId?.StartsWith("creation-completion-plan-", StringComparison.Ordinal) == true).ToArray();
+            Require(buttons.Select(button => button.AutomationId!).Order(StringComparer.Ordinal).SequenceEqual(expectedIds)
+                && buttons.All(button => button.IsEnabled == (button.AutomationId != "creation-completion-plan-" + selected)),
+                "Exactly the selected prepared plan must be disabled; all alternatives must remain available.");
+        }
+
+        void RequireSelected(StarterGroup excluded, CharacterCreationCompletionReviewRequest expected)
+        {
+            var selected = DraftPageField<CharacterCreationCompletionDraftReview>(page, "_draftReview");
+            var reference = verified[excluded];
+            Require(DraftPageField<object>(page, "_excludedGroups") is StarterGroup actual && actual == excluded
+                && coordinator.IsCreationCompletionDraftReviewCurrent(selected),
+                $"The selected {excluded} plan was not the current, issued review.");
+            // Core includes the selected witness in AuthorityDigest. Compare that
+            // value with the independent review for this plan, while still checking
+            // every workspace field against the original runner.
+            Require(selected.Binding == reference.Binding
+                && (selected.Binding with { AuthorityDigest = full.Binding.AuthorityDigest }) == full.Binding
+                && selected.SelectedWitnessDigest == reference.SelectedWitnessDigest
+                && selected.OwnerScopeDigest == full.OwnerScopeDigest && selected.OwnerStampDigest == full.OwnerStampDigest
+                && selected.Review.Request.InputsSnapshotDigest == inputs.SnapshotDigest,
+                $"The {excluded} plan changed workspace, owner or independently reviewed witness.");
+            Require(CharacterCreationFinalizationDigest.Compute(selected.Review.Request) == CharacterCreationFinalizationDigest.Compute(expected)
+                && selected.Review.ReviewDigest == reference.Review.ReviewDigest
+                && (selected.Review.ReviewDigest == full.Review.ReviewDigest) == (excluded == StarterGroup.None)
+                && selected.Review.ReviewDigest == CharacterCreationCompletionReviewRules.ComputeReviewDigest(selected.Review)
+                && selected.DraftReviewDigest == CharacterCreationCompletionDraftReviewRules.ComputeDigest(selected),
+                $"The {excluded} plan changed its verified request, review or an unrelated selection.");
+            foreach (var row in groups.Where(row => changed.HasFlag(row.Group)))
+                Require(CompletionPageControl<CheckBox>(page, "creation-completion-apply-" + row.Key).IsChecked == (row.Group != excluded),
+                    "Plan selection did not update the corresponding " + row.Key + " checkbox.");
+            Require(CompletionPageControl<Button>(page, "creation-completion-apply-draft").IsEnabled
+                && !MinimalVisible(page).OfType<Button>().Any(button => button.AutomationId == "creation-completion-apply"
+                    || excluded != StarterGroup.None && button.AutomationId == "creation-completion-review")
+                && DraftPageFieldOrNull<CharacterCreationCompletionApplyReview>(page, "_review") is null,
+                "Comparison must preserve Apply draft without a Career finalization shortcut.");
+            RequireNoWritesOrPaidReplay();
+        }
+
+        async Task AssertStaleAsync(Button button)
+        {
+            Require(!MinimalVisible(page).Contains(button), "SETUP: stale dispatch needs a detached control.");
+            var selected = DraftPageField<CharacterCreationCompletionDraftReview>(page, "_draftReview");
+            var excluded = DraftPageField<object>(page, "_excludedGroups");
+            string reason = Reasons();
+            var counts = (service.CampaignDraftPreparations, service.DraftReviewCalls, peer.ConfirmedQualityReads);
+            await dispatchAsync(button); // Deliberately bypass IsEnabled, as a queued native event can.
+            Require(ReferenceEquals(selected, DraftPageField<CharacterCreationCompletionDraftReview>(page, "_draftReview"))
+                && excluded.Equals(DraftPageField<object>(page, "_excludedGroups")) && Reasons() == reason
+                && (service.CampaignDraftPreparations, service.DraftReviewCalls, peer.ConfirmedQualityReads) == counts,
+                "A detached comparison/plan/Apply control changed selection or dispatched new review work.");
+            RequireNoWritesOrPaidReplay();
+        }
+
+        void RequireNoWritesOrPaidReplay()
+        {
+            var current = observe();
+            Require(current.OpenCalls == initial.OpenCalls && current.RoundCalls == initial.RoundCalls
+                && current.QualityReviewCalls == initial.QualityReviewCalls && current.QualityConfirmCalls == initial.QualityConfirmCalls
+                && current.DraftApplyCalls == 0 && current.CareerApplyCalls == 0 && current.CashCalls == initial.CashCalls
+                && (service.ReviewCalls, service.CashCalls, service.CampaignApplyPreparations, service.DraftLookupCalls) == initialOther
+                && peer.ConfirmedQualityOptionIds.SequenceEqual(confirmedIds)
+                && coordinator.State.Profile?.Created == false
+                && !coordinator.TryGetPendingCreationCompletion(out _, out _, out _),
+                "Comparison replayed paid/quality work, changed confirmed choices, or started draft/Career Apply.");
+            AssertCompletionFilesUnchanged(runtime, files);
+        }
     }
 
     private static async Task PreconditionHostedColdPageOwnerSettingsAsync(

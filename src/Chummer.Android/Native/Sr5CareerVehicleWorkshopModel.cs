@@ -20,6 +20,8 @@ public static class Sr5CareerVehicleWorkshopNotices
     public const string RecoveryUnknown = "vehicle-workshop-recovery-unknown";
     public const string UndoApplied = "vehicle-workshop-undo-applied";
     public const string Reopened = "vehicle-workshop-reopened";
+    public const string PresenterRefreshRequired = "vehicle-workshop-presenter-refresh-required";
+    public const string PresenterRefreshFailed = "vehicle-workshop-presenter-refresh-failed";
 }
 
 public enum Sr5CareerVehicleWorkshopPhase
@@ -101,7 +103,8 @@ public sealed record Sr5CareerVehicleWorkshopSnapshot(
     string Notice,
     IReadOnlyList<string> Blockers)
 {
-    public bool IsReady => Preparation is { Exact: true } && Blockers.Count == 0;
+    internal bool RequiresPresenterRefresh { get; init; }
+    public bool IsReady => !RequiresPresenterRefresh && Preparation is { Exact: true } && Blockers.Count == 0;
     public bool CanReview => IsReady && Quote is { Exact: true }
         && Checkpoint?.Phase is null or Sr5CareerVehicleWorkshopPhase.Editing;
     public bool CanConfirm => Quote is { Exact: true } quote
@@ -138,6 +141,13 @@ public sealed record Sr5CareerVehicleWorkshopSnapshot(
             null,
             string.Empty,
             blockers.Where(static value => !string.IsNullOrWhiteSpace(value)).ToArray());
+}
+
+internal sealed class Sr5CareerVehicleWorkshopPresenterRefreshAction(Sr5CareerVehicleWorkshopSnapshot displayed)
+{
+    internal Sr5CareerVehicleWorkshopSnapshot Displayed { get; } = displayed;
+    private int _used;
+    internal bool TryUse() => Interlocked.Exchange(ref _used, 1) == 0;
 }
 
 internal sealed class Sr5CareerVehicleWorkshopSelectionAction(Sr5CareerVehicleWorkshopSnapshot displayed)

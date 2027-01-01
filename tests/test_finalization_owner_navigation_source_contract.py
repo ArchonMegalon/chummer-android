@@ -127,7 +127,9 @@ class FinalizationOwnerNavigationSourceContractTests(unittest.TestCase):
         self.assertLess(proposal.index("RenderMagicProposal();"), proposal.index('Copy("Remaining"'))
         magic = source.split("private void RenderMagicProposal()", 1)[1].split("private void RenderResourceProposal()", 1)[0]
         self.assertIn("var original = inputs.Magic.Selections;", magic)
-        self.assertIn("var proposed = plan.Selections.MagicSelections;", magic)
+        self.assertIn("SelectedStarterReview is not { } review", magic)
+        self.assertIn("var proposed = review.Request.Selections.MagicSelections;", magic)
+        self.assertNotIn("_proposal?.Evaluation.Value", magic)
         self.assertIn("original.Tradition is null && proposed.Tradition", magic)
         self.assertIn("original.Stream is null && proposed.Stream", magic)
         self.assertIn("!original.Spells.Contains(identity)", magic)
@@ -331,7 +333,9 @@ class FinalizationOwnerNavigationSourceContractTests(unittest.TestCase):
         proposal = source.split("private void RenderProposal()", 1)[1].split("private void RenderResourceProposal()", 1)[0]
         self.assertLess(proposal.index("RenderResourceProposal();"), proposal.index('Copy("Remaining"'))
         resources = source.split("private void RenderResourceProposal()", 1)[1].split("private void RenderLoadoutProposal()", 1)[0]
-        self.assertIn("_proposal?.Evaluation.Value is not { } plan", resources)
+        self.assertIn("SelectedStarterReview is not { } review", resources)
+        self.assertIn("var selections = review.Request.Selections;", resources)
+        self.assertNotIn("_proposal?.Evaluation.Value", resources)
         for identity, displayed in (
                 ("native-language", "SkillCatalogStrings.SkillName(language.Kind, language.SourceSkillId, language.Name)"),
                 ("contact", "contact.Identity.Name, contact.Connection, contact.Loyalty"),
@@ -339,10 +343,11 @@ class FinalizationOwnerNavigationSourceContractTests(unittest.TestCase):
                 ("equipment", "item.Name + \" × \" + item.Quantity.ToString(CultureInfo.CurrentCulture)")):
             self.assertIn(f'value.AutomationId = "creation-completion-proposed-{identity}";', resources)
             self.assertIn(displayed, resources)
-        self.assertIn("plan.Selections.SkillAllocations.SingleOrDefault(row => row.IsNativeLanguage)", resources)
-        self.assertIn("plan.Selections.Contacts.Where", resources)
+        self.assertIn("Includes(StarterGroup.Skills)", resources)
+        self.assertIn("selections.SkillAllocations.SingleOrDefault(row => row.IsNativeLanguage)", resources)
+        self.assertIn("selections.Contacts.Where", resources)
         self.assertIn("!inputs.Contacts.Contacts.Any(original => original.ContactId == row.ContactId)", resources)
-        self.assertIn("plan.Review.Lifestyles is not { } purchases", resources)
+        self.assertIn("review.Lifestyles is not { } purchases", resources)
         self.assertIn("!inputs.Lifestyles.Lifestyles.Any(original => original.LifestyleId == row.Configuration.LifestyleId)", resources)
         self.assertIn("Number(home.Economics.TotalCost)", resources)
         self.assertIn("purchases.Gear.Lines.Where", resources)
@@ -463,6 +468,13 @@ class FinalizationOwnerNavigationSourceContractTests(unittest.TestCase):
         keys.update({"Completion.Rating", "Completion.ContactAddition", "Completion.LoadoutLine"})
         recovery = (NATIVE / "CreationCompletionSourceRecoveryPage.cs").read_text(encoding="utf-8")
         groups = (NATIVE / "CreationCompletionPage.DraftGroups.cs").read_text(encoding="utf-8")
+        plans = (NATIVE / "CreationCompletionPage.Plans.cs").read_text(encoding="utf-8")
+        rook = (NATIVE / "RookConversation.cs").read_text(encoding="utf-8").split("class StarterRookSkills", 1)[1]
+        skill_keys = set(re.findall(r'\b(?:Say|Word)\("([^"]+)"', rook))
+        self.assertTrue({"Primary", "Shared", "Cost", "Missed"}.issubset(skill_keys))
+        keys.update("Completion.RookSkill." + key for key in skill_keys)
+        keys.update("Completion." + key for key in re.findall(r'\bCopy\("([^"]+)"', plans))
+        self.assertIn("Completion.Plans.Heading", keys)
         keys.update("Completion.SourceRecovery." + key for key in re.findall(r'\bCopy\("([^"]+)"', recovery))
         keys.update("Completion." + key for key in re.findall(r'\bCopy\("([^"]+)"', groups))
         # Include direct formatted lookups, not only the page's Copy shorthand.
@@ -470,7 +482,7 @@ class FinalizationOwnerNavigationSourceContractTests(unittest.TestCase):
             lookups = re.findall(r'CreationFlowStrings\.(?:Get|Format)\(([^)]*)', path.read_text(encoding="utf-8"))
             for arguments in lookups:
                 keys.update(key for key in re.findall(r'"(Completion\.[^"]+)"', arguments)
-                            if key != "Completion.SourceRecovery.")
+                            if key not in ("Completion.SourceRecovery.", "Completion.RookSkill."))
         # BuildPage contains other copy helpers; only this page and its named entry use this prefix.
         keys = {key for key in keys if key != "Completion.Receipt"}
         resources = NATIVE.parent / "Resources" / "Localization"

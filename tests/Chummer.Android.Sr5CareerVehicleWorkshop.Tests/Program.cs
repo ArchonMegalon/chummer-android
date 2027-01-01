@@ -29,6 +29,8 @@ internal static class Program
         {
             ReviewCommitRestartAndUndo();
             DelayedConfirmationRefreshesRecoveredPurchase();
+            PresenterRecoveryRequiresExactSavedReceipt();
+            OrdinaryConfirmationRetainsOnlyUnchangedSavedReceipt();
             DelayedReceiptActionsCannotTargetAnotherPurchase();
             ReceiptActionsRequireAnExactSavedCommand();
             UndoRestartRestoresExactCompletedSave();
@@ -52,7 +54,7 @@ internal static class Program
             PickerWriteRejectsPreparationChangedAfterAdmission();
             PickerWritePreservesLockedPurchases();
             PickerWriteAcceptsCurrentSelectionAndReset();
-            Console.WriteLine("SR5 Career vehicle workshop Android tests passed (25 scenarios).");
+            Console.WriteLine("SR5 Career vehicle workshop Android tests passed (27 scenarios).");
             return 0;
         }
         catch (Exception exception)
@@ -599,6 +601,86 @@ internal static class Program
             "refresh the saved purchase and balance without committing the expired tap");
     }
 
+    private static void PresenterRecoveryRequiresExactSavedReceipt()
+    {
+        foreach (bool checkpointFailure in new[] { false, true })
+        {
+            FakeAuthority authority = new();
+            FakeWorkspaceStore workspaces = new(CharacterXml(), 7);
+            FakeCheckpointStore checkpoints = new();
+            Sr5CareerVehicleWorkshopService service = new(
+                authority, new FakeSourceData(Catalog()), workspaces, checkpoints);
+            var review = service.Review(WorkspaceId);
+            workspaces.InterruptAfterWrite = !checkpointFailure;
+            checkpoints.FailAppliedWrite = checkpointFailure;
+            ExpectInvalid(() => service.Confirm(WorkspaceId, review.Checkpoint!.Command), "post-write failure");
+            Assert(workspaces.Revision == 8 && checkpoints.Current?.Phase == Sr5CareerVehicleWorkshopPhase.Applying,
+                "the character save survives either post-write failure");
+            checkpoints.FailAppliedWrite = false;
+            var recovery = service.Load(WorkspaceId) with { RequiresPresenterRefresh = true };
+            Assert(!recovery.IsReady && !recovery.CanEditSelection && !recovery.CanConfirm
+                && service.IsCurrentAppliedPurchase(recovery),
+                "a verified interrupted save grants only presenter recovery, never a mutation");
+            int writes = checkpoints.WriteCalls;
+            Assert(service.IsCurrentAppliedPurchase(recovery) && checkpoints.WriteCalls == writes
+                && authority.CommitCalls == 1 && workspaces.WriteCalls == 1,
+                "recovery admission rechecks Core without another checkpoint or character write");
+            Assert(!service.IsCurrentAppliedPurchase(recovery with { WorkspaceId = new("other-runner") }),
+                "a receipt cannot refresh another workspace");
+            workspaces.SavedRevisionOverride = 7;
+            Assert(!service.IsCurrentAppliedPurchase(recovery), "unsaved storage refuses recovery");
+            workspaces.SavedRevisionOverride = null;
+            workspaces.ExternalReplace(workspaces.Xml);
+            Assert(!service.IsCurrentAppliedPurchase(recovery), "a later saved revision expires recovery");
+        }
+    }
+
+    private static void OrdinaryConfirmationRetainsOnlyUnchangedSavedReceipt()
+    {
+        foreach (string change in new[] { "receipt", "command", "selection", "phase", "dirty", "revision", "bytes", "workspace" })
+        {
+            FakeAuthority authority = new();
+            FakeSourceData source = new(Catalog());
+            FakeWorkspaceStore workspaces = new(CharacterXml(), 7);
+            FakeCheckpointStore checkpoints = new();
+            Sr5CareerVehicleWorkshopService service = new(authority, source, workspaces, checkpoints);
+            var review = service.Review(WorkspaceId);
+            var applied = service.Confirm(WorkspaceId, review.Checkpoint!.Command);
+            Assert(applied.Notice == Sr5CareerVehicleWorkshopNotices.CommitApplied && authority.RecoverCalls == 1,
+                "ordinary confirmation verifies its saved receipt once through Core");
+            var calls = (source.ResolveCalls, authority.PrepareCalls, authority.RecoverCalls,
+                WorkspaceReads: workspaces.ReadCalls, CheckpointReads: checkpoints.ReadCalls,
+                WorkspaceWrites: workspaces.WriteCalls, CheckpointWrites: checkpoints.WriteCalls);
+            checkpoints.Reload();
+            Assert(service.IsUnchangedConfirmedPurchase(applied) && service.IsUnchangedConfirmedPurchase(applied),
+                "both post-await checks retain an identical serialized receipt");
+            Assert((source.ResolveCalls, authority.PrepareCalls, authority.RecoverCalls,
+                workspaces.ReadCalls, checkpoints.ReadCalls, workspaces.WriteCalls, checkpoints.WriteCalls)
+                == (calls.ResolveCalls, calls.PrepareCalls, calls.RecoverCalls,
+                    calls.WorkspaceReads + 2, calls.CheckpointReads + 2, calls.WorkspaceWrites, calls.CheckpointWrites),
+                "two freshness checks read each store twice without resolving authority or writing");
+            Assert(!service.IsUnchangedConfirmedPurchase(applied with { RequiresPresenterRefresh = true })
+                && !service.IsUnchangedConfirmedPurchase(applied with { Notice = Sr5CareerVehicleWorkshopNotices.CommitRecovered }),
+                "explicit recovery cannot use ordinary confirmation freshness");
+            var saved = checkpoints.Current!;
+            switch (change)
+            {
+                case "receipt": checkpoints.Write(saved with { Receipt = saved.Receipt! with { NuyenDelta = -1 } }); break;
+                case "command": checkpoints.Write(saved with { Command = saved.Command! with { IdempotencyKey = "another-command" } }); break;
+                case "selection": checkpoints.Write(saved with { Selection = saved.Selection with { CustomName = "changed" } }); break;
+                case "phase": checkpoints.Write(saved with { Phase = Sr5CareerVehicleWorkshopPhase.RecoveryUnknown }); break;
+                case "dirty": workspaces.SavedRevisionOverride = 7; break;
+                case "revision": workspaces.ExternalReplace(workspaces.Xml); break;
+                case "bytes": workspaces.ReplaceBytesAtSameRevision(workspaces.Xml.Replace(
+                    "</character>", "<changed/></character>", StringComparison.Ordinal)); break;
+                case "workspace": applied = applied with { WorkspaceId = new("another-runner") }; break;
+            }
+            Assert(!service.IsUnchangedConfirmedPurchase(applied), $"changed {change} expires the completed operation");
+            Assert(authority.CommitCalls == 1 && authority.UndoCalls == 0 && workspaces.WriteCalls == 1,
+                "freshness failure never repeats or reverses a mutation");
+        }
+    }
+
     private static void DelayedReceiptActionsCannotTargetAnotherPurchase()
     {
         FakeAuthority authority = new();
@@ -1107,9 +1189,11 @@ internal static class Program
         : ICharacterSourceDataResolver, ICharacterSourceDataContext
     {
         public CharacterVehicleWorkshopCatalog Catalog { get; set; } = catalog;
+        public int ResolveCalls { get; private set; }
         public ICharacterSourceDataContext? TryCreateContext(string characterXml) => this;
         public bool TryResolveVehicleWorkshopCatalog(out CharacterVehicleWorkshopCatalog catalog)
         {
+            ResolveCalls++;
             catalog = Catalog;
             return true;
         }
@@ -1117,12 +1201,17 @@ internal static class Program
 
     private sealed class FakeCheckpointStore : ISr5CareerVehicleWorkshopCheckpointStore
     {
+        public bool FailAppliedWrite { get; set; }
         public Sr5CareerVehicleWorkshopCheckpoint? Current { get; private set; }
         public int WriteCalls { get; private set; }
         public int ClearCalls { get; private set; }
-        public Sr5CareerVehicleWorkshopCheckpoint? Read(CharacterWorkspaceId workspaceId) => Current;
+        public int ReadCalls { get; private set; }
+        public Sr5CareerVehicleWorkshopCheckpoint? Read(CharacterWorkspaceId workspaceId)
+        { ReadCalls++; return Current; }
         public void Write(Sr5CareerVehicleWorkshopCheckpoint checkpoint)
         {
+            if (FailAppliedWrite && checkpoint.Phase == Sr5CareerVehicleWorkshopPhase.Applied)
+                throw new InvalidOperationException("Simulated post-save checkpoint failure.");
             WriteCalls++;
             Current = checkpoint;
         }
@@ -1148,11 +1237,17 @@ internal static class Program
         public int WriteCalls { get; private set; }
         public bool AmbiguousWrite { get; set; }
         public bool InterruptAfterWrite { get; set; }
+        public int ReadCalls { get; private set; }
 
         public Sr5CareerVehicleWorkshopWorkspaceSnapshot? Read(CharacterWorkspaceId workspaceId)
-            => workspaceId == WorkspaceId
+        {
+            ReadCalls++;
+            return workspaceId == WorkspaceId
                 ? new(workspaceId, Revision, SavedRevisionOverride ?? Revision, new WorkspaceDocument(Xml))
                 : null;
+        }
+
+        public void ReplaceBytesAtSameRevision(string xml) => Xml = xml;
 
         public Sr5CareerVehicleWorkshopWorkspaceWriteResult ReplaceAndCheckpoint(
             Sr5CareerVehicleWorkshopWorkspaceSnapshot expected,
@@ -1183,14 +1278,18 @@ internal static class Program
         public int CommitCalls { get; private set; }
         public int RecoverCalls { get; private set; }
         public int UndoCalls { get; private set; }
+        public int PrepareCalls { get; private set; }
 
         public CharacterVehicleWorkshopPreparation Prepare(
             string characterXml, long contentRevision, CharacterVehicleWorkshopCatalog catalog)
-            => new(true, [], contentRevision,
+        {
+            PrepareCalls++;
+            return new(true, [], contentRevision,
                 CharacterVehicleWorkshopRules.ComputeCharacterDigest(characterXml),
                 decimal.Parse(characterXml.Split("<nuyen>")[1].Split("</nuyen>")[0]),
                 catalog.Binding, catalog.DeclaredCatalogDigest, catalog.Chassis,
                 catalog.Modifications, catalog.WeaponMountComponents, []);
+        }
 
         public CharacterVehicleWorkshopQuote Quote(
             CharacterVehicleWorkshopPreparation preparation,

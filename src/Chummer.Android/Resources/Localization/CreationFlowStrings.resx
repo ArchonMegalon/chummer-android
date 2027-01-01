@@ -3993,4 +3993,70 @@ Shared funds after purchase: {1}</value></data>
   <data name="Priority.Heritage.Rook.BlockedFamilies" xml:space="preserve"><value>Ask Rook · Explain unavailable families</value></data>
   <data name="Priority.Heritage.Rook.UnknownRestriction" xml:space="preserve"><value>The current rules supply a restriction that I can’t explain here.</value></data>
   <data name="Priority.Heritage.Rook.VariantGuidance" xml:space="preserve"><value>For Heritage subtypes and variants, open {0} for this draft, then the Heritage family chooser ({1}) and use its {2}. A base Heritage row does not establish a variant's availability or why it is blocked. For families with no available choices, use {3} on that chooser.</value></data>
+  <data name="Completion.Plans.Changed" xml:space="preserve"><value>Review your changes to update Rook’s explanation and the costs.</value></data>
+  <data name="Completion.Plans.Heading" xml:space="preserve"><value>Why this plan?</value></data>
+  <data name="Completion.Plans.Start" xml:space="preserve"><value>These choices fill gaps in your current build. You can still change them before saving.</value></data>
+  <data name="Completion.Plans.Rigger" xml:space="preserve"><value>The transport and drone meet your minimums of {0} seats and Pilot {1}. The vehicle quote uses {2} ¥.</value></data>
+  <data name="Completion.Plans.CompareHeading" xml:space="preserve"><value>Compare starter plans</value></data>
+  <data name="Completion.Plans.Selected" xml:space="preserve"><value>Selected · {0}</value></data>
+  <data name="Completion.Plans.Scope" xml:space="preserve"><value>Compare variations of this suggestion. Each keeps some of your choices. Checking them sends no new AI request.</value></data>
+  <data name="Completion.Plans.Compare" xml:space="preserve"><value>Compare starter plans</value></data>
+  <data name="Completion.Plans.Limited" xml:space="preserve"><value>Some variations could not be verified. Only checked plans are available.</value></data>
+  <data name="Completion.Plans.Checking" xml:space="preserve"><value>Checking variation {0} of {1}…</value></data>
+  <data name="Completion.Plans.MoreKarma" xml:space="preserve"><value>You keep {0} more Karma than with the full suggestion.</value></data>
+  <data name="Completion.Plans.LessKarma" xml:space="preserve"><value>You have {0} less Karma than with the full suggestion.</value></data>
+  <data name="Completion.Plans.Training" xml:space="preserve"><value>The skills use {0} Karma, leaving less for other choices.</value></data>
+  <data name="Completion.Plans.Equipment" xml:space="preserve"><value>Weapons and armor use {0} ¥ of your budget, leaving less for gear and lifestyle.</value></data>
+  <data name="Completion.Plans.Remaining" xml:space="preserve"><value>Remaining · {0} Karma · {1} ¥</value></data>
+  <data name="Completion.Plans.Attributes" xml:space="preserve"><value>Keep my attributes</value></data>
+  <data name="Completion.Plans.Skills" xml:space="preserve"><value>Keep my skills and languages</value></data>
+  <data name="Completion.Plans.Qualities" xml:space="preserve"><value>Keep my qualities</value></data>
+  <data name="Completion.Plans.Spells" xml:space="preserve"><value>Keep my spells</value></data>
+  <data name="Completion.Plans.Full" xml:space="preserve"><value>Full suggestion</value></data>
+  <data name="Completion.Plans.SkipAttributes" xml:space="preserve"><value>This keeps your current attributes. You can allocate those points yourself, but you give up the suggested increases.</value></data>
+  <data name="Completion.Plans.SkipSkills" xml:space="preserve"><value>This keeps your skills and languages. You decide where to spend the training points instead of taking the proposed ratings.</value></data>
+  <data name="Completion.Plans.SkipQualities" xml:space="preserve"><value>This keeps your current qualities. You skip both the benefits and the drawbacks of the suggested changes.</value></data>
+  <data name="Completion.Plans.SkipSpells" xml:space="preserve"><value>This keeps your spells. You choose the extra spells yourself and give up their effects for now.</value></data>
+  <data name="Completion.Plans.Custom" xml:space="preserve"><value>This plan keeps the groups you unchecked. Only the remaining suggestions are included.</value></data>
+  <data name="Completion.RookSkill.Primary" xml:space="preserve"><value>Your primary skill, {0}, is rated {1} and normally uses {2} {3}.</value></data>
+  <data name="Completion.RookSkill.Role" xml:space="preserve"><value>{0} {1} supports {4} and normally uses {2} {3}.</value></data>
+  <data name="Completion.RookSkill.Target" xml:space="preserve"><value>{0} is rated {1} toward its proposed target and normally uses {2} {3}.</value></data>
+  <data name="Completion.RookSkill.Missed" xml:space="preserve"><value>{0} is below its proposed target of {1}.</value></data>
+  <data name="Completion.RookSkill.Shared" xml:space="preserve"><value>{0} {1} also uses {2}, sharing that attribute with {3}.</value></data>
+  <data name="Completion.RookSkill.Cost" xml:space="preserve"><value>The review quotes {0} skill points and {1} Karma for {2}.</value></data>
+  <data name="Completion.RookSkill.Attribute.BOD" xml:space="preserve"><value>Body</value></data>
+  <data name="Completion.RookSkill.Attribute.AGI" xml:space="preserve"><value>Agility</value></data>
+  <data name="Completion.RookSkill.Attribute.REA" xml:space="preserve"><value>Reaction</value></data>
+  <data name="Completion.RookSkill.Attribute.STR" xml:space="preserve"><value>Strength</value></data>
+  <data name="Completion.RookSkill.Attribute.CHA" xml:space="preserve"><value>Charisma</value></data>
+  <data name="Completion.RookSkill.Attribute.INT" xml:space="preserve"><value>Intuition</value></data>
+  <data name="Completion.RookSkill.Attribute.LOG" xml:space="preserve"><value>Logic</value></data>
+  <data name="Completion.RookSkill.Attribute.WIL" xml:space="preserve"><value>Willpower</value></data>
+  <data name="Completion.RookSkill.Attribute.MAG" xml:space="preserve"><value>Magic</value></data>
+  <data name="Completion.RookSkill.Attribute.RES" xml:space="preserve"><value>Resonance</value></data>
+  <data name="Completion.RookSkill.Goal.Deception" xml:space="preserve"><value>deception</value></data>
+  <data name="Completion.RookSkill.Goal.Negotiation" xml:space="preserve"><value>negotiation</value></data>
+  <data name="Completion.RookSkill.Goal.SocialAccess" xml:space="preserve"><value>social access</value></data>
+  <data name="Completion.RookSkill.Goal.Awareness" xml:space="preserve"><value>threat awareness</value></data>
+  <data name="Completion.RookSkill.Goal.Stealth" xml:space="preserve"><value>moving unnoticed</value></data>
+  <data name="Completion.RookSkill.Goal.Spellcasting" xml:space="preserve"><value>spellcasting</value></data>
+  <data name="Completion.RookSkill.Goal.MagicDefense" xml:space="preserve"><value>magical defense</value></data>
+  <data name="Completion.RookSkill.Goal.MatrixIntrusion" xml:space="preserve"><value>Matrix intrusion</value></data>
+  <data name="Completion.RookSkill.Goal.MatrixObservation" xml:space="preserve"><value>Matrix observation</value></data>
+  <data name="Completion.RookSkill.Goal.MatrixControl" xml:space="preserve"><value>Matrix control</value></data>
+  <data name="Completion.RookSkill.Goal.Combat" xml:space="preserve"><value>personal combat</value></data>
+  <data name="Completion.RookSkill.Goal.Mobility" xml:space="preserve"><value>physical mobility</value></data>
+  <data name="Completion.RookSkill.Goal.Social" xml:space="preserve"><value>social interaction</value></data>
+  <data name="Completion.RookSkill.Goal.Spirits" xml:space="preserve"><value>spirit support</value></data>
+  <data name="Completion.RookSkill.Goal.Astral" xml:space="preserve"><value>astral assessment</value></data>
+  <data name="Completion.RookSkill.Goal.Piloting" xml:space="preserve"><value>piloting your vehicle or drone</value></data>
+  <data name="Completion.RookSkill.Goal.Mounted" xml:space="preserve"><value>using mounted weapons</value></data>
+  <data name="Completion.RookSkill.Goal.Electronic" xml:space="preserve"><value>electronic control of a vehicle network</value></data>
+  <data name="Completion.RookSkill.Goal.Maintenance" xml:space="preserve"><value>vehicle maintenance</value></data>
+  <data name="Completion.RookSkill.Goal.MatrixSpecialty" xml:space="preserve"><value>your Matrix specialty</value></data>
+  <data name="Completion.RookSkill.Goal.Platform" xml:space="preserve"><value>your platform specialty</value></data>
+  <data name="Completion.RookSkill.Goal.Adept" xml:space="preserve"><value>your adept specialty</value></data>
+  <data name="Completion.RookSkill.Goal.Support" xml:space="preserve"><value>practical team support</value></data>
+  <data name="Completion.RookSkill.Goal.Resonance" xml:space="preserve"><value>your Resonance specialty</value></data>
+  <data name="Completion.RookSkill.Goal.Sprites" xml:space="preserve"><value>sprite registration</value></data>
 </root>

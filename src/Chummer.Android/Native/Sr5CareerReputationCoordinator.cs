@@ -31,6 +31,11 @@ public sealed record Sr5CareerReputationResolution(Sr5CareerReputationResolution
 }
 public sealed record Sr5CareerReputationPreparation(Sr5CareerReputationReview? Review, string? Error = null);
 
+internal sealed class Sr5CareerReputationOtherRunnerPendingException : InvalidOperationException
+{
+    internal Sr5CareerReputationOtherRunnerPendingException() : base("Reputation recovery is required.") { }
+}
+
 /// <summary>
 /// Native orchestration only: Core owns arithmetic, source validation and atomic persistence.
 /// All Core/file work runs off the caller thread; no detached or replayed mutation is started.
@@ -65,7 +70,9 @@ public sealed class Sr5CareerReputationCoordinator(ICharacterCareerReputationSer
         return Task.Run(() =>
         {
             token.ThrowIfCancellationRequested();
-            if (!_journal.TryInspect(before.OwnerId, before.WorkspaceId, out var state, out string error) || !OwnsSelection(before))
+            bool inspected = _journal.TryInspect(before.OwnerId, before.WorkspaceId, out var state, out string error, out var block);
+            ThrowIfOtherRunnerPending(before, block);
+            if (!inspected || !OwnsSelection(before))
                 throw new InvalidOperationException(string.IsNullOrEmpty(error) ? "The selected reputation owner changed." : error);
             return state!;
         }, token);
@@ -79,8 +86,9 @@ public sealed class Sr5CareerReputationCoordinator(ICharacterCareerReputationSer
             token.ThrowIfCancellationRequested();
             if (!CharacterCareerReputationTransaction.IsValidRequest(request) || request.WorkspaceId != before.WorkspaceId)
                 return new Sr5CareerReputationPreparation(null, "The reputation request does not identify this runner.");
-            if (!_journal.TryInspect(before.OwnerId, before.WorkspaceId, out var entry, out string error, includeHistory: false)
-                || entry!.RecoveryRequired is not null)
+            bool inspected = _journal.TryInspect(before.OwnerId, before.WorkspaceId, out var entry, out string error, out var block, includeHistory: false);
+            ThrowIfOtherRunnerPending(before, block);
+            if (!inspected || entry!.RecoveryRequired is not null)
                 return new(null, string.IsNullOrEmpty(error) ? "Recover the original reputation intent first." : error);
             if (!OwnsExact(before)) return new(null, "The reputation owner changed.");
             var read = _core.Read(before.WorkspaceId);
@@ -119,6 +127,7 @@ public sealed class Sr5CareerReputationCoordinator(ICharacterCareerReputationSer
                 return await ExecuteAsync(existing, before, true, token).ConfigureAwait(false);
             }
             if (token.IsCancellationRequested || !OwnsExact(review.Runner)) return Blocked("Confirmation stopped before any intent was written.");
+            CheckOtherRunnerPending(before);
             var fresh = _core.Preview(command.Request);
             if (token.IsCancellationRequested || !OwnsExact(review.Runner)
                 || fresh.Outcome != CharacterCareerReputationOutcome.Available || fresh.Preview != review.Preview)
@@ -127,10 +136,13 @@ public sealed class Sr5CareerReputationCoordinator(ICharacterCareerReputationSer
                 command, CharacterCareerReputationTransaction.CommandDigest(command), AccountScope: _journal.AccountScope,
                 ReviewOrigin: _journal.ReviewOrigin);
             if (!_journal.TryPrepare(confirmed, () => OwnsExact(review.Runner), out error, out bool unknown))
+            {
+                if (!unknown) CheckOtherRunnerPending(before);
                 return unknown
                     ? Unknown(confirmed, "No Core commit started, but journal durability is uncertain. " + error)
                         with { PreparationUnconfirmed = true }
                     : Blocked(error);
+            }
             return await ExecuteAsync(confirmed, before, true, token).ConfigureAwait(false);
         }, CancellationToken.None);
     }
@@ -239,6 +251,19 @@ public sealed class Sr5CareerReputationCoordinator(ICharacterCareerReputationSer
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException) { }
         return Unknown(original, blocker);
+    }
+
+    private void CheckOtherRunnerPending(Sr5AfterRunRewardRunnerBinding before)
+    {
+        _journal.TryInspect(before.OwnerId, before.WorkspaceId, out _, out _, out var block, includeHistory: false);
+        ThrowIfOtherRunnerPending(before, block);
+    }
+
+    private void ThrowIfOtherRunnerPending(Sr5AfterRunRewardRunnerBinding before, Sr5CareerReputationInspectionBlock block)
+    {
+        if (block == Sr5CareerReputationInspectionBlock.OtherRunnerPending && OwnsSelection(before)
+            && _authority is ISr5CareerReputationOwnerFrame { HasCurrentOwner: true })
+            throw new Sr5CareerReputationOtherRunnerPendingException();
     }
 
     private Sr5AfterRunRewardRunnerBinding Capture()

@@ -668,10 +668,13 @@ class CreationWizardSourceContractTests(unittest.TestCase):
         for marker in (
             '"rook-local-grounded-fallback"',
             '"rook-current-binding"',
-            '"This answer belongs to an older runner revision.',
-            "message.IsStale(snapshot.WorkspaceRevision, snapshot.SnapshotDigest)",
+            "bool stale = message.IsStale(currentSnapshot.WorkspaceRevision, currentSnapshot.SnapshotDigest)",
+            '? PhoneStrings.Format("EditorUXRookEarlierAnswer",',
+            'PhoneStrings.Get("EditorUXRookStaleHelp",',
+            "message.Text, stale ? NativeTheme.Muted : NativeTheme.Text",
         ):
             self.assertIn(marker, page)
+        self.assertIn('PhoneStrings.Get("EditorUXRookStaleHelp",', page.split("if (stale)", 1)[1].split("_messages.Add(", 1)[0])
         self.assertIn("snapshot.WorkspaceRevision != State.ContentRevision", coordinator)
         self.assertIn("_rookConversations.AddGroundedTurn(snapshot, question)", coordinator)
         combined = store + page

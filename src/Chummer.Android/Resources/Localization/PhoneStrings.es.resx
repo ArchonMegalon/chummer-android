@@ -260,6 +260,7 @@ Aún sin guardar.</value></data>
   <data name="ReputationWizardInvalidInput" xml:space="preserve"><value>Introduce al menos un cambio entero con signo. Los campos vacíos no cambian.</value></data>
   <data name="ReputationWizardReviewUnavailable" xml:space="preserve"><value>Aún no se puede confirmar este cambio. Ajústalo o recarga el personaje.</value></data>
   <data name="ReputationWizardUnavailable" xml:space="preserve"><value>La reputación o el historial guardado no está disponible. Recarga o comprueba primero el resultado guardado de un cambio pendiente. No se borró nada.</value></data>
+  <data name="ReputationWizardOtherRunnerPending" xml:space="preserve"><value>Otro personaje tiene un cambio de Reputación pendiente. Vuelve a abrir el personaje original y comprueba su cambio de Reputación pendiente antes de editar este personaje.</value></data>
   <data name="ReputationWizardPending" xml:space="preserve"><value>Hay un cambio confirmado pendiente. Comprueba primero la reputación guardada.</value></data>
   <data name="ReputationWizardOutcomeUnknown" xml:space="preserve"><value>Resultado incierto. Comprueba la reputación guardada. La consulta no repite el cambio. Ciérralo solo si la aplicación confirma que nunca se aplicó.</value></data>
   <data name="ReputationWizardRecorded" xml:space="preserve"><value>Guardado</value></data>

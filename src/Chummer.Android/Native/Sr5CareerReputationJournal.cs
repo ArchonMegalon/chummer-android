@@ -57,6 +57,8 @@ public sealed record Sr5CareerReputationEntryState(IReadOnlyList<Sr5CareerReputa
     Sr5CareerReputationCheckpoint? RecoveryRequired,
     IReadOnlyList<Sr5CareerReputationCheckpoint> SupersededHistory);
 
+internal enum Sr5CareerReputationInspectionBlock { None, OtherRunnerPending }
+
 /// <summary>Typed reputation history over the existing cross-Career owner and execution gate.</summary>
 public sealed class Sr5CareerReputationJournal
 {
@@ -121,8 +123,13 @@ public sealed class Sr5CareerReputationJournal
 
     internal bool TryInspect(Guid owner, CharacterWorkspaceId workspace, out Sr5CareerReputationEntryState? state, out string error,
         bool includeHistory = true)
+        => TryInspect(owner, workspace, out state, out error, out _, includeHistory);
+
+    internal bool TryInspect(Guid owner, CharacterWorkspaceId workspace, out Sr5CareerReputationEntryState? state, out string error,
+        out Sr5CareerReputationInspectionBlock block, bool includeHistory = true)
     {
         Sr5CareerReputationEntryState? observed = null;
+        var observedBlock = Sr5CareerReputationInspectionBlock.None;
         bool success = _owners.TryInspectCurrent(active =>
         {
             lock (Gate)
@@ -131,7 +138,15 @@ public sealed class Sr5CareerReputationJournal
                 bool Selected(Sr5CareerReputationCheckpoint entry) => (MatchesScope(entry) || RequiresReceiptProof(entry))
                     && entry.OwnerId == owner && entry.Command.Request.WorkspaceId == workspace;
                 var pending = ledger.Entries.SingleOrDefault(entry => !entry.IsTerminal);
-                if (pending is not null && !Selected(pending)) return (false, "Another runner has an unresolved reputation change.");
+                if (pending is not null && !Selected(pending))
+                {
+                    // A legacy installation GUID alone cannot prove the current account.
+                    if (AccountScope is not null && MatchesScope(pending) && pending.OwnerId == owner
+                        && pending.Command.Request.WorkspaceId != workspace
+                        && (active is null || active == pending.MutationOwner()))
+                        observedBlock = Sr5CareerReputationInspectionBlock.OtherRunnerPending;
+                    return (false, "Another runner has an unresolved reputation change.");
+                }
                 if (active is not null)
                 {
                     var owning = ledger.Entries.SingleOrDefault(entry => entry.MutationOwner() == active);
@@ -149,6 +164,7 @@ public sealed class Sr5CareerReputationJournal
         }, out error);
         // Do Core reads only after releasing the shared mutation and journal locks.
         state = null;
+        block = observedBlock;
         if (!success || observed is null) return false;
         if (observed.RecoveryRequired is { } recovery && !CanRead(recovery))
         {
