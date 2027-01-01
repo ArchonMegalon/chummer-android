@@ -427,21 +427,23 @@ public sealed partial class AndroidRuleEnvironmentTransferJournal
         }
         return pending;
     }
-    internal void RecordRestore(OwnerContextStamp owner, WorkspaceRuleEnvironmentTransfer transfer, Guid operation, string admission,
+    internal PendingRestore RecordRestore(OwnerContextStamp owner, WorkspaceRuleEnvironmentTransfer transfer, Guid operation, string admission,
         string? decision = null, AndroidWorkspaceContinuationItem? remote = null, PortableImportSelection? portableImport = null)
     {
         using var writer = Enter();
         if (ReadRoamingWrite(owner, transfer.Binding.WorkspaceId) is not null) throw Invalid();
         if (Directory.EnumerateFiles(_root, "restore-*.json").Take(257).Count() >= 256) throw Invalid();
-        WriteNew(RestorePath(owner.Owner.NormalizedValue, transfer.Binding.WorkspaceId), JsonSerializer.SerializeToUtf8Bytes(new PendingRestore(
-            owner.Owner.NormalizedValue, transfer.Binding.WorkspaceId.Value, transfer.Binding.ClosureDigest, operation, admission)
-            {
-                Decision = decision,
-                PortableImport = portableImport,
-                OriginalOwnerAuthorityInstanceId = owner.AuthorityInstanceId,
-                OriginalOwnerTransitionRevision = owner.TransitionRevision,
-                Roaming = remote is null ? null : RoamingBase.FromSelection(owner, remote, transfer)
-            }));
+        var pending = new PendingRestore(owner.Owner.NormalizedValue, transfer.Binding.WorkspaceId.Value,
+            transfer.Binding.ClosureDigest, operation, admission)
+        {
+            Decision = decision,
+            PortableImport = portableImport,
+            OriginalOwnerAuthorityInstanceId = owner.AuthorityInstanceId,
+            OriginalOwnerTransitionRevision = owner.TransitionRevision,
+            Roaming = remote is null ? null : RoamingBase.FromSelection(owner, remote, transfer)
+        };
+        WriteNew(RestorePath(pending.Owner, transfer.Binding.WorkspaceId), JsonSerializer.SerializeToUtf8Bytes(pending));
+        return pending;
     }
     internal sealed class RestoreIdentityMismatchException() : IOException("The original restore identity could not be reconciled.");
 
@@ -453,6 +455,11 @@ public sealed partial class AndroidRuleEnvironmentTransferJournal
         if (pending is null || pending.OperationId != operation
             || admission is not null && pending.AdmissionDigest != admission
             || expected is not null && pending != expected) throw new RestoreIdentityMismatchException();
+        RetireRestoreLocked(owner, id, operation);
+    }
+
+    private void RetireRestoreLocked(OwnerContextStamp owner, CharacterWorkspaceId id, Guid operation)
+    {
         string path = RestorePath(owner.Owner.NormalizedValue, id);
         File.Move(path, path + "." + operation.ToString("N") + ".complete", overwrite: false);
         AndroidPrivateFileDurability.SyncDirectory(_root);
@@ -605,6 +612,33 @@ public sealed partial class AndroidRuleEnvironmentTransferJournal
     internal void WriteRoamingBase(OwnerContextStamp owner, CharacterWorkspaceId id, RoamingBase value)
     {
         using var writer = Enter();
+        WriteRoamingBaseLocked(owner, id, value);
+    }
+
+    internal void CommitRecoveredAdoption(OwnerContextStamp owner, CharacterWorkspaceId id,
+        PendingRestore pending, RoamingBase admitted)
+    {
+        // Recovery and export can both yield. Check the original under the same
+        // writer lock that publishes the base and retires the pending operation.
+        using var writer = Enter();
+        if (ReadRestore(owner, id) != pending || ReadRoamingWrite(owner, id) is not null
+            || pending.Roaming is not { } original || original.Local.Environment is not { } proposed
+            || admitted.AdoptionReceipt is not { } receipt || receipt.OperationId != pending.OperationId
+            || receipt.AdmissionDigest != pending.AdmissionDigest || receipt.SourceDigest != pending.ClosureDigest
+            || admitted != (original with
+            {
+                AdoptionReceipt = receipt, AdoptionTransfer = proposed, Decision = pending.Decision,
+                AdoptionSlotGeneration = admitted.LocalSlotGeneration,
+                LocalIncarnationId = admitted.LocalIncarnationId, LocalSlotGeneration = admitted.LocalSlotGeneration
+            })) throw new RestoreIdentityMismatchException();
+
+        // A crash between these writes retains the original for receipt lookup.
+        WriteRoamingBaseLocked(owner, id, admitted);
+        RetireRestoreLocked(owner, id, pending.OperationId);
+    }
+
+    private void WriteRoamingBaseLocked(OwnerContextStamp owner, CharacterWorkspaceId id, RoamingBase value)
+    {
         if (!value.Valid(owner.Owner.NormalizedValue, id.Value)) throw Invalid();
         string path = RoamingPath(owner, id, ".base.json");
         if (File.Exists(path) && (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0) throw Invalid();

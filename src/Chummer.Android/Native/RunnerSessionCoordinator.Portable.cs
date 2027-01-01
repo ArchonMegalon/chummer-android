@@ -725,22 +725,14 @@ public sealed partial class RunnerSessionCoordinator
             ? new AndroidRuleEnvironmentTransferJournal.PortableImportSelection(
                 AndroidRuleEnvironmentTransferJournal.PortableImportSelection.SchemaV1, "sr5",
                 PhoneStrings.RunnerName(core.Character?.Name, core.Character?.Alias), core.Transfer) : null;
-        var identity = new AndroidRuleEnvironmentTransferJournal.PendingRestore(key.Item1, key.Item2,
-            core.Transfer.Binding.ClosureDigest, core.OperationId, core.AdmissionDigest)
-        {
-            Decision = decision,
-            PortableImport = selection,
-            OriginalOwnerAuthorityInstanceId = owner.AuthorityInstanceId,
-            OriginalOwnerTransitionRevision = owner.TransitionRevision
-        };
         // Recheck within the queued journal work, then again before dispatch. Core
         // still owns owner leases, target/revision checks and the single publication.
         SetPortableConfirmationStatus(portable, PhoneStrings.Get("PortableImportPreparingSave", "Preparing to save the runner…"));
-        await Task.Run(() =>
+        var identity = await Task.Run(() =>
         {
             ct.ThrowIfCancellationRequested();
             if (!portable.IsCurrent) throw new OperationCanceledException();
-            _ruleEnvironmentJournal!.RecordRestore(owner, core.Transfer, core.OperationId, core.AdmissionDigest, decision, portableImport: selection);
+            return _ruleEnvironmentJournal!.RecordRestore(owner, core.Transfer, core.OperationId, core.AdmissionDigest, decision, portableImport: selection);
         }, ct);
         _portablePendingRestores[key] = identity;
         SetPortableConfirmationStatus(portable, PhoneStrings.Get("PortableImportCheckingSaving", "Checking frozen rules and saving the runner locally…"));
@@ -753,7 +745,7 @@ public sealed partial class RunnerSessionCoordinator
         }
         var result = await _ruleEnvironments!.ConfirmAsync(owner, core, true, ct);
         if (decision is not null)
-            result = ReconcileRuleUpdateResult(result, core.OperationId, core.AdmissionDigest, decision, recovering: false);
+            result = ReconcileRuleUpdateResult(result, identity, core.Transfer, recovering: false);
         bool knownUnapplied = result.Receipt is null && result.RuleUpdate is null
             && result.Outcome is WorkspaceContinuationRestoreOutcome.Conflict or WorkspaceContinuationRestoreOutcome.Rejected
                 or WorkspaceContinuationRestoreOutcome.ReviewExpired or WorkspaceContinuationRestoreOutcome.Canceled;
@@ -777,7 +769,7 @@ public sealed partial class RunnerSessionCoordinator
         {
             var id = new CharacterWorkspaceId(identity.Workspace);
             var retirement = await CompleteOriginalRestoreJournalAsync(owner, id, identity.OperationId, identity.AdmissionDigest,
-                CancellationToken.None, ExactOrdinaryRestore(identity));
+                CancellationToken.None, ExactOrdinaryRestore(identity), expected: identity);
             if (retirement != RestoreJournalRetirement.Completed) return retirement;
             if (!IsContinuationOwnerCurrent(owner)) return RestoreJournalRetirement.OwnerChanged;
             if (await Task.Run(() => _ruleEnvironmentJournal!.ReadRestore(owner, id)) is not null)
