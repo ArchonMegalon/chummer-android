@@ -197,6 +197,81 @@ internal static partial class AfterRunAuthorityHarness
                 var after = PersistencePartitionSnapshots(new FileWorkspaceStore(runtime.StateDirectory), runtime.Id);
                 Require(committed.All(pair => after[pair.Key] == pair.Value) && owners.Capture() == owner,
                     "Departure/recovery/reload changed canonical bytes, partitions or the original owner.");
+                // Retain genuine controls while lifecycle delivery is absent.
+                // The exact recovered receipt must survive stale actions, then
+                // remain acknowledgeable on this same visible owner.
+                string receiptBytes = journalBackend.Read();
+                Button ReceiptButton() => IssuedElements(recovery).OfType<Button>().Single(button =>
+                    button.AutomationId == "sr5-playtime-damage-physical-receipt-acknowledge");
+                async Task RefuseStaleReceiptAsync(Button button)
+                {
+                    await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)button).SendClicked()));
+                    Require(journalBackend.Read() == receiptBytes && reservationBackend.Read().Length == 0
+                            && store.TryRead(out var retainedReceipt, out _) && retainedReceipt == applied
+                            && recoveryAlerts.Titles.Count == 0 && owners.ActiveLeases == 0,
+                        "Stale receipt action cleared/replaced the exact receipt or displayed feedback.");
+                }
+                Button retiredRender = ReceiptButton();
+                typeof(Sr5PlaytimeDamageWizardPage).GetMethod("Refresh",
+                    BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.DeclaredOnly)!.Invoke(recovery, null);
+                await RefuseStaleReceiptAsync(retiredRender);
+                Button retiredAppearance = ReceiptButton();
+                IssuedPageLifecycle(recovery, "OnDisappearing");
+                await AppearAsync(recovery);
+                await RefuseStaleReceiptAsync(retiredAppearance);
+                foreach (bool modal in new[] { false, true })
+                {
+                    Button issuedReceipt = ReceiptButton();
+                    long generation = IssuedPageField<long>(recovery, "_appearanceGeneration");
+                    var cover = new ContentPage { Title = "Receipt cover without lifecycle delivery" };
+                    if (modal) await navigation.Navigation.PushModalAsync(cover, animated: false);
+                    else await navigation.PushAsync(cover, animated: false);
+                    Require(IssuedPageField<int>(recovery, "_subscribed") == 1
+                            && IssuedPageField<long>(recovery, "_appearanceGeneration") == generation
+                            && (modal ? navigation.Navigation.ModalStack.LastOrDefault() == cover
+                                : navigation.CurrentPage == cover),
+                        "SETUP: receipt cover did not retain the actual active appearance.");
+                    await RefuseStaleReceiptAsync(issuedReceipt);
+                    Page? popped = modal ? await navigation.Navigation.PopModalAsync(animated: false)
+                        : await navigation.PopAsync(animated: false);
+                    Require(ReferenceEquals(popped, cover) && ReferenceEquals(navigation.CurrentPage, recovery),
+                        "Stale acknowledgment displaced another route.");
+                }
+                // Hold the off-thread owner acquisition after the visible tap.
+                // Disappearing must retire the action before it can delete the receipt.
+                using (var resumeOwner = new ManualResetEventSlim())
+                {
+                    var waiting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    admission.BeforeJournalLease = () =>
+                    {
+                        waiting.TrySetResult();
+                        if (!resumeOwner.Wait(TimeSpan.FromSeconds(15)))
+                            throw new TimeoutException("Damage acknowledgment lease was not released.");
+                    };
+                    Task queued = ui.BeginAsyncVoid(() => ((IButtonController)ReceiptButton()).SendClicked());
+                    try
+                    {
+                        await waiting.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                        IssuedPageLifecycle(recovery, "OnDisappearing");
+                    }
+                    finally
+                    {
+                        admission.BeforeJournalLease = null;
+                        resumeOwner.Set();
+                        await JoinIssuedPageAsync(queued);
+                    }
+                    Require(journalBackend.Read() == receiptBytes && owners.ActiveLeases == 0
+                            && writes.Applies == 1 && writes.Saves == 0 && writes.LegacyWrites == 0,
+                        "A queued acknowledgment consumed the receipt after departure.");
+                    await AppearAsync(recovery);
+                }
+                await ClickAsync(recovery, "sr5-playtime-damage-physical-receipt-acknowledge");
+                var acknowledged = PersistencePartitionSnapshots(new FileWorkspaceStore(runtime.StateDirectory), runtime.Id);
+                Require(journalBackend.Read().Length == 0 && reservationBackend.Read().Length == 0
+                        && committed.All(pair => acknowledged[pair.Key] == pair.Value)
+                        && ReferenceEquals(navigation.CurrentPage, recovery) && owners.Capture() == owner
+                        && writes.Applies == 1 && writes.Saves == 0 && writes.LegacyWrites == 0,
+                    "Visible same-owner acknowledgment failed to clear only the original receipt without replay.");
                 Console.WriteLine("PASS damage checkpoint response lost before presenter publication: stale return and explicit recovery retain Applying; canonical reload resolves without replay");
 
                 void RequirePending(Sr5PlaytimeDamageWizardPage page)
@@ -268,8 +343,11 @@ internal static partial class AfterRunAuthorityHarness
             BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(inner)!;
         public Chummer.Contracts.Owners.OwnerScope Current => inner.Current;
         public OwnerContextStamp Capture() => inner.Capture();
+        public Action? BeforeJournalLease;
         public bool TryAcquire(OwnerContextStamp expected, [NotNullWhen(true)] out IOwnerContextLease? lease)
         {
+            if (SynchronizationContext.Current is null)
+                Interlocked.Exchange(ref BeforeJournalLease, null)?.Invoke();
             lease = null;
             if (!Monitor.TryEnter(_gate)) return false;
             try { return inner.TryAcquire(expected, out lease); }

@@ -25,6 +25,7 @@ public sealed class Sr5PlaytimeDamageWizardPage : NativePageBase
     private Picker? _filledPicker;
     private string? _notice;
     private bool _loading;
+    private long _renderGeneration;
     private readonly bool _preserveDraftOnContextChange;
     private Sr5CareerMutationOwner? _recoveryOwner;
     private Sr5PlaytimeDamageJournal? _recoveryJournal;
@@ -81,6 +82,7 @@ public sealed class Sr5PlaytimeDamageWizardPage : NativePageBase
 
     protected override void Refresh()
     {
+        ++_renderGeneration;
         // An unsaved selection belongs only to the exact original owner and
         // saved track snapshot. Rebuilding the controls must not discard it.
         _filledPicker = null;
@@ -490,33 +492,65 @@ public sealed class Sr5PlaytimeDamageWizardPage : NativePageBase
         }
         Button acknowledge = NativeTheme.PrimaryButton(showDetails ? Text("Acknowledge receipt") : Text("Done"));
         acknowledge.AutomationId = $"sr5-playtime-damage-{token}-receipt-acknowledge";
-        acknowledge.Clicked += async (_, _) => await RunAsync(async () =>
+        long render = _renderGeneration;
+        long appearance = CaptureAppearanceGeneration();
+        var applied = _journal;
+        bool IsIssuedReceipt() => render == _renderGeneration
+            && IsCurrentAppearanceGeneration(appearance) && IsVisibleDamagePage(this)
+            && ReferenceEquals(_journal, applied)
+            && applied is { Phase: Sr5PlaytimeDamageTransactionPhase.Applied }
+            && applied.Receipt == receipt;
+        acknowledge.Clicked += async (_, _) =>
         {
-            long appearance = CaptureAppearanceGeneration();
-            Sr5PlaytimeDamageSnapshot? current = ProjectCurrent();
-            if (current is null || !IsCurrentAppearanceGeneration(appearance)) return;
-            if (_journal is not { Phase: Sr5PlaytimeDamageTransactionPhase.Applied } applied
-                || applied.Receipt != receipt)
+            if (!IsIssuedReceipt()) return;
+            await RunAsync(async () =>
             {
-                throw new InvalidOperationException(
-                    Text("Only the exact verified Playtime damage receipt may be acknowledged."));
-            }
-            string blocker = "Original-account damage history is unavailable.";
-            bool cleared = await Task.Run(() => TryJournalOperation(Coordinator, _originalOwner, _workspaceId,
-                _ => _store.TryClearApplied(applied, out blocker)));
-            if (!IsCurrentAppearanceGeneration(appearance) || ProjectCurrent() != current) return;
-            if (!cleared)
-            {
-                throw new InvalidOperationException(JournalNotice(blocker));
-            }
-            _journal = null;
-            _notice = null;
-        });
+                if (!IsIssuedReceipt()) return;
+                Sr5PlaytimeDamageSnapshot? current = ProjectCurrent();
+                if (current is null || !IsIssuedReceipt()) return;
+                string blocker = "Original-account damage history is unavailable.";
+                bool cleared = await Task.Run(() => TryJournalOperation(Coordinator, _originalOwner, _workspaceId,
+                    _ => IsCurrentAppearanceGeneration(appearance)
+                        && _store.TryClearApplied(applied!, out blocker)));
+                if (!IsIssuedReceipt() || ProjectCurrent() != current) return;
+                if (!cleared)
+                {
+                    throw new InvalidOperationException(JournalNotice(blocker));
+                }
+                _journal = null;
+                _notice = null;
+            });
+        };
         card.Add(acknowledge);
         View border = NativeTheme.Card(card);
         border.AutomationId = $"sr5-playtime-damage-{token}-receipt";
         _body.Add(border);
     }
+
+    // UI-thread only. Lifecycle callbacks can lag behind stack/modal changes.
+    // Resolve the active window route, including the production MainShell.
+    internal static bool IsVisibleDamagePage(Page page)
+    {
+        Page? current = page.Window?.Page;
+        if (current is null || page.Navigation.ModalStack.Count != 0) return false;
+        while (true)
+        {
+            if (current.Navigation.ModalStack.Count != 0) return false;
+            if (ReferenceEquals(current, page)) return true;
+            Page? next = current switch
+            {
+                Shell shell => shell.CurrentPage,
+                NavigationPage navigation => navigation.CurrentPage,
+                _ => null
+            };
+            if (next is null || ReferenceEquals(next, current)) return false;
+            current = next;
+        }
+    }
+
+    internal static bool CanPopDamagePage(Page page)
+        => IsVisibleDamagePage(page) && page.Navigation.NavigationStack.Count > 1
+           && ReferenceEquals(page.Navigation.NavigationStack.LastOrDefault(), page);
 
     private Sr5PlaytimeDamageSnapshot? ProjectCurrent()
         => ProjectForOriginalOwner(Coordinator, _originalOwner, _workspaceId, _track);
@@ -754,6 +788,10 @@ public sealed class Sr5PlaytimeDamageReviewPage : NativePageBase
         }
         _body.Clear();
         Sr5PlaytimeDamageQuote quote = _journal.Quote;
+        Sr5PlaytimeDamageJournal issuedJournal = _journal;
+        bool IsIssuedRender() => renderGeneration == _renderGeneration
+            && IsCurrentAppearanceGeneration(appearanceGeneration)
+            && Sr5PlaytimeDamageWizardPage.IsVisibleDamagePage(this);
         var displayed = ProjectCurrent();
         bool current = _journal.Phase == Sr5PlaytimeDamageTransactionPhase.Reviewed
                        && displayed == quote.Original;
@@ -774,12 +812,15 @@ public sealed class Sr5PlaytimeDamageReviewPage : NativePageBase
             Button back = NativeTheme.SecondaryButton(Text("Back"));
             back.AutomationId = "sr5-playtime-damage-review-back";
             BindNavigationAvailability(back, renderGeneration, appearanceGeneration);
-            back.Clicked += async (_, _) => await RunAsync(async () =>
+            back.Clicked += async (_, _) =>
             {
-                if (renderGeneration != _renderGeneration
-                    || !IsCurrentAppearanceGeneration(appearanceGeneration)) return;
-                await Navigation.PopAsync();
-            });
+                if (!IsIssuedRender()) return;
+                await RunAsync(async () =>
+                {
+                    if (!IsIssuedRender() || !Sr5PlaytimeDamageWizardPage.CanPopDamagePage(this)) return;
+                    await Navigation.PopAsync();
+                });
+            };
             _body.Add(back);
             return;
         }
@@ -815,41 +856,47 @@ public sealed class Sr5PlaytimeDamageReviewPage : NativePageBase
         Label elapsed = NativeTheme.Body(string.Empty, NativeTheme.Muted);
         elapsed.AutomationId = $"sr5-playtime-damage-{Sr5PlaytimeDamageWizardPage.Token(quote.Original.Track)}-saving-elapsed";
         elapsed.IsVisible = false;
-        confirm.Clicked += async (_, _) => await RunAsync(async () =>
+        confirm.Clicked += async (_, _) =>
         {
-            if (renderGeneration != _renderGeneration || !IsCurrentAppearanceGeneration(appearanceGeneration))
-                return;
-            _confirmationAppearanceGeneration = appearanceGeneration;
-            confirm.IsEnabled = false;
-            cancel.IsEnabled = false;
-            confirm.Text = saving;
-            progress.IsVisible = true;
-            progress.IsRunning = true;
-            try
+            if (!IsIssuedRender() || !ReferenceEquals(_journal, issuedJournal)) return;
+            await RunAsync(async () =>
             {
-                StartSavingFeedback(elapsed, renderGeneration, appearanceGeneration);
-                await ConfirmAsync(renderGeneration, appearanceGeneration, identity, confirm, progress);
-            }
-            finally
-            {
-                StopSavingFeedback();
-                _confirmationAppearanceGeneration = 0;
-                // Also stop the original indicator when the page just closed.
-                // RunAsync refreshes the current appearance after the action joins.
-                progress.IsRunning = false;
-                progress.IsVisible = false;
-            }
-        });
+                if (!IsIssuedRender() || !ReferenceEquals(_journal, issuedJournal)) return;
+                _confirmationAppearanceGeneration = appearanceGeneration;
+                confirm.IsEnabled = false;
+                cancel.IsEnabled = false;
+                confirm.Text = saving;
+                progress.IsVisible = true;
+                progress.IsRunning = true;
+                try
+                {
+                    StartSavingFeedback(elapsed, renderGeneration, appearanceGeneration);
+                    await ConfirmAsync(renderGeneration, appearanceGeneration, issuedJournal, identity, confirm, progress);
+                }
+                finally
+                {
+                    StopSavingFeedback();
+                    _confirmationAppearanceGeneration = 0;
+                    // Also stop the original indicator when the page just closed.
+                    // RunAsync refreshes the current appearance after the action joins.
+                    progress.IsRunning = false;
+                    progress.IsVisible = false;
+                }
+            });
+        };
         _body.Add(confirm);
         _body.Add(progress);
         _body.Add(elapsed);
         cancel.AutomationId = $"sr5-playtime-damage-{Sr5PlaytimeDamageWizardPage.Token(quote.Original.Track)}-cancel";
-        cancel.Clicked += async (_, _) => await RunAsync(async () =>
+        cancel.Clicked += async (_, _) =>
         {
-            if (renderGeneration != _renderGeneration
-                || !IsCurrentAppearanceGeneration(appearanceGeneration)) return;
-            await Navigation.PopAsync();
-        });
+            if (!IsIssuedRender()) return;
+            await RunAsync(async () =>
+            {
+                if (!IsIssuedRender() || !Sr5PlaytimeDamageWizardPage.CanPopDamagePage(this)) return;
+                await Navigation.PopAsync();
+            });
+        };
         _body.Add(cancel);
     }
 
@@ -969,12 +1016,14 @@ public sealed class Sr5PlaytimeDamageReviewPage : NativePageBase
                     ? Sr5PlaytimeDamageWizardPage.UnconfirmedSaveNotice()
                     : Text("Nothing is saved until you confirm.");
 
-    private async Task ConfirmAsync(long renderGeneration, long appearanceGeneration, Label? identity,
+    private async Task ConfirmAsync(long renderGeneration, long appearanceGeneration,
+        Sr5PlaytimeDamageJournal reviewed, Label? identity,
         Button confirm, ActivityIndicator progress)
     {
         bool IsCurrentReview()
             => renderGeneration == _renderGeneration
-               && IsCurrentAppearanceGeneration(appearanceGeneration);
+               && IsCurrentAppearanceGeneration(appearanceGeneration)
+               && Sr5PlaytimeDamageWizardPage.IsVisibleDamagePage(this);
 
         void ShowOutcome(string title, string guidance)
         {
@@ -986,7 +1035,8 @@ public sealed class Sr5PlaytimeDamageReviewPage : NativePageBase
             if (identity is not null) identity.Text = guidance;
         }
 
-        if (!IsCurrentReview() || _journal.Phase != Sr5PlaytimeDamageTransactionPhase.Reviewed)
+        if (!IsCurrentReview() || !ReferenceEquals(_journal, reviewed)
+            || reviewed.Phase != Sr5PlaytimeDamageTransactionPhase.Reviewed)
             return;
         Sr5PlaytimeDamageSnapshot? before = ProjectCurrent();
         if (before is null) return;
@@ -1006,12 +1056,13 @@ public sealed class Sr5PlaytimeDamageReviewPage : NativePageBase
         if (!IsCurrentReview()) return;
         Sr5PlaytimeDamageJournal applying = null!;
         string blocker = "Original-account damage history is unavailable.";
-        Sr5PlaytimeDamageJournal reviewed = _journal;
         bool began = await Task.Run(() => Sr5PlaytimeDamageWizardPage.TryJournalOperation(Coordinator, _originalOwner,
             reviewed.Quote.Original.WorkspaceId, lease =>
                 Sr5PlaytimeDamageWizardPage.ProjectWithHeldOwner(Coordinator, lease,
                     reviewed.Quote.Original.WorkspaceId, reviewed.Quote.Original.Track) == before
                 && _store.TryBeginApplying(reviewed, out applying, out blocker)));
+        // Admission is durable even if a cover or redraw arrived during IO.
+        if (began && ReferenceEquals(_journal, reviewed)) _journal = applying;
         if (!IsCurrentReview() || ProjectCurrent() != before) return;
         if (!began)
         {
@@ -1036,6 +1087,8 @@ public sealed class Sr5PlaytimeDamageReviewPage : NativePageBase
                         applying.Quote.Original.Track,
                         applying.Quote.FilledAfter),
                     _reviewFrame,
+                    // This coordinator gate resumes on the calling UI context;
+                    // never move the route predicate into journal Task.Run work.
                     IsCurrentReview,
                     CancellationToken.None);
             }
@@ -1106,7 +1159,8 @@ public sealed class Sr5PlaytimeDamageReviewPage : NativePageBase
                     applied.Receipt!.AppliedWorkspaceRevision, Sr5TableWizardPage.ShortDigest(applied.Receipt.ReceiptDigest)),
                 Text("OK"));
         }
-        if (IsCurrentReview() && _journal == applied && ProjectCurrent() == observed)
+        if (IsCurrentReview() && _journal == applied && ProjectCurrent() == observed
+            && Sr5PlaytimeDamageWizardPage.CanPopDamagePage(this))
             await Navigation.PopAsync();
     }
 
