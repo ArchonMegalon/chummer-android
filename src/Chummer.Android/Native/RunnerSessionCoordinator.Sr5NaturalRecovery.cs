@@ -379,9 +379,36 @@ public sealed partial class RunnerSessionCoordinator
         var command = review.Review.Command with { ExplicitlyConfirmed = true };
         var pending = new Sr5NaturalRecoveryPending(command, Tx.Digest(command), entry.Owner.Owner.IsLocalSingleUser)
         { OriginalReview = review.Review, SessionReview = review.SessionReview };
-        await Task.Run(() => WithRecoveryOwner(entry, true, lease => { token.ThrowIfCancellationRequested(); if (!current()) return false; _naturalRecoveryJournal!.Create(pending); return true; }), token);
+        // Create rejects existing originals. Only its successful return proves
+        // this invocation published the exact request; a failed write is uncertain.
+        bool created = await Task.Run(() => WithRecoveryOwner(entry, true, lease => { token.ThrowIfCancellationRequested(); if (!current()) return false; _naturalRecoveryJournal!.Create(pending); return true; }), token);
+        bool dispatchEntered = false;
+        async Task<NativeRecoveryResolution> NotDispatchedAsync()
+        {
+            bool cleared = false;
+            if (created && !dispatchEntered)
+            {
+                try
+                {
+                    // Back invalidates the page/token, not ownership. Keep the
+                    // activation gate and revalidate the saved owner/selection
+                    // off the UI thread, without the canceled page token.
+                    cleared = await Task.Run(() => WithRecoveryOwner(entry, true, lease =>
+                    {
+                        if (!pending.Matches(entry.Owner, entry.Runner.WorkspaceId)
+                            || !pending.SameOriginal(_naturalRecoveryJournal!.Read(entry.Owner, entry.Runner.WorkspaceId))
+                            || _naturalRecoveryJournal.ReadTransfer(entry.Owner, entry.Runner.WorkspaceId) is not null) return false;
+                        _naturalRecoveryJournal.ClearResolved(pending);
+                        return _naturalRecoveryJournal.Read(entry.Owner, entry.Runner.WorkspaceId) is null;
+                    }));
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException) { }
+            }
+            return new(entry, new(Sr5RecoveryOutcome.Unknown), !cleared);
+        }
+        if (!created) return await NotDispatchedAsync();
         if (!current() || !IsNaturalRecoveryEntryCurrent(entry) || token.IsCancellationRequested)
-            return new(entry, new(Sr5RecoveryOutcome.Unknown), true);
+            return await NotDispatchedAsync();
         SessionNaturalRecoveryReceipt? acknowledged = null;
         bool interrupted = false;
         try
@@ -397,6 +424,7 @@ public sealed partial class RunnerSessionCoordinator
                     acknowledged = WithRecoveryOwner<SessionNaturalRecoveryReceipt?>(entry, true, lease =>
                     {
                         if (!Admit(lease)) return null;
+                        dispatchEntered = true;
                         var result = _sessionRecovery!.Execute(entry.Owner, lease, sessionReview, token);
                         return ConfirmedExecutionReceipt(entry, pending, result);
                     });
@@ -404,10 +432,15 @@ public sealed partial class RunnerSessionCoordinator
                     // The production canonical service acquires the only lease, with Native admission inside it.
                     WithCanonicalRecoveryOwner(entry, true, current,
                         lease => Admit(lease) && !ReadRecoverySession(entry, lease).HasJournal,
-                        () => _naturalRecovery!.Execute(entry.Owner.Owner, command, token));
+                        () =>
+                        {
+                            dispatchEntered = true;
+                            return _naturalRecovery!.Execute(entry.Owner.Owner, command, token);
+                        });
             });
         }
         catch (Exception ex) when (ex is not OutOfMemoryException) { interrupted = true; }
+        if (!dispatchEntered) return await NotDispatchedAsync();
         var resolution = await ResolveNaturalRecoveryAsync(entry, pending, current, token, stageChanged, readbackAccepted, acknowledged);
         return interrupted && resolution.Pending && pending.SessionReview is not null
             && command.Request.Action == Sr5RecoveryAction.Reserve
