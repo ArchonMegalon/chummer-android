@@ -21,7 +21,7 @@ internal static partial class AfterRunAuthorityHarness
         using var ui = new IssuedPageUiContext();
         await ui.RunAsync(async () =>
         {
-            foreach (string scenario in new[] { "power", "way-discount", "initiation", "initiation-reentry", "insufficient-pp", "insufficient-karma",
+            foreach (string scenario in new[] { "power", "way-discount", "initiation", "initiation-reentry", "initiation-retry", "insufficient-pp", "insufficient-karma",
                 "initiation-cancel", "submersion-cancel", "initiation-owner", "initiation-owner-aba", "initiation-revision", "initiation-double-tap",
                 "owner", "owner-aba", "runner-return", "revision", "unknown", "unknown-way-discount", "unknown-initiation", "unknown-metamagic", "not-written", "double-tap", "cancel", "campaign", "mundane", "read-fault",
                 "refresh-fault", "unknown-refresh-fault", "error-without-pending",
@@ -148,7 +148,7 @@ internal static partial class AfterRunAuthorityHarness
                     bool submersion = scenario == "submersion-cancel";
                     bool initiationConfirmation = submersion || scenario is "initiation-cancel" or "initiation-owner" or "initiation-owner-aba"
                         or "initiation-revision" or "initiation-double-tap";
-                    bool initiation = initiationConfirmation || scenario is "initiation" or "initiation-reentry" or "insufficient-karma" or "unknown-initiation" or "unknown-metamagic";
+                    bool initiation = initiationConfirmation || scenario is "initiation" or "initiation-reentry" or "initiation-retry" or "insufficient-karma" or "unknown-initiation" or "unknown-metamagic";
                     if (submersion)
                     {
                         Require(page.Title == "Resonance" && Button("career-magic-initiation").Text == "Submersion"
@@ -156,7 +156,12 @@ internal static partial class AfterRunAuthorityHarness
                         await Click("career-magic-initiation");
                         Require(Has("career-submersion-mode") && !Has("career-magic-review-initiation")
                             && !Has("career-magic-confirm"), "Submersion defaulted an admitted choice.");
+                        tx.InitiationPresentation = _ => throw new IOException("Interrupted Submersion mode read.");
                         await Pick("career-submersion-mode", 1);
+                        Require(Has("career-magic-retry-quote") && !Has("career-magic-review-initiation"),
+                            "Failed grade-only read reused the previous Submersion quote.");
+                        tx.InitiationPresentation = null;
+                        await Click("career-magic-retry-quote");
                         Require(tx.InitiationSelections.Last() == new CharacterCareerInitiationSelection(Guid.Empty)
                             { Mode = CharacterCareerInitiationMode.GradeOnly }
                             && !Has("career-magic-benefit") && !Has("career-magic-obligations")
@@ -170,6 +175,67 @@ internal static partial class AfterRunAuthorityHarness
                         Require(!Has("career-magic-review-initiation"), "Initiation defaulted a hidden benefit.");
                         await Pick("career-magic-benefit", 0);
                         Require(!Has("career-magic-review-initiation"), "Training obligations were implicitly accepted.");
+                        if (scenario == "initiation-retry")
+                        {
+                            CheckBox Checkbox(string id) => MinimalVisible(page).OfType<CheckBox>().Single(x => x.AutomationId == id);
+                            int reads = tx.Reads;
+                            var benefit = tx.InitiationSelections.Last().BenefitSourceId;
+                            tx.InitiationPresentation = _ => throw new IOException("Controlled quote read failure.");
+                            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => Checkbox("career-magic-adjustment-group").IsChecked = true));
+                            var oldRetry = Button("career-magic-retry-quote");
+                            var requested = tx.InitiationSelections.Last();
+                            Require(benefit != Guid.Empty && requested.BenefitSourceId == benefit && requested.Group
+                                && !Has("career-magic-confirm") && !Has("career-magic-review-initiation") && !Has("career-magic-reload"),
+                                "A failed refresh offered an old quote or discarded the changed selection.");
+
+                            // Cancel the next read while the authority is still producing its response.
+                            using var release = new ManualResetEventSlim();
+                            var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                            tx.InitiationPresentation = q =>
+                            {
+                                entered.TrySetResult();
+                                Require(release.Wait(TimeSpan.FromSeconds(10)), "Quote read was never released.");
+                                return q;
+                            };
+                            var loading = ui.BeginAsyncVoid(() => ((IButtonController)oldRetry).SendClicked());
+                            try
+                            {
+                                await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                                ((IButtonController)Button("career-magic-cancel-loading")).SendClicked();
+                            }
+                            finally
+                            {
+                                release.Set();
+                                await JoinIssuedPageAsync(loading);
+                                tx.InitiationPresentation = null;
+                            }
+                            Require(Has("career-magic-retry-quote") && !Has("career-magic-benefit") && !Has("career-magic-confirm"),
+                                "The late response from a canceled quote was displayed.");
+                            int count = tx.InitiationSelections.Count;
+                            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)oldRetry).SendClicked()));
+                            Require(tx.InitiationSelections.Count == count, "A retired Retry control read another quote.");
+                            await Click("career-magic-retry-quote");
+                            Require(tx.Reads == reads && tx.InitiationSelections.Count == count + 1
+                                && tx.InitiationSelections.TakeLast(3).All(x => x == requested)
+                                && Checkbox("career-magic-adjustment-group").IsChecked
+                                && MinimalVisible(page).OfType<Picker>().Single(x => x.AutomationId == "career-magic-benefit").SelectedIndex == 0,
+                                "Retry did not keep the selected benefit and group adjustment on the same screen.");
+
+                            tx.InitiationPresentation = _ => throw new IOException("Interrupted agreement check.");
+                            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => Checkbox("career-magic-obligations").IsChecked = true));
+                            tx.InitiationPresentation = null;
+                            await Click("career-magic-retry-quote");
+                            Require(tx.InitiationSelections.Last() == requested && !Checkbox("career-magic-obligations").IsChecked
+                                && !Has("career-magic-review-initiation"), "Retry silently accepted the new quote's obligations.");
+                            tx.InitiationPresentation = q => q with { Selection = q.Selection with { Group = false } };
+                            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => Checkbox("career-magic-obligations").IsChecked = true));
+                            Require(Has("career-magic-reload") && !Has("career-magic-retry-quote") && !Has("career-magic-review-initiation")
+                                && !Has("career-magic-confirm") && tx.InitiationSelections.Count == count + 4
+                                && tx.Commits == 0 && journal.Read(owners.Capture(), runtime.Id) is null,
+                                "A mismatching quote allowed another retry, review or write.");
+                            Console.WriteLine("PASS career-magic/initiation-retry: interrupted choices retained, consent reset and mismatched response refused (UI double)");
+                            IssuedPageLifecycle(page, "OnDisappearing"); continue;
+                        }
                         if (scenario == "unknown-initiation")
                             await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => MinimalVisible(page).OfType<CheckBox>()
                                 .Single(x => x.AutomationId == "career-magic-adjustment-schooling").IsChecked = true));
@@ -1268,7 +1334,7 @@ internal static partial class AfterRunAuthorityHarness
             if (scenario == "insufficient-karma") blockers.Add("initiation_karma_insufficient");
             CharacterCareerInitiationAdjustment Adjustment(string id, bool selected) => scenario == "unknown-initiation" && id == "schooling"
                 ? new(id, selected, 0.15m, 250.5m, "Attend agreed training.", [])
-                : scenario == "initiation-reentry"
+                : scenario is "initiation-reentry" or "initiation-retry"
                 ? new(id, selected, 0, 0, "", [])
                 : new(id, false, 0, 0, "", ["unavailable"]);
             var quote = new CharacterCareerInitiationQuote(new(b.OwnerId, b.WorkspaceId, b.OwnerAuthorityInstanceId, b.OwnerTransitionRevision,

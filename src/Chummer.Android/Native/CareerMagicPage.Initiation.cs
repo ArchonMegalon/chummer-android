@@ -9,6 +9,14 @@ public sealed partial class CareerMagicPage
         _body.Add(NativeTheme.Title(S(FamilyText("Initiation", "Submersion")), 20));
         if (_initiation is not { } quote)
         {
+            if (_retryInitiationQuote)
+            {
+                // Retry a read on this screen only. A changed cost needs fresh agreement.
+                var selection = _initiationSelection with { AcceptObligations = false };
+                AddButton("Retry", "career-magic-retry-quote", () => RequoteAsync(screen, selection), selectionCurrent);
+                AddBack();
+                return;
+            }
             _body.Add(NativeTheme.Body(S(FamilyText("Initiation is unavailable for this runner and the current sources.",
                 "Submersion is unavailable for this runner and the current sources."))));
             AddReload(); return;
@@ -128,8 +136,18 @@ public sealed partial class CareerMagicPage
                 _review = review;
                 if (review is null) _message = S("This choice changed. Reload and review the current cost.");
             }, read: true), selectionCurrent);
-        AddButton(resonance ? "Back to Resonance" : "Back to Magic", "career-magic-back", () =>
-        { if (selectionCurrent()) { _initiationOpen = false; Refresh(); } return Task.CompletedTask; }, selectionCurrent);
+        AddBack();
+
+        void AddBack() => AddButton(FamilyText("Back to Magic", "Back to Resonance"), "career-magic-back", () =>
+        {
+            _initiationOpen = false;
+            _retryInitiationQuote = false;
+            _initiation = null;
+            _initiationSelection = new(Guid.Empty);
+            _message = null;
+            Refresh();
+            return Task.CompletedTask;
+        }, selectionCurrent);
     }
 
     private void RenderArtSelection(CareerMagicScreen screen, CharacterCareerInitiationQuote quote, Func<bool> selectionCurrent)
@@ -232,9 +250,13 @@ public sealed partial class CareerMagicPage
     {
         // Cancellation or a failed read must not restore a quote for the previous action/grade/Echo.
         _review = null; _initiation = null; _initiationSelection = selection;
+        _retryInitiationQuote = true;
         var quote = await Coordinator.QuoteCareerInitiationAsync(screen, selection, current, token);
+        token.ThrowIfCancellationRequested();
         if (!current()) return;
-        _initiationSelection = selection; _initiation = quote; _review = null;
+        // A completed refusal (including a changed binding) requires a full reload.
+        _retryInitiationQuote = false;
+        _initiation = quote;
         if (quote is null) _message = S("This choice changed. Reload and review the current cost.");
     }, read: true);
 

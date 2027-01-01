@@ -1060,6 +1060,7 @@ Preview: {3}…</value></data>
   <data name="Checking the saved result…" xml:space="preserve"><value>Checking the saved result…</value></data>
   <data name="Cancel loading" xml:space="preserve"><value>Cancel loading</value></data>
   <data name="Loading canceled. Retry when you are ready." xml:space="preserve"><value>Loading canceled. Retry when you are ready.</value></data>
+  <data name="The cost could not be checked. Retry with your current choices." xml:space="preserve"><value>The cost could not be checked. Retry with your current choices.</value></data>
   <data name="Magic could not be checked. Retry to reload this runner." xml:space="preserve"><value>Magic could not be checked. Retry to reload this runner.</value></data>
   <data name="This runner changed or Magic is unavailable. Reload to continue." xml:space="preserve"><value>This runner changed or Magic is unavailable. Reload to continue.</value></data>
   <data name="This runner needs campaign authorization. Magic changes are unavailable here." xml:space="preserve"><value>This runner needs campaign authorization. Magic changes are unavailable here.</value></data>
