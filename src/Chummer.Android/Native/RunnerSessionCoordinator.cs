@@ -1290,7 +1290,10 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
                     if (!result.HasAppliedReceipt) return true;
                     if (_careerVehicleWorkshopService is null
                         || !TryAcquireDamageJournalOwner(entry.Owner, displayed.WorkspaceId, out var lease)) return false;
-                    using (lease) return _careerVehicleWorkshopService.IsCurrentAppliedPurchase(result);
+                    using (lease)
+                        return result.Notice == Sr5CareerVehicleWorkshopNotices.CommitApplied
+                            ? _careerVehicleWorkshopService.IsUnchangedConfirmedPurchase(result)
+                            : _careerVehicleWorkshopService.IsCurrentAppliedPurchase(result);
                 }
                 if (!CurrentResult() || !ReceiptCurrent() || !CurrentResult()) return Expired();
                 await SyncShellAsync(cancellationToken);
