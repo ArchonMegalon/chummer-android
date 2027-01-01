@@ -2565,6 +2565,7 @@ Status: {6}
   <data name="Choose a supported rating and enter numbers for quantity and markup." xml:space="preserve"><value>Wähle eine unterstützte Stufe und gib Zahlen für Menge und Preisaufschlag ein.</value></data>
   <data name="Choose an action. Review its options and cost before confirming." xml:space="preserve"><value>Wähle eine Aktion. Prüfe ihre Optionen und Kosten vor der Bestätigung.</value></data>
   <data name="Choose an item, check its options, then review the cost before confirming." xml:space="preserve"><value>Wähle einen Gegenstand, prüfe seine Optionen und dann die Kosten vor der Bestätigung.</value></data>
+  <data name="Resume item draft" xml:space="preserve"><value>Zurück zum Entwurf</value></data>
   <data name="Choose another item" xml:space="preserve"><value>Anderen Gegenstand wählen</value></data>
   <data name="Choose gear, review its cost, and confirm a purchase." xml:space="preserve"><value>Wähle Ausrüstung, prüfe die Kosten und bestätige den Kauf.</value></data>
   <data name="Choose item" xml:space="preserve"><value>Gegenstand wählen</value></data>

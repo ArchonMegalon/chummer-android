@@ -11,12 +11,21 @@ internal sealed class CareerGearPurchaseScreen(CareerSocialEntry entry,
     internal CareerGearPurchasePending? Pending { get; } = pending;
     internal CharacterCareerGearPurchaseCatalogResult? CatalogResult { get; } = catalog;
     internal CareerGearPurchaseInput? Input { get; private set; }
+    internal CareerGearPurchaseInput? PausedDraft { get; private set; }
     internal long SelectionVersion { get; private set; }
 
     internal void Change(CareerGearPurchaseInput? input)
     {
+        PausedDraft = null;
         Input = input;
         ++SelectionVersion; // Returning to the same values must not revive an old quote.
+    }
+
+    internal void PauseDraftForSearch()
+    {
+        if (Input is not { } draft || Pending is not null) return;
+        Change(null);
+        PausedDraft = draft;
     }
 
     internal static bool CanSelect(CharacterCareerGearPurchaseCatalogRow row)
