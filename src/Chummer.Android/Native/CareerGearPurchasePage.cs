@@ -15,6 +15,7 @@ public sealed class CareerGearPurchasePage : NativePageBase
         ActivityIndicator.ColorProperty);
     private NativePlayOpeningProgress? _catalogWait;
     private Entry? _openingSearch;
+    private string? _restoreDraftQuery;
     private CancellationTokenSource? _lifetime;
     private long _renderGeneration;
     private bool _busy;
@@ -72,6 +73,8 @@ public sealed class CareerGearPurchasePage : NativePageBase
         SemanticProperties.SetDescription(status, message);
         _body.Add(status);
         // Only collect text. No items, prices or actions are available from an old catalog.
+        // An unchanged reload should keep the current editor or browsing mode.
+        _restoreDraftQuery = _screen?.PausedDraft is null ? currentSearch?.Trim() ?? "" : null;
         var search = _openingSearch = new Entry
         {
             Text = currentSearch,
@@ -90,6 +93,7 @@ public sealed class CareerGearPurchasePage : NativePageBase
         _catalogWait?.Dispose();
         _catalogWait = null;
         _openingSearch = null;
+        _restoreDraftQuery = null;
         _openingProgress.IsRunning = false;
     }
 
@@ -125,11 +129,11 @@ public sealed class CareerGearPurchasePage : NativePageBase
                 // Typing during preparation can change the query; only publish its latest result.
                 while (!token.IsCancellationRequested && currentPage() && Coordinator.IsCareerSocialEntryCurrent(_entry))
                 {
-                    string query = _openingSearch?.Text?.Trim() ?? _search;
+                    string query = OpeningQuery() ?? _search;
                     var culture = CultureInfo.CurrentCulture;
                     var presentation = await PrepareCatalogAsync(screen, catalog, query, culture, token).WaitAsync(token);
                     if (token.IsCancellationRequested || !currentPage() || !Coordinator.IsCareerSocialEntryCurrent(_entry)) return;
-                    if (query != (_openingSearch?.Text?.Trim() ?? _search) || !culture.Equals(CultureInfo.CurrentCulture)) continue;
+                    if (query != (OpeningQuery() ?? _search) || !culture.Equals(CultureInfo.CurrentCulture)) continue;
                     _catalogPresentation = presentation;
                     break;
                 }
@@ -162,9 +166,12 @@ public sealed class CareerGearPurchasePage : NativePageBase
         base.OnDisappearing();
     }
 
+    private string? OpeningQuery() => _openingSearch is { } entry ? entry.Text?.Trim() ?? "" : null;
+
     protected override void Refresh()
     {
-        string? openingSearch = _openingSearch?.Text;
+        string? openingSearch = OpeningQuery();
+        bool browse = openingSearch is not null && openingSearch != _restoreDraftQuery;
         EndCatalogWait();
         long render = ++_renderGeneration;
         long appearance = CaptureAppearanceGeneration();
@@ -214,15 +221,21 @@ public sealed class CareerGearPurchasePage : NativePageBase
                     Notice(message, "sr5-career-gear-catalog-blocked");
             else Notice(CareerGearPurchaseCopy.Blocker(null, loadingCatalog: true), "sr5-career-gear-catalog-blocked");
         }
-        else if (screen.Input is { } input) RenderOptions(screen, input, Current);
         else
         {
-            if (openingSearch is not null)
+            // Search wins over a restored draft. Keep its freshly rebound options
+            // available without selecting a hidden item or reviving an old quote.
+            if (browse) screen.PauseDraftForSearch();
+            if (screen.Input is { } input) RenderOptions(screen, input, Current);
+            else
             {
-                _search = openingSearch.Trim();
-                _catalogPage = 0;
+                if (openingSearch is not null)
+                {
+                    _search = openingSearch;
+                    _catalogPage = 0;
+                }
+                RenderCatalog(screen, catalog, Current);
             }
-            RenderCatalog(screen, catalog, Current);
         }
 
         if (canReload) AddReload(CurrentPage, entry);
@@ -379,6 +392,15 @@ public sealed class CareerGearPurchasePage : NativePageBase
         Notice(Text("Choose an item, check its options, then review the cost before confirming."), "sr5-career-gear-catalog-help");
         var search = new Entry { Text = _search, Placeholder = Text("Find gear"), AutomationId = "sr5-career-gear-search" };
         _body.Add(search);
+        if (screen.PausedDraft is { } draft)
+        {
+            Action("Resume item draft", "sr5-career-gear-resume-draft", currentPage, _ =>
+            {
+                if (ReferenceEquals(screen.PausedDraft, draft) && Coordinator.IsCareerSocialEntryCurrent(screen.Entry))
+                    screen.Change(draft);
+                return Task.CompletedTask;
+            });
+        }
         View[] resultViews = [];
         search.TextChanged += (_, _) =>
         {
