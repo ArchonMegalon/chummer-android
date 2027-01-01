@@ -238,9 +238,16 @@ internal static partial class AfterRunAuthorityHarness
                         "Stale acknowledgment displaced another route.");
                 }
                 // Hold the off-thread owner acquisition after the visible tap.
-                // Disappearing must retire the action before it can delete the receipt.
+                // Both actual departure and route cover without lifecycle delivery
+                // must retire the queued deletion, even if the cover is removed again.
+                foreach (string departure in new[] { "lifecycle", "stack", "modal", "stack-return", "modal-return" })
                 using (var resumeOwner = new ManualResetEventSlim())
                 {
+                    Button queuedReceipt = ReceiptButton();
+                    long generation = IssuedPageField<long>(recovery, "_appearanceGeneration");
+                    bool modal = departure.StartsWith("modal", StringComparison.Ordinal);
+                    ContentPage? cover = departure == "lifecycle" ? null
+                        : new ContentPage { Title = "Cover after receipt tap without lifecycle delivery" };
                     var waiting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                     admission.BeforeJournalLease = () =>
                     {
@@ -248,11 +255,32 @@ internal static partial class AfterRunAuthorityHarness
                         if (!resumeOwner.Wait(TimeSpan.FromSeconds(15)))
                             throw new TimeoutException("Damage acknowledgment lease was not released.");
                     };
-                    Task queued = ui.BeginAsyncVoid(() => ((IButtonController)ReceiptButton()).SendClicked());
+                    Task queued = ui.BeginAsyncVoid(() => ((IButtonController)queuedReceipt).SendClicked());
                     try
                     {
                         await waiting.Task.WaitAsync(TimeSpan.FromSeconds(10));
-                        IssuedPageLifecycle(recovery, "OnDisappearing");
+                        if (cover is null) IssuedPageLifecycle(recovery, "OnDisappearing");
+                        else
+                        {
+                            if (modal) await navigation.Navigation.PushModalAsync(cover, animated: false);
+                            else await navigation.PushAsync(cover, animated: false);
+                            Require(IssuedPageField<int>(recovery, "_subscribed") == 1
+                                    && IssuedPageField<long>(recovery, "_appearanceGeneration") == generation
+                                    && ReferenceEquals(ReceiptButton(), queuedReceipt)
+                                    && (modal ? navigation.Navigation.ModalStack.LastOrDefault() == cover
+                                        : navigation.CurrentPage == cover)
+                                    && journalBackend.Read() == receiptBytes,
+                                "SETUP: queued receipt cover did not retain the issued receipt and active appearance: " + departure);
+                            if (departure.EndsWith("-return", StringComparison.Ordinal))
+                            {
+                                await RemoveCoverAsync();
+                                Require(IssuedPageField<int>(recovery, "_subscribed") == 1
+                                        && IssuedPageField<long>(recovery, "_appearanceGeneration") == generation
+                                        && ReferenceEquals(ReceiptButton(), queuedReceipt)
+                                        && Sr5PlaytimeDamageWizardPage.IsVisibleDamagePage(recovery),
+                                    "SETUP: uncovering changed the issued receipt or active appearance: " + departure);
+                            }
+                        }
                     }
                     finally
                     {
@@ -260,16 +288,34 @@ internal static partial class AfterRunAuthorityHarness
                         resumeOwner.Set();
                         await JoinIssuedPageAsync(queued);
                     }
-                    Require(journalBackend.Read() == receiptBytes && owners.ActiveLeases == 0
+                    Require(journalBackend.Read() == receiptBytes && reservationBackend.Read().Length == 0
+                            && store.TryRead(out var retainedReceipt, out _) && retainedReceipt == applied
+                            && recoveryAlerts.Titles.Count == 0 && owners.ActiveLeases == 0
                             && writes.Applies == 1 && writes.Saves == 0 && writes.LegacyWrites == 0,
-                        "A queued acknowledgment consumed the receipt after departure.");
+                        "A queued acknowledgment consumed the receipt or displayed feedback after departure: " + departure);
+                    if (cover is not null)
+                        await RemoveCoverAsync();
+                    if (departure != "lifecycle")
+                        IssuedPageLifecycle(recovery, "OnDisappearing");
                     await AppearAsync(recovery);
+
+                    async Task RemoveCoverAsync()
+                    {
+                        Page? popped = modal ? await navigation.Navigation.PopModalAsync(animated: false)
+                            : await navigation.PopAsync(animated: false);
+                        Require(ReferenceEquals(popped, cover) && ReferenceEquals(navigation.CurrentPage, recovery),
+                            "Queued acknowledgment displaced the covering route: " + departure);
+                        cover = null;
+                    }
                 }
+                Button acknowledgedReceipt = ReceiptButton();
                 await ClickAsync(recovery, "sr5-playtime-damage-physical-receipt-acknowledge");
+                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)acknowledgedReceipt).SendClicked()));
                 var acknowledged = PersistencePartitionSnapshots(new FileWorkspaceStore(runtime.StateDirectory), runtime.Id);
                 Require(journalBackend.Read().Length == 0 && reservationBackend.Read().Length == 0
                         && committed.All(pair => acknowledged[pair.Key] == pair.Value)
                         && ReferenceEquals(navigation.CurrentPage, recovery) && owners.Capture() == owner
+                        && recoveryAlerts.Titles.Count == 0 && owners.ActiveLeases == 0
                         && writes.Applies == 1 && writes.Saves == 0 && writes.LegacyWrites == 0,
                     "Visible same-owner acknowledgment failed to clear only the original receipt without replay.");
                 Console.WriteLine("PASS damage checkpoint response lost before presenter publication: stale return and explicit recovery retain Applying; canonical reload resolves without replay");

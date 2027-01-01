@@ -508,11 +508,12 @@ public sealed class Sr5PlaytimeDamageWizardPage : NativePageBase
                 if (!IsIssuedReceipt()) return;
                 Sr5PlaytimeDamageSnapshot? current = ProjectCurrent();
                 if (current is null || !IsIssuedReceipt()) return;
+                using var route = new ReceiptAcknowledgmentRoute(this);
                 string blocker = "Original-account damage history is unavailable.";
                 bool cleared = await Task.Run(() => TryJournalOperation(Coordinator, _originalOwner, _workspaceId,
-                    _ => IsCurrentAppearanceGeneration(appearance)
+                    _ => !route.IsRetired && IsCurrentAppearanceGeneration(appearance)
                         && _store.TryClearApplied(applied!, out blocker)));
-                if (!IsIssuedReceipt() || ProjectCurrent() != current) return;
+                if (route.IsRetired || !IsIssuedReceipt() || ProjectCurrent() != current) return;
                 if (!cleared)
                 {
                     throw new InvalidOperationException(JournalNotice(blocker));
@@ -525,6 +526,60 @@ public sealed class Sr5PlaytimeDamageWizardPage : NativePageBase
         View border = NativeTheme.Card(card);
         border.AutomationId = $"sr5-playtime-damage-{token}-receipt";
         _body.Add(border);
+    }
+
+    // Subscribe and dispose on the UI thread, only for the pending acknowledgment.
+    // The worker reads a sticky flag, never navigation state, and never waits for UI
+    // while holding the synchronous owner lease. Returning cannot revive the tap.
+    private sealed class ReceiptAcknowledgmentRoute : IDisposable
+    {
+        private readonly List<Action> _detach = new();
+        private int _retired;
+        public bool IsRetired => Volatile.Read(ref _retired) != 0;
+
+        public ReceiptAcknowledgmentRoute(Page page)
+        {
+            if (page.Window is not { } window)
+            {
+                Interlocked.Exchange(ref _retired, 1);
+                return;
+            }
+            window.ModalPushing += Retire;
+            window.PropertyChanged += OnRouteChanged;
+            _detach.Add(() =>
+            {
+                window.ModalPushing -= Retire;
+                window.PropertyChanged -= OnRouteChanged;
+            });
+            for (Element? ancestor = page; ancestor is not null; ancestor = ancestor.Parent)
+            {
+                if (ancestor is NavigationPage navigation)
+                {
+                    // CurrentPage changes before the push/pop animation completes.
+                    navigation.PropertyChanged += OnRouteChanged;
+                    _detach.Add(() => navigation.PropertyChanged -= OnRouteChanged);
+                }
+                if (ancestor is Shell shell)
+                {
+                    shell.Navigating += Retire;
+                    _detach.Add(() => shell.Navigating -= Retire);
+                }
+            }
+        }
+
+        private void Retire(object? sender, EventArgs args)
+            => Interlocked.Exchange(ref _retired, 1);
+
+        private void OnRouteChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
+        {
+            if (args.PropertyName is nameof(Window.Page) or nameof(NavigationPage.CurrentPage))
+                Retire(sender, args);
+        }
+
+        public void Dispose()
+        {
+            foreach (Action detach in _detach) detach();
+        }
     }
 
     // UI-thread only. Lifecycle callbacks can lag behind stack/modal changes.
