@@ -73,6 +73,7 @@ internal static partial class AfterRunAuthorityHarness
                     Require(unprepared.CanEdit && unprepared.RewardId != Guid.Empty,
                         "Existing runners without preparation must retain ordinary After Run entry.");
                     await VerifyAfterRunPreparationReadsAsync(runtime, unprepared, ui);
+                    await VerifyLegacyRunContactSelectionAsync(runtime, ui);
                     await AdmitRunContactFixtureAsync(runtime);
                     var admitted = coordinator.CreateAfterRunRewardModel(DateTime.Now);
                     await admitted.InitializeAsync();
@@ -97,6 +98,8 @@ internal static partial class AfterRunAuthorityHarness
                 object? Field(object value, string name) => value.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(value);
                 await Appear(parent);
                 Require(IssuedElements(parent).Any(x => x.AutomationId == "sr5-before-run-contacts"), "Contact maintenance must remain separate.");
+                Require(!IssuedElements(parent).Any(x => x.AutomationId == "sr5-before-run-contact-selection-rules"),
+                    "An admitted runner must offer contact selection without the Legacy saved-rules status.");
                 await Click(Find(parent, "sr5-before-run-contact-selection-entry"));
                 Require(navigation.CurrentPage is Sr5BeforeRunContactsPage, "Before Run must open the typed selection page.");
                 IssuedPageLifecycle(parent, "OnDisappearing");
@@ -1265,6 +1268,105 @@ internal static partial class AfterRunAuthorityHarness
             ? persisted.Get(runtime.Id)
             : persisted.Get(owner.Owner, runtime.Id);
         return ordinary.Success ? ordinary.Value! : store.WithCurrentRuleEnvironment(owners, owner, runtime.Id, (saved, _) => saved);
+    }
+
+    private static async Task VerifyLegacyRunContactSelectionAsync(NativeRewardRuntime runtime, IssuedPageUiContext ui)
+    {
+        var coordinator = runtime.Coordinator;
+        var entry = coordinator.CaptureBeforeRunEntry()!;
+        var before = ReadRunContactFixture(runtime);
+        var contentRevision = coordinator.State.ContentRevision;
+        var savedRevision = coordinator.State.SavedRevision;
+        var capability = typeof(RunnerSessionCoordinator).GetField("_runContactWorkspaces", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var original = (IWorkspaceWizardMutationCapability)capability.GetValue(coordinator)!;
+        var probe = new PreparationReadProbe(original)
+        {
+            Result = (read, _) =>
+            {
+                Require(read is { Outcome: WorkspaceWizardOutcome.Legacy, Error: null, Snapshot: { Plan: null, Completed: false } }
+                    && read.Snapshot.WorkspaceId == runtime.Id && read.Snapshot.ContentRevision == contentRevision,
+                    "The ordinary saved runner must supply a genuine matching empty Legacy read before rule admission.");
+                return read;
+            }
+        };
+        var parent = new Sr5TableWizardPage(coordinator, Sr5TableWizardLane.BeforeRun);
+        var navigation = new NavigationPage(parent);
+        const string rulesId = "sr5-before-run-contact-selection-rules";
+        const string selectionId = "sr5-before-run-contact-selection-entry";
+        Task Appear() => JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(parent, "OnAppearing")));
+        async Task Click(Button button)
+        {
+            await ui.DrainDispatchedAsyncVoidAsync();
+            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)button).SendClicked()));
+            await ui.DrainDispatchedAsyncVoidAsync();
+        }
+        capability.SetValue(coordinator, probe);
+        try
+        {
+            var legacy = await coordinator.LoadRunContactsAsync(entry, default);
+            Require(legacy is { RequiresSavedRules: true, Pending: null, Snapshot: null },
+                "Only a genuine empty Legacy read must produce the non-editable saved-rules frame.");
+            await Appear();
+            var status = IssuedElements(parent).Single(x => x.AutomationId == rulesId);
+            Require(status is Label statusLabel && statusLabel.Text == Sr5BeforeRunContactsPage.SavedRulesNotice,
+                "Legacy contact selection must show the distinct saved-rules text status.");
+            Require(!IssuedElements(parent).Any(x => x.AutomationId == selectionId),
+                "A Legacy runner must have no contact-selection navigation entry.");
+            string loadFailure = Sr5CareerFlowStrings.Text("Contact selection could not be loaded. Reload the saved runner.");
+            Require(!IssuedElements(parent).OfType<Label>().Any(label => label.Text == loadFailure),
+                "A genuine Legacy runner must not be presented as a failed contact read.");
+            var maintenance = IssuedElements(parent).OfType<Button>().Single(x => x.AutomationId == "sr5-before-run-contacts");
+            Require(maintenance.IsEnabled, "Legacy contact maintenance must remain usable independently of plan selection.");
+            await Click(maintenance);
+            Require(navigation.CurrentPage is CareerContactsPage,
+                "The Legacy maintenance entry must open the real Contacts page.");
+            IssuedPageLifecycle(parent, "OnDisappearing");
+            IssuedPageLifecycle((CareerContactsPage)navigation.CurrentPage, "OnDisappearing");
+            await navigation.PopAsync();
+
+            // Exercise the refusal UI once; keep the malformed/stale matrix at the coordinator boundary.
+            probe.Result = (read, _) => read with { Outcome = WorkspaceWizardOutcome.Rejected };
+            await Appear();
+            Require(!IssuedElements(parent).Any(x => x.AutomationId == rulesId)
+                && !IssuedElements(parent).OfType<Button>().Any(x => x.AutomationId == selectionId && x.IsEnabled),
+                "An explicit refusal must clear the Legacy status and leave no active selection route.");
+            Require(IssuedElements(parent).OfType<Label>().Any(label => label.Text == loadFailure),
+                "An explicit refusal must retain the contact-read error instead of the Legacy explanation.");
+
+            Func<CharacterRunContactsReadResult, CancellationToken, CharacterRunContactsReadResult>[] failures =
+            [
+                (read, _) => read with { Outcome = WorkspaceWizardOutcome.Rejected },
+                (read, _) => read with { Outcome = WorkspaceWizardOutcome.NotFound },
+                (read, _) => read with { Error = "Injected unavailable Legacy contact rules" },
+                (read, _) => read with { Snapshot = null },
+                (read, _) => read with { Snapshot = read.Snapshot! with { WorkspaceId = default } },
+                (read, _) => read with { Snapshot = read.Snapshot! with { ContentRevision = read.Snapshot.ContentRevision + 1 } },
+                (read, _) => read with { Snapshot = read.Snapshot! with { Plan = new(Guid.NewGuid(), []) } },
+                (read, _) => read with { Snapshot = read.Snapshot! with { Plan = new(Guid.Empty, []) } },
+                (read, _) => read with { Snapshot = read.Snapshot! with { Completed = true } }
+            ];
+            foreach (var failure in failures)
+            {
+                probe.Result = failure;
+                bool refused = false;
+                try { await coordinator.LoadRunContactsAsync(entry, default); }
+                catch (InvalidOperationException) { refused = true; }
+                Require(refused, "Refused, stale or malformed Legacy reads must issue neither a saved-rules frame nor selection authority.");
+            }
+            probe.Result = null;
+            var recovered = await coordinator.LoadRunContactsAsync(entry, default);
+            Require(recovered is { RequiresSavedRules: true, Pending: null, Snapshot: null },
+                "A later genuine Legacy read must recover the saved-rules status without selection authority.");
+            Require(probe.Reads >= failures.Length + 4 && probe.NonReadCalls == 0
+                && coordinator.State.ContentRevision == contentRevision && coordinator.State.SavedRevision == savedRevision,
+                "Legacy status, maintenance navigation and refused reads must only observe the unchanged saved runner.");
+            RequireSameRewardDocument(before, ReadRunContactFixture(runtime));
+        }
+        finally
+        {
+            IssuedPageLifecycle(parent, "OnDisappearing");
+            capability.SetValue(coordinator, original);
+        }
     }
 
     private static async Task AdmitRunContactFixtureAsync(NativeRewardRuntime runtime)

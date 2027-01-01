@@ -4792,6 +4792,7 @@ Device Rating {2} · Data Processing {3} · Program slots {4}</value>
   <data name="Retry original confirmed selection" xml:space="preserve"><value>Retry original confirmed selection</value></data>
   <data name="Reload saved selection" xml:space="preserve"><value>Reload saved selection</value></data>
   <data name="Contact selection could not be loaded. Reload the saved runner." xml:space="preserve"><value>Contact selection could not be loaded. Reload the saved runner.</value></data>
+  <data name="Contact plans require a copy of the rules saved with this runner. You can still manage contacts and record rewards after a run." xml:space="preserve"><value>Contact plans require a copy of the rules saved with this runner. You can still manage contacts and record rewards after a run.</value></data>
   <data name="Review complete selection" xml:space="preserve"><value>Review complete selection</value></data>
   <data name="Selected for this run" xml:space="preserve"><value>Selected for this run</value></data>
   <data name="Removed from selection" xml:space="preserve"><value>Removed from selection</value></data>
