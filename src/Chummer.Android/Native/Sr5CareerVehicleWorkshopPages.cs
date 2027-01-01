@@ -27,15 +27,33 @@ public sealed class Sr5CareerVehicleWorkshopPage : NativePageBase
         _body.Clear();
         CareerSocialEntry? entry = Coordinator.CaptureCareerSocialEntry();
         Sr5CareerVehicleWorkshopSnapshot snapshot = Coordinator.LoadCareerVehicleWorkshop();
+        long appearance = CaptureAppearanceGeneration(), render = _confirmationRenderGeneration;
+        bool CurrentPage() => IsCurrentAppearanceGeneration(appearance)
+            && render == _confirmationRenderGeneration && Navigation.ModalStack.Count == 0
+            && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this);
+        string notice = _operationNotice ?? snapshot.Notice;
+        _operationNotice = null;
+        AddNotice(notice);
+        if (snapshot.RequiresPresenterRefresh)
+        {
+            var action = new Sr5CareerVehicleWorkshopPresenterRefreshAction(snapshot);
+            Button refresh = NativeTheme.PrimaryButton(Text("Reload saved runner"));
+            refresh.AutomationId = "career-vehicle-workshop-refresh-saved";
+            refresh.Clicked += async (_, _) => await RunAsync(async () =>
+            {
+                var result = await Coordinator.RefreshCareerVehicleWorkshopPresenterAsync(action, entry, CurrentPage);
+                if (entry is not null && CurrentPage() && Coordinator.IsCareerGearSaleIdentityCurrent(entry))
+                    _operationNotice = result.Notice;
+            });
+            _body.Add(refresh);
+            return;
+        }
         if (!snapshot.IsReady || snapshot.Preparation is not { } preparation)
         {
             AddBlockers(snapshot.Blockers);
             return;
         }
         AddBinding(preparation);
-        string notice = _operationNotice ?? snapshot.Notice;
-        _operationNotice = null;
-        AddNotice(notice);
         if (snapshot.IsRecoveryUnknown)
         {
             Label locked = NativeTheme.Body(
@@ -45,10 +63,6 @@ public sealed class Sr5CareerVehicleWorkshopPage : NativePageBase
             _body.Add(NativeTheme.Card(locked));
             return;
         }
-        long appearance = CaptureAppearanceGeneration(), render = _confirmationRenderGeneration;
-        bool CurrentPage() => IsCurrentAppearanceGeneration(appearance)
-            && render == _confirmationRenderGeneration && Navigation.ModalStack.Count == 0
-            && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this);
         if (snapshot.HasAppliedReceipt)
         {
             AddReceipt(snapshot, entry, CurrentPage);
@@ -300,6 +314,10 @@ public sealed class Sr5CareerVehicleWorkshopPage : NativePageBase
     {
         string? message = notice switch
         {
+            Sr5CareerVehicleWorkshopNotices.PresenterRefreshRequired =>
+                Text("This purchase is saved. Reload the saved runner to view its receipt."),
+            Sr5CareerVehicleWorkshopNotices.PresenterRefreshFailed =>
+                Text("The saved result could not be displayed. Reload the saved runner, or close and reopen it. Do not repeat the purchase."),
             Sr5CareerVehicleWorkshopNotices.ConfirmationExpired or Sr5CareerVehicleWorkshopNotices.ReviewStale =>
                 Text("The runner or available options changed. Check your choices again."),
             Sr5CareerVehicleWorkshopNotices.CommitRecovered =>

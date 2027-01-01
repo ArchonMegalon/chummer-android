@@ -1084,12 +1084,97 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
                 State.WorkspaceId ?? default,
                 CharacterVehicleWorkshopBlockers.SourceAuthorityUnavailable);
         }
-        Sr5CareerVehicleWorkshopSnapshot snapshot = _careerVehicleWorkshopService.Load(workspaceId);
-        return snapshot.Preparation is { } preparation
-               && preparation.ContentRevision == State.ContentRevision
-            ? snapshot
-            : Sr5CareerVehicleWorkshopSnapshot.Blocked(
+        var entry = CaptureCareerSocialEntry();
+        if (entry is null || !IsCareerGearSaleIdentityCurrent(entry)
+            || !TryAcquireDamageJournalOwner(entry.Owner, workspaceId, out var lease))
+            return Sr5CareerVehicleWorkshopSnapshot.Blocked(
                 workspaceId, CharacterVehicleWorkshopBlockers.StaleRevision);
+        using (lease)
+        {
+            try
+            {
+                if (!IsCareerSocialEntryCurrent(entry) || !IsCareerGearSaleIdentityCurrent(entry))
+                    return Sr5CareerVehicleWorkshopSnapshot.Blocked(
+                        workspaceId, CharacterVehicleWorkshopBlockers.StaleRevision);
+                var snapshot = _careerVehicleWorkshopService.Load(workspaceId);
+                if (!IsCareerSocialEntryCurrent(entry) || !IsCareerGearSaleIdentityCurrent(entry))
+                    return Sr5CareerVehicleWorkshopSnapshot.Blocked(
+                        workspaceId, CharacterVehicleWorkshopBlockers.StaleRevision);
+                if (snapshot.Preparation?.ContentRevision == State.ContentRevision)
+                    return snapshot;
+                if (IsCareerVehicleWorkshopRefreshTarget(snapshot, entry)
+                    && _careerVehicleWorkshopService.IsCurrentAppliedPurchase(snapshot))
+                    return snapshot with
+                    {
+                        RequiresPresenterRefresh = true,
+                        Notice = Sr5CareerVehicleWorkshopNotices.PresenterRefreshRequired
+                    };
+                return Sr5CareerVehicleWorkshopSnapshot.Blocked(
+                    workspaceId, CharacterVehicleWorkshopBlockers.StaleRevision);
+            }
+            catch (Exception exception) when (exception is not (OperationCanceledException or OutOfMemoryException))
+            {
+                return Sr5CareerVehicleWorkshopSnapshot.Blocked(
+                    workspaceId, CharacterVehicleWorkshopBlockers.StaleRevision) with
+                    { Notice = Sr5CareerVehicleWorkshopNotices.PresenterRefreshFailed };
+            }
+        }
+    }
+
+    private static bool IsCareerVehicleWorkshopRefreshTarget(
+        Sr5CareerVehicleWorkshopSnapshot snapshot, CareerSocialEntry entry)
+        => snapshot.WorkspaceId == entry.Runner.WorkspaceId && snapshot.HasAppliedReceipt
+            && snapshot.Checkpoint?.Command?.ExpectedContentRevision == entry.Runner.ContentRevision
+            && entry.Runner.ContentRevision < long.MaxValue
+            && snapshot.Preparation?.ContentRevision == entry.Runner.ContentRevision + 1;
+
+    internal async Task<Sr5CareerVehicleWorkshopSnapshot> RefreshCareerVehicleWorkshopPresenterAsync(
+        Sr5CareerVehicleWorkshopPresenterRefreshAction action, CareerSocialEntry? entry,
+        Func<bool> currentPage, CancellationToken cancellationToken = default)
+    {
+        var displayed = action.Displayed;
+        Sr5CareerVehicleWorkshopSnapshot Expired() => Sr5CareerVehicleWorkshopSnapshot.Blocked(
+            displayed.WorkspaceId, CharacterVehicleWorkshopBlockers.StaleRevision) with
+            { Notice = Sr5CareerVehicleWorkshopNotices.ConfirmationExpired };
+        bool Current(bool refreshed) => entry is not null && currentPage()
+            && IsCareerGearSaleIdentityCurrent(entry) && State.ConflictState is null
+            && CaptureAfterRunRewardBinding(entry.Runner.OwnerId).IsCleanSavedSr5()
+            && (refreshed
+                ? State.ContentRevision == displayed.Preparation?.ContentRevision
+                : IsCareerSocialEntryCurrent(entry));
+        bool Verified()
+        {
+            if (_careerVehicleWorkshopService is null || entry is null
+                || !TryAcquireDamageJournalOwner(entry.Owner, displayed.WorkspaceId, out var lease))
+                return false;
+            using (lease)
+                return _careerVehicleWorkshopService.IsCurrentAppliedPurchase(displayed);
+        }
+        if (!action.TryUse() || !displayed.RequiresPresenterRefresh || !Current(false)
+            || !IsCareerVehicleWorkshopRefreshTarget(displayed, entry!)) return Expired();
+        await _workspaceActivationGate.WaitAsync(cancellationToken);
+        try
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!Current(false) || !Verified() || !Current(false)
+                || _presenter is not IOwnerBoundWorkspaceRefreshPresenter refresh) return Expired();
+            await refresh.LoadAsync(entry!.Owner, displayed.WorkspaceId, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!Current(true) || !Verified() || !Current(true)) return Expired();
+            await SyncShellAsync(cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!Current(true) || !Verified() || !Current(true)) return Expired();
+            NotifyChanged();
+            return displayed with { RequiresPresenterRefresh = false,
+                Notice = Sr5CareerVehicleWorkshopNotices.CommitRecovered };
+        }
+        catch (Exception exception) when (exception is not (OperationCanceledException or OutOfMemoryException))
+        {
+            return Current(false) || Current(true)
+                ? displayed with { Notice = Sr5CareerVehicleWorkshopNotices.PresenterRefreshFailed }
+                : Expired();
+        }
+        finally { _workspaceActivationGate.Release(); }
     }
 
     public Sr5CareerVehicleWorkshopSnapshot UpdateCareerVehicleWorkshopSelection(
@@ -1188,17 +1273,40 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
             // the synchronous Core read and write, never the asynchronous refresh.
             var result = ApplyCareerVehicleWorkshopForm(displayed, entry, currentPage, mutate);
             if (result.NeedsWorkspaceRefresh
-                && currentPage() && IsCareerGearSaleIdentityCurrent(entry)
+                && currentPage() && IsCareerSocialEntryCurrent(entry) && IsCareerGearSaleIdentityCurrent(entry)
                 && _presenter is IOwnerBoundWorkspaceRefreshPresenter refresh)
             {
                 await refresh.LoadAsync(entry.Owner, displayed.WorkspaceId, cancellationToken);
-                if (currentPage() && IsCareerGearSaleIdentityCurrent(entry))
+                cancellationToken.ThrowIfCancellationRequested();
+                bool CurrentResult() => currentPage() && IsCareerGearSaleIdentityCurrent(entry)
+                    && State.ConflictState is null
+                    && CaptureAfterRunRewardBinding(entry.Runner.OwnerId).IsCleanSavedSr5()
+                    && State.ContentRevision == result.Preparation?.ContentRevision;
+                Sr5CareerVehicleWorkshopSnapshot Expired() => Sr5CareerVehicleWorkshopSnapshot.Blocked(
+                    displayed.WorkspaceId, CharacterVehicleWorkshopBlockers.StaleRevision) with
+                    { Notice = Sr5CareerVehicleWorkshopNotices.ConfirmationExpired };
+                bool ReceiptCurrent()
                 {
-                    await SyncShellAsync(cancellationToken);
-                    NotifyChanged();
+                    if (!result.HasAppliedReceipt) return true;
+                    if (_careerVehicleWorkshopService is null
+                        || !TryAcquireDamageJournalOwner(entry.Owner, displayed.WorkspaceId, out var lease)) return false;
+                    using (lease) return _careerVehicleWorkshopService.IsCurrentAppliedPurchase(result);
                 }
+                if (!CurrentResult() || !ReceiptCurrent() || !CurrentResult()) return Expired();
+                await SyncShellAsync(cancellationToken);
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!CurrentResult() || !ReceiptCurrent() || !CurrentResult()) return Expired();
+                NotifyChanged();
             }
             return result;
+        }
+        catch (Exception exception) when (exception is not (OperationCanceledException or OutOfMemoryException))
+        {
+            // A write may already be durable. Let the next render verify its
+            // receipt and offer one explicit refresh; never repeat the mutation.
+            return Sr5CareerVehicleWorkshopSnapshot.Blocked(
+                displayed.WorkspaceId, CharacterVehicleWorkshopBlockers.StaleRevision) with
+                { Notice = Sr5CareerVehicleWorkshopNotices.PresenterRefreshFailed };
         }
         finally { _workspaceActivationGate.Release(); }
     }

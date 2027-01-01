@@ -9,6 +9,7 @@ using Chummer.Infrastructure.Files;
 
 using Chummer.Infrastructure.Workspaces;
 using Chummer.Infrastructure.Xml;
+using Chummer.Presentation;
 using Chummer.Presentation.Overview;
 using Microsoft.Maui.Controls;
 
@@ -1883,6 +1884,7 @@ if (args.Length == 3 && args[0] == "--before-run-contacts-cloned-local")
             (nameof(ResourcesAuxiliaryStateDigestUsesRawLowerSha256Async), ResourcesAuxiliaryStateDigestUsesRawLowerSha256Async),
             (nameof(ResourcesTechnicalDisclosureIsReadOnlyAndLocalizedAsync), ResourcesTechnicalDisclosureIsReadOnlyAndLocalizedAsync),
             (nameof(CareerCommerceNavigationDoesNotLoadAuthoritiesAsync), CareerCommerceNavigationDoesNotLoadAuthoritiesAsync),
+            (nameof(VehicleWorkshopPresenterRecoveryAsync), VehicleWorkshopPresenterRecoveryAsync),
             (nameof(CommerceSelectionRuntimeTests), CommerceSelectionRuntimeTests.RunAsync),
             (nameof(ResourcesRawCharacterXmlDigestNormalizationFailsClosedAsync), ResourcesRawCharacterXmlDigestNormalizationFailsClosedAsync),
             (nameof(ResourcesStageRehydrationRejectsEveryHostileAuthorityShapeAsync), ResourcesStageRehydrationRejectsEveryHostileAuthorityShapeAsync),
@@ -6178,6 +6180,237 @@ if (args.Length == 3 && args[0] == "--before-run-contacts-cloned-local")
         return Task.CompletedTask;
     }
 
+    private static async Task VehicleWorkshopPresenterRecoveryAsync()
+    {
+        using (var fixture = new VehiclePresenterRecoveryFixture())
+        {
+            var entry = fixture.Coordinator.CaptureCareerSocialEntry();
+            Require(entry is not null, "Recovery fixture requires a clean owner-bound Career entry.");
+            var snapshot = fixture.Coordinator.LoadCareerVehicleWorkshop();
+            Require(snapshot.RequiresPresenterRefresh && !snapshot.IsReady && snapshot.HasAppliedReceipt,
+                "Saved revision 8 with presenter 7 must offer receipt-bound recovery, not an endless stale blocker.");
+            var page = new Sr5CareerVehicleWorkshopPage(fixture.Coordinator);
+            typeof(Sr5CareerVehicleWorkshopPage).GetMethod("Refresh",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.Invoke(page, null);
+            var body = (VerticalStackLayout)((ScrollView)page.Content!).Content;
+            Require(body.Children.OfType<Button>().Select(button => button.AutomationId)
+                .SequenceEqual(["career-vehicle-workshop-refresh-saved"]),
+                "The stale receipt page offers reload without purchase, Undo or reopen controls.");
+            var action = new Sr5CareerVehicleWorkshopPresenterRefreshAction(snapshot);
+            var recovered = await fixture.Coordinator.RefreshCareerVehicleWorkshopPresenterAsync(action, entry, () => true);
+            Require(recovered.IsReady && recovered.HasAppliedReceipt && fixture.State.ContentRevision == 8
+                && fixture.RefreshCalls == 1 && fixture.ShellSyncs == 1,
+                "One verified reload recovers the receipt at the durable revision.");
+            await fixture.Coordinator.RefreshCareerVehicleWorkshopPresenterAsync(action, entry, () => true);
+            Require(fixture.RefreshCalls == 1 && fixture.Mutations == 0,
+                "Retained recovery callbacks cannot refresh twice or repeat a purchase.");
+        }
+        using (var fixture = new VehiclePresenterRecoveryFixture { FailRefresh = true })
+        {
+            var entry = fixture.Coordinator.CaptureCareerSocialEntry();
+            var snapshot = fixture.Coordinator.LoadCareerVehicleWorkshop();
+            var action = new Sr5CareerVehicleWorkshopPresenterRefreshAction(snapshot);
+            var failed = await fixture.Coordinator.RefreshCareerVehicleWorkshopPresenterAsync(action, entry, () => true);
+            Require(failed.Notice == Sr5CareerVehicleWorkshopNotices.PresenterRefreshFailed
+                && fixture.RefreshCalls == 1 && fixture.ShellSyncs == 0 && fixture.State.ContentRevision == 7,
+                "Presenter failure leaves explicit recovery and does not retry automatically.");
+            await fixture.Coordinator.RefreshCareerVehicleWorkshopPresenterAsync(action, entry, () => true);
+            Require(fixture.RefreshCalls == 1 && fixture.Coordinator.LoadCareerVehicleWorkshop().RequiresPresenterRefresh,
+                "Failed callbacks stay retired while a fresh user action can recover later.");
+            fixture.FailRefresh = false;
+            var retry = await fixture.Coordinator.RefreshCareerVehicleWorkshopPresenterAsync(
+                new(fixture.Coordinator.LoadCareerVehicleWorkshop()), entry, () => true);
+            Require(retry.IsReady && fixture.RefreshCalls == 2 && fixture.Mutations == 0,
+                "A fresh explicit retry recovers without repeating the durable purchase.");
+        }
+        using (var fixture = new VehiclePresenterRecoveryFixture { FailCheckpoint = true })
+        {
+            var failed = fixture.Coordinator.LoadCareerVehicleWorkshop();
+            Require(!failed.IsReady && !failed.RequiresPresenterRefresh
+                && failed.Notice == Sr5CareerVehicleWorkshopNotices.PresenterRefreshFailed
+                && fixture.RefreshCalls == 0 && fixture.Mutations == 0,
+                "Persistent checkpoint failure leaves close/reopen guidance without a refresh or commit loop.");
+        }
+        foreach (string change in new[] { "owner", "owner-aba", "workspace", "workspace-aba", "dirty", "revision", "receipt", "page" })
+        {
+            using var fixture = new VehiclePresenterRecoveryFixture();
+            var entry = fixture.Coordinator.CaptureCareerSocialEntry();
+            var snapshot = fixture.Coordinator.LoadCareerVehicleWorkshop();
+            fixture.Change(change);
+            var result = await fixture.Coordinator.RefreshCareerVehicleWorkshopPresenterAsync(
+                new(snapshot), entry, () => change != "page");
+            Require(!result.IsReady && fixture.RefreshCalls == 0 && fixture.Mutations == 0,
+                change + ": a stale recovery binding must not reload or mutate.");
+        }
+        foreach (string change in new[] { "owner", "owner-aba", "workspace", "workspace-aba", "dirty", "receipt", "page" })
+        {
+            using var fixture = new VehiclePresenterRecoveryFixture();
+            var entry = fixture.Coordinator.CaptureCareerSocialEntry();
+            var snapshot = fixture.Coordinator.LoadCareerVehicleWorkshop();
+            var started = NewSignal();
+            var release = NewSignal();
+            bool visible = true;
+            fixture.BeforeRefresh = async () => { started.SetResult(); await release.Task; };
+            var pending = fixture.Coordinator.RefreshCareerVehicleWorkshopPresenterAsync(new(snapshot), entry, () => visible);
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            if (change == "page") visible = false; else fixture.Change(change);
+            release.SetResult();
+            var result = await pending;
+            Require(!result.IsReady && fixture.ShellSyncs == 0 && fixture.Mutations == 0,
+                change + ": recheck the original receipt and visible context after presenter await.");
+        }
+        using (var fixture = new VehiclePresenterRecoveryFixture())
+        {
+            var entry = fixture.Coordinator.CaptureCareerSocialEntry();
+            var snapshot = fixture.Coordinator.LoadCareerVehicleWorkshop();
+            var gate = (SemaphoreSlim)typeof(RunnerSessionCoordinator).GetField("_workspaceActivationGate",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(fixture.Coordinator)!;
+            await gate.WaitAsync();
+            Task<Sr5CareerVehicleWorkshopSnapshot> pending;
+            try
+            {
+                pending = fixture.Coordinator.RefreshCareerVehicleWorkshopPresenterAsync(new(snapshot), entry, () => true);
+                fixture.Change("owner");
+            }
+            finally { gate.Release(); }
+            Require(!(await pending).IsReady && fixture.RefreshCalls == 0,
+                "An owner change while queued must be refused after acquiring the activation gate.");
+        }
+        using (var fixture = new VehiclePresenterRecoveryFixture())
+        {
+            var entry = fixture.Coordinator.CaptureCareerSocialEntry();
+            var snapshot = fixture.Coordinator.LoadCareerVehicleWorkshop();
+            bool visible = true;
+            fixture.BeforeShell = async () => { await Task.Yield(); visible = false; };
+            var result = await fixture.Coordinator.RefreshCareerVehicleWorkshopPresenterAsync(new(snapshot), entry, () => visible);
+            Require(!result.IsReady && fixture.RefreshCalls == 1 && fixture.ShellSyncs == 1 && fixture.Mutations == 0,
+                "Navigation during shell synchronization cannot publish a successful stale recovery.");
+        }
+    }
+
+    private sealed class VehiclePresenterRecoveryFixture : IDisposable,
+        ICharacterVehicleWorkshopAuthority, ICharacterSourceDataResolver, ICharacterSourceDataContext,
+        ISr5CareerVehicleWorkshopWorkspaceStore, ISr5CareerVehicleWorkshopCheckpointStore
+    {
+        private readonly CharacterWorkspaceId _workspace = new("965a602783bd413a9dd022b7f5025a70");
+        private readonly string _digest = new('a', 64);
+        private readonly CharacterVehicleWorkshopCatalog _catalog;
+        private readonly CharacterVehicleWorkshopCommitCommand _command;
+        private readonly CharacterVehicleWorkshopCommitReceipt _receipt;
+        private Sr5CareerVehicleWorkshopCheckpoint? _checkpoint;
+        private readonly Microsoft.Maui.Storage.IPreferences _prior = Microsoft.Maui.Storage.Preferences.Default;
+        private readonly System.Reflection.MethodInfo _setPreferences = typeof(Microsoft.Maui.Storage.Preferences)
+            .GetMethod("SetDefault", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Public
+                | System.Reflection.BindingFlags.NonPublic)!;
+        private readonly AfterRunAuthorityHarness.ControlledLinkedOwner _owners = new();
+        public RunnerSessionCoordinator Coordinator { get; }
+        public CharacterOverviewState State { get; private set; }
+        public int RefreshCalls { get; private set; }
+        public int ShellSyncs { get; private set; }
+        public int Mutations { get; private set; }
+        public bool FailRefresh { get; set; }
+        public bool FailCheckpoint { get; set; }
+        public Func<Task>? BeforeRefresh { get; set; }
+        public Func<Task>? BeforeShell { get; set; }
+
+        public VehiclePresenterRecoveryFixture()
+        {
+            _setPreferences.Invoke(null, [new AfterRunAuthorityHarness.RuntimePreferences()]);
+            var owner = _owners.Capture();
+            var creation = NewCreationOverview(_workspace, 7, 7);
+            State = creation with { Profile = creation.Profile! with { Created = true },
+                Rules = new CharacterRulesSection("SR5", "", "", 0, 0, 0, 0, []),
+                DisplayOwnerContext = owner, Session = creation.Session with { OwnerContext = owner } };
+            var binding = new CharacterVehicleWorkshopSourceBinding("SR5", "standard",
+                CharacterVehicleWorkshopRules.SemanticsVersion, _digest, _digest, _digest, _digest, _digest,
+                false, 1, false, 1, true);
+            _catalog = new(binding, [], [], [], _digest);
+            var selection = Sr5CareerVehicleWorkshopService.EmptySelection;
+            _command = new(7, _digest, _digest, _digest, "presenter-recovery", Guid.NewGuid(), DateTimeOffset.UtcNow, selection);
+            _receipt = new(8, _digest, 7, _digest, 100000, _digest, _digest,
+                CharacterVehicleWorkshopRules.ComputeIdempotencyKeyDigest(_command.IdempotencyKey),
+                CharacterVehicleWorkshopRules.ComputeCommandDigest(_command), selection.NewVehicleInstanceId,
+                _command.NewExpenseId, -10000, _digest, _digest, true, _digest);
+            _checkpoint = new(Sr5CareerVehicleWorkshopSchemas.CheckpointV1, _workspace, 7,
+                _digest, _digest, selection, Sr5CareerVehicleWorkshopPhase.Applying, _command, _receipt);
+            var presenter = ResourcesDisclosureDependencyProxy.Create<IVehicleRecoveryPresenter>((method, args) =>
+                method == "get_State" ? State : method == "LoadAsync" ? RefreshAsync(args!)
+                    : throw new InvalidOperationException("Unexpected recovery presenter call: " + method));
+            var client = ResourcesDisclosureDependencyProxy.Create<IResourcesDisclosureClient>((method, args) =>
+                method == "CaptureOwnerContext" ? _owners.Capture()
+                    : throw new InvalidOperationException("Unexpected recovery client call: " + method));
+            var shell = ResourcesDisclosureDependencyProxy.Create<Chummer.Presentation.Shell.IShellPresenter>((method, args) =>
+            {
+                if (method == "get_State") return Chummer.Presentation.Shell.ShellState.Empty with { OwnerContext = _owners.Capture() };
+                if (method == "SyncWorkspaceContextAsync") { ShellSyncs++; return BeforeShell?.Invoke() ?? Task.CompletedTask; }
+                throw new InvalidOperationException("Unexpected recovery shell call: " + method);
+            });
+            Coordinator = new(presenter, client, null!, null!, null!, null!, null!, shell,
+                ResourcesDisclosureDependencyProxy.Create<Chummer.Presentation.Shell.IShellSurfaceResolver>((method, args) =>
+                    method == "Resolve" ? Chummer.Presentation.Shell.ShellSurfaceState.Empty
+                        : throw new InvalidOperationException(method)),
+                null!, null!, null!, null!, StrictPageProxy.Create<Chummer.Android.Platform.IAndroidAccountLinkService>(), null!, null!,
+                careerVehicleWorkshopService: new(this, this, this, this), damageJournalOwnerAccessor: _owners);
+        }
+
+        private async Task RefreshAsync(object?[] args)
+        {
+            Require(Equals(args[0], State.DisplayOwnerContext) && Equals(args[1], _workspace)
+                && _owners.ActiveLeases == 0, "Refresh must use the exact owner/workspace outside the store lease.");
+            RefreshCalls++;
+            if (BeforeRefresh is { } before) await before();
+            if (FailRefresh) throw new InvalidOperationException("Simulated presenter failure.");
+            if (!State.IsDirty) SetRevision(8, 8);
+        }
+        private void SetRevision(long content, long saved)
+            => State = State with { Session = State.Session with { OpenWorkspaces = State.Session.OpenWorkspaces
+                .Select(workspace => workspace.Id == State.WorkspaceId
+                    ? workspace with { ContentRevision = content, SavedRevision = saved } : workspace).ToArray() } };
+        public void Change(string change)
+        {
+            switch (change)
+            {
+                case "owner": _owners.Set(new("other-owner")); break;
+                case "owner-aba":
+                    _owners.Set(new("other-owner")); _owners.Set(Chummer.Contracts.Owners.OwnerScope.LocalSingleUser); break;
+                case "workspace": State = State with { WorkspaceId = new("other-runner") }; break;
+                case "workspace-aba":
+                    State = State with { WorkspaceId = new("other-runner") };
+                    Coordinator.CaptureAfterRunRewardBinding(Guid.NewGuid());
+                    State = State with { WorkspaceId = _workspace }; break;
+                case "dirty": SetRevision(9, 7); break;
+                case "revision": SetRevision(9, 9); break;
+                case "receipt": _checkpoint = _checkpoint! with { Receipt = _receipt with { NuyenDelta = -1 } }; break;
+            }
+        }
+        public ICharacterSourceDataContext? TryCreateContext(string xml) => this;
+        public bool TryResolveVehicleWorkshopCatalog(out CharacterVehicleWorkshopCatalog catalog) { catalog = _catalog; return true; }
+        public CharacterVehicleWorkshopPreparation Prepare(string xml, long revision, CharacterVehicleWorkshopCatalog catalog)
+            => new(true, [], revision, _digest, 90000, catalog.Binding, _digest, [], [], [], []);
+        public CharacterVehicleWorkshopQuote Quote(CharacterVehicleWorkshopPreparation preparation, CharacterVehicleWorkshopSelection selection)
+            => CharacterVehicleWorkshopRules.Quote(preparation, selection);
+        public CharacterVehicleWorkshopCommitResult Recover(string xml, long revision, CharacterVehicleWorkshopCatalog catalog,
+            CharacterVehicleWorkshopCommitCommand command)
+            => new(CharacterVehicleWorkshopCommitStatus.Recovered, "", 7, 8, _digest, _digest, xml,
+                command.Selection.NewVehicleInstanceId, command.NewExpenseId, -10000, _receipt);
+        public CharacterVehicleWorkshopCommitResult Commit(string xml, long revision, CharacterVehicleWorkshopCatalog catalog,
+            CharacterVehicleWorkshopCommitCommand command) { Mutations++; throw new InvalidOperationException("Recovery attempted Commit."); }
+        public CharacterVehicleWorkshopCommitResult Undo(string xml, long revision, CharacterVehicleWorkshopCatalog catalog,
+            CharacterVehicleWorkshopUndoCommand command) { Mutations++; throw new InvalidOperationException("Recovery attempted Undo."); }
+        public Sr5CareerVehicleWorkshopWorkspaceSnapshot? Read(CharacterWorkspaceId id)
+            => id == _workspace ? new(id, 8, 8, new WorkspaceDocument("<character/>")) : null;
+        public Sr5CareerVehicleWorkshopWorkspaceWriteResult ReplaceAndCheckpoint(Sr5CareerVehicleWorkshopWorkspaceSnapshot expected, string xml)
+        { Mutations++; throw new InvalidOperationException("Recovery attempted a workspace write."); }
+        Sr5CareerVehicleWorkshopCheckpoint? ISr5CareerVehicleWorkshopCheckpointStore.Read(CharacterWorkspaceId id) => _checkpoint;
+        public void Write(Sr5CareerVehicleWorkshopCheckpoint checkpoint)
+        {
+            if (FailCheckpoint) throw new InvalidOperationException("Simulated persistent checkpoint failure.");
+            _checkpoint = checkpoint;
+        }
+        public void Clear(CharacterWorkspaceId id) => throw new InvalidOperationException("Recovery cleared its receipt.");
+        public void Dispose() { Coordinator.Dispose(); _setPreferences.Invoke(null, [_prior]); }
+    }
+
     private static Task CareerCommerceNavigationDoesNotLoadAuthoritiesAsync()
     {
         var workspaceId = new CharacterWorkspaceId("career-commerce-navigation");
@@ -7049,6 +7282,9 @@ if (args.Length == 3 && args[0] == "--before-run-contacts-cloned-local")
 // adapted here; unexpected calls (including all workspace mutations) fail closed.
 public interface IResourcesDisclosureClient : Chummer.Presentation.IChummerClient,
     Chummer.Presentation.IOwnerBoundWorkspaceMutationClient, Chummer.Presentation.Shell.IOwnerBoundShellStateClient { }
+
+public interface IVehicleRecoveryPresenter : ICharacterOverviewPresenter,
+    IOwnerBoundWorkspaceRefreshPresenter { }
 
 public class ResourcesDisclosureDependencyProxy : System.Reflection.DispatchProxy
 {

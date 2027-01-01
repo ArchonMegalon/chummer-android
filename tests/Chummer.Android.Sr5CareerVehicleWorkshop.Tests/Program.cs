@@ -29,6 +29,7 @@ internal static class Program
         {
             ReviewCommitRestartAndUndo();
             DelayedConfirmationRefreshesRecoveredPurchase();
+            PresenterRecoveryRequiresExactSavedReceipt();
             DelayedReceiptActionsCannotTargetAnotherPurchase();
             ReceiptActionsRequireAnExactSavedCommand();
             UndoRestartRestoresExactCompletedSave();
@@ -52,7 +53,7 @@ internal static class Program
             PickerWriteRejectsPreparationChangedAfterAdmission();
             PickerWritePreservesLockedPurchases();
             PickerWriteAcceptsCurrentSelectionAndReset();
-            Console.WriteLine("SR5 Career vehicle workshop Android tests passed (25 scenarios).");
+            Console.WriteLine("SR5 Career vehicle workshop Android tests passed (26 scenarios).");
             return 0;
         }
         catch (Exception exception)
@@ -599,6 +600,40 @@ internal static class Program
             "refresh the saved purchase and balance without committing the expired tap");
     }
 
+    private static void PresenterRecoveryRequiresExactSavedReceipt()
+    {
+        foreach (bool checkpointFailure in new[] { false, true })
+        {
+            FakeAuthority authority = new();
+            FakeWorkspaceStore workspaces = new(CharacterXml(), 7);
+            FakeCheckpointStore checkpoints = new();
+            Sr5CareerVehicleWorkshopService service = new(
+                authority, new FakeSourceData(Catalog()), workspaces, checkpoints);
+            var review = service.Review(WorkspaceId);
+            workspaces.InterruptAfterWrite = !checkpointFailure;
+            checkpoints.FailAppliedWrite = checkpointFailure;
+            ExpectInvalid(() => service.Confirm(WorkspaceId, review.Checkpoint!.Command), "post-write failure");
+            Assert(workspaces.Revision == 8 && checkpoints.Current?.Phase == Sr5CareerVehicleWorkshopPhase.Applying,
+                "the character save survives either post-write failure");
+            checkpoints.FailAppliedWrite = false;
+            var recovery = service.Load(WorkspaceId) with { RequiresPresenterRefresh = true };
+            Assert(!recovery.IsReady && !recovery.CanEditSelection && !recovery.CanConfirm
+                && service.IsCurrentAppliedPurchase(recovery),
+                "a verified interrupted save grants only presenter recovery, never a mutation");
+            int writes = checkpoints.WriteCalls;
+            Assert(service.IsCurrentAppliedPurchase(recovery) && checkpoints.WriteCalls == writes
+                && authority.CommitCalls == 1 && workspaces.WriteCalls == 1,
+                "recovery admission rechecks Core without another checkpoint or character write");
+            Assert(!service.IsCurrentAppliedPurchase(recovery with { WorkspaceId = new("other-runner") }),
+                "a receipt cannot refresh another workspace");
+            workspaces.SavedRevisionOverride = 7;
+            Assert(!service.IsCurrentAppliedPurchase(recovery), "unsaved storage refuses recovery");
+            workspaces.SavedRevisionOverride = null;
+            workspaces.ExternalReplace(workspaces.Xml);
+            Assert(!service.IsCurrentAppliedPurchase(recovery), "a later saved revision expires recovery");
+        }
+    }
+
     private static void DelayedReceiptActionsCannotTargetAnotherPurchase()
     {
         FakeAuthority authority = new();
@@ -1117,12 +1152,15 @@ internal static class Program
 
     private sealed class FakeCheckpointStore : ISr5CareerVehicleWorkshopCheckpointStore
     {
+        public bool FailAppliedWrite { get; set; }
         public Sr5CareerVehicleWorkshopCheckpoint? Current { get; private set; }
         public int WriteCalls { get; private set; }
         public int ClearCalls { get; private set; }
         public Sr5CareerVehicleWorkshopCheckpoint? Read(CharacterWorkspaceId workspaceId) => Current;
         public void Write(Sr5CareerVehicleWorkshopCheckpoint checkpoint)
         {
+            if (FailAppliedWrite && checkpoint.Phase == Sr5CareerVehicleWorkshopPhase.Applied)
+                throw new InvalidOperationException("Simulated post-save checkpoint failure.");
             WriteCalls++;
             Current = checkpoint;
         }

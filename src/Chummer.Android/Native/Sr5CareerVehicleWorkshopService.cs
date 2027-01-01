@@ -300,6 +300,14 @@ public sealed class Sr5CareerVehicleWorkshopService(
         => Sr5CareerVehicleWorkshopSnapshot.Blocked(id, CharacterVehicleWorkshopBlockers.StaleRevision)
             with { Notice = Sr5CareerVehicleWorkshopNotices.ConfirmationExpired };
 
+    // Read-only admission for an explicit presenter reload. Revalidate the exact
+    // receipt against the saved bytes through Core; never replay the purchase.
+    internal bool IsCurrentAppliedPurchase(Sr5CareerVehicleWorkshopSnapshot displayed)
+    {
+        lock (_gate)
+            return ResolveDisplayedPurchase(displayed with { RequiresPresenterRefresh = false }) is not null;
+    }
+
     public Sr5CareerVehicleWorkshopSnapshot Undo(Sr5CareerVehicleWorkshopSnapshot displayed)
     {
         ArgumentNullException.ThrowIfNull(displayed);
