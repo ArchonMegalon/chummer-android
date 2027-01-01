@@ -46,6 +46,10 @@ public sealed class Sr5NaturalRecoveryJournal(string directory)
     private const int MaximumBytes = SessionPlayLimits.MaxRecordBytes;
     private const int MaximumEntries = 1024;
     private readonly object _sync = new();
+    private readonly Action<string> _syncDirectory = AndroidPrivateFileDurability.SyncDirectory;
+    internal Sr5NaturalRecoveryJournal(string directory, Action<string> syncDirectory) : this(directory)
+        => _syncDirectory = syncDirectory ?? throw new ArgumentNullException(nameof(syncDirectory));
+
     private sealed record Envelope(int Version, Sr5NaturalRecoveryPending Pending, string Digest);
     private static readonly JsonSerializerOptions Json = new()
     { UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow, MaxDepth = 64 };
@@ -108,7 +112,7 @@ public sealed class Sr5NaturalRecoveryJournal(string directory)
         lock (_sync)
         {
             Directory.CreateDirectory(directory);
-            AndroidPrivateFileDurability.SyncDirectory(Path.GetDirectoryName(Path.GetFullPath(directory))!);
+            _syncDirectory(Path.GetDirectoryName(Path.GetFullPath(directory))!);
             // Never expire unresolved commands to reclaim space, including abandoned temp records.
             if (Directory.EnumerateFileSystemEntries(directory).Take(MaximumEntries).Count() >= MaximumEntries)
                 throw new IOException("Natural recovery recovery storage is full.");
@@ -123,7 +127,7 @@ public sealed class Sr5NaturalRecoveryJournal(string directory)
                     Options = FileOptions.WriteThrough, UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite
                 })) { stream.Write(bytes); stream.Flush(flushToDisk: true); }
                 File.Move(temp, path, overwrite: false);
-                AndroidPrivateFileDurability.SyncDirectory(directory);
+                _syncDirectory(directory);
                 if (!pending.SameOriginal(ReadPath(path))) throw new IOException("Natural recovery recovery readback failed.");
             }
             finally { if (File.Exists(temp)) File.Delete(temp); }
@@ -180,7 +184,7 @@ public sealed class Sr5NaturalRecoveryJournal(string directory)
             try
             {
                 Directory.CreateDirectory(directory);
-                AndroidPrivateFileDurability.SyncDirectory(Path.GetDirectoryName(Path.GetFullPath(directory))!);
+                _syncDirectory(Path.GetDirectoryName(Path.GetFullPath(directory))!);
                 if (Directory.EnumerateFileSystemEntries(directory).Take(MaximumEntries).Count() >= MaximumEntries)
                     throw new IOException("Recovery storage is full. Retain unresolved originals.");
                 string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
@@ -193,7 +197,7 @@ public sealed class Sr5NaturalRecoveryJournal(string directory)
                     })) { stream.Write(bytes); stream.Flush(flushToDisk: true); }
                     publishing = true;
                     File.Move(temp, path, overwrite: false);
-                    AndroidPrivateFileDurability.SyncDirectory(directory);
+                    _syncDirectory(directory);
                     if (!pending.SameOriginal(ReadTransferPath(path))) throw new IOException("Condition-transfer readback failed.");
                 }
                 finally { if (File.Exists(temp)) File.Delete(temp); }
@@ -214,7 +218,7 @@ public sealed class Sr5NaturalRecoveryJournal(string directory)
         {
             string path = TransferFileName(expected.Review.OwnerId, new(expected.Review.CharacterId));
             if (!expected.SameOriginal(ReadTransferPath(path))) throw new InvalidOperationException("Original condition transfer changed.");
-            File.Delete(path); AndroidPrivateFileDurability.SyncDirectory(directory);
+            File.Delete(path); _syncDirectory(directory);
         }
     }
 
@@ -225,7 +229,7 @@ public sealed class Sr5NaturalRecoveryJournal(string directory)
             string path = FileName(expected.Command.OwnerId, expected.Command.Request.WorkspaceId);
             if (!expected.SameOriginal(ReadPath(path))) throw new InvalidOperationException("Natural recovery recovery changed.");
             File.Delete(path);
-            AndroidPrivateFileDurability.SyncDirectory(directory);
+            _syncDirectory(directory);
         }
     }
 }

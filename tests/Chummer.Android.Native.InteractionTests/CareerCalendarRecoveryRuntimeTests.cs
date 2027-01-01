@@ -13,6 +13,150 @@ using Microsoft.Maui.Controls;
 
 internal static partial class AfterRunAuthorityHarness
 {
+    private static async Task VerifyCalendarCoveredSaveAsync(NativeRewardRuntime runtime,
+        IssuedPageUiContext ui, Sr5DowntimeCalendarWizardPage page,
+        Sr5DowntimeCalendarJournalStore journals, CalendarReviewCheckpointBackend backend)
+    {
+        var store = new FileWorkspaceStore(runtime.StateDirectory);
+        var original = store.Get(runtime.Id).Value!;
+        var review = CalendarField<Sr5DowntimeCalendarJournal>(page, "_journal");
+        var gate = CalendarField<SemaphoreSlim>(page, "_calendarOperationGate");
+        foreach (bool modal in new[] { false, true })
+        foreach (bool queued in new[] { false, true })
+        {
+            await InvokePageActionAsync(page, "ConfirmAsync");
+            Require(CalendarField<Sr5DowntimeCalendarDesktopSession>(page, "_session").State.CanApply,
+                "The covered-save fixture must start with an explicitly confirmed review.");
+            await gate.WaitAsync();
+            Task? applying = null;
+            int writes = backend.Writes;
+            try
+            {
+                if (queued)
+                {
+                    applying = InvokePageActionAsync(page, "ApplyAsync");
+                    Require(!applying.IsCompleted, "The save did not wait for the held Calendar gate.");
+                }
+                if (modal) await page.Navigation.PushModalAsync(new ContentPage());
+                else await page.Navigation.PushAsync(new ContentPage());
+                if (!queued) applying = InvokePageActionAsync(page, "ApplyAsync");
+            }
+            finally { gate.Release(); }
+            await applying!.WaitAsync(TimeSpan.FromSeconds(15));
+            Require(backend.Writes == writes && journals.TryRead(out var retained, out _)
+                && retained == review && retained.Phase == Sr5DowntimeCalendarJournalPhase.Review,
+                "A covered Calendar save changed the admitted review while queued=" + queued + ", modal=" + modal);
+            RequireSameRewardDocument(original, store.Get(runtime.Id).Value!);
+            if (modal) await page.Navigation.PopModalAsync();
+            else await page.Navigation.PopAsync();
+            await ui.DrainDispatchedAsyncVoidAsync();
+            RefreshCalendar(page);
+        }
+        await InvokePageActionAsync(page, "ConfirmAsync");
+        await gate.WaitAsync();
+        Task staleActivation = InvokePageActionAsync(page, "ApplyAsync");
+        try
+        {
+            Require(!staleActivation.IsCompleted, "The identity fixture did not queue its save.");
+            await runtime.Coordinator.SwitchWorkspaceAsync(
+                runtime.Coordinator.State.OpenWorkspaces.Single(x => x.Id == original.Id));
+        }
+        finally { gate.Release(); }
+        await staleActivation.WaitAsync(TimeSpan.FromSeconds(15));
+        Require(journals.TryRead(out var originalReview, out _) && originalReview == review,
+            "A queued save adopted a replacement activation.");
+        RequireSameRewardDocument(original, store.Get(runtime.Id).Value!);
+        RefreshCalendar(page);
+    }
+
+    private static async Task VerifyCalendarCoveredApplyingAsync(NativeRewardRuntime runtime,
+        IssuedPageUiContext ui, Sr5DowntimeCalendarWizardPage page,
+        Sr5DowntimeCalendarJournalStore journals, CalendarReviewCheckpointBackend backend)
+    {
+        var store = new FileWorkspaceStore(runtime.StateDirectory);
+        var original = store.Get(runtime.Id).Value!;
+        var review = CalendarField<Sr5DowntimeCalendarJournal>(page, "_journal");
+        await InvokePageActionAsync(page, "ConfirmAsync");
+        backend.PauseNextWrite();
+        Task applying = InvokePageActionAsync(page, "ApplyAsync");
+        try
+        {
+            await backend.WriteStarted.Task.WaitAsync(TimeSpan.FromSeconds(15));
+            await page.Navigation.PushModalAsync(new ContentPage());
+            backend.ReleaseWrite();
+            // Some hosts deliver departure with the cover; either continuation
+            // must retain the admitted Applying and must never dispatch it.
+            try { await applying.WaitAsync(TimeSpan.FromSeconds(15)); }
+            catch (InvalidOperationException) { }
+            Require(journals.TryReadRetained(out var retained, out _)
+                && retained!.Phase == Sr5DowntimeCalendarJournalPhase.Applying
+                && retained.ActionId == review.ActionId && retained.Review == review.Review,
+                "A cover during the Applying fence lost or replaced the original save intent.");
+            RequireSameRewardDocument(original, store.Get(runtime.Id).Value!);
+            await page.Navigation.PopModalAsync();
+            await ui.DrainDispatchedAsyncVoidAsync();
+            Require(CalendarField<object?>(page, "_editDraft") is null,
+                "An uncertain mutation resurrected an editable draft.");
+        }
+        finally { backend.ReleaseWrite(); }
+    }
+
+    private static async Task VerifyCalendarDepartedEditDraftAsync(NativeRewardRuntime runtime,
+        IssuedPageUiContext ui, Sr5DowntimeCalendarWizardPage page,
+        Sr5DowntimeCalendarJournalStore journals, CalendarReviewCheckpointBackend backend)
+    {
+        var store = new FileWorkspaceStore(runtime.StateDirectory);
+        var original = store.Get(runtime.Id).Value!;
+        var notes = CalendarField<Editor>(page, "_notes");
+        var color = CalendarField<Entry>(page, "_notesColor");
+        string expectedNotes = notes.Text;
+        string expectedColor = color.Text;
+        backend.PauseNextRemove();
+        Task changing = InvokePageActionAsync(page, "EditReviewAsync");
+        try
+        {
+            await backend.RemoveStarted.Task.WaitAsync(TimeSpan.FromSeconds(15));
+            IssuedPageLifecycle(page, "OnDisappearing");
+            backend.ReleaseWrite();
+            await changing.WaitAsync(TimeSpan.FromSeconds(15));
+            await ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing"));
+            await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(TimeSpan.FromSeconds(45));
+            RefreshCalendar(page);
+            Require(notes.IsEnabled && notes.Text == expectedNotes && color.Text == expectedColor
+                && CalendarField<Picker>(page, "_operation").SelectedIndex == 1
+                && !journals.TryRead(out _, out var blocker) && string.IsNullOrEmpty(blocker),
+                "Returning after durable review removal lost the editable notes or color.");
+            notes.Text = "A newer draft after returning.";
+            color.Text = "#334455";
+            RefreshCalendar(page);
+            IssuedPageLifecycle(page, "OnDisappearing");
+            await ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing"));
+            await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(TimeSpan.FromSeconds(45));
+            Require(notes.Text == "A newer draft after returning." && color.Text == "#334455",
+                "A consumed edit draft overwrote newer notes or color on refresh/return.");
+            notes.Text = expectedNotes;
+            color.Text = expectedColor;
+            await InvokePageActionAsync(page, "ReviewAsync");
+            backend.PauseNextRemove();
+            changing = InvokePageActionAsync(page, "EditReviewAsync");
+            await backend.RemoveStarted.Task.WaitAsync(TimeSpan.FromSeconds(15));
+            IssuedPageLifecycle(page, "OnDisappearing");
+            await runtime.Coordinator.SwitchWorkspaceAsync(
+                runtime.Coordinator.State.OpenWorkspaces.Single(x => x.Id == original.Id));
+            backend.ReleaseWrite();
+            await changing.WaitAsync(TimeSpan.FromSeconds(15));
+            await ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing"));
+            await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(TimeSpan.FromSeconds(45));
+            Require(notes.Text != expectedNotes && color.Text != expectedColor,
+                "A discarded review's draft crossed a replacement runner activation.");
+            CalendarField<Picker>(page, "_operation").SelectedIndex = 1;
+            notes.Text = expectedNotes;
+            color.Text = expectedColor;
+            RequireSameRewardDocument(original, store.Get(runtime.Id).Value!);
+        }
+        finally { backend.ReleaseWrite(); }
+    }
+
     private static async Task CalendarSavedReadBudgetAsync(string contentRoot)
     {
         var owners = new ControlledLinkedOwner();

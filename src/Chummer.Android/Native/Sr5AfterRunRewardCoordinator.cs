@@ -111,8 +111,30 @@ public sealed class Sr5AfterRunRewardCoordinator(
         CharacterAfterRunRewardCommand command = review.Preview.Command with { ExplicitlyConfirmed = true };
         return await Task.Run(async () =>
         {
+            // Acquire before checkpoint execution leases, including duplicate
+            // confirmations, so every mutation uses the same lock order.
+            IDisposable? lease;
+            try
+            {
+                lease = await AdmitMutationAsync(before, cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                // This call never entered preparation. Only an authoritative
+                // empty journal can release the phone's confirmed intent.
+                if (!_store.TryGet(before.OwnerId, before.WorkspaceId, command.OperationId,
+                        out var retained, out _))
+                    throw;
+                return retained is null
+                    ? Blocked("Confirmation was canceled before a reward intent was prepared.")
+                    : Blocked("Confirmation was canceled. Keep the original reward for recovery.", retained);
+            }
+            using var admission = lease;
             if (!_store.TryGet(before.OwnerId, before.WorkspaceId, command.OperationId,
-                    out var existing, out string blocker)) return Blocked(blocker);
+                    out var existing, out string blocker))
+                // An unreadable journal cannot prove that the original intent is absent.
+                // Keep the phone's exact confirmed command available for later lookup.
+                return new(Sr5AfterRunRewardResolutionStatus.OutcomeUnknown, null, blocker);
             if (existing is not null)
             {
                 if (existing.CommandDigest != command.CommandDigest()
@@ -122,10 +144,12 @@ public sealed class Sr5AfterRunRewardCoordinator(
                 // persist. Keep its exact journal identity for later lookup.
                 if (cancellationToken.IsCancellationRequested)
                     return Blocked("Confirmation was canceled; retain the existing reward for recovery.", existing);
-                return await ExecuteAsync(existing, before, mayCommit: true, cancellationToken).ConfigureAwait(false);
+                return await ExecuteAsync(existing, before, mayCommit: true, cancellationToken,
+                    mutationAdmitted: true).ConfigureAwait(false);
             }
             if (cancellationToken.IsCancellationRequested)
                 return Blocked("Confirmation was canceled before a reward intent was prepared.");
+            if (ReadMutationBlocker(before) is { } transferBlocker) return Blocked(transferBlocker);
             if (!OwnsExact(review.Runner)) return Blocked("The previewed saved runner changed. Review it again.");
             CharacterAfterRunRewardReadResult saved = _service.Read(before.WorkspaceId);
             // Still before TryPrepare or Commit: this cancellation has a known
@@ -143,7 +167,8 @@ public sealed class Sr5AfterRunRewardCoordinator(
                     ? Unknown(confirmed, "No Core commit was started, but journal persistence is uncertain. Retain this exact command. " + blocker)
                         with { UnacknowledgedPreparation = review }
                     : Blocked(blocker);
-            return await ExecuteAsync(confirmed, before, mayCommit: true, cancellationToken).ConfigureAwait(false);
+            return await ExecuteAsync(confirmed, before, mayCommit: true, cancellationToken,
+                mutationAdmitted: true).ConfigureAwait(false);
         }, CancellationToken.None);
     }
 
@@ -173,13 +198,18 @@ public sealed class Sr5AfterRunRewardCoordinator(
     }
 
     private async Task<Sr5AfterRunRewardResolution> ExecuteAsync(Sr5AfterRunRewardCheckpoint checkpoint,
-        Sr5AfterRunRewardRunnerBinding before, bool mayCommit, CancellationToken cancellationToken)
+        Sr5AfterRunRewardRunnerBinding before, bool mayCommit, CancellationToken cancellationToken,
+        bool mutationAdmitted = false)
     {
         bool Owns() => OwnsSelection(before) && checkpoint.OwnerId == before.OwnerId
             && checkpoint.Command.WorkspaceId == before.WorkspaceId;
         if (!Owns()) return Blocked("The reward owner or runner changed.", checkpoint);
         try
         {
+            using var admission = mayCommit && !mutationAdmitted
+                && checkpoint.Phase != Sr5AfterRunRewardCheckpointPhase.Applied
+                ? await AdmitMutationAsync(before, cancellationToken).ConfigureAwait(false) : null;
+            if (!Owns()) return Unknown(checkpoint, "The reward owner or runner changed.");
             if (checkpoint.Phase == Sr5AfterRunRewardCheckpointPhase.Confirmed)
             {
                 if (!_store.TryBegin(checkpoint, Owns, out var applying, out string blocker))
@@ -206,6 +236,8 @@ public sealed class Sr5AfterRunRewardCoordinator(
                     result = Lookup(checkpoint);
                     if (result.Outcome == CharacterAfterRunRewardOutcome.NotFound && mayCommit)
                     {
+                        if (ReadMutationBlocker(before) is { } transferBlocker)
+                            return Unknown(checkpoint, transferBlocker);
                         if (!Owns()) return Unknown(checkpoint, "The owner changed before the original command call.");
                         // Cancellation is passed through, but once entered it is
                         // never interpreted as rollback or permission to re-key.
@@ -263,6 +295,14 @@ public sealed class Sr5AfterRunRewardCoordinator(
 
     private CharacterAfterRunRewardResult Lookup(Sr5AfterRunRewardCheckpoint checkpoint)
         => _service.Lookup(checkpoint.Command.WorkspaceId, checkpoint.Command.OperationId, checkpoint.CommandDigest);
+
+    private async Task<IDisposable?> AdmitMutationAsync(Sr5AfterRunRewardRunnerBinding expected,
+        CancellationToken token)
+        => _authority is ISr5AfterRunRewardMutationAdmission admission
+            ? await admission.AdmitMutationAsync(expected, token).ConfigureAwait(false) : null;
+
+    private string? ReadMutationBlocker(Sr5AfterRunRewardRunnerBinding expected)
+        => (_authority as ISr5AfterRunRewardMutationAdmission)?.ReadMutationBlocker(expected);
 
     private Sr5AfterRunRewardRunnerBinding Capture()
     {

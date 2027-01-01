@@ -158,6 +158,9 @@ namespace Chummer.Android.Native
                 CharacterVehicleWorkshopBlockers.SourceAuthorityUnavailable);
         public Sr5CareerVehicleWorkshopSnapshot UpdateCareerVehicleWorkshopSelection(
             CharacterVehicleWorkshopSelection selection) => LoadCareerVehicleWorkshop();
+        public Sr5CareerVehicleWorkshopSnapshot UpdateCareerVehicleWorkshopSelection(
+            Sr5CareerVehicleWorkshopSnapshot displayed, CharacterVehicleWorkshopSelection selection,
+            CareerSocialEntry? entry, Func<bool> currentPage) => LoadCareerVehicleWorkshop();
         public Sr5CareerVehicleWorkshopSnapshot ReviewCareerVehicleWorkshop()
             => LoadCareerVehicleWorkshop();
         public Task<Sr5CareerVehicleWorkshopSnapshot> UndoCareerVehicleWorkshopAsync(

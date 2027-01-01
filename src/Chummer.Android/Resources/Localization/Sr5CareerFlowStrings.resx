@@ -1872,6 +1872,7 @@ Training plan: {4}</value></data>
   <data name="Checking original purchase receipt…" xml:space="preserve"><value>Checking original purchase receipt…</value></data>
   <data name="Reviewing purchase cost…" xml:space="preserve"><value>Reviewing purchase cost…</value></data>
   <data name="Updating gear shop…" xml:space="preserve"><value>Updating gear shop…</value></data>
+  <data name="Base unit cost: {0} Nuyen" xml:space="preserve"><value>Base unit cost: {0} Nuyen</value></data>
   <data name="Quoted cost: {0} Nuyen" xml:space="preserve"><value>Quoted cost: {0} Nuyen</value></data>
   <data name="Projected Nuyen after purchase: {0}" xml:space="preserve"><value>Projected Nuyen after purchase: {0}</value></data>
   <data name="This run has an older journal without ammunition tracking. Enable ammunition actions from the same saved loadout. Existing notes and rolls stay unchanged; this adoption does not fire, reload or change any rounds." xml:space="preserve"><value>This run has an older journal without ammunition tracking. Enable ammunition actions from the same saved loadout. Existing notes and rolls stay unchanged; this adoption does not fire, reload or change any rounds.</value></data>
@@ -2267,11 +2268,15 @@ Source: {4}</value>
   <data name="Loading armor and damage resistance…" xml:space="preserve"><value>Loading armor and damage resistance…</value></data>
   <data name="Armor and damage resistance unavailable" xml:space="preserve"><value>Armor and damage resistance unavailable</value></data>
   <data name="Review {0}" xml:space="preserve"><value>Review {0}</value></data>
+  <data name="{0} · {1} · {2} round · {3} → {4}" xml:space="preserve"><value>{0} · {1} · {2} round · {3} → {4}</value></data>
   <data name="{0} · {1} · {2} rounds · {3} → {4}" xml:space="preserve"><value>{0} · {1} · {2} rounds · {3} → {4}</value></data>
+  <data name="{0}: {1} round loaded" xml:space="preserve"><value>{0}: {1} round loaded</value></data>
   <data name="{0}: {1} rounds loaded" xml:space="preserve"><value>{0}: {1} rounds loaded</value></data>
+  <data name="{0}: {1} loose / {2} total round" xml:space="preserve"><value>{0}: {1} loose / {2} total round</value></data>
   <data name="{0}: {1} loose / {2} total rounds" xml:space="preserve"><value>{0}: {1} loose / {2} total rounds</value></data>
+  <data name="{0}: {1} → {2} round loaded" xml:space="preserve"><value>{0}: {1} → {2} round loaded</value></data>
   <data name="{0}: {1} → {2} rounds loaded" xml:space="preserve"><value>{0}: {1} → {2} rounds loaded</value></data>
-  <data name="{0}: {1} → {2} loose rounds · {3} → {4} total rounds" xml:space="preserve"><value>{0}: {1} → {2} loose rounds · {3} → {4} total rounds</value></data>
+  <data name="{0}: loose rounds {1} → {2} · total {3} → {4}" xml:space="preserve"><value>{0}: loose rounds {1} → {2} · total {3} → {4}</value></data>
   <data name="Ammunition custody" xml:space="preserve"><value>Ammunition custody</value></data>
   <data name="No legal transfer is available. Reload needs compatible equipped inventory and free capacity; unload needs loaded rounds." xml:space="preserve"><value>No legal transfer is available. Reload needs compatible equipped inventory and free capacity; unload needs loaded rounds.</value></data>
   <data name="Weapon, ammunition and transfer" xml:space="preserve"><value>Weapon, ammunition and transfer</value></data>
@@ -2283,6 +2288,7 @@ Source: {4}</value>
   <data name="drum" xml:space="preserve"><value>drum</value></data>
   <data name="belt" xml:space="preserve"><value>belt</value></data>
   <data name="feed" xml:space="preserve"><value>feed</value></data>
+  <data name="{0}: {1} round ({2})" xml:space="preserve"><value>{0}: {1} round ({2})</value></data>
   <data name="{0}: {1} rounds ({2})" xml:space="preserve"><value>{0}: {1} rounds ({2})</value></data>
   <data name="Unload to original inventory" xml:space="preserve"><value>Unload to original inventory</value></data>
   <data name="Load/top up" xml:space="preserve"><value>Load/top up</value></data>
@@ -2320,6 +2326,7 @@ Source: {4}</value>
   <data name="Cancel ammunition review" xml:space="preserve"><value>Cancel ammunition review</value></data>
   <data name="Confirm reviewed ammunition action" xml:space="preserve"><value>Confirm reviewed ammunition action</value></data>
   <data name="Durable local play is unavailable in this build." xml:space="preserve"><value>Durable local play is unavailable in this build.</value></data>
+  <data name="Checking ammunition… Nothing has been applied." xml:space="preserve"><value>Checking ammunition… Nothing has been applied.</value></data>
   <data name="Loading, reviewing or applying local play… Saved requests remain available for recovery." xml:space="preserve"><value>Loading, reviewing or applying local play… Saved requests remain available for recovery.</value></data>
   <data name="Mounted ammunition is unavailable for this saved loadout. Reload and check the ammunition diagnostics; the attack test does not spend rounds." xml:space="preserve"><value>Mounted ammunition is unavailable for this saved loadout. Reload and check the ammunition diagnostics; the attack test does not spend rounds.</value></data>
   <data name="Other actions remain locked until the original request is resolved. No automatic retry or remote acknowledgement is implied." xml:space="preserve"><value>Other actions remain locked until the original request is resolved. No automatic retry or remote acknowledgement is implied.</value></data>
@@ -2651,6 +2658,9 @@ Status: {6}
   </data>
   <data name="Working… Your request and any saved result are retained." xml:space="preserve">
     <value>Working… Your request and any saved result are retained.</value>
+  </data>
+  <data name="Reviewed condition in the unconfirmed save" xml:space="preserve">
+    <value>Reviewed condition in the unconfirmed save</value>
   </data>
   <data name="Reload to check the original saved result." xml:space="preserve">
     <value>Reload to check the original saved result.</value>
@@ -5798,6 +5808,7 @@ Cost {3} Karma · Expected balance {4} Karma</value></data>
   <data name="You can go back and reopen Qualities to check the saved result. Checking does not apply the change again." xml:space="preserve"><value>You can go back and reopen Qualities to check the saved result. Checking does not apply the change again.</value></data>
   <data name="Back to Qualities" xml:space="preserve"><value>Back to Qualities</value></data>
   <data name="Check the original calendar save" xml:space="preserve"><value>Check the original calendar save</value></data>
+  <data name="The check couldn't confirm your Play save. Your review is still here. Do not save these changes again." xml:space="preserve"><value>The check couldn't confirm your Play save. Your review is still here. Do not save these changes again.</value></data>
   <data name="Your Play save is unconfirmed. Check the original result. Do not save these changes again." xml:space="preserve"><value>Your Play save is unconfirmed. Check the original result. Do not save these changes again.</value></data>
   <data name="Play condition saved. Review natural recovery below." xml:space="preserve"><value>Play condition saved. Review natural recovery below.</value></data>
   <data name="Core and Home damage saved. Recovery is unavailable for this runner." xml:space="preserve"><value>Core and Home damage saved. Recovery is unavailable for this runner.</value></data>
@@ -5853,4 +5864,9 @@ Cost {3} Karma · Expected balance {4} Karma</value></data>
   <data name="Lifestyle" xml:space="preserve"><value>Lifestyle</value></data>
   <data name="Source" xml:space="preserve"><value>Source</value></data>
   <data name="Save this SR5 runner to view recorded changes." xml:space="preserve"><value>Save this SR5 runner to view recorded changes.</value></data>
+  <data name="Chummer could not verify that this review can be dismissed. Check the original save result." xml:space="preserve"><value>Chummer could not verify that this review can be dismissed. Check the original save result.</value></data>
+  <data name="Chummer could not confirm dismissal. Check the current review before continuing." xml:space="preserve"><value>Chummer could not confirm dismissal. Check the current review before continuing.</value></data>
+  <data name="Chummer can dismiss this review only if it verifies the save never reached storage. Live Play changes stay on this device." xml:space="preserve"><value>Chummer can dismiss this review only if it verifies the save never reached storage. Live Play changes stay on this device.</value></data>
+  <data name="Check and dismiss unsaved review" xml:space="preserve"><value>Check and dismiss unsaved review</value></data>
+  <data name="Unsaved review dismissed. Your live Play changes are ready to review again." xml:space="preserve"><value>Unsaved review dismissed. Your live Play changes are ready to review again.</value></data>
 </root>

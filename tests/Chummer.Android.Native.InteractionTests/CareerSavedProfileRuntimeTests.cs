@@ -286,6 +286,55 @@ internal static partial class AfterRunAuthorityHarness
             IssuedPageLifecycle(choose, "OnDisappearing");
             string reviewed = backend.Read();
             Require(reviewed.Length > 0, "SETUP: the unsubmitted review is not durable.");
+            await navigation.PopAsync(false);
+            Button resume;
+            using (var alerts = new IssuedPageAlerts(choose, window))
+            {
+                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(choose, "OnAppearing")));
+                resume = MinimalVisible(choose).OfType<Button>().Single(x => x.AutomationId == "sr5-career-skill-group-resume");
+                Require(resume.IsEnabled && backend.Read() == reviewed, "SETUP: the original reviewed group cannot resume.");
+
+                IssuedPageLifecycle(choose, "OnDisappearing");
+                await RequireIgnoredResumeAsync(alerts, before);
+                await navigation.PopAsync(false);
+                await RequireIgnoredResumeAsync(alerts, before);
+                await navigation.PushAsync(choose, false);
+                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(choose, "OnAppearing")));
+                // Keep the appearance active to exercise actual route visibility separately.
+                await navigation.PushAsync(new ContentPage(), false);
+                await RequireIgnoredResumeAsync(alerts, before);
+                await navigation.PopAsync(false);
+
+                var proxy = (Microsoft.Maui.Controls.Internals.NavigationProxy)choose.Navigation;
+                var originalNavigation = proxy.Inner;
+                var modal = new ContentPage();
+                try
+                {
+                    proxy.Inner = new QualityResumeModalNavigation(navigation.Navigation.NavigationStack, modal);
+                    var stack = choose.Navigation.NavigationStack.ToArray();
+                    var modals = choose.Navigation.ModalStack.ToArray();
+                    Require(resume.IsEnabled && ReferenceEquals(navigation.CurrentPage, choose)
+                        && stack.Length > 0 && ReferenceEquals(stack[^1], choose)
+                        && modals.Length == 1 && ReferenceEquals(modals[0], modal),
+                        "SETUP: group Resume must have a top chooser covered by a modal.");
+                    await RequireIgnoredResumeAsync(alerts, before);
+                    Require(ReferenceEquals(navigation.CurrentPage, choose)
+                        && choose.Navigation.NavigationStack.SequenceEqual(stack)
+                        && choose.Navigation.ModalStack.SequenceEqual(modals),
+                        "A modal-covered group Resume changed its chooser or modal stack.");
+                }
+                finally
+                {
+                    proxy.Inner = originalNavigation;
+                }
+
+                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)resume).SendClicked()));
+                Require(alerts.Titles.Count == 0 && navigation.CurrentPage is Sr5CareerSkillGroupReviewPage
+                    && navigation.Navigation.NavigationStack.Count == 3 && backend.Read() == reviewed,
+                    "A current reviewed group did not resume exactly once without rewriting its checkpoint.");
+                RequireSameRewardDocument(before, documents.Get(runtime.Id).Value!);
+            }
+            IssuedPageLifecycle(choose, "OnDisappearing");
             var reviewPage = (Sr5CareerSkillGroupReviewPage)navigation.CurrentPage;
             using (var alerts = new IssuedPageAlerts(reviewPage, window))
             {
@@ -305,6 +354,25 @@ internal static partial class AfterRunAuthorityHarness
             }
             IssuedPageLifecycle(reviewPage, "OnDisappearing");
             await navigation.PopAsync(false);
+            using (var alerts = new IssuedPageAlerts(choose, window))
+            {
+                var savedAfterAward = documents.Get(runtime.Id).Value!;
+                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(choose, "OnAppearing")));
+                await navigation.PushAsync(new ContentPage(), false);
+                await RequireIgnoredResumeAsync(alerts, savedAfterAward);
+                await navigation.PopAsync(false);
+                IssuedPageLifecycle(choose, "OnDisappearing");
+                await RequireIgnoredResumeAsync(alerts, savedAfterAward);
+                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(choose, "OnAppearing")));
+                Require(!resume.IsEnabled, "A later saved revision revived Resume.");
+                await DeliverStaleClickAsync(resume);
+                Require(alerts.Titles.Count == 1 && alerts.Titles[0] == Sr5CareerFlowStrings.Text("Draft cannot resume")
+                    && ReferenceEquals(navigation.CurrentPage, choose) && navigation.Navigation.NavigationStack.Count == 2
+                    && backend.Read() == reviewed,
+                    "The visible stale review did not refuse Resume without navigation or checkpoint changes.");
+                RequireSameRewardDocument(savedAfterAward, documents.Get(runtime.Id).Value!);
+            }
+            IssuedPageLifecycle(choose, "OnDisappearing");
             await navigation.PopAsync(false);
             var saved = documents.Get(runtime.Id).Value!;
             var fresh = (await c.PrepareCareerSkillGroupAdvanceAsync())!;
@@ -433,8 +501,32 @@ internal static partial class AfterRunAuthorityHarness
                 IssuedPageLifecycle(current, "OnDisappearing");
                 await navigation.PopAsync(false);
             }
+            await RunDepartedGroupConfirmAsync(runtime, ui);
             ui.AssertHealthy();
-            Console.WriteLine("PASS skill-group review: stale display/apply, Keep/Abandon, direct account switch and ABA, unchanged runner/Karma, fresh choices after removal, no journal replay.");
+            Console.WriteLine("PASS skill-group review: departed/covered Resume ignored, current Resume/refusal, stale display/apply, Keep/Abandon, direct account switch and ABA, unchanged runner/Karma, fresh choices after removal, no journal replay.");
+
+            async Task DeliverRetainedResumeAsync()
+            {
+                int started = ui.AsyncVoidStarts;
+                var element = typeof(Button).Assembly.GetType("Microsoft.Maui.Controls.Internals.IButtonElement", true)!;
+                var propagate = element.GetMethod("PropagateUpClicked")!;
+                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => propagate.Invoke(resume, null)));
+                Require(ui.AsyncVoidStarts > started, "The retained Resume callback was not exercised.");
+            }
+
+            async Task RequireIgnoredResumeAsync(IssuedPageAlerts alerts,
+                Chummer.Application.Workspaces.WorkspaceStoredDocument expected)
+            {
+                var stack = navigation.Navigation.NavigationStack.ToArray();
+                var modals = navigation.Navigation.ModalStack.ToArray();
+                int alertCount = alerts.Titles.Count;
+                await DeliverRetainedResumeAsync();
+                Require(alerts.Titles.Count == alertCount && stack.SequenceEqual(navigation.Navigation.NavigationStack)
+                    && modals.SequenceEqual(navigation.Navigation.ModalStack) && backend.Read() == reviewed
+                    && credentials.CurrentCount == 1,
+                    "A departed or covered Resume callback alerted, navigated, changed its checkpoint or leaked an owner lease.");
+                RequireSameRewardDocument(expected, documents.Get(runtime.Id).Value!);
+            }
 
             async Task AwardAsync(int amount)
             {
@@ -735,6 +827,7 @@ internal static partial class AfterRunAuthorityHarness
             "SETUP: recovery needs both the saved successor and an older saved advancement.");
         foreach (var (source, phase) in new[]
         {
+            (current, Sr5CareerCheckpointPhase.Reviewed),
             (current, Sr5CareerCheckpointPhase.Applying), (previous, Sr5CareerCheckpointPhase.Applied),
             (older, Sr5CareerCheckpointPhase.Applying), (older, Sr5CareerCheckpointPhase.Applied)
         })
@@ -747,8 +840,11 @@ internal static partial class AfterRunAuthorityHarness
                 owner.CurrentOwnerId, Guid.NewGuid(), new DateTime(2026, 12, 1, 12, 0, 0), out var draft, out var blocker), blocker);
             var checkpoint = Sr5CareerDraftCheckpoint.FromDraft(draft) with
             {
-                Phase = phase, Version = phase == Sr5CareerCheckpointPhase.Applying ? 2 : 3
+                Phase = phase, Version = phase == Sr5CareerCheckpointPhase.Reviewed ? 1
+                    : phase == Sr5CareerCheckpointPhase.Applying ? 2 : 3
             };
+            if (phase == Sr5CareerCheckpointPhase.Reviewed)
+                checkpoint = authority.BindStandaloneReview(checkpoint);
             int journalReads = 0;
             var journal = new MemoryBackend
             {
@@ -757,6 +853,43 @@ internal static partial class AfterRunAuthorityHarness
             };
             var custody = new MemoryBackend();
             var store = new Sr5CareerDraftCheckpointStore(journal, authority, new Sr5CareerMutationOwnerStore(custody));
+            if (phase == Sr5CareerCheckpointPhase.Reviewed)
+            {
+                var reviewRoot = new ContentPage();
+                var reviewNavigation = new NavigationPage(reviewRoot);
+                var reviewPage = new Sr5CareerActiveSkillReviewPage(c, draft, checkpoint,
+                    new(presenter, authority), store, authority);
+                await reviewNavigation.PushAsync(reviewPage, false);
+                var reviewWindow = new Window(reviewNavigation);
+                using var reviewAlerts = new IssuedPageAlerts(reviewPage, reviewWindow);
+                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(reviewPage, "OnAppearing")));
+                var confirm = MinimalVisible(reviewPage).OfType<Button>().Single(x =>
+                    x.AutomationId == "sr5-career-active-skill-apply");
+                Require(confirm.IsEnabled, "SETUP: retained skill confirmation must start enabled.");
+                string reviewed = journal.Payload;
+                string mutationOwner = custody.Payload;
+                var binding = presenter.Binding;
+                IssuedPageLifecycle(reviewPage, "OnDisappearing");
+                await reviewNavigation.PopAsync(false);
+                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)confirm).SendClicked()));
+                Require(presenter.Dispatches == 0 && presenter.Reads == 0
+                    && CareerPageField<int>(reviewPage, "_attempted") == 0
+                    && journal.Payload == reviewed && custody.Payload == mutationOwner
+                    && presenter.Binding == binding && authority.Owns(checkpoint)
+                    && ReferenceEquals(reviewNavigation.CurrentPage, reviewRoot) && reviewAlerts.Titles.Count == 0,
+                    "A departed skill confirmation consumed its attempt, dispatched or changed the checkpoint.");
+                RequireSameRewardDocument(before, workspace.Get(runtime.Id).Value!);
+                await reviewNavigation.PushAsync(reviewPage, false);
+                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(reviewPage, "OnAppearing")));
+                Require(confirm.IsEnabled, "Returning to the skill review lost its unsubmitted confirmation.");
+                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)confirm).SendClicked()));
+                Require(presenter.Dispatches == 1 && CareerPageField<int>(reviewPage, "_attempted") == 1
+                    && store.TryRead(out var applying, out _) && applying.Phase == Sr5CareerCheckpointPhase.Applying,
+                    "Returning to the skill review did not admit exactly one visible confirmation.");
+                RequireSameRewardDocument(before, workspace.Get(runtime.Id).Value!);
+                IssuedPageLifecycle(reviewPage, "OnDisappearing");
+                continue;
+            }
             var page = new Sr5CareerActiveSkillWizardPage(c, current, new(presenter, authority), store, authority);
             var window = new Window(new NavigationPage(page));
             using var alerts = new IssuedPageAlerts(page, window);
@@ -813,7 +946,7 @@ internal static partial class AfterRunAuthorityHarness
 
             Task ClickAsync() => JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)resolve).SendClicked()));
         }
-        Console.WriteLine("PASS active skill retained recovery: visible automatic/explicit reads preserved; covered, modal and departed buttons cannot read current or older Applying/Applied locks or resend a purchase.");
+        Console.WriteLine("PASS active skill retained recovery: departed Confirm preserves its attempt and checkpoint, return admits one dispatch; visible automatic/explicit reads preserved; covered, modal and departed buttons cannot read current or older Applying/Applied locks or resend a purchase.");
     }
 
     private static async Task RunSavedSkillReviewDiscardAsync(NativeRewardRuntime runtime,
@@ -954,6 +1087,77 @@ internal static partial class AfterRunAuthorityHarness
         }
         Require(navigation.CurrentPage is Sr5CareerActiveSkillReviewPage, "Skill review did not advance.");
         var reviewPage = (Sr5CareerActiveSkillReviewPage)navigation.CurrentPage;
+        IssuedPageLifecycle(choose, "OnDisappearing");
+        await navigation.PopAsync(false);
+        using (var alerts = new IssuedPageAlerts(choose, window))
+        {
+            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(choose, "OnAppearing")));
+            var resume = MinimalVisible(choose).OfType<Button>().Single(x => x.AutomationId == "sr5-career-active-skill-resume");
+            var backend = new PreferencesSr5CareerCheckpointBackend();
+            string reviewed = backend.Read();
+            var checkpoint = CareerPageField<Sr5CareerDraftCheckpoint>(choose, "_checkpoint");
+            var authority = CareerPageField<ISr5CareerReviewedCheckpointAuthority>(choose, "_reviewedAuthority");
+            Require(resume.IsEnabled && reviewed.Length != 0 && authority.Owns(checkpoint)
+                && checkpoint == CareerPageField<Sr5CareerDraftCheckpoint>(reviewPage, "_checkpoint"),
+                "SETUP: Resume must retain the same owned Reviewed checkpoint.");
+            var proxy = (Microsoft.Maui.Controls.Internals.NavigationProxy)choose.Navigation;
+            var originalNavigation = proxy.Inner;
+            var modal = new ContentPage();
+            try
+            {
+                proxy.Inner = new QualityResumeModalNavigation(navigation.Navigation.NavigationStack, modal);
+                var stack = choose.Navigation.NavigationStack.ToArray();
+                var modals = choose.Navigation.ModalStack.ToArray();
+                Require(resume.IsEnabled && ReferenceEquals(navigation.CurrentPage, choose)
+                    && stack.Length > 0 && ReferenceEquals(stack[^1], choose)
+                    && modals.Length == 1 && ReferenceEquals(modals[0], modal),
+                    "SETUP: skill Resume must have a top chooser covered by a modal.");
+                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)resume).SendClicked()));
+                Require(ReferenceEquals(navigation.CurrentPage, choose)
+                    && choose.Navigation.NavigationStack.SequenceEqual(stack)
+                    && choose.Navigation.ModalStack.SequenceEqual(modals)
+                    && alerts.Titles.Count == 0 && backend.Read() == reviewed
+                    && CareerPageField<Sr5CareerDraftCheckpoint>(choose, "_checkpoint") == checkpoint
+                    && authority.Owns(checkpoint),
+                    "A modal-covered skill Resume navigated, alerted or changed its still-owned review.");
+                RequireSameRewardDocument(before, store.Get(runtime.Id).Value!);
+            }
+            finally
+            {
+                proxy.Inner = originalNavigation;
+            }
+            // Retain the real button callback while its chooser loses visibility.
+            foreach (string change in new[] { "covered", "hidden", "departed" })
+            {
+                if (change == "covered") await navigation.PushAsync(new ContentPage(), false);
+                if (change == "hidden") IssuedPageLifecycle(choose, "OnDisappearing");
+                if (change == "departed") await navigation.PopAsync(false);
+                var current = navigation.CurrentPage;
+                var stack = choose.Navigation.NavigationStack.ToArray();
+                var modals = choose.Navigation.ModalStack.ToArray();
+                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)resume).SendClicked()));
+                Require(ReferenceEquals(navigation.CurrentPage, current)
+                    && choose.Navigation.NavigationStack.SequenceEqual(stack)
+                    && choose.Navigation.ModalStack.SequenceEqual(modals)
+                    && alerts.Titles.Count == 0 && backend.Read() == reviewed
+                    && CareerPageField<Sr5CareerDraftCheckpoint>(choose, "_checkpoint") == checkpoint
+                    && authority.Owns(checkpoint),
+                    $"A {change} skill Resume navigated, alerted or changed its still-owned review.");
+                RequireSameRewardDocument(before, store.Get(runtime.Id).Value!);
+                if (change == "covered") await navigation.PopAsync(false);
+            }
+            await navigation.PushAsync(choose, false);
+            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(choose, "OnAppearing")));
+            Require(resume.IsEnabled, "Rejected stale callbacks stranded the current skill Resume.");
+            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)resume).SendClicked()));
+            Require(alerts.Titles.Count == 0 && navigation.CurrentPage is Sr5CareerActiveSkillReviewPage resumed
+                && backend.Read() == reviewed
+                && CareerPageField<Sr5CareerDraftCheckpoint>(resumed, "_checkpoint") == checkpoint,
+                "The current skill Resume did not reopen the same Reviewed checkpoint.");
+            RequireSameRewardDocument(before, store.Get(runtime.Id).Value!);
+            reviewPage = (Sr5CareerActiveSkillReviewPage)navigation.CurrentPage;
+            IssuedPageLifecycle(choose, "OnDisappearing");
+        }
         RequireCareerDetailsModes(() => new Sr5CareerActiveSkillReviewPage(runtime.Coordinator,
                 CareerPageField<Sr5CareerActiveSkillDraft>(reviewPage, "_draft"),
                 CareerPageField<Sr5CareerDraftCheckpoint>(reviewPage, "_checkpoint"),
@@ -1026,12 +1230,30 @@ internal static partial class AfterRunAuthorityHarness
             var next = MinimalVisible(receiptPage).OfType<Button>().Single(x =>
                 x.AutomationId == "sr5-career-active-skill-receipt-acknowledge");
             Require(next.Text == "Continue", "Receipt still asks the player to acknowledge technical evidence.");
+            var backend = new PreferencesSr5CareerCheckpointBackend();
+            string applied = backend.Read();
+            var checkpoint = CareerPageField<Sr5CareerDraftCheckpoint>(receiptPage, "_checkpoint");
+            var authority = CareerPageField<ISr5CareerReviewedCheckpointAuthority>(receiptPage, "_checkpointAuthority");
+            Require(applied.Length != 0 && checkpoint.Phase == Sr5CareerCheckpointPhase.Applied
+                && authority.OwnsCurrentRunner(checkpoint), "SETUP: receipt must own its saved Applied checkpoint.");
+            IssuedPageLifecycle(receiptPage, "OnDisappearing");
+            await recovery.PopToRootAsync(false);
+            await WithCareerAppDataAsync(runtime.StateDirectory,
+                () => JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)next).SendClicked())));
+            Require(backend.Read() == applied && authority.OwnsCurrentRunner(checkpoint)
+                && ReferenceEquals(recovery.CurrentPage, recoveryRoot) && alerts.Titles.Count == 0,
+                "A departed Continue acknowledged the receipt or presented stale UI with the same owner and runner.");
+            RequireSameRewardDocument(saved, store.Get(runtime.Id).Value!);
+            await recovery.PushAsync(receiptPage, false);
+            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(receiptPage, "OnAppearing")));
+            Require(next.IsEnabled, "Returning to the receipt disabled Continue.");
             // Continue checks for a linked Downtime plan before clearing the receipt.
             // Use the real store under this test runner's private directory.
             await WithCareerAppDataAsync(runtime.StateDirectory,
                 () => JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)next).SendClicked())));
             Require(alerts.Titles.Count == 0 && ReferenceEquals(recovery.CurrentPage, recoveryRoot),
                 "Continue failed to finish the saved advancement. " + string.Join(" / ", alerts.Messages));
+            Require(backend.Read().Length == 0, "Visible Continue did not acknowledge the retained receipt after return.");
         }
         RequireSameRewardDocument(saved, store.Get(runtime.Id).Value!);
         foreach (var page in new NativePageBase[] { choose, reviewPage, receiptPage })
@@ -1115,6 +1337,102 @@ internal static partial class AfterRunAuthorityHarness
         MinimalRequireNoMachineValues(page);
     }
 
+    private static async Task RunDepartedGroupConfirmAsync(NativeRewardRuntime runtime, IssuedPageUiContext ui)
+    {
+        var c = runtime.Coordinator;
+        var documents = new FileWorkspaceStore(runtime.StateDirectory);
+        var before = documents.Get(runtime.Id).Value!;
+        var editor = (await c.PrepareCareerSkillGroupAdvanceAsync())!;
+        var chooser = new Sr5CareerSkillGroupWizardPage(c, editor);
+        var checkpointAuthority = CareerPageField<ISr5CareerSkillGroupCheckpointAuthority>(chooser, "_checkpointAuthority");
+        var backend = new MemoryBackend();
+        var mutations = new MemoryBackend();
+        var store = new Sr5CareerSkillGroupCheckpointStore(backend, checkpointAuthority,
+            new Sr5CareerMutationOwnerStore(mutations));
+        Require(Sr5CareerSkillGroupDraft.TryCreate(editor, editor.SkillGroups.First(row => row.CanAdvance),
+            checkpointAuthority.CurrentOwnerId, Guid.NewGuid(), new DateTime(2081, 6, 1, 12, 0, 0),
+            out var draft, out var blocker), blocker);
+        Require(store.TryCreate(Sr5CareerSkillGroupCheckpoint.FromDraft(draft), out var checkpoint, out blocker), blocker);
+        string reviewed = backend.Read(), ledger = mutations.Read();
+        var presenter = new DelayedGroupAdvancePresenter(new RunnerSessionSr5CareerSkillGroupPresenter(c));
+        var authority = new Sr5CareerSkillGroupCoordinator(presenter, checkpointAuthority);
+        var page = new Sr5CareerSkillGroupReviewPage(c, draft, checkpoint, authority, store, checkpointAuthority);
+        var root = new ContentPage();
+        var navigation = new NavigationPage(root);
+        await navigation.PushAsync(page, false);
+        var window = new Window(navigation);
+        using var alerts = new IssuedPageAlerts(page, window);
+        Task? pending = null;
+        try
+        {
+            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+            var apply = MinimalVisible(page).OfType<Button>().Single(x => x.AutomationId == "sr5-career-skill-group-apply");
+            Require(apply.IsEnabled, "SETUP: group Confirm is not enabled.");
+            IssuedPageLifecycle(page, "OnDisappearing");
+            for (int departure = 0; departure < 2; departure++)
+            {
+                if (departure == 1) await navigation.PopAsync(false);
+                int started = ui.AsyncVoidStarts;
+                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)apply).SendClicked()));
+                Require(ui.AsyncVoidStarts > started && CareerPageField<int>(page, "_attempted") == 0
+                    && apply.IsEnabled && backend.Read() == reviewed && mutations.Read() == ledger
+                    && presenter.Advances == 0 && presenter.Lookups == 0 && alerts.Titles.Count == 0
+                    && ReferenceEquals(navigation.CurrentPage, departure == 0 ? page : root),
+                    "A hidden or popped Confirm consumed its attempt, dispatched work, or changed checkpoint/ledger/UI.");
+                RequireSameRewardDocument(before, documents.Get(runtime.Id).Value!);
+            }
+            await navigation.PushAsync(page, false);
+            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
+            Require(apply.IsEnabled, "Rejected departed callbacks stranded the current Confirm.");
+            presenter.AdmitAdvance = true;
+            pending = ui.BeginAsyncVoid(() => ((IButtonController)apply).SendClicked());
+            await presenter.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            IssuedPageLifecycle(page, "OnDisappearing");
+            await navigation.PopAsync(false);
+            presenter.Release.TrySetResult();
+            await JoinIssuedPageAsync(pending);
+            Require(presenter.Advances == 1 && presenter.Lookups == 0
+                && store.TryRead(out var applied, out _) && applied.Phase == Sr5CareerCheckpointPhase.Applied
+                && applied.MatchesActionDraft(draft) && applied.Receipt is not null
+                && documents.Get(runtime.Id).Value!.ContentRevision == before.ContentRevision + 1
+                && ReferenceEquals(navigation.CurrentPage, root) && alerts.Titles.Count == 0,
+                "A visible Confirm did not finish its original durable advancement after departure, or presented stale UI.");
+        }
+        finally
+        {
+            presenter.Release.TrySetResult();
+            if (pending is not null) await JoinIssuedPageAsync(pending);
+            IssuedPageLifecycle(page, "OnDisappearing");
+        }
+        Console.WriteLine("PASS group Confirm: hidden/popped callbacks leave attempt, checkpoint, ledger and runner untouched; visible admission survives departure exactly once.");
+    }
+
+    private sealed class DelayedGroupAdvancePresenter(ISr5CareerSkillGroupPresenter inner) : ISr5CareerSkillGroupPresenter
+    {
+        internal readonly TaskCompletionSource Entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal readonly TaskCompletionSource Release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal int Advances, Lookups;
+        internal bool AdmitAdvance;
+        public Sr5CareerRunnerBinding Binding => inner.Binding;
+        public Task<CareerSkillGroupAdvanceEditorState?> LoadSkillGroupsAsync(CancellationToken token)
+            => inner.LoadSkillGroupsAsync(token);
+        public async Task<CharacterCareerSkillGroupAdvanceResult?> AdvanceAsync(CharacterCareerSkillGroupAdvanceCommand command,
+            CancellationToken token)
+        {
+            Advances++;
+            Require(AdmitAdvance, "A departed Confirm dispatched advancement.");
+            Entered.TrySetResult();
+            await Release.Task.WaitAsync(token);
+            return await inner.AdvanceAsync(command, token);
+        }
+        public Task<CharacterCareerSkillGroupAdvanceResult?> LookupAsync(CharacterCareerSkillGroupAdvanceCommand command,
+            CancellationToken token)
+        {
+            Lookups++;
+            return inner.LookupAsync(command, token);
+        }
+    }
+
     private static async Task RunSavedGroupRecoveryReturnAsync(NativeRewardRuntime runtime,
         IssuedPageUiContext ui, Sr5CareerSkillGroupCheckpoint checkpoint,
         ISr5CareerSkillGroupCheckpointAuthority checkpointAuthority)
@@ -1126,8 +1444,9 @@ internal static partial class AfterRunAuthorityHarness
         var backend = new MemoryBackend();
         string appliedBytes = JsonSerializer.Serialize(checkpoint);
         backend.Write(appliedBytes);
+        var mutations = new MemoryBackend();
         var store = new Sr5CareerSkillGroupCheckpointStore(backend, checkpointAuthority,
-            new Sr5CareerMutationOwnerStore(new MemoryBackend()));
+            new Sr5CareerMutationOwnerStore(mutations));
         var presenter = new DelayedSavedGroupLookupPresenter(
             new RunnerSessionSr5CareerSkillGroupPresenter(runtime.Coordinator), checkpoint.Draft.ToCommand());
         var authority = new Sr5CareerSkillGroupCoordinator(presenter, checkpointAuthority);
@@ -1187,6 +1506,37 @@ internal static partial class AfterRunAuthorityHarness
                 && backend.Read() == appliedBytes,
                 "Explicit group retry failed to recover the original receipt without resending advancement.");
             RequireSameRewardDocument(saved, documents.Get(runtime.Id).Value!);
+
+            var receiptPage = (Sr5CareerSkillGroupReceiptPage)navigation.CurrentPage;
+            using var receiptAlerts = new IssuedPageAlerts(receiptPage, window);
+            IssuedPageLifecycle(page, "OnDisappearing");
+            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(receiptPage, "OnAppearing")));
+            var acknowledge = MinimalVisible(receiptPage).OfType<Button>().Single(
+                x => x.AutomationId == "sr5-career-skill-group-receipt-acknowledge");
+            Require(acknowledge.IsEnabled, "SETUP: recovered group receipt cannot be acknowledged.");
+            string ledger = mutations.Read();
+            IssuedPageLifecycle(receiptPage, "OnDisappearing");
+            for (int departure = 0; departure < 2; departure++)
+            {
+                if (departure == 1) await navigation.PopAsync(false);
+                int started = ui.AsyncVoidStarts;
+                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)acknowledge).SendClicked()));
+                Require(ui.AsyncVoidStarts > started && backend.Read() == appliedBytes && mutations.Read() == ledger
+                    && presenter.Advances == 0 && presenter.Lookups == 2 && receiptAlerts.Titles.Count == 0
+                    && alerts.Titles.Count == 0
+                    && ReferenceEquals(navigation.CurrentPage, departure == 0 ? receiptPage : page),
+                    "A hidden or popped Continue changed the receipt/ledger, dispatched work or navigated.");
+                RequireSameRewardDocument(saved, documents.Get(runtime.Id).Value!);
+            }
+            await navigation.PushAsync(receiptPage, false);
+            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(receiptPage, "OnAppearing")));
+            Require(acknowledge.IsEnabled, "Rejected departed callbacks stranded the current Continue.");
+            await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)acknowledge).SendClicked()));
+            Require(backend.Read() == "" && mutations.Read() == ledger && navigation.Navigation.NavigationStack.Count == 1
+                && presenter.Advances == 0 && presenter.Lookups == 2 && receiptAlerts.Titles.Count == 0,
+                "The current Continue did not acknowledge the exact receipt without replaying advancement.");
+            RequireSameRewardDocument(saved, documents.Get(runtime.Id).Value!);
+            IssuedPageLifecycle(receiptPage, "OnDisappearing");
         }
         finally
         {
@@ -1196,7 +1546,7 @@ internal static partial class AfterRunAuthorityHarness
             if (navigation.CurrentPage is Sr5CareerSkillGroupReceiptPage receipt)
                 IssuedPageLifecycle(receipt, "OnDisappearing");
         }
-        Console.WriteLine("PASS saved group recovery: delayed result ignored after leave/return, retry restored, departed click denied, exact receipt recovered without advancement replay.");
+        Console.WriteLine("PASS saved group recovery: delayed result ignored after leave/return, retry restored, departed clicks denied, exact receipt recovered and acknowledged without advancement replay.");
     }
 
     private sealed class DelayedSavedGroupLookupPresenter(ISr5CareerSkillGroupPresenter inner,

@@ -65,8 +65,8 @@ internal sealed partial class Sr5LocalPlayPanel
             && a.Payload.TryGetValue("weaponId", out var id) && Guid.TryParse(id.StringValue, out var selected) && selected == weaponId))
         {
             var retained = action;
-            ButtonAction(Format("Review {0}", LocalActionText(action, frame)), "sr5-local-play-drone-ammo-review", () =>
-                presenter.PreviewAmmunitionFire5706Async(frame, retained, CancellationToken.None));
+            AmmunitionPreviewButton(Format("Review {0}", LocalActionText(action, frame)), "sr5-local-play-drone-ammo-review",
+                token => presenter.PreviewAmmunitionFire5706Async(frame, retained, token));
         }
     }
 

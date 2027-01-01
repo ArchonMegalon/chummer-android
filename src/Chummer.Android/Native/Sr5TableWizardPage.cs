@@ -29,6 +29,7 @@ public sealed class Sr5TableWizardPage : NativePageBase, ISr5QuickDiceHost
     private CancellationTokenSource? _loadLifetime;
     private Label? _openingStatus;
     private NativePlayOpeningProgress? _openingFeedback;
+    private bool _leavingOpening;
     private string _openingStage = "Loading runner actions…";
     private long? _openingElapsed;
     private readonly TimeProvider _openingClock;
@@ -92,7 +93,8 @@ public sealed class Sr5TableWizardPage : NativePageBase, ISr5QuickDiceHost
                     if (!_body.Children.Contains(_playDamageEntry!)) _body.Add(_playDamageEntry!);
                     return await _playDamageEntry!.LoadOpeningAsync(_playDamageLifetime);
                 },
-                invalidateSavedDamage: () => _playDamageEntry?.Invalidate());
+                invalidateSavedDamage: () => _playDamageEntry?.Invalidate(),
+                renderOpeningBack: AddPlayOpeningBack);
             _playDamageEntry = new Sr5AfterRunInjuriesView(coordinator,
                 () => _durablePlay.CanReviewSavedDamage, RunAsync,
                 page => Navigation.PushAsync(page),
@@ -137,6 +139,40 @@ public sealed class Sr5TableWizardPage : NativePageBase, ISr5QuickDiceHost
         status.AutomationId = "sr5-table-opening-status";
         _body.Add(status);
         base.OnAppearing();
+    }
+
+    private void AddPlayOpeningBack()
+    {
+        if (_durablePlay is not { } play || Navigation.NavigationStack.Count < 2) return;
+        long appearance = CaptureAppearanceGeneration();
+        long admission = play.AdmissionGeneration;
+        var back = NativeTheme.SecondaryButton(Text("Back"));
+        back.AutomationId = "sr5-table-opening-back";
+        back.Clicked += async (_, _) =>
+        {
+            // The projection can hold the runner lease. Back needs only the live
+            // page and opening, never the presenter, runner or an action lock.
+            if (_leavingOpening || !IsCurrentAppearanceGeneration(appearance)
+                || !play.IsOpening(admission) || !_body.Children.Contains(back) || _dismissDice is not null
+                || Navigation.ModalStack.Count != 0 || Navigation.NavigationStack.Count < 2
+                || !ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this)) return;
+            _leavingOpening = true;
+            back.IsEnabled = false;
+            try
+            {
+                // OnDisappearing cancels the observation and retires its callbacks.
+                // A later appearance still joins the original producer.
+                await Navigation.PopAsync(animated: false);
+            }
+            catch (Exception error) when (error is InvalidOperationException or OperationCanceledException)
+            {
+                // A concurrent platform Back can already have removed this page.
+                if (IsCurrentAppearanceGeneration(appearance) && _body.Children.Contains(back))
+                    back.IsEnabled = true;
+            }
+            finally { _leavingOpening = false; }
+        };
+        _body.Add(back);
     }
 
     private void ShowPlayOpeningStage(Sr5LocalPlayLoadStage stage)
@@ -275,6 +311,13 @@ public sealed class Sr5TableWizardPage : NativePageBase, ISr5QuickDiceHost
 
     protected override void Refresh()
     {
+        if (_durablePlay is not null && _openingProgress.IsRunning && _durablePlay.IsOpeningViewCurrent())
+        {
+            // A delayed notification must not retire elapsed feedback while
+            // the panel is still draining or reading its opening projection.
+            _durablePlay.Render();
+            return;
+        }
         StopOpeningFeedback();
         _openingStatus = null;
         _openingProgress.IsRunning = false;

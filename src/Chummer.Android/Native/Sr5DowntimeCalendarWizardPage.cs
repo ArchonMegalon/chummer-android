@@ -73,6 +73,9 @@ public partial class Sr5DowntimeCalendarWizardPage : NativePageBase
     private bool _reviewCheckpointing;
     private bool _calendarOperationPending;
     private bool _returningFromDowntimeAction;
+    private sealed record EditDraft(Sr5DowntimeCalendarPreview Preview,
+        CharacterOverviewState Origin, long Activation, Sr5DowntimeCalendarPhoneLoadResult Load);
+    private EditDraft? _editDraft;
     private sealed record ReceiptScope(Sr5DowntimeCalendarJournal Applying,
         CharacterOverviewState Origin, long Activation, long Appearance);
     private ReceiptScope? _receiptScope;
@@ -519,6 +522,7 @@ public partial class Sr5DowntimeCalendarWizardPage : NativePageBase
             return (found, journal, blocker);
         }
         var retained = await RunJournalAsync(ReadJournal, cancellationToken);
+        if (retained.Found || !string.IsNullOrWhiteSpace(retained.Blocker)) _editDraft = null;
         if (loadTrainingPlans)
         {
             if (retained.Found
@@ -544,8 +548,15 @@ public partial class Sr5DowntimeCalendarWizardPage : NativePageBase
                 MarkOutcomeUnknown(Text("A retained calendar action needs recovery. Reopen Downtime to check its status."));
             _session = new Sr5DowntimeCalendarDesktopSession();
             _session.Bind(_load.Binding!, _load.Editor!);
+            var draft = _editDraft;
+            _editDraft = null;
+            if (draft is not null && string.IsNullOrWhiteSpace(retained.Blocker) && !_outcomeUnknown
+                && CurrentBindingMatches() && Equals(draft.Load.Binding, _load.Binding)
+                && Coordinator.IsWizardReceiptSelectionCurrent(draft.Origin, draft.Activation))
+                RestoreForm(draft.Preview);
             return;
         }
+        _editDraft = null;
         await RecoverJournalAsync(_journal!, cancellationToken);
     }
 
@@ -745,10 +756,23 @@ public partial class Sr5DowntimeCalendarWizardPage : NativePageBase
         _notesColor.Text = preview.NotesColor;
     }
 
+    // Evaluate the visible route on the UI thread, never inside a disk fence.
+    private bool IsCurrentCalendarScreen(long appearance)
+    {
+        if (!IsCurrentAppearanceGeneration(appearance) || Window?.Page is not { } root
+            || Navigation.ModalStack.Count != 0) return false;
+        return root switch
+        {
+            Shell shell => ReferenceEquals(shell.CurrentPage, this),
+            NavigationPage navigation => ReferenceEquals(navigation.CurrentPage, this),
+            _ => ReferenceEquals(root, this)
+        };
+    }
+
     private async Task RunCalendarOperationAsync(Func<long, Task> operation)
     {
         long appearance = CaptureAppearanceGeneration();
-        if (!IsCurrentAppearanceGeneration(appearance) || _calendarOperationPending) return;
+        if (!IsCurrentCalendarScreen(appearance) || !CurrentBindingMatches() || _calendarOperationPending) return;
         var context = Coordinator.State;
         long activation = Coordinator.CaptureAfterRunRewardBinding(_ownerId).ActivationGeneration;
         var session = _session;
@@ -761,10 +785,10 @@ public partial class Sr5DowntimeCalendarWizardPage : NativePageBase
             await _calendarOperationGate.WaitAsync();
             try
             {
-                if (!IsCurrentAppearanceGeneration(appearance)
+                if (!IsCurrentCalendarScreen(appearance)
                     || !Coordinator.IsWizardReceiptSelectionCurrent(context, activation)
                     || !ReferenceEquals(session, _session) || !ReferenceEquals(journal, _journal)
-                    || !EntryIsCurrent()) return;
+                    || !CurrentBindingMatches()) return;
                 try { await operation(appearance); }
                 finally
                 {
@@ -865,8 +889,10 @@ public partial class Sr5DowntimeCalendarWizardPage : NativePageBase
     private async Task<bool> ConfirmAsync()
     {
         long appearance = CaptureAppearanceGeneration();
+        var context = Coordinator.State;
+        long activation = Coordinator.CaptureAfterRunRewardBinding(_ownerId).ActivationGeneration;
         var session = _session;
-        if (!IsCurrentAppearanceGeneration(appearance) || !_loaded || _loading || _loadFailed
+        if (!IsCurrentCalendarScreen(appearance) || !_loaded || _loading || _loadFailed
             || session?.State.Preview is not { } preview || _staleReview || _outcomeUnknown
             || _reviewCheckpointing || _journal is not { Phase: Sr5DowntimeCalendarJournalPhase.Review } review
             || !Equals(preview, review.Review.Preview)) return false;
@@ -877,7 +903,8 @@ public partial class Sr5DowntimeCalendarWizardPage : NativePageBase
             PreviewText(preview),
             Text("Confirm"),
             Text("Cancel"));
-        if (!IsCurrentAppearanceGeneration(appearance)) return false;
+        if (!IsCurrentCalendarScreen(appearance)
+            || !Coordinator.IsWizardReceiptSelectionCurrent(context, activation)) return false;
         RequireCurrentEntry(CancellationToken.None);
         if (!ReferenceEquals(session, _session) || !ReferenceEquals(preview, session.State.Preview)
             || !Equals(review, _journal) || !CurrentBindingMatches() || _staleReview || _outcomeUnknown)
@@ -890,7 +917,12 @@ public partial class Sr5DowntimeCalendarWizardPage : NativePageBase
 
     private async Task ApplyCurrentAsync(long appearance)
     {
-        if (!IsCurrentAppearanceGeneration(appearance) || !_loaded || _loading || _loadFailed
+        var context = Coordinator.State;
+        long activation = Coordinator.CaptureAfterRunRewardBinding(_ownerId).ActivationGeneration;
+        bool SameEntry() => IsCurrentAppearanceGeneration(appearance) && CurrentBindingMatches()
+            && Coordinator.IsWizardReceiptSelectionCurrent(context, activation);
+        bool CanDispatch() => IsCurrentCalendarScreen(appearance) && SameEntry();
+        if (!CanDispatch() || !_loaded || _loading || _loadFailed
             || _reviewCheckpointing || _staleReview || _outcomeUnknown) return;
         RequireCurrentEntry(CancellationToken.None);
         if (_session is null || !_session.State.CanApply
@@ -912,9 +944,10 @@ public partial class Sr5DowntimeCalendarWizardPage : NativePageBase
         var id = new CharacterWorkspaceId(review.Review.WorkspaceId);
         var request = new WorkspaceWizardRequest(id,review.Review.WorkspaceRevision,
             Chummer.Application.Workspaces.WorkspaceWizardTransaction.OperationIdentity(id,review.Review.WorkspaceRevision,action),action);
+        if (!CanDispatch()) return;
         var transition = await RunJournalAsync(() =>
         {
-            if (!IsCurrentAppearanceGeneration(appearance) || !CurrentBindingMatches())
+            if (!SameEntry())
                 throw new InvalidOperationException(Text("The saved runner changed before Applying. Reopen Downtime."));
             bool success = _journalStore.TryBeginApplying(review, out var saved, out string failure, request, review.CoreOwnerId);
             return (Success: success, Journal: saved, Blocker: failure);
@@ -949,7 +982,7 @@ public partial class Sr5DowntimeCalendarWizardPage : NativePageBase
             using (await Task.Run(() => _journalStore.AcquireApplyingLeaseAsync(applying, CancellationToken.None)))
             {
                 RequireCurrentEntry(CancellationToken.None);
-                if (!IsCurrentAppearanceGeneration(appearance) || !CurrentBindingMatches())
+                if (!CanDispatch())
                     throw new InvalidOperationException(Text("The saved runner changed before Applying. Reopen Downtime."));
                 receiptScope = new(applying, Coordinator.State,
                     Coordinator.CaptureAfterRunRewardBinding(_ownerId).ActivationGeneration, appearance);
@@ -1193,17 +1226,29 @@ public partial class Sr5DowntimeCalendarWizardPage : NativePageBase
             || _journal is not { Phase: Sr5DowntimeCalendarJournalPhase.Review } review)
             throw new InvalidOperationException(string.IsNullOrWhiteSpace(blocker)
                 ? Text("Only an exact unapplied Downtime Calendar review can be discarded.") : blocker);
-        var removed = await RunJournalAsync(() =>
+        var context = Coordinator.State;
+        long activation = Coordinator.CaptureAfterRunRewardBinding(_ownerId).ActivationGeneration;
+        var draft = staleOnly ? null : new EditDraft(review.Review.Preview, context, activation, _load);
+        // Keep the result of the durable removal even when its appearance departs.
+        // A failed/uncertain fence never authorizes resurrecting an editable draft.
+        if (!IsCurrentCalendarScreen(appearance)) return;
+        var removed = await Task.Run(() =>
         {
-            if (!IsCurrentAppearanceGeneration(appearance) || !CurrentBindingMatches())
+            if (!IsCurrentAppearanceGeneration(appearance) || !CurrentBindingMatches()
+                || !Coordinator.IsWizardReceiptSelectionCurrent(context, activation))
                 throw new InvalidOperationException(Text("The saved runner changed. Reopen Downtime before reviewing."));
             bool success = _journalStore.TryDiscardUnappliedReview(review, out string failure);
             return (Success: success, Blocker: failure);
         });
         if (!removed.Success) throw new InvalidOperationException(removed.Blocker);
+        _editDraft = draft;
+        if (!IsCurrentCalendarScreen(appearance) || !CurrentBindingMatches()
+            || !Coordinator.IsWizardReceiptSelectionCurrent(context, activation))
+        { _loaded = false; return; }
         _journal = null;
         _staleReview = false;
         if (!staleOnly) RestoreForm(review.Review.Preview);
+        _editDraft = null;
         _session = new Sr5DowntimeCalendarDesktopSession();
         _session.Bind(_load.Binding!, _load.Editor!);
         _status.Text = Text("Preview discarded. Choose your new calendar change.");

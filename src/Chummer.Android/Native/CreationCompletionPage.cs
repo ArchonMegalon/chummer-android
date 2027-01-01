@@ -634,6 +634,10 @@ public sealed partial class CreationCompletionPage : NativePageBase
         if (!InputsCurrent())
         {
             RetireAiRead();
+            // Stale inputs cannot authorize Discard. Leave through navigation only
+            // so the player can explicitly open a new, current review from Creation.
+            _footer.Clear();
+            AddReturnToCreation(appearance, render);
             if (_blockers.Contains(VehiclePreferenceChanged, StringComparer.Ordinal))
                 AddBlockers([VehiclePreferenceChanged]);
             else

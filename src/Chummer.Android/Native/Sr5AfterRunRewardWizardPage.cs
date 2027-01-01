@@ -68,6 +68,7 @@ public sealed class Sr5AfterRunRewardWizardPage : NativePageBase
             && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this);
         return RunAsync(async () =>
         {
+            if (!Current()) return;
             var before = ViewportPhase();
             await action();
             var after = ViewportPhase();

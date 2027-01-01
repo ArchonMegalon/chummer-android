@@ -539,6 +539,8 @@ public sealed class Sr5CareerActiveSkillWizardPage : NativePageBase
 
     private async Task ResumeReviewAsync()
     {
+        long appearance = CaptureAppearanceGeneration();
+        if (!IsCurrentRecoveryAppearance(appearance)) return;
         if (_recoveryDraft is null
             || _checkpoint is null
             || _checkpoint.Phase != Sr5CareerCheckpointPhase.Reviewed
@@ -551,13 +553,15 @@ public sealed class Sr5CareerActiveSkillWizardPage : NativePageBase
                 Text("OK"));
             return;
         }
-        await Navigation.PushAsync(new Sr5CareerActiveSkillReviewPage(
+        var review = new Sr5CareerActiveSkillReviewPage(
             Coordinator,
             _recoveryDraft,
             _checkpoint,
             _authority,
             _store,
-            _reviewedAuthority));
+            _reviewedAuthority);
+        if (!IsCurrentRecoveryAppearance(appearance)) return;
+        await Navigation.PushAsync(review);
     }
 
     private Sr5CareerRecoveryResolution? HistoricalResult(Sr5CareerDraftCheckpoint checkpoint)
@@ -878,6 +882,7 @@ public sealed class Sr5CareerActiveSkillReviewPage : NativePageBase
         _apply.AutomationId = "sr5-career-active-skill-apply";
         _apply.Clicked += async (_, _) =>
         {
+            if (!IsCurrentAppearanceGeneration(CaptureAppearanceGeneration())) return;
             if (Interlocked.CompareExchange(ref _attempted, 1, 0) == 0)
             {
                 RefreshEnabledState();
@@ -1075,6 +1080,7 @@ public sealed class Sr5CareerActiveSkillReceiptPage : NativePageBase
         acknowledge.Clicked += async (_, _) => await RunAsync(async () =>
         {
             long appearance = CaptureAppearanceGeneration();
+            if (!IsCurrentAppearanceGeneration(appearance)) return;
             var expected = Sr5CareerCheckpointCas.From(_checkpoint);
             var removed = await Task.Run(() =>
             {

@@ -397,6 +397,8 @@ public sealed class Sr5CareerSkillGroupWizardPage : NativePageBase
 
     private async Task ResumeReviewAsync()
     {
+        long appearance = CaptureAppearanceGeneration();
+        if (!CanResumeReview(appearance)) return;
         if (_recoveryDraft is null
             || _checkpoint is null
             || !_checkpointAuthority.OwnsReviewed(_checkpoint)
@@ -411,14 +413,22 @@ public sealed class Sr5CareerSkillGroupWizardPage : NativePageBase
                 Text("OK"));
             return;
         }
-        await Navigation.PushAsync(new Sr5CareerSkillGroupReviewPage(
+        var review = new Sr5CareerSkillGroupReviewPage(
             Coordinator,
             _recoveryDraft,
             _checkpoint,
             _authority,
             _store,
-            _checkpointAuthority));
+            _checkpointAuthority);
+        if (!CanResumeReview(appearance)) return;
+        await Navigation.PushAsync(review);
     }
+
+    private bool CanResumeReview(long appearance)
+        => IsCurrentAppearanceGeneration(appearance)
+           && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this)
+           && Navigation.ModalStack.Count == 0
+           && _checkpointLoaded && !_checkpointBlocked && !_checkingAdvancement;
 
     private async Task ResolveCheckpointAsync()
     {
@@ -715,10 +725,12 @@ public sealed class Sr5CareerSkillGroupReviewPage : NativePageBase
         _apply.AutomationId = "sr5-career-skill-group-apply";
         _apply.Clicked += async (_, _) =>
         {
+            long appearance = CaptureAppearanceGeneration();
+            if (!IsCurrentAppearanceGeneration(appearance)) return;
             if (Interlocked.CompareExchange(ref _attempted, 1, 0) == 0)
             {
                 RefreshEnabledState();
-                await RunAsync(ApplyAsync);
+                await RunAsync(() => ApplyAsync(appearance));
             }
         };
         body.Add(_apply);
@@ -783,9 +795,8 @@ public sealed class Sr5CareerSkillGroupReviewPage : NativePageBase
                 : string.Empty;
     }
 
-    private async Task ApplyAsync()
+    private async Task ApplyAsync(long appearance)
     {
-        long appearance = CaptureAppearanceGeneration();
         if (!_checkpoint.MatchesActionDraft(_draft)
             || !_checkpointAuthority.OwnsReviewed(_checkpoint))
         {
@@ -918,30 +929,34 @@ public sealed class Sr5CareerSkillGroupReceiptPage : NativePageBase
         body.Add(_durability);
         _acknowledge = NativeTheme.PrimaryButton(Text("Continue"));
         _acknowledge.AutomationId = "sr5-career-skill-group-receipt-acknowledge";
-        _acknowledge.Clicked += async (_, _) => await RunAsync(async () =>
+        _acknowledge.Clicked += async (_, _) =>
         {
-            if (!_checkpointAuthority.OwnsCurrentRunner(_checkpoint))
-            {
-                Refresh();
-                return;
-            }
             long appearance = CaptureAppearanceGeneration();
-            var removed = await Task.Run(() =>
+            if (!IsCurrentAppearanceGeneration(appearance)) return;
+            await RunAsync(async () =>
             {
-                bool success = _store.TryDeleteApplied(
-                    Sr5CareerSkillGroupCheckpointCas.From(_checkpoint), _receipt, out var failure);
-                return (Success: success, Blocker: failure);
+                if (!_checkpointAuthority.OwnsCurrentRunner(_checkpoint))
+                {
+                    Refresh();
+                    return;
+                }
+                var removed = await Task.Run(() =>
+                {
+                    bool success = _store.TryDeleteApplied(
+                        Sr5CareerSkillGroupCheckpointCas.From(_checkpoint), _receipt, out var failure);
+                    return (Success: success, Blocker: failure);
+                });
+                if (!IsCurrentAppearanceGeneration(appearance) || !_checkpointAuthority.OwnsCurrentRunner(_checkpoint))
+                    return;
+                string blocker = removed.Blocker;
+                if (!removed.Success)
+                {
+                    await DisplayAlertAsync(Text("Receipt remains pending"), blocker, Text("OK"));
+                    return;
+                }
+                await Navigation.PopToRootAsync();
             });
-            if (!IsCurrentAppearanceGeneration(appearance) || !_checkpointAuthority.OwnsCurrentRunner(_checkpoint))
-                return;
-            string blocker = removed.Blocker;
-            if (!removed.Success)
-            {
-                await DisplayAlertAsync(Text("Receipt remains pending"), blocker, Text("OK"));
-                return;
-            }
-            await Navigation.PopToRootAsync();
-        });
+        };
         body.Add(_acknowledge);
         if (NativeTheme.TechnicalDetailsEnabled)
         {

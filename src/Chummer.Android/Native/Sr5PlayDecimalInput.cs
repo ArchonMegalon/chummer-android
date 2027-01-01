@@ -13,6 +13,25 @@ internal static class Sr5PlayDecimalInput
     internal static bool TryParse(string? text, out decimal value)
         => decimal.TryParse(Normalize(text), NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out value);
 
+    internal static bool TryParseExact(string? text, out decimal value)
+    {
+        string? normalized = Normalize(text);
+        if (normalized is not null && decimal.TryParse(normalized, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out decimal parsed))
+        {
+            int point = normalized.IndexOf('.');
+            int scale = parsed.Scale;
+            // Parsing may reduce the scale to fit decimal's coefficient. Only discarded zeros are exact.
+            if (point < 0 || normalized.Length - point - 1 <= scale
+                || !normalized.AsSpan(point + 1 + scale).ContainsAnyExcept('0'))
+            {
+                value = parsed;
+                return true;
+            }
+        }
+        value = default;
+        return false;
+    }
+
     internal static bool TryParse(string? text, out decimal value, int maximumDecimalPlaces)
     {
         string? normalized = Normalize(text);

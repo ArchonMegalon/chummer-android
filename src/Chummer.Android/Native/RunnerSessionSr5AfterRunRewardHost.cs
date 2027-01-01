@@ -2,6 +2,12 @@ using Chummer.Contracts.Workspaces;
 
 namespace Chummer.Android.Native;
 
+internal interface ISr5AfterRunRewardMutationAdmission
+{
+    Task<IDisposable> AdmitMutationAsync(Sr5AfterRunRewardRunnerBinding expected, CancellationToken token);
+    string? ReadMutationBlocker(Sr5AfterRunRewardRunnerBinding expected);
+}
+
 /// <summary>
 /// Per-page selection and read-only presenter reload adapter over the real
 /// runner session. Owner identity is the existing local Career journal owner;
@@ -10,7 +16,7 @@ namespace Chummer.Android.Native;
 internal sealed class RunnerSessionSr5AfterRunRewardHost(
     RunnerSessionCoordinator coordinator,
     ISr5CareerCheckpointOwnerAuthority owner)
-    : ISr5AfterRunRewardRunnerAuthority, ISr5AfterRunRewardSavedRunnerRefresh
+    : ISr5AfterRunRewardRunnerAuthority, ISr5AfterRunRewardSavedRunnerRefresh, ISr5AfterRunRewardMutationAdmission
 {
     private readonly RunnerSessionCoordinator _coordinator = coordinator
         ?? throw new ArgumentNullException(nameof(coordinator));
@@ -19,6 +25,12 @@ internal sealed class RunnerSessionSr5AfterRunRewardHost(
 
     public Sr5AfterRunRewardRunnerBinding Current
         => _coordinator.CaptureAfterRunRewardBinding(_owner.CurrentOwnerId);
+
+    public Task<IDisposable> AdmitMutationAsync(Sr5AfterRunRewardRunnerBinding expected, CancellationToken token)
+        => _coordinator.AdmitAfterRunRewardMutationAsync(expected, token);
+
+    public string? ReadMutationBlocker(Sr5AfterRunRewardRunnerBinding expected)
+        => _coordinator.ReadAfterRunConditionTransferBlocker(_coordinator.State.DisplayOwnerContext, expected.WorkspaceId);
 
     public async Task ReloadAsync(CharacterWorkspaceId workspaceId, CancellationToken cancellationToken)
     {

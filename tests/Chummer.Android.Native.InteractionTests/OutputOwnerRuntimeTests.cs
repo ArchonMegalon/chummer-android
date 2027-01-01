@@ -9,6 +9,7 @@ internal static partial class AfterRunAuthorityHarness
 {
     public static async Task RunPdfRunnerRetryAsync(string contentRoot)
     {
+        RunPdfPublicationRecoveryCases();
         RunPdfHandoffCleanupCases();
         using var ui = new IssuedPageUiContext();
         await ui.RunAsync(async () =>
@@ -153,6 +154,238 @@ internal static partial class AfterRunAuthorityHarness
         }
         finally { Directory.Delete(root, recursive: true); }
         Console.WriteLine("PASS PDF chooser refusal cleanup, uncertain dispatch retention, exact bytes and path isolation.");
+    }
+
+    private static void RunPdfPublicationRecoveryCases()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "chummer-pdf-recovery-" + Guid.NewGuid().ToString("N"));
+        string published = Path.Combine(root, "published");
+        string evidence = Path.Combine(root, "private-evidence");
+        Directory.CreateDirectory(published);
+        Directory.CreateDirectory(evidence);
+        byte[] bytes = [0, 1, 2, 128, 254, 255];
+        var syncs = new List<string>();
+        void Sync(string directory) => syncs.Add(directory); // Acknowledgement ordering; no device fsync claim.
+        string Marker(string path) => Path.Combine(evidence, Path.GetFileName(path) + ".pending");
+        string NewPath() => Path.Combine(published,
+            CharacterPdfSharePolicy.RecoverablePublicationPrefix + Guid.NewGuid().ToString("N") + ".pdf");
+        Action? restoreUndispatched = null;
+        string Prepare(bool move = true)
+        {
+            string path = NewPath();
+            string partial = Path.Combine(root, "sheet.part");
+            File.WriteAllBytes(partial, bytes);
+            syncs.Clear();
+            restoreUndispatched = CharacterPdfSharePolicy.CreateUndispatchedPublicationEvidence(evidence, path, partial, Sync);
+            Require(syncs.SequenceEqual(new[] { root, evidence }), "Evidence was not acknowledged before publication.");
+            Require(!File.ReadAllText(Marker(path)).Contains(root, StringComparison.Ordinal),
+                "Private recovery evidence leaked a path.");
+            if (move) File.Move(partial, path);
+            return path;
+        }
+        void Recover(Action<string>? delete = null, string? active = null, string? handoff = null) =>
+            CharacterPdfSharePolicy.CleanupUndispatchedPublications(published, evidence, Sync, delete, active, handoff);
+        void Retained(string path) => Require(File.ReadAllBytes(path).SequenceEqual(bytes),
+            "Recovery changed a legacy, invalid, active or possibly shared publication.");
+        try
+        {
+            string legacy = Path.Combine(published, "character-sheet-" + Guid.NewGuid().ToString("N") + ".pdf");
+            File.WriteAllBytes(legacy, bytes);
+            // Even plausible evidence cannot opt a legacy filename into early removal.
+            File.WriteAllText(Marker(legacy), Path.GetFileName(legacy) + "\n"
+                + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)));
+            string unmarked = NewPath();
+            File.WriteAllBytes(unmarked, bytes);
+            DateTime retainedAt = File.GetLastWriteTimeUtc(unmarked);
+
+            string beforeMove = Prepare(move: false);
+            string originalEvidence = File.ReadAllText(Marker(beforeMove));
+            try
+            {
+                CharacterPdfSharePolicy.CreateUndispatchedPublicationEvidence(evidence, beforeMove,
+                    Path.Combine(root, "sheet.part"), Sync);
+                throw new InvalidOperationException("A publication identity reused its pending evidence.");
+            }
+            catch (IOException) { }
+            Require(File.ReadAllText(Marker(beforeMove)) == originalEvidence, "An identity collision replaced pending evidence.");
+            Recover();
+            Require(!File.Exists(Marker(beforeMove)) && File.Exists(Path.Combine(root, "sheet.part")),
+                "Pre-publication recovery must retire only its evidence, leaving private work to work cleanup.");
+
+            // Crash after rename: startup has no in-memory state, but retains exact proof.
+            string interrupted = Prepare();
+            syncs.Clear();
+            CharacterPdfSharePolicy.CleanupUndispatchedPublications(published, evidence, directory =>
+            {
+                Require(!File.Exists(interrupted) && File.Exists(Marker(interrupted)) == (directory == published),
+                    "Evidence retirement preceded acknowledgement of publication removal.");
+                Sync(directory);
+            }, path =>
+            {
+                Require(path == interrupted && File.Exists(Marker(path)), "Unlink lost its definite-undispatched proof.");
+                File.Delete(path);
+            });
+            Require(!File.Exists(interrupted) && !File.Exists(Marker(interrupted))
+                && syncs.SequenceEqual(new[] { published, evidence }),
+                "Interrupted publication was not durably removed before its evidence.");
+
+            // Cancellation/owner rejection followed by failed unlink must remain retryable.
+            for (int attempt = 0; attempt <= CharacterPdfSharePolicy.MaximumPendingFiles; attempt++)
+            {
+                string stale = Prepare();
+                bool workAttempted = false;
+                try
+                {
+                    CharacterPdfSharePolicy.CleanupFinishedExport(() => workAttempted = true, stale, false,
+                        () => Recover(_ => throw new IOException("Injected unlink failure.")));
+                    throw new InvalidOperationException("The injected unlink failure was lost.");
+                }
+                catch (IOException) { }
+                Require(workAttempted && File.Exists(stale) && File.Exists(Marker(stale)),
+                    "A failed unlink discarded recovery evidence.");
+                Recover();
+                Require(!File.Exists(stale) && !File.Exists(Marker(stale)), "Next admission did not retry cleanup.");
+            }
+            Require(Directory.GetFiles(published).Length == 2
+                && CharacterPdfSharePolicy.HasCapacity(2, 2 * bytes.Length),
+                "Repeated undispatched failures consumed the retained-publication allowance.");
+            string workFailure = Prepare();
+            try
+            {
+                CharacterPdfSharePolicy.CleanupFinishedExport(() => throw new IOException("Work cleanup failed."),
+                    workFailure, false, () => Recover());
+                throw new InvalidOperationException("The injected work failure was lost.");
+            }
+            catch (IOException) { }
+            Require(!File.Exists(workFailure), "Work cleanup failure prevented independent publication recovery.");
+
+            string syncFailure = Prepare();
+            try
+            {
+                CharacterPdfSharePolicy.CleanupUndispatchedPublications(published, evidence,
+                    directory => { if (directory == published) throw new IOException("Unlink not acknowledged."); });
+                throw new InvalidOperationException("The injected sync failure was lost.");
+            }
+            catch (IOException) { }
+            Require(!File.Exists(syncFailure) && File.Exists(Marker(syncFailure)),
+                "An unacknowledged unlink retired its evidence.");
+            Recover();
+            Require(!File.Exists(Marker(syncFailure)), "Interrupted cleanup could not finish on the next admission.");
+
+            string active = Prepare();
+            string handoff = Prepare();
+            Recover(active: active, handoff: handoff);
+            Retained(active);
+            Retained(handoff);
+            Recover();
+            Require(!File.Exists(active) && !File.Exists(handoff), "Excluded evidence was not usable after the lease ended.");
+
+            string staleOwner = Prepare();
+            bool staleAttempted = false;
+            int staleDispatches = 0;
+            try
+            {
+                CharacterPdfSharePolicy.DispatchChooser(() => staleDispatches++, ref staleAttempted,
+                    () => throw new OperationCanceledException());
+                throw new InvalidOperationException("A rejected owner reached dispatch.");
+            }
+            catch (OperationCanceledException) { }
+            Require(!staleAttempted && staleDispatches == 0 && File.Exists(Marker(staleOwner)),
+                "Pre-dispatch cancellation lost its definite-undispatched evidence.");
+            Recover();
+            Require(!File.Exists(staleOwner), "A rejected owner retained an undispatched publication.");
+
+            // Only a definitive chooser refusal may re-arm cleanup after disarm.
+            foreach (Exception? failure in new Exception?[] { null, new IOException("Uncertain dispatch."),
+                new CharacterPdfShareException(CharacterPdfShareFailure.ChooserUnavailable, "Chooser refused.") })
+            {
+                string path = Prepare();
+                bool attempted = false;
+                int dispatches = 0;
+                Exception? observed = null;
+                syncs.Clear();
+                try
+                {
+                    CharacterPdfSharePolicy.DispatchChooser(() =>
+                    {
+                        dispatches++;
+                        Require(attempted && !File.Exists(Marker(path)) && syncs.SequenceEqual(new[] { evidence }),
+                            "Dispatch preceded durable disarming.");
+                        if (failure is not null) throw failure;
+                    }, ref attempted, () => CharacterPdfSharePolicy.DisarmUndispatchedPublicationEvidence(evidence, path, Sync));
+                }
+                catch (Exception error) { observed = error; }
+                bool refused = failure is CharacterPdfShareException { Failure: CharacterPdfShareFailure.ChooserUnavailable };
+                Require(attempted == !refused && dispatches == 1 && ReferenceEquals(observed, failure),
+                    "Dispatch outcome was misclassified or retried.");
+                try
+                {
+                    CharacterPdfSharePolicy.CleanupFinishedExport(() => { }, path, attempted, () =>
+                    {
+                        restoreUndispatched!();
+                        Recover(_ => throw new IOException("Refusal cleanup interrupted."));
+                    });
+                }
+                catch (IOException) when (refused) { }
+                Require(File.Exists(Marker(path)) == refused, "Only a refused handoff may restore the cleanup marker.");
+                Recover();
+                if (refused) Require(!File.Exists(path), "Refused publication survived cleanup retry.");
+                else Retained(path);
+            }
+
+            string disarmFailure = Prepare();
+            bool dispatchAttempted = false;
+            int calls = 0;
+            try
+            {
+                CharacterPdfSharePolicy.DispatchChooser(() => calls++, ref dispatchAttempted,
+                    () => CharacterPdfSharePolicy.DisarmUndispatchedPublicationEvidence(evidence, disarmFailure,
+                        _ => throw new IOException("Disarm not acknowledged.")));
+                throw new InvalidOperationException("Unacknowledged disarming allowed dispatch.");
+            }
+            catch (IOException) { }
+            Require(!dispatchAttempted && calls == 0, "A disarm failure crossed the dispatch boundary.");
+            Recover();
+            Retained(disarmFailure); // Missing evidence means uncertainty, even before a known attempt.
+
+            string disarmedCrash = Prepare();
+            CharacterPdfSharePolicy.DisarmUndispatchedPublicationEvidence(evidence, disarmedCrash, Sync);
+            Recover();
+            Retained(disarmedCrash);
+
+            string invalid = Prepare();
+            File.WriteAllText(Marker(invalid), "../previous.pdf\n" + new string('0', 64));
+            string mismatched = Prepare();
+            string validEvidence = File.ReadAllText(Marker(mismatched));
+            File.WriteAllText(Marker(mismatched), validEvidence[..^64] + new string('0', 64));
+            string truncated = Prepare();
+            File.WriteAllText(Marker(truncated), string.Empty);
+            string oversized = Prepare();
+            File.WriteAllText(Marker(oversized), new string('A', 4096));
+            string rebound = Prepare();
+            File.WriteAllText(Marker(rebound), validEvidence);
+            string invalidDigest = Prepare();
+            string digestEvidence = File.ReadAllText(Marker(invalidDigest));
+            File.WriteAllText(Marker(invalidDigest), digestEvidence[..^64] + new string('?', 64));
+            Recover();
+            foreach (string path in new[] { legacy, unmarked, invalid, mismatched, truncated, oversized, rebound, invalidDigest }) Retained(path);
+            Require(File.GetLastWriteTimeUtc(unmarked) == retainedAt, "Recovery renewed an uncertain publication's lifetime.");
+            try
+            {
+                CharacterPdfSharePolicy.CreateUndispatchedPublicationEvidence(evidence, unmarked, unmarked, Sync);
+                throw new InvalidOperationException("Recovery evidence was recreated for an existing publication.");
+            }
+            catch (IOException) { }
+            Require(!File.Exists(Marker(unmarked)), "An identity collision armed early deletion.");
+
+            var now = DateTimeOffset.UtcNow;
+            File.SetLastWriteTimeUtc(disarmedCrash, (now - CharacterPdfSharePolicy.ShareRetention).UtcDateTime);
+            CharacterPdfSharePolicy.CleanupExpiredFiles(published, now, File.Delete);
+            Require(!File.Exists(disarmedCrash), "Disarmed publications lost normal expiry cleanup.");
+            Retained(legacy);
+        }
+        finally { Directory.Delete(root, recursive: true); }
+        Console.WriteLine("PASS PDF private recovery evidence, interrupted publication, failed cleanup, dispatch boundary and invalid-marker isolation.");
     }
 
     // The managed MAUI target has no platform announcer. Keep the actual page

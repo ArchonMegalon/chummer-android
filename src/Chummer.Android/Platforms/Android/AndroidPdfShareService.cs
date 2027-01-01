@@ -18,6 +18,7 @@ public sealed class AndroidPdfShareService : IAndroidPdfShareService
     private static string Root => Path.Combine(Context.FilesDir!.AbsolutePath, "character-pdf-share");
     private static string Work => Path.Combine(Root, "work");
     private static string Published => Path.Combine(Root, "published");
+    private static string Evidence => Path.Combine(Context.FilesDir!.AbsolutePath, "character-pdf-undispatched-v1");
     internal static string Authority => Context.PackageName + ".characterpdf";
 
     // Resolved with the startup coordinator. No resume/chooser-return cleanup.
@@ -43,11 +44,13 @@ public sealed class AndroidPdfShareService : IAndroidPdfShareService
         if (!await Admission.WaitAsync(0, cancellationToken))
             throw new CharacterPdfShareException(CharacterPdfShareFailure.Busy,
                 "Another PDF is still finishing. Please try again shortly.");
-        string id = "character-sheet-" + Guid.NewGuid().ToString("N");
+        string id = CharacterPdfSharePolicy.RecoverablePublicationPrefix + Guid.NewGuid().ToString("N");
         string jobDirectory = Path.Combine(Work, id);
         string partial = Path.Combine(jobDirectory, "sheet.part");
         string published = Path.Combine(Published, id + ".pdf");
         bool uncertainOrDispatched = false;
+        bool publicationOwned = false;
+        Action? restoreUndispatched = null;
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(TimeSpan.FromSeconds(60));
         CancellationToken token = deadline.Token;
@@ -103,11 +106,17 @@ public sealed class AndroidPdfShareService : IAndroidPdfShareService
             await Task.Run(() =>
             {
                 File.SetLastWriteTimeUtc(partial, DateTime.UtcNow);
+                restoreUndispatched = CharacterPdfSharePolicy.CreateUndispatchedPublicationEvidence(
+                    Evidence, published, partial, AndroidPrivateFileDurability.SyncDirectory);
                 File.Move(partial, published);
+                publicationOwned = true;
                 AndroidPrivateFileDurability.SyncDirectory(Published);
                 AndroidPrivateFileDurability.SyncDirectory(jobDirectory);
             }, token);
             await CheckAsync();
+            // The cache lease remains held. Never block the UI or owner lease on fsync.
+            await Task.Run(() => CharacterPdfSharePolicy.DisarmUndispatchedPublicationEvidence(
+                Evidence, published, AndroidPrivateFileDurability.SyncDirectory), token);
             return await MainThread.InvokeOnMainThreadAsync(() =>
             {
                 token.ThrowIfCancellationRequested();
@@ -131,8 +140,6 @@ public sealed class AndroidPdfShareService : IAndroidPdfShareService
                 // No await or queue between the final context check and native launch.
                 using var ownerLease = acquireOriginalOwnerLease();
                 if (ownerLease is null) throw new OperationCanceledException();
-                token.ThrowIfCancellationRequested();
-                if (!isOriginalContextCurrent()) throw new OperationCanceledException();
                 CharacterPdfSharePolicy.DispatchChooser(() =>
                 {
                     try { activity.StartActivity(chooser); }
@@ -141,7 +148,11 @@ public sealed class AndroidPdfShareService : IAndroidPdfShareService
                         throw new CharacterPdfShareException(CharacterPdfShareFailure.ChooserUnavailable,
                             "Return to the sheet and try sharing again.");
                     }
-                }, ref uncertainOrDispatched);
+                }, ref uncertainOrDispatched, () =>
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (!isOriginalContextCurrent()) throw new OperationCanceledException();
+                });
                 return true; // Chooser opened; delivery is neither observed nor claimed.
             });
         }
@@ -150,7 +161,13 @@ public sealed class AndroidPdfShareService : IAndroidPdfShareService
             try
             {
                 await Task.Run(() => CharacterPdfSharePolicy.CleanupFinishedExport(
-                    () => RemoveJobDirectory(jobDirectory), published, uncertainOrDispatched));
+                    () => RemoveJobDirectory(jobDirectory), published, uncertainOrDispatched || !publicationOwned,
+                    () =>
+                    {
+                        restoreUndispatched!();
+                        CharacterPdfSharePolicy.CleanupUndispatchedPublications(
+                            Published, Evidence, AndroidPrivateFileDurability.SyncDirectory);
+                    }));
             }
             catch (IOException) { /* Next admission retries cleanup before reserving bytes. */ }
             catch (UnauthorizedAccessException) { /* Capacity cleanup fails closed. */ }
@@ -188,8 +205,16 @@ public sealed class AndroidPdfShareService : IAndroidPdfShareService
         // Only called with Admission held, before creating a new job. No active
         // generation/current handoff can overlap this scan, even during startup.
         // Interrupted work was never shared and needs no grace period.
-        foreach (string file in Directory.EnumerateFiles(Work)) File.Delete(file);
-        foreach (string directory in Directory.EnumerateDirectories(Work)) RemoveJobDirectory(directory);
+        try
+        {
+            foreach (string file in Directory.EnumerateFiles(Work)) File.Delete(file);
+            foreach (string directory in Directory.EnumerateDirectories(Work)) RemoveJobDirectory(directory);
+        }
+        finally
+        {
+            CharacterPdfSharePolicy.CleanupUndispatchedPublications(
+                Published, Evidence, AndroidPrivateFileDurability.SyncDirectory);
+        }
         CharacterPdfSharePolicy.CleanupExpiredFiles(Published, DateTimeOffset.UtcNow, RetireExpiredFile);
     }
 

@@ -56,7 +56,9 @@ internal static partial class Checks
         await RetainedWeaponReads();
         await PerceptionWithoutEquipment();
         await DeferredFavorites();
+        await EquipmentRecoveryAndRefresh();
         await EquippedAmmunition();
+        await RollEquipmentCoherence();
         await ProductPanel();
         await ExplanationDetails();
         await ExplanationFrameFences();
@@ -277,7 +279,9 @@ internal static partial class Checks
         client.OnRead = () => ++reads;
         var panel = new Sr5LocalPlayPanel(coordinator);
         await panel.Open(frame);
-        Check(reads == 1, "Loaded totals require an equipment read even without a favorite.");
+        Check(reads == 0, "Opening the ammunition overview does not request equipment.");
+        await panel.ShowEquipment();
+        Check(reads == 1, "One explicit equipment request loads ammunition even without a favorite.");
         var ammo = Source(frame, client.Section).EquippedAmmunition(Pistol);
         Check(ammo.Select(w => w.AmmoRemaining).SequenceEqual([5, 0]),
             "Only equipped totals, including zero, with primary first.");
@@ -285,6 +289,80 @@ internal static partial class Checks
             && Source(frame, Weapons(Weapon(Pistol, "A"), Weapon(Pistol, "B")))
                 .EquippedAmmunition(Pistol).Count == 0,
             "Missing equipment or duplicate identities cannot publish ammunition.");
+    }
+
+    private static async Task RollEquipmentCoherence()
+    {
+        foreach (var change in new[] { "removed", "empty", "refused", "throw", "live", "perception" })
+        {
+            Preferences.Default.Data.Clear();
+            var original = Frame(Context());
+            var frame = original with { Snapshot = original.Snapshot with
+            {
+                Play = original.Snapshot.Play! with { Weapons =
+                [
+                    new(new(Sword, 1, Guid.Empty), "Sword", 4, null, [], null, "one"),
+                    new(new(Club, 1, Guid.Empty), "Club", 3, null, [], null, "two")
+                ] }
+            } };
+            var (coordinator, client) = Coordinator(frame);
+            var store = new Sr5QuickActionStore(key => Preferences.Default.Get<string?>(key, null),
+                (key, value) => Preferences.Default.Set(key, value));
+            var pins = Pins(Club) with { PrimaryPinned = change != "perception" };
+            Check(store.Write(frame.Context, pins, () => true), "Seed exact roll favorites.");
+            var panel = new Sr5LocalPlayPanel(coordinator);
+            await panel.Open(frame);
+            await panel.ShowEquipment();
+            Guid[] VisibleWeapons() => new Sr5QuickActionsSource(frame, panel.OverviewWeapons)
+                .EquippedAmmunition(Club).Select(item => item.Identity.WeaponId).ToArray();
+            Check(VisibleWeapons().SequenceEqual([Club, Sword]), "SETUP: both weapons are in the overview.");
+            int reads = 0, rolls = Sr5QuickDiceRollView.Calls;
+            client.OnRead = () =>
+            {
+                reads++;
+                if (change == "throw") throw new IOException("Controlled equipment refusal");
+            };
+            // Use a distinct snapshot object even when the live state is unchanged.
+            coordinator.FreshFrame = frame with { Snapshot = frame.Snapshot with { } };
+            if (change == "removed") client.Section = Weapons(Weapon(Sword, "Sword"));
+            if (change == "empty") client.Section = Weapons();
+            if (change == "refused") client.Section = null!;
+            if (change == "live") coordinator.FreshFrame = Frame(frame.Context, perception: 3);
+            var roll = panel.Button(change is "perception" or "live"
+                ? "sr5-quick-perception-roll" : "sr5-quick-primary-roll");
+            Check(roll.IsEnabled, "SETUP: selected roll must be available.");
+            roll.Tap();
+            await Wait(() => !panel.Views.Contains(roll));
+            Check(store.Read(frame.Context) == pins, "A fresh roll must not rewrite the saved pin.");
+            if (change == "perception")
+            {
+                panel.Button("sr5-quick-manage").Tap();
+                Check(reads == 0 && VisibleWeapons().SequenceEqual([Club, Sword]) && panel.Primary.SelectedIndex == 1
+                    && Sr5QuickDiceRollView.Calls == rolls + 1,
+                    "Perception without an equipment read keeps a matching overview and picker.");
+                continue;
+            }
+            Check(reads == 1, "A roll must not retry the equipment lookup.");
+            if (change == "live")
+            {
+                Check(!panel.OverviewObserved && VisibleWeapons().Length == 0 && Sr5QuickDiceRollView.Calls == rolls + 1
+                    && panel.Label("sr5-quick-perception-pool").Text.Contains("3"),
+                    "Fresh Perception can roll but a different Play observation must retire old fire controls.");
+                continue;
+            }
+            Check(Sr5QuickDiceRollView.Calls == rolls, "An unavailable primary must not roll.");
+            if (change is "empty" or "removed")
+            {
+                Check(panel.OverviewObserved && panel.OverviewWeapons is not null
+                    && VisibleWeapons().SequenceEqual(change == "empty" ? Array.Empty<Guid>() : new[] { Sword })
+                    && !panel.Button("sr5-quick-primary-roll").IsEnabled,
+                    "A verified roll inventory must also replace the overview and fire selection.");
+            }
+            else
+                Check(panel.OverviewWeapons is null && VisibleWeapons().Length == 0
+                    && !panel.Views.Any(v => v.AutomationId == "sr5-quick-primary-roll"),
+                    "A refused roll observation must retire the previous ammunition list without unpinning.");
+        }
     }
 
     private static async Task DeferredFavorites()
@@ -307,13 +385,16 @@ internal static partial class Checks
         var manage = panel.Button("sr5-quick-manage");
         manage.Tap();
         manage.Tap();
-        Check(reads == 1 && !manage.IsEnabled && manage.Description == manage.Text
-            && manage.Text == Sr5QuickActionsText.Text("Loading equipment…"), "Repeated Manage taps start one visible load.");
+        Check(reads == 1 && !panel.Views.Contains(manage)
+            && panel.Label("sr5-local-play-progress").Text == Sr5QuickActionsText.Text("Loading equipped weapons…"),
+            "Repeated Manage taps start one read and replace the old controls with visible progress.");
         panel.Leave();
         Check(client.LastToken.IsCancellationRequested, "Leaving the panel cancels the equipment read.");
         client.HoldRead = null;
-        await panel.Open(Frame(Context("runner-b")));
+        var next = panel.Open(Frame(Context("runner-b")));
+        Check(!next.IsCompleted, "Reopening joins the canceled equipment producer before displaying a successor.");
         hold.SetResult();
+        await next;
         Check(reads == 1 && !panel.Views.OfType<Picker>().Any() && Preferences.Default.Data.Count == 1,
             "A late read cannot open the previous runner's picker or write another favorite.");
         await panel.Open(frame);
@@ -327,8 +408,19 @@ internal static partial class Checks
         panel.Primary.SelectedIndex = 1;
         panel.Button("sr5-quick-primary-pin").Tap();
         await panel.Open(frame);
+        Check(reads == 3 && panel.Label("sr5-quick-primary-pool").Text == Sr5QuickActionsText.EquipmentHint(false)
+            && !panel.Views.Any(v => v.AutomationId == "sr5-quick-primary-roll"),
+            "The saved pin waits for equipment without reporting it missing or offering an unverified roll.");
+        var perception = panel.Button("sr5-quick-perception-roll");
+        int rolls = Sr5QuickDiceRollView.Calls;
+        perception.Tap();
+        await Wait(() => panel.Button("sr5-quick-perception-roll") != perception);
+        Check(reads == 3 && Sr5QuickDiceRollView.Calls == rolls + 1
+            && panel.Label("sr5-quick-primary-pool").Text == Sr5QuickActionsText.EquipmentHint(false),
+            "An unrelated Perception roll must not force a pinned weapon read.");
+        await panel.ShowEquipment();
         Check(reads == 4 && panel.Label("sr5-quick-primary-pool").Text.Contains("Club"),
-            "A pinned primary still loads once on reopen.");
+            "The explicit read resolves the exact saved primary once.");
         panel.Button("sr5-quick-manage").Tap();
         Check(reads == 4 && panel.Primary.SelectedIndex == 1, "Managing reuses only this frame's loaded choices.");
         await panel.Open(frame, pending: new object());
@@ -349,6 +441,47 @@ internal static partial class Checks
             "Empty equipment is explained without an inactive picker.");
     }
 
+    private static async Task EquipmentRecoveryAndRefresh()
+    {
+        Preferences.Default.Data.Clear();
+        var frame = Frame(Context());
+        var (coordinator, client) = Coordinator(frame);
+        var store = new Sr5QuickActionStore(key => Preferences.Default.Get<string?>(key, null),
+            (key, value) => Preferences.Default.Set(key, value));
+        Check(store.Write(frame.Context, Pins(Club), () => true),
+            "Seed an exact primary pin.");
+        var panel = new Sr5LocalPlayPanel(coordinator);
+        await panel.Open(frame);
+        int reads = 0;
+        client.OnRead = () => { reads++; throw new IOException("Synthetic read failure"); };
+        await panel.ShowEquipment();
+        Check(reads == 1 && panel.Label("sr5-quick-primary-pool").Text == Sr5QuickActionsText.EquipmentHint(true)
+            && panel.Button("sr5-quick-primary-pin").IsEnabled && store.Read(frame.Context).PrimaryWeaponId == Club,
+            "An unavailable read keeps the pin and offers retry or unpin.");
+        client.OnRead = () => reads++;
+        var held = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        panel.Recover = () => held.Task;
+        var pending = panel.ShowEquipment();
+        Check(!pending.IsCompleted && reads == 2 && !panel.Views.OfType<Button>().Any(),
+            "Equipment cannot publish before the recovery check returns.");
+        coordinator.RefreshEquipment();
+        held.SetResult();
+        await pending;
+        Check(panel.Label("sr5-quick-primary-pool").Text == Sr5QuickActionsText.EquipmentHint(false)
+            && !panel.Views.Any(v => v.AutomationId == "sr5-quick-primary-roll"),
+            "A same-frame workspace refresh invalidates the pending observation.");
+        panel.Recover = null;
+        await panel.ShowEquipment();
+        Check(reads == 3 && panel.Label("sr5-quick-primary-pool").Text.Contains("Club"),
+            "A fresh user request recovers the pinned weapon.");
+        client.Section = Weapons();
+        await panel.ShowEquipment();
+        Check(reads == 4 && !panel.Button("sr5-quick-primary-roll").IsEnabled
+            && panel.Views.OfType<Label>().Any(l => l.Text == Sr5QuickActionsText.Text(
+                "The selected weapon is no longer equipped or available. Choose a primary weapon.")),
+            "A successfully loaded inventory can establish that a pinned weapon is missing.");
+    }
+
     private static async Task ProductPanel()
     {
         Preferences.Default.Data.Clear(); Sr5QuickDiceRollView.Calls = 0;
@@ -366,6 +499,7 @@ internal static partial class Checks
         panel.Button("sr5-quick-primary-pin").Tap();
         Check(panel.Label("sr5-quick-primary-pool").Text.Contains("Club") && panel.Label("sr5-quick-primary-pool").Text.Contains("5"), "user-selected second weapon rendered");
         var reopened = new Sr5LocalPlayPanel(coordinator); await reopened.Open(frame);
+        await reopened.ShowEquipment();
         Check(reopened.Label("sr5-quick-primary-pool").Text.Contains("Club"), "product reopen restores exact primary");
         var other = Frame(Context("runner-b")); await reopened.Open(other);
         Check(!reopened.Views.OfType<Button>().Any(v => v.AutomationId == "sr5-quick-primary-roll"), "product runner B has no runner A favorite");
@@ -502,6 +636,7 @@ internal static partial class Checks
             string? detail = null;
             var panel = new Sr5LocalPlayPanel(coordinator, (_, text) => { detail = text; return Task.CompletedTask; });
             await panel.Open(reviewed);
+            if (kind == Sr5QuickActionKind.PrimaryWeapon) await panel.ShowEquipment();
             string id = kind == Sr5QuickActionKind.Perception ? "sr5-quick-perception" : "sr5-quick-primary";
             string total = panel.Label(id + "-pool").Text;
             bool canRoll = panel.Button(id + "-roll").IsEnabled;
@@ -549,6 +684,22 @@ internal static partial class Checks
         Check(Sr5QuickActionsText.Text("Perception", new("de")) == "Wahrnehmung", "German action label");
         Check(Sr5QuickActionsText.Text("Perception", new("es")) == "Percepción", "Spanish action label");
         Check(Sr5QuickActionsText.Text("Perception", new("en")) == "Perception", "English action label");
+        foreach (var (culture, label, progress) in new[]
+        {
+            ("en-GB", "Show equipped weapons", "Loading equipped weapons…"),
+            ("de-AT", "Ausgerüstete Waffen anzeigen", "Ausgerüstete Waffen werden geladen…"),
+            ("es-MX", "Mostrar armas equipadas", "Cargando armas equipadas…")
+        })
+        {
+            string Localize(string key) => Sr5QuickActionsText.Text(key, new(culture));
+            Check(Localize("Show equipped weapons") == label, culture + " equipment button");
+            Check(Localize("Loading equipped weapons…") == progress, culture + " equipment progress");
+            foreach (string hint in new[] { "Equipment could not be loaded. Tap Show equipped weapons to try again.",
+                "Equipped weapons have not been loaded. Tap Show equipped weapons." })
+            {
+                Check(Localize(hint).Contains(label, StringComparison.Ordinal), culture + " hint names the displayed button");
+            }
+        }
         foreach (var source in new[] { "Favorites", "Choose primary weapon", "Why {0}?", "Pin {0}", "Unpin {0}",
             "Loading equipment…", "Checking dice pool…", "Checking dice pool… {0} s", "Equipment could not be loaded. Try again.", "No equipped weapons available.",
             "The current pool is unknown.", "The current pool is zero. Use the advanced dice and Edge flow.",

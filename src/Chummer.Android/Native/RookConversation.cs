@@ -235,7 +235,7 @@ public static class RookLocalGroundedResponder
         string normalized = question.Trim().ToLowerInvariant();
 
         if (string.Equals(snapshot.BuildMethod, CharacterCreationBuildMethods.LifeModules, StringComparison.Ordinal)
-            && ContainsAny(normalized, "life module", "life-module", "module", "karma flow")
+            && ContainsAny(normalized, "life module", "life modules", "module", "modules", "karma flow")
             && snapshot.Steps.FirstOrDefault(candidate => string.Equals(
                 candidate.StepId,
                 CharacterCreationWizardStepIds.LifeModules,
@@ -248,34 +248,58 @@ public static class RookLocalGroundedResponder
                 + BlockerSentence(lifeModuleStage.Blockers));
         }
 
-        CharacterCreationBudgetState? budget = snapshot.Budgets.FirstOrDefault(candidate =>
-            Mentions(normalized, candidate.BudgetId) || Mentions(normalized, candidate.Label));
-        if (budget is not null)
+        if (ContainsAny(normalized,
+            "subtype", "subtypes", "subtpyes", "sub-type", "sub-types", "variant", "variants",
+            "metavariant", "metavariants", "unterart", "unterarten", "varianten", "metavarianten",
+            "subtypen")
+            || MatchPositions(NormalizeName(normalized, hyphenAliases: false), "heritage d").Any()
+            || (ContainsAny(normalized, "elf", "elves", "elfen")
+                && ContainsAny(normalized, "types", "kinds", "arten")))
+        {
+            return Prefix(CreationFlowStrings.Format("Priority.Heritage.Rook.VariantGuidance",
+                "For Heritage subtypes and variants, open {0} for this draft, then the Heritage family chooser ({1}) and use its {2}. "
+                + "A base Heritage row does not establish a variant's availability or why it is blocked. "
+                + "For families with no available choices, use {3} on that chooser.",
+                WizardStrings.Get("Priority.PageTitle", "Priorities"),
+                WizardStrings.Get("Priority.DetailPage.ChooseHeritage", "Choose heritage"),
+                CreationFlowStrings.Get("Priority.Heritage.Rook.Ask", "Ask Rook · Why these choices?"),
+                CreationFlowStrings.Get("Priority.Heritage.Rook.BlockedFamilies", "Ask Rook · Explain unavailable families")));
+        }
+
+        Subject[] subjects = ResolveSubjects(snapshot, normalized);
+        if (subjects.Length > 1)
+        {
+            return Prefix("Please choose one exact subject: " + string.Join("; ", subjects.Select(candidate =>
+                $"{candidate.Label} ({candidate.Kind}, id: {candidate.Id}"
+                + (candidate.StepId is null ? ")" : $", step: {candidate.StepId})"))) + ".");
+        }
+
+        Subject? subject = subjects.SingleOrDefault();
+        if (subject?.Value is CharacterCreationBudgetState budget)
         {
             return Prefix(BudgetSentence(budget));
         }
 
-        CharacterCreationLegalOption? option = snapshot.LegalOptionsByStep.Values
-            .SelectMany(static options => options)
-            .FirstOrDefault(candidate =>
-                Mentions(normalized, candidate.OptionId) || Mentions(normalized, candidate.Label));
-        if (option is not null)
+        if (subject?.Value is CharacterCreationLegalOption option)
         {
             string availability = option.IsEnabled
-                ? "It is currently legal."
-                : $"It is currently disabled: {DisableReason(option)}.";
+                ? $"It is currently enabled in step {subject.StepId} for this draft."
+                : $"It is currently disabled in step {subject.StepId}: {DisableReason(option)}.";
             string costs = option.Costs.Count == 0
                 ? "No projected budget cost is attached."
                 : "Projected costs: " + string.Join(
                     ", ",
                     option.Costs.Select(cost =>
-                        $"{Format(cost.Delta)} {cost.Unit} from {Humanize(cost.BudgetId)}")) + ".";
-            return Prefix($"{option.Label}: {availability} {costs}");
+                        $"{Format(cost.Delta)} {cost.Unit} from {cost.BudgetId}")) + ".";
+            string source = string.IsNullOrWhiteSpace(option.SourceId) ? string.Empty : $" Source: {option.SourceId}.";
+            if (option.SourcePage is { } page)
+            {
+                source += $" Page: {page.ToString(CultureInfo.InvariantCulture)}.";
+            }
+            return Prefix($"{option.Label} ({option.OptionId}): {availability} {costs}{source}");
         }
 
-        CharacterCreationWizardStageState? stage = snapshot.Steps.FirstOrDefault(candidate =>
-            Mentions(normalized, candidate.StepId) || Mentions(normalized, candidate.Label));
-        if (stage is not null)
+        if (subject?.Value is CharacterCreationWizardStageState stage)
         {
             string next = stage.LegalNextStepIds.Count == 0
                 ? "No legal next stage is projected from it."
@@ -291,7 +315,8 @@ public static class RookLocalGroundedResponder
                 + TipSentence(snapshot, stage));
         }
 
-        if (ContainsAny(normalized, "block", "why", "finish", "complete", "legal"))
+        if (ContainsAny(normalized, "block", "blocked", "blocker", "blockers", "blocking",
+            "why", "finish", "complete", "completion", "legal"))
         {
             return Prefix(BlockerSentence(snapshot.CompletionBlockers));
         }
@@ -359,17 +384,16 @@ public static class RookLocalGroundedResponder
 
     private static string DisableReason(CharacterCreationLegalOption option)
     {
-        if (string.IsNullOrWhiteSpace(option.DisableReasonKey))
-        {
-            return "the local rules projection did not provide a reason";
-        }
+        string reason = string.IsNullOrWhiteSpace(option.DisableReasonKey)
+            ? "the local rules projection did not provide a reason"
+            : option.DisableReasonKey;
 
         if (option.DisableReasonArguments.Count == 0)
         {
-            return Humanize(option.DisableReasonKey);
+            return reason;
         }
 
-        return Humanize(option.DisableReasonKey)
+        return reason
             + " ("
             + string.Join(", ", option.DisableReasonArguments.Select(static pair => $"{pair.Key}={pair.Value}"))
             + ")";
@@ -404,16 +428,60 @@ public static class RookLocalGroundedResponder
         return "Grounded tip: review the projected blockers before continuing.";
     }
 
-    private static bool Mentions(string question, string value)
+    private sealed record Subject(string Kind, string Id, string Label, string? StepId, object Value);
+
+    private sealed record SubjectMatch(Subject Subject, int Start, int Length);
+
+    private static Subject[] ResolveSubjects(CharacterCreationWizardSnapshot snapshot, string question)
     {
-        string normalizedValue = value.Trim().ToLowerInvariant();
-        return normalizedValue.Length > 0
-            && (question.Contains(normalizedValue, StringComparison.Ordinal)
-                || question.Contains(normalizedValue.Replace('-', ' '), StringComparison.Ordinal));
+        IEnumerable<Subject> subjects = snapshot.Budgets.Select(budget =>
+                new Subject("budget", budget.BudgetId, budget.Label, null, budget))
+            .Concat(snapshot.LegalOptionsByStep.SelectMany(step => step.Value.Select(option =>
+                new Subject("option", option.OptionId, option.Label, step.Key, option))))
+            .Concat(snapshot.Steps.Select(stage =>
+                new Subject("stage", stage.StepId, stage.Label, null, stage)));
+        string text = NormalizeName(question);
+        SubjectMatch[] matches = subjects.SelectMany(subject =>
+                MatchPositions(text, subject.Id).Concat(MatchPositions(text, subject.Label))
+                    .Select(match => new SubjectMatch(subject, match.Start, match.Length)))
+            .ToArray();
+
+        // A complete name owns its span: "High Elf" must not also select "Elf".
+        // An additional mention elsewhere still counts as a separate subject.
+        return matches.Where(match => !matches.Any(other =>
+                other.Length > match.Length && other.Start <= match.Start
+                && other.Start + other.Length >= match.Start + match.Length))
+            .Select(match => match.Subject).Distinct().ToArray();
     }
 
+    private static IEnumerable<(int Start, int Length)> MatchPositions(string question, string value)
+    {
+        string name = NormalizeName(value);
+        if (name.Count(char.IsLetterOrDigit) < 2)
+        {
+            yield break;
+        }
+
+        for (int start = question.IndexOf(name, StringComparison.Ordinal); start >= 0;
+            start = question.IndexOf(name, start + 1, StringComparison.Ordinal))
+        {
+            int end = start + name.Length;
+            if ((start == 0 || !IsNameCharacter(question[start - 1]))
+                && (end == question.Length || !IsNameCharacter(question[end])))
+            {
+                yield return (start, name.Length);
+            }
+        }
+    }
+
+    private static bool IsNameCharacter(char value) => char.IsLetterOrDigit(value) || value == '_';
+
+    private static string NormalizeName(string value, bool hyphenAliases = true)
+        => string.Join(" ", (hyphenAliases ? value.Replace('-', ' ') : value).ToLowerInvariant()
+            .Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+
     private static bool ContainsAny(string value, params string[] candidates)
-        => candidates.Any(candidate => value.Contains(candidate, StringComparison.Ordinal));
+        => candidates.Any(candidate => MatchPositions(NormalizeName(value), candidate).Any());
 
     private static string Prefix(string text) => $"{FallbackLabel}. {text}";
 

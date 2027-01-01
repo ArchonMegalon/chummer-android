@@ -1162,6 +1162,11 @@ public sealed class Sr5AfterRunSettlementReviewPage : NativePageBase
                     return (Began: false, Saved: _checkpoint,
                         Pending: (Sr5AfterRunSettlementCheckpointStore.PendingApply?)null,
                         Blocker: Text("The selected runner changed. Reopen After Run for the current saved runner."));
+                if (Coordinator.ReadAfterRunConditionTransferBlocker(
+                        Coordinator.State.DisplayOwnerContext, _draft.WorkspaceId) is { } transferBlocker)
+                    return (Began: false, Saved: _checkpoint,
+                        Pending: (Sr5AfterRunSettlementCheckpointStore.PendingApply?)null,
+                        Blocker: transferBlocker);
                 bool began = _store.TryBeginApplyForDispatch(expected, out var saved, out var pending, out var failure);
                 return (Began: began, Saved: saved, Pending: pending, Blocker: failure);
             });

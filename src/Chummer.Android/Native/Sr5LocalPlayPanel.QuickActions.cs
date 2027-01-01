@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Chummer.Application.Workspaces;
 using Chummer.Contracts.Characters;
 using Chummer.Presentation.Overview;
 using Q = Chummer.Android.Native.Sr5QuickActionsText;
@@ -11,68 +12,214 @@ internal sealed partial class Sr5LocalPlayPanel
         key => Preferences.Default.Get<string?>(key, null),
         (key, value) => Preferences.Default.Set(key, value));
     private readonly Sr5QuickRollGate _quickRoll = new();
+    private sealed record OpeningEquipment(Sr5LocalPlayFrame Frame, long Epoch,
+        Chummer.Presentation.IPlayEquipmentDisplay Display);
+    private OpeningEquipment? _openingEquipment;
+
+    private void ClearOpeningEquipment() => Interlocked.Exchange(ref _openingEquipment, null)?.Display.Dispose();
+
+    private Chummer.Presentation.IPlayEquipmentDisplay? TakeOpeningEquipment(Sr5LocalPlayFrame frame, long epoch)
+    {
+        var pending = Interlocked.Exchange(ref _openingEquipment, null);
+        if (pending is null) return null;
+        if (ReferenceEquals(pending.Frame, frame) && pending.Epoch == epoch) return pending.Display;
+        pending.Display.Dispose();
+        return null;
+    }
+
+    private WorkspaceAmmunitionPreviewDisplay? _equipmentPreview;
     private CharacterWeaponsSection? _quickWeapons;
     private Sr5LocalPlayContext? _quickWeaponsContext;
     private Sr5QuickActionsSource? _quickFreshSource;
-    private Sr5LocalPlayFrame? _quickFreshForFrame;
+    private Sr5LocalPlayFrame? _quickObservationFrame;
+    private long? _quickObservationEpoch;
     private bool _manageQuickFavorites;
-    private CancellationTokenSource? _quickChoiceRead;
     private CancellationTokenSource? _quickRollRead;
+    private TaskCompletionSource? _quickReadFinished;
     private Action? _quickRollReleased;
     private bool _quickExplanationBusy;
     private string? _quickNotice;
     private Sr5QuickRangedReview? _quickRangedReview;
 
-    private void CancelQuickReads()
+    // A refresh can replace the observed data without changing the visible
+    // character, revision or Play frame. Retire derived rolls with their source.
+    private void ClearQuickObservation()
     {
-        var choices = _quickChoiceRead;
-        var roll = _quickRollRead;
-        _quickChoiceRead = null;
-        _quickRollRead = null;
-        _quickRollReleased = null;
-        choices?.Cancel();
-        roll?.Cancel();
-    }
-
-    private async Task LoadQuickActionWeaponsAsync(Sr5LocalPlayPresenter presenter, CancellationToken token)
-    {
-        CancelQuickReads();
-        _manageQuickFavorites = false;
+        Interlocked.Exchange(ref _equipmentPreview, null)?.Dispose();
+        _quickObservationEpoch = null;
         _quickWeapons = null;
         _quickWeaponsContext = null;
         _quickFreshSource = null;
-        _quickFreshForFrame = null;
+        _quickObservationFrame = null;
         _quickRangedReview = null;
-        if (presenter.Screen.Pending is not null || presenter.Screen.Frame is not { } frame || !presenter.IsCurrent(frame)) return;
+    }
+
+    private bool HasEquipmentObservation(Sr5LocalPlayFrame frame) =>
+        ReferenceEquals(_quickObservationFrame, frame) && _quickWeaponsContext == frame.Context
+            && _quickObservationEpoch == coordinator.EquipmentWorkspaceEpoch;
+
+    // Synthetic failure probes replace only this observation; production uses the coordinator.
+    internal Func<Sr5LocalPlayContext, Func<bool>, CancellationToken, Task<CharacterWeaponsSection?>>?
+        ReadEquipmentForTest { get; set; }
+
+    private void CancelQuickReads()
+    {
+        var roll = _quickRollRead;
+        _quickRollRead = null;
+        _quickRollReleased = null;
+        roll?.Cancel();
+    }
+
+    private Button EquipmentOverviewButton(Sr5LocalPlayPresenter presenter, Sr5LocalPlayFrame frame)
+    {
+        var button = QuickButton(Q.Text("Show equipped weapons"), "sr5-local-play-equipment-load");
+        long generation = _renderGeneration;
+        long appearance = _appearance;
+        button.Clicked += async (_, _) => await RequestEquipmentAsync(presenter, frame, generation, appearance);
+        return button;
+    }
+
+    private async Task RequestEquipmentAsync(Sr5LocalPlayPresenter presenter, Sr5LocalPlayFrame frame,
+        long generation, long appearance, bool manageFavorites = false)
+    {
+        // Do not cancel another optional observation just to start this one.
+        if (!_visible || _openingPlay || _working || !_recoveryReady || _recoveryBlock is not null
+            || _appearance != appearance || _renderGeneration != generation
+            || _equipmentLifetime is not null || !_equipmentRead.IsCompleted
+            || _armorResistanceLifetime is not null || _quickRollRead is not null
+            || _quickRoll.IsBusy || _quickExplanationBusy || presenter.IsBusy
+            || !ReferenceEquals(_presenter, presenter) || !ReferenceEquals(presenter.Screen.Frame, frame)
+            || presenter.Screen.Pending is not null || presenter.Screen.CommittedActionSnapshot is not null
+            || !presenter.IsCurrent(frame) || Capture() != frame.Context) return;
+        var read = _equipmentRead = ReadOverviewEquipmentAsync(presenter, frame, manageFavorites);
+        try { await read; }
+        finally
+        {
+            if (ReferenceEquals(_equipmentRead, read)) _equipmentRead = Task.CompletedTask;
+        }
+    }
+
+    private async Task ReadOverviewEquipmentAsync(Sr5LocalPlayPresenter presenter, Sr5LocalPlayFrame frame, bool manageFavorites)
+    {
+        var appearanceLifetime = _appearanceLifetime;
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(appearanceLifetime?.Token ?? CancellationToken.None);
+        _equipmentLifetime = lifetime;
+        long appearance = _appearance;
+        var owner = _admission;
+        long? generation = null;
+        long workspaceEpoch = coordinator.EquipmentWorkspaceEpoch;
+        bool observed = false;
+        WorkspaceAmmunitionPreviewDisplay? preview = null;
+        CharacterWeaponsSection? weapons = null;
+        bool Current() => !lifetime.IsCancellationRequested && _visible && !_openingPlay
+            && _appearance == appearance && _admission == owner && _renderGeneration == generation
+            && ReferenceEquals(_appearanceLifetime, appearanceLifetime)
+            && ReferenceEquals(_equipmentLifetime, lifetime) && ReferenceEquals(_presenter, presenter)
+            && ReferenceEquals(presenter.Screen.Frame, frame) && presenter.Screen.Pending is null
+            && presenter.Screen.CommittedActionSnapshot is null
+            && _recoveryReady && _recoveryBlock is null && presenter.IsCurrent(frame) && Capture() == frame.Context
+            && coordinator.EquipmentWorkspaceEpoch == workspaceEpoch;
         try
         {
-            // A runner with no loaded totals and no pinned weapon has no
-            // equipment to render. Manage favorites can still request the list.
-            if (frame.Snapshot.Play?.Weapons is not { Count: > 0 }
-                && !_quickFavorites.Read(frame.Context).PrimaryPinned) return;
-            var weapons = await coordinator.ReadQuickActionWeaponsAsync(frame.Context,
-                () => _visible && ReferenceEquals(_presenter, presenter) && presenter.IsCurrent(frame), token);
-            if (token.IsCancellationRequested || !_visible || !ReferenceEquals(_presenter, presenter)
-                || !presenter.IsCurrent(frame)) return;
-            _quickWeapons = weapons;
+            await RunPanelActionAsync(async () =>
+            {
+                // The wrapper has rendered its busy view and joined prior reads.
+                // Its exactRender fence also covers the interval before this callback.
+                generation = _renderGeneration;
+                if (!Current()) return;
+                ClearQuickObservation();
+                try
+                {
+                    if (ReadEquipmentForTest is { } readEquipment)
+                        weapons = await readEquipment(frame.Context, Current, lifetime.Token);
+                    else
+                    {
+                        using var opening = TakeOpeningEquipment(frame, workspaceEpoch);
+                        weapons = await coordinator.ReadQuickActionWeaponsAsync(frame.Context, Current, lifetime.Token, opening);
+                        if (weapons is not null)
+                        {
+                            using var offer = opening?.TakeAmmunitionPreview();
+                            preview = offer?.OpenDisplay();
+                        }
+                    }
+                }
+                catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { return; }
+                catch (Exception error) when (error is IOException or InvalidDataException or InvalidOperationException
+                    or UnauthorizedAccessException or JsonException or OperationCanceledException)
+                { /* Publish unavailable only after the same recovery and view checks. */ }
+                observed = Current();
+            }, readOnly: true, exactRender: true, progressText: Q.Text("Loading equipped weapons…"),
+                publishObservation: () =>
+            {
+                // Equipment never admits actions. The wrapper's recovery check
+                // must join after the producer and before any result is published.
+                if (!observed || !Current()) return;
+                Interlocked.Exchange(ref _equipmentPreview, preview)?.Dispose();
+                preview = null;
+                _quickWeapons = weapons;
+                _quickWeaponsContext = frame.Context;
+                _quickObservationFrame = frame;
+                _quickObservationEpoch = workspaceEpoch;
+                if (manageFavorites && weapons is not null) _manageQuickFavorites = true;
+                _quickNotice = null;
+            }, observationToken: lifetime.Token);
+        }
+        finally
+        {
+            preview?.Dispose();
+            if (ReferenceEquals(_equipmentLifetime, lifetime)) _equipmentLifetime = null;
+            // Departure and reappearance join this task, never cancellation alone.
+            if (lifetime.IsCancellationRequested) presenter.ClearHistoricalCastingResult();
+        }
+    }
+
+    private void PublishRollObservation(Sr5LocalPlayFrame frame, long epoch, Sr5QuickActionsSource fresh,
+        bool readWeapons, bool samePlay)
+    {
+        if (_quickObservationEpoch != epoch || !ReferenceEquals(_quickObservationFrame, frame))
+            ClearQuickObservation();
+
+        // Favorites can use their fresh frame immediately. The overview and fire
+        // controls belong to the presenter's original frame until Play is reloaded.
+        if (!samePlay || readWeapons) Interlocked.Exchange(ref _equipmentPreview, null)?.Dispose();
+        if (!samePlay)
+        {
+            _quickWeapons = null;
+            _quickWeaponsContext = null;
+        }
+        else if (readWeapons)
+        {
+            // A refused read is unavailable, an empty inventory is authoritative.
+            _quickWeapons = fresh.Weapons;
             _quickWeaponsContext = frame.Context;
         }
-        catch (Exception e) when (e is IOException or InvalidDataException or InvalidOperationException or UnauthorizedAccessException or JsonException)
-        { /* Equipment and ammo availability fail closed; skill pools remain independent. */ }
+        _quickObservationEpoch = epoch;
+        _quickObservationFrame = frame;
+        _quickFreshSource = !readWeapons && samePlay && _quickWeaponsContext == frame.Context
+            ? fresh with { Weapons = _quickWeapons }
+            : fresh;
     }
 
     private void RenderQuickActions(Sr5LocalPlayPresenter presenter)
     {
         CancelQuickReads();
+        if (_openingPlay || _recoveryBlock is not null) return;
         if (presenter.Screen.Frame is not { } frame || !presenter.IsCurrent(frame)
             || presenter.Screen.Pending is not null) return;
         long generation = _renderGeneration;
-        bool OwnsView() => _visible && generation == _renderGeneration && ReferenceEquals(_presenter, presenter);
-        bool Current() => _visible && !_working && !_quickExplanationBusy && !presenter.IsBusy && generation == _renderGeneration
+        long appearance = _appearance;
+        long workspaceEpoch = coordinator.EquipmentWorkspaceEpoch;
+        bool OwnsView() => _visible && generation == _renderGeneration && ReferenceEquals(_presenter, presenter)
+            && coordinator.EquipmentWorkspaceEpoch == workspaceEpoch;
+        bool ReadCurrent() => _visible && !_openingPlay && _recoveryBlock is null
+            && !_working && !_quickExplanationBusy && !presenter.IsBusy && generation == _renderGeneration
             && ReferenceEquals(_presenter, presenter) && presenter.IsCurrent(frame)
-            && presenter.Screen.Pending is null && Capture() == frame.Context;
-        var source = ReferenceEquals(_quickFreshForFrame, frame) && _quickFreshSource is { } freshSource
-            ? freshSource : new Sr5QuickActionsSource(frame, _quickWeaponsContext == frame.Context ? _quickWeapons : null);
+            && presenter.Screen.Pending is null && Capture() == frame.Context
+            && coordinator.EquipmentWorkspaceEpoch == workspaceEpoch;
+        bool Current() => !HasAuxiliaryRead && ReadCurrent();
+        var source = _quickObservationEpoch == workspaceEpoch && ReferenceEquals(_quickObservationFrame, frame)
+            && _quickFreshSource is { } freshSource
+            ? freshSource : new Sr5QuickActionsSource(frame, HasEquipmentObservation(frame) ? _quickWeapons : null);
         body.Add(NativeTheme.Eyebrow(Q.Text("Favorites")));
         body.Add(NativeTheme.Body(Q.Text("Rolls do not spend ammunition or Edge and do not apply damage."), NativeTheme.Muted));
         Sr5QuickActionFavorites favorites;
@@ -90,51 +237,11 @@ internal sealed partial class Sr5LocalPlayPanel
         var manage = QuickButton(Q.Text(_manageQuickFavorites ? "Done" : empty ? "Choose primary weapon" : "Manage favorites"), "sr5-quick-manage");
         manage.Clicked += async (_, _) =>
         {
-            if (!Current() || _quickRoll.IsBusy || _quickChoiceRead is not null) return;
+            if (!Current() || _quickRoll.IsBusy) return;
             if (!_manageQuickFavorites && source.Weapons is null)
             {
-                using var read = new CancellationTokenSource();
-                _quickChoiceRead = read;
-                string original = manage.Text;
-                manage.IsEnabled = false;
-                manage.Text = Q.Text("Loading equipment…");
-                SemanticProperties.SetDescription(manage, manage.Text);
-                bool StillHere() => !read.IsCancellationRequested && ReferenceEquals(_quickChoiceRead, read)
-                    && Current() && !_quickRoll.IsBusy;
-                CharacterWeaponsSection? choices = null;
-                try
-                {
-                    choices = await coordinator.ReadQuickActionWeaponsAsync(frame.Context, StillHere, read.Token);
-                }
-                catch (OperationCanceledException) when (read.IsCancellationRequested) { return; }
-                catch (Exception e) when (e is IOException or InvalidDataException or InvalidOperationException
-                    or UnauthorizedAccessException or JsonException or OperationCanceledException)
-                { /* Keep saved favorites unchanged and allow an explicit retry. */ }
-                finally
-                {
-                    if (ReferenceEquals(_quickChoiceRead, read))
-                    {
-                        _quickChoiceRead = null;
-                        if (OwnsView())
-                        {
-                            manage.Text = original;
-                            SemanticProperties.SetDescription(manage, original);
-                            manage.IsEnabled = true;
-                        }
-                    }
-                }
-                if (read.IsCancellationRequested || !Current() || _quickRoll.IsBusy) return;
-                if (choices is null)
-                {
-                    _quickNotice = "Equipment could not be loaded. Try again.";
-                    Render();
-                    return;
-                }
-                _quickWeapons = choices;
-                _quickWeaponsContext = frame.Context;
-                if (ReferenceEquals(_quickFreshForFrame, frame))
-                    _quickFreshSource = source with { Weapons = choices };
-                _quickNotice = null;
+                await RequestEquipmentAsync(presenter, frame, generation, appearance, manageFavorites: true);
+                return;
             }
             _manageQuickFavorites = !_manageQuickFavorites;
             Render();
@@ -143,6 +250,11 @@ internal sealed partial class Sr5LocalPlayPanel
         if (!_manageQuickFavorites && !empty) return;
         if (!favorites.PerceptionPinned) PinControl(Sr5QuickActionKind.Perception);
         if (!_manageQuickFavorites) return;
+        if (source.Weapons is null)
+        {
+            body.Add(NativeTheme.Body(Q.EquipmentHint(attempted: true), NativeTheme.Muted));
+            return;
+        }
         var choices = source.EquippedWeapons;
         if (choices.Count == 0)
         {
@@ -195,6 +307,17 @@ internal sealed partial class Sr5LocalPlayPanel
 
         void Card(Sr5QuickActionKind kind)
         {
+            // The pin survives a cold opening or a refused read. Only a
+            // successful inventory read can establish that a weapon is gone.
+            if (kind == Sr5QuickActionKind.PrimaryWeapon && source.Weapons is null)
+            {
+                _quickRangedReview = null;
+                var hint = NativeTheme.Body(Q.EquipmentHint(HasEquipmentObservation(frame)), NativeTheme.Muted);
+                hint.AutomationId = "sr5-quick-primary-pool";
+                body.Add(hint);
+                PinControl(kind);
+                return;
+            }
             if (kind == Sr5QuickActionKind.PrimaryWeapon && source.RangedOptions(favorites) is { } options
                 && favorites.PrimaryWeaponId is { } weaponId)
             {
@@ -224,10 +347,12 @@ internal sealed partial class Sr5LocalPlayPanel
                 _quickRollReleased += () => { if (Current()) roll.IsEnabled = true; };
             roll.Clicked += async (_, _) =>
             {
-                if (!Current() || !action.CanRoll || _quickRoll.IsBusy) return;
+                if (HasAuxiliaryRead || !OwnsView() || _openingPlay || _working || _quickExplanationBusy
+                    || presenter.IsBusy || _recoveryBlock is not null || !action.CanRoll || _quickRoll.IsBusy) return;
                 using var read = new CancellationTokenSource();
                 _quickRollRead = read;
-                bool StillHere() => !read.IsCancellationRequested && Current();
+                var finished = _quickReadFinished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                bool StillHere() => !read.IsCancellationRequested && ReadCurrent();
                 roll.IsEnabled = false;
                 roll.Text = Q.Text("Checking dice pool…");
                 SemanticProperties.SetDescription(roll, roll.Text);
@@ -236,20 +361,35 @@ internal sealed partial class Sr5LocalPlayPanel
                 string? refusal = null;
                 try
                 {
+                    // Join the existing observation before any live frame
+                    // capture. The roll gate still checks exact authority below.
+                    if (waitForSavedDamageRead is not null) await waitForSavedDamageRead(read.Token);
                     bool rolled = await _quickRoll.RollAsync(StillHere, async () =>
                     {
+                        bool readWeapons = kind == Sr5QuickActionKind.PrimaryWeapon
+                            || (source.Weapons is not null && (favorites.PrimaryPinned || _manageQuickFavorites));
                         var fresh = await coordinator.ReadQuickActionsAsync(frame.Context, StillHere, read.Token,
-                            includeEquipment: kind == Sr5QuickActionKind.PrimaryWeapon || favorites.PrimaryPinned || _manageQuickFavorites);
+                            includeEquipment: readWeapons);
                         if (!StillHere()) return null;
                         if (fresh is null)
                         {
-                            if (action.RangedWeapon is not null) _quickRangedReview = null;
+                            ClearQuickObservation();
                             return null;
                         }
+                        // A roll may have observed a different live Play projection at the
+                        // same saved revision. Never attach that inventory to old fire actions.
+                        bool samePlay = (!readWeapons && _quickWeapons is null) || ReferenceEquals(frame, fresh.Frame)
+                            || await Task.Run(() => new Sr5QuickActionsSource(frame, null).ReviewKey
+                                == new Sr5QuickActionsSource(fresh.Frame, null).ReviewKey, read.Token);
+                        if (!StillHere()) return null;
                         var latest = _quickFavorites.Read(frame.Context);
-                        if (latest != favorites) return null;
-                        _quickFreshSource = fresh;
-                        _quickFreshForFrame = frame;
+                        if (!StillHere()) return null;
+                        if (latest != favorites)
+                        {
+                            ClearQuickObservation();
+                            return null;
+                        }
+                        PublishRollObservation(frame, workspaceEpoch, fresh, readWeapons, samePlay);
                         if (action.RangedWeapon is not null && (reviewed is null || _quickRangedReview != reviewed
                             || fresh.ReviewKey != reviewed.Key))
                         {
@@ -271,15 +411,37 @@ internal sealed partial class Sr5LocalPlayPanel
                 }
                 catch (OperationCanceledException) { }
                 catch (Exception e) when (e is IOException or InvalidOperationException or UnauthorizedAccessException or JsonException)
-                { if (!read.IsCancellationRequested && OwnsView()) _quickNotice = "The runner or rules changed. Reload Play before rolling."; }
+                {
+                    if (!read.IsCancellationRequested && OwnsView())
+                    {
+                        ClearQuickObservation();
+                        _quickNotice = "The runner or rules changed. Reload Play before rolling.";
+                    }
+                }
                 finally
                 {
-                    wait.Cancel();
-                    if (ReferenceEquals(_quickRollRead, read)) _quickRollRead = null;
-                    var release = _quickRollReleased;
-                    _quickRollReleased = null;
-                    release?.Invoke();
-                    await feedback;
+                    try
+                    {
+                        wait.Cancel();
+                        if (ReferenceEquals(_quickRollRead, read)) _quickRollRead = null;
+                        await feedback;
+                    }
+                    finally
+                    {
+                        // A successor's Current() rejects clicks while this
+                        // read is outstanding. Release its button only after
+                        // retiring our own read, never another operation's.
+                        Action? release = null;
+                        if (ReferenceEquals(_quickReadFinished, finished))
+                        {
+                            _quickReadFinished = null;
+                            release = _quickRollReleased;
+                            _quickRollReleased = null;
+                        }
+                        finished.TrySetResult();
+                        release?.Invoke();
+                        RenderAfterAuxiliaryRead(appearance);
+                    }
                 }
                 // Retire this button even if the shared UI completed synchronously.
                 if (!read.IsCancellationRequested && OwnsView()) Render();

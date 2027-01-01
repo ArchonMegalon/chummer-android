@@ -1643,6 +1643,7 @@ Plan de entrenamiento: {4}</value></data>
   <data name="Checking original purchase receipt…" xml:space="preserve"><value>Comprobando el recibo de la compra original…</value></data>
   <data name="Reviewing purchase cost…" xml:space="preserve"><value>Revisando el coste de la compra…</value></data>
   <data name="Updating gear shop…" xml:space="preserve"><value>Actualizando la tienda de equipo…</value></data>
+  <data name="Base unit cost: {0} Nuyen" xml:space="preserve"><value>Coste base por unidad: {0} Nuyen</value></data>
   <data name="Quoted cost: {0} Nuyen" xml:space="preserve"><value>Coste presupuestado: {0} Nuyen</value></data>
   <data name="Projected Nuyen after purchase: {0}" xml:space="preserve"><value>Nuyen previstos tras la compra: {0}</value></data>
   <data name="Gear purchase saved." xml:space="preserve"><value>Compra de equipo guardada.</value></data>
@@ -2039,11 +2040,15 @@ Fuente: {4}</value>
   <data name="Loading armor and damage resistance…" xml:space="preserve"><value>Cargando armadura y resistencia al daño…</value></data>
   <data name="Armor and damage resistance unavailable" xml:space="preserve"><value>Armadura y resistencia al daño no disponibles</value></data>
   <data name="Review {0}" xml:space="preserve"><value>Revisar {0}</value></data>
+  <data name="{0} · {1} · {2} round · {3} → {4}" xml:space="preserve"><value>{0} · {1} · {2} cartucho · {3} → {4}</value></data>
   <data name="{0} · {1} · {2} rounds · {3} → {4}" xml:space="preserve"><value>{0} · {1} · {2} cartuchos · {3} → {4}</value></data>
+  <data name="{0}: {1} round loaded" xml:space="preserve"><value>{0}: {1} cartucho cargado</value></data>
   <data name="{0}: {1} rounds loaded" xml:space="preserve"><value>{0}: {1} cartuchos cargados</value></data>
-  <data name="{0}: {1} loose / {2} total rounds" xml:space="preserve"><value>{0}: {1} sueltos / {2} cartuchos en total</value></data>
+  <data name="{0}: {1} loose / {2} total round" xml:space="preserve"><value>{0}: sin cargar {1} / {2} cartucho en total</value></data>
+  <data name="{0}: {1} loose / {2} total rounds" xml:space="preserve"><value>{0}: sin cargar {1} / {2} cartuchos en total</value></data>
+  <data name="{0}: {1} → {2} round loaded" xml:space="preserve"><value>{0}: {1} → {2} cartucho cargado</value></data>
   <data name="{0}: {1} → {2} rounds loaded" xml:space="preserve"><value>{0}: {1} → {2} cartuchos cargados</value></data>
-  <data name="{0}: {1} → {2} loose rounds · {3} → {4} total rounds" xml:space="preserve"><value>{0}: {1} → {2} cartuchos sueltos · {3} → {4} cartuchos en total</value></data>
+  <data name="{0}: loose rounds {1} → {2} · total {3} → {4}" xml:space="preserve"><value>{0}: cartuchos sueltos {1} → {2} · total {3} → {4}</value></data>
   <data name="Ammunition custody" xml:space="preserve"><value>Inventario de munición</value></data>
   <data name="No legal transfer is available. Reload needs compatible equipped inventory and free capacity; unload needs loaded rounds." xml:space="preserve"><value>No hay transferencias válidas disponibles. Recargar requiere munición compatible equipada y capacidad libre; descargar requiere cartuchos cargados.</value></data>
   <data name="Weapon, ammunition and transfer" xml:space="preserve"><value>Arma, munición y transferencia</value></data>
@@ -2055,6 +2060,7 @@ Fuente: {4}</value>
   <data name="drum" xml:space="preserve"><value>cargador de tambor</value></data>
   <data name="belt" xml:space="preserve"><value>cinta de munición</value></data>
   <data name="feed" xml:space="preserve"><value>alimentación</value></data>
+  <data name="{0}: {1} round ({2})" xml:space="preserve"><value>{0}: {1} cartucho ({2})</value></data>
   <data name="{0}: {1} rounds ({2})" xml:space="preserve"><value>{0}: {1} cartuchos ({2})</value></data>
   <data name="Unload to original inventory" xml:space="preserve"><value>Descargar al inventario original</value></data>
   <data name="Load/top up" xml:space="preserve"><value>Cargar / completar</value></data>
@@ -2092,6 +2098,7 @@ Fuente: {4}</value>
   <data name="Cancel ammunition review" xml:space="preserve"><value>Cancelar revisión de munición</value></data>
   <data name="Confirm reviewed ammunition action" xml:space="preserve"><value>Confirmar acción de munición revisada</value></data>
   <data name="Durable local play is unavailable in this build." xml:space="preserve"><value>El juego local persistente no está disponible en esta versión.</value></data>
+  <data name="Checking ammunition… Nothing has been applied." xml:space="preserve"><value>Comprobando la munición… Aún no se ha aplicado ningún cambio.</value></data>
   <data name="Loading, reviewing or applying local play… Saved requests remain available for recovery." xml:space="preserve"><value>Cargando, revisando o aplicando el juego local… Las solicitudes guardadas siguen disponibles para recuperarlas.</value></data>
   <data name="Mounted ammunition is unavailable for this saved loadout. Reload and check the ammunition diagnostics; the attack test does not spend rounds." xml:space="preserve"><value>La munición montada no está disponible para este equipo guardado. Vuelve a cargarlo y revisa el diagnóstico de munición; la prueba de ataque no gasta cartuchos.</value></data>
   <data name="Other actions remain locked until the original request is resolved. No automatic retry or remote acknowledgement is implied." xml:space="preserve"><value>Las demás acciones siguen bloqueadas hasta resolver la solicitud original. Esto no implica un reintento automático ni una confirmación remota.</value></data>
@@ -2423,6 +2430,9 @@ Estado: {6}
   </data>
   <data name="Working… Your request and any saved result are retained." xml:space="preserve">
     <value>En curso… Se conservan tu solicitud y cualquier resultado guardado.</value>
+  </data>
+  <data name="Reviewed condition in the unconfirmed save" xml:space="preserve">
+    <value>Estado revisado en el guardado sin confirmar</value>
   </data>
   <data name="Reload to check the original saved result." xml:space="preserve">
     <value>Recarga para comprobar el resultado original guardado.</value>
@@ -5799,6 +5809,7 @@ Coste de {3} Karma · Saldo previsto de {4} Karma</value></data>
   <data name="You can go back and reopen Qualities to check the saved result. Checking does not apply the change again." xml:space="preserve"><value>Puedes volver atrás y abrir Cualidades de nuevo para comprobar el resultado guardado. La comprobación no vuelve a aplicar el cambio.</value></data>
   <data name="Back to Qualities" xml:space="preserve"><value>Volver a Cualidades</value></data>
   <data name="Check the original calendar save" xml:space="preserve"><value>Comprobar el guardado original del calendario</value></data>
+  <data name="The check couldn't confirm your Play save. Your review is still here. Do not save these changes again." xml:space="preserve"><value>La comprobación no pudo confirmar si se guardaron los cambios de la partida. Se conserva tu revisión. No vuelvas a guardar estos cambios.</value></data>
   <data name="Your Play save is unconfirmed. Check the original result. Do not save these changes again." xml:space="preserve"><value>El guardado de Play no está confirmado. Comprueba el resultado original. No vuelvas a guardar estos cambios.</value></data>
   <data name="Play condition saved. Review natural recovery below." xml:space="preserve"><value>Estado de Play guardado. Revisa la recuperación natural más abajo.</value></data>
   <data name="Core and Home damage saved. Recovery is unavailable for this runner." xml:space="preserve"><value>Daño del núcleo y del hogar guardado. La recuperación no está disponible para este runner.</value></data>
@@ -5854,4 +5865,9 @@ Coste de {3} Karma · Saldo previsto de {4} Karma</value></data>
   <data name="Lifestyle" xml:space="preserve"><value>Estilo de vida</value></data>
   <data name="Source" xml:space="preserve"><value>Fuente</value></data>
   <data name="Save this SR5 runner to view recorded changes." xml:space="preserve"><value>Guarda este runner SR5 para consultar los cambios registrados.</value></data>
+  <data name="Chummer could not verify that this review can be dismissed. Check the original save result." xml:space="preserve"><value>Chummer no pudo verificar si se puede descartar esta revisión. Comprueba el resultado del guardado original.</value></data>
+  <data name="Chummer could not confirm dismissal. Check the current review before continuing." xml:space="preserve"><value>Chummer no pudo confirmar que se descartara la revisión. Comprueba la revisión actual antes de continuar.</value></data>
+  <data name="Chummer can dismiss this review only if it verifies the save never reached storage. Live Play changes stay on this device." xml:space="preserve"><value>Chummer solo puede descartar esta revisión si comprueba que no se guardó nada. Los cambios de la partida se conservan en este dispositivo.</value></data>
+  <data name="Check and dismiss unsaved review" xml:space="preserve"><value>Comprobar y descartar la revisión sin guardar</value></data>
+  <data name="Unsaved review dismissed. Your live Play changes are ready to review again." xml:space="preserve"><value>Se descartó la revisión sin guardar. Puedes volver a revisar los cambios de la partida.</value></data>
 </root>

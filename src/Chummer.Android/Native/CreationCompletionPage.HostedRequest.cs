@@ -89,6 +89,10 @@ public sealed partial class CreationCompletionPage
                     ? "completion.android.preference-access" : "completion.android.preference-unavailable"];
                 return null;
             }
+            // A current verified read resolves only earlier preference-read feedback.
+            // Keep unrelated blockers when declined consent restores the editable form.
+            _blockers = _blockers.Where(code => code is not
+                ("completion.android.preference-access" or "completion.android.preference-unavailable")).ToArray();
             if (preference.Preference is not { Enabled: true })
             {
                 OriginalRequestOnly = true;

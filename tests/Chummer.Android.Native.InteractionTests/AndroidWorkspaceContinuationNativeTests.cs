@@ -957,9 +957,10 @@ internal static partial class AfterRunAuthorityHarness
         foreach (bool cancel in new[] { false, true })
             await RunNativeContinuationPostcommitAsync(contentRoot, cancel);
         await RunNativeContinuationActivationOwnerAsync(contentRoot);
+        await RunNativeAmendmentRestoreBeforeConfirmRestartAsync(contentRoot);
         await RunOnlineRunnerReviewCasesAsync(contentRoot);
         await RunAndroidCatalogSequencingCasesAsync(contentRoot);
-        Console.WriteLine("PASS 14 actual native/Core continuation review, restore, receipt, sequencing and owner cases");
+        Console.WriteLine("PASS 15 actual native/Core continuation review, restore, receipt, sequencing and owner cases");
     }
 
     public static async Task RunOnlineRunnerReviewCasesAsync(string contentRoot)
@@ -1881,6 +1882,91 @@ internal static partial class AfterRunAuthorityHarness
         Console.WriteLine("PASS native routing rejects live-owner mismatch while genuine old-owner presenter state awaits rebind");
     }
 
+    private static async Task RunNativeAmendmentRestoreBeforeConfirmRestartAsync(string contentRoot)
+    {
+        using var issuer = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var configuration = new WorkspaceOriginTrustConfiguration("native-pre-confirm-recovery-fixture",
+            Convert.ToBase64String(issuer.ExportSubjectPublicKeyInfo()), AndroidPrivateFileDurability.SyncDirectory);
+        await using var fixture = await NativeContinuationFixture.CreateAsync(contentRoot,
+            recoveryConfiguration: configuration);
+        var originalOwner = fixture.Owner;
+        const string decision = "preserve-local-and-adopt-incoming/v1";
+        var workspace = fixture.Exported.Snapshot.Workspace;
+        var binding = new WorkspacePrivateRuleSourceClosureBinding(WorkspacePrivateRuleSourceClosureBinding.SchemaV2,
+            fixture.Owner.Owner.NormalizedValue, fixture.Id, workspace.ContentRevision, workspace.SavedRevision,
+            fixture.Exported.SnapshotDigest, "sha256:" + new string('a', 64), 1, 1024, 0)
+            { CurrentEnvironmentDigest = "sha256:" + new string('b', 64) };
+        var transfer = new WorkspaceRuleEnvironmentTransfer(WorkspaceRuleEnvironmentTransfer.SchemaV1, binding, 4096);
+        Guid operation = Guid.NewGuid();
+        // Match Core's unprefixed admission digest. Only closure and environment digests use sha256:.
+        string admission = new string('c', 64);
+        string before = fixture.TargetBytes();
+        var local = new FileWorkspaceStore(fixture.Runtime.StateDirectory).Get(fixture.Owner.Owner, fixture.Id).Value;
+        Require(local is { ContentRevision: 2, SavedRevision: 1 } && local.LocalHistory?.LastRestore is null,
+            "The isolated crash-cut fixture must start with a real dirty local runner and no restore proof.");
+
+        // Model the durable Android boundary only: no rule review, amendment
+        // authorization or Core ConfirmAsync has been issued for these identities.
+        // The synthetic closure is never downloaded or admitted as rule content.
+        var journal = new AndroidRuleEnvironmentTransferJournal(fixture.Runtime.StateDirectory);
+        journal.RecordRestore(fixture.Owner, transfer, operation, admission, decision);
+        var original = journal.ReadRestore(fixture.Owner, fixture.Id)!;
+        int privateRequests = 0;
+        fixture.Account.PrivateContinuationResponse = (_, _) =>
+        {
+            Interlocked.Increment(ref privateRequests);
+            throw new InvalidOperationException("A saved amendment decision cannot authorize a private source request.");
+        };
+        await fixture.RestartRestoreRecoveryAsync(contentRoot);
+        Require(fixture.Owner.IsValid && fixture.Owner.Owner == originalOwner.Owner,
+            "Restart recovery must remain in the original account's workspace partition.");
+        Require(fixture.Account.Owner.Capture() == fixture.Owner
+            && fixture.Runtime.Services.GetRequiredService<IOwnerContextAccessor>() is IOwnerContextLeaseAccessor liveOwners
+            && liveOwners.Capture() == fixture.Owner
+            && fixture.Runtime.Coordinator.State.Session.OwnerContext == fixture.Owner,
+            "Restart recovery must use the current account, runtime and session owner stamp.");
+        var restarted = new AndroidRuleEnvironmentTransferJournal(fixture.Runtime.StateDirectory);
+        Require(restarted.ReadRestore(fixture.Owner, fixture.Id) == original && original.Decision == decision
+            && fixture.TargetBytes() == before,
+            "Restart did not retain the exact pre-confirm amendment operation and decision.");
+        string? selectedWorkspace = fixture.Runtime.Coordinator.State.WorkspaceId?.Value;
+
+        var proof = await fixture.RecoveryRules!.RecoverAsync(fixture.Owner, fixture.Id, operation, admission, default);
+        Require(proof.Outcome == WorkspaceContinuationRestoreOutcome.RecoveryProofMissing
+            && proof.Receipt is null && proof.RuleUpdate is null,
+            "The real client must forward missing Core proof without inventing amendment progress or authority. "
+            + $"Outcome={proof.Outcome}; ownerCurrent={fixture.Account.Owner.Capture() == fixture.Owner}; "
+            + $"ruleUpdateState={proof.RuleUpdate?.State.ToString() ?? "None"}; "
+            + $"receiptPresent={proof.Receipt is not null}; ruleUpdatePresent={proof.RuleUpdate is not null}.");
+        int lists = fixture.Account.SignedLists;
+        int statuses = fixture.Account.SignedStatuses;
+        int groups = fixture.Account.SignedGroupLists;
+        fixture.Account.OfflineContinuation = true;
+        for (int attempt = 0; attempt < 2; attempt++)
+        {
+            await fixture.Runtime.Coordinator.CheckSavedRestoresAsync();
+            Require(await fixture.Runtime.Coordinator.ReviewOnlineAsync(fixture.Character) is null,
+                "A pending amendment with missing proof silently admitted a replacement review.");
+            Require(await fixture.Runtime.Coordinator.OpenOnlineAsync(fixture.Character) is null,
+                "A pending amendment with missing proof inferred activation authority.");
+            Require(new AndroidRuleEnvironmentTransferJournal(fixture.Runtime.StateDirectory)
+                    .ReadRestore(fixture.Owner, fixture.Id) == original
+                && fixture.TargetBytes() == before,
+                "Missing proof retired/replaced the original amendment fence or changed the local branch.");
+            Require(new FileWorkspaceStore(fixture.Runtime.StateDirectory).List(fixture.Owner.Owner).Count == 1,
+                "Missing proof silently created a replacement or preserved branch.");
+        }
+        Require(fixture.ResumeOriginalMissingTargetCalls == 0,
+            "A pre-confirm amendment attempted missing-target resume during restart or recovery retries.");
+        Require(fixture.Account.SignedLists == lists && fixture.Account.SignedStatuses == statuses
+            && fixture.Account.SignedGroupLists == groups && fixture.Account.OfflineContinuationRequests == 0
+            && fixture.Account.UnexpectedContinuationWrites == 0 && privateRequests == 0,
+            "Recovery of a pre-confirm amendment automatically dispatched account or continuation work.");
+        Require(fixture.Runtime.Coordinator.State.WorkspaceId?.Value == selectedWorkspace,
+            "A saved amendment decision alone selected or activated the unconfirmed runner.");
+        Console.WriteLine("PASS restarted pre-confirm amendment retains original pending identity and local branch without proof, dispatch or replacement review");
+    }
+
     private sealed class NativeContinuationFixture : IAsyncDisposable
     {
         private readonly DirectoryInfo _sourceDirectory = Directory.CreateTempSubdirectory("android-native-continuation-source-");
@@ -1890,23 +1976,33 @@ internal static partial class AfterRunAuthorityHarness
         internal WorkspaceContinuationExport Exported { get; private set; } = null!;
         internal CharacterWorkspaceId Id => Exported.Snapshot.Workspace.Id;
         internal AndroidOnlineCharacter Character { get; private set; } = null!;
+        private DirectoryInfo? _recoveryDirectory;
+        private WorkspaceOriginTrustConfiguration? _recoveryConfiguration;
+        private int _resumeOriginalMissingTargetCalls;
+        internal int ResumeOriginalMissingTargetCalls => Volatile.Read(ref _resumeOriginalMissingTargetCalls);
+        internal IOwnerBoundWorkspaceRuleEnvironmentClient? RecoveryRules { get; private set; }
 
-        internal static async Task<NativeContinuationFixture> CreateAsync(string contentRoot, bool preloadRoster = true)
+        internal static async Task<NativeContinuationFixture> CreateAsync(string contentRoot, bool preloadRoster = true,
+            WorkspaceOriginTrustConfiguration? recoveryConfiguration = null)
         {
             var fixture = new NativeContinuationFixture();
             try
             {
                 await fixture.Account.LinkAsync("subject", "native-continuation-A");
                 fixture.Owner = fixture.Account.Owner.Capture();
-                fixture.Runtime = new NativeRewardRuntime(contentRoot, linkedOwners: fixture.Account.Owner,
-                    creationBootstrap: true, accountService: fixture.Account.Service);
+                fixture._recoveryConfiguration = recoveryConfiguration;
+                if (recoveryConfiguration is not null)
+                    fixture._recoveryDirectory = Directory.CreateTempSubdirectory("android-native-restore-restart-");
+                fixture.Runtime = fixture.CreateRuntime(contentRoot);
                 await fixture.Runtime.Coordinator.InitializeAsync();
                 // Finish the genuine deferred account hydration before the
                 // synchronous Core Bootstrap lease competes with credential IO.
                 if (typeof(RunnerSessionCoordinator).GetField("_accountInitialization",
                         BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(fixture.Runtime.Coordinator) is Task startup)
                     await startup.WaitAsync(TimeSpan.FromSeconds(10));
-                var source = new FileWorkspaceStore(fixture._sourceDirectory.FullName);
+                var source = recoveryConfiguration is null
+                    ? new FileWorkspaceStore(fixture._sourceDirectory.FullName)
+                    : (FileWorkspaceStore)fixture.Runtime.Services.GetRequiredService<IWorkspaceStore>();
                 IServiceProvider services = fixture.Runtime.Services;
                 var bootstrap = new OwnerBoundCharacterCreationBootstrapService(new CharacterCreationBootstrapService(source,
                     services.GetRequiredService<IRulesetWorkspaceCodecResolver>(),
@@ -1942,10 +2038,36 @@ internal static partial class AfterRunAuthorityHarness
                     && fixture.Runtime.Coordinator.State.Session.OwnerContext == fixture.Owner
                     && !fixture.Runtime.Coordinator.State.IsDirty && fixture.Account.SignedLists > 0,
                     "The real signed catalog did not publish into the actual original-owner native session.");
-                fixture.AssertNoTarget();
+                if (recoveryConfiguration is null) fixture.AssertNoTarget();
                 return fixture;
             }
             catch { await fixture.DisposeAsync(); throw; }
+        }
+
+        private NativeRewardRuntime CreateRuntime(string contentRoot)
+            => new(contentRoot, linkedOwners: Account.Owner, creationBootstrap: true, accountService: Account.Service,
+                retainedRuleSources: _recoveryConfiguration is not null,
+                retainedStateDirectory: _recoveryDirectory?.FullName, originTrustConfiguration: _recoveryConfiguration,
+                ruleEnvironmentsFactory: _recoveryConfiguration is null ? null : services => RecoveryRules =
+                    NativeRecoveryResumeSpy.Wrap(
+                        new WorkspaceRuleEnvironmentClient(services.GetRequiredService<IWorkspaceStore>(), Account.Owner,
+                            services.GetRequiredService<ICharacterSourceDataResolver>(), services.GetRequiredService<ICharacterFileQueries>()),
+                        () => Interlocked.Increment(ref _resumeOriginalMissingTargetCalls)));
+
+        internal async Task RestartRestoreRecoveryAsync(string contentRoot)
+        {
+            Require(_recoveryDirectory is not null, "Restart requires an isolated retained fixture directory.");
+            await Runtime.DisposeAsync();
+            Runtime = CreateRuntime(contentRoot);
+            await InitializeReceivedAmendedRuntimeAsync(Runtime);
+            await Runtime.Coordinator.RefreshLinkedDataAsync();
+            // Hydration may replace the stamp even for the same account. Keep
+            // the account partition fixed, then use its current lease identity.
+            var currentOwner = Account.Owner.Capture();
+            Require(currentOwner.IsValid && currentOwner.Owner == Owner.Owner,
+                "Restart changed the recovery fixture's account partition.");
+            Owner = currentOwner;
+            Character = Runtime.Coordinator.OnlineCharacters.Single(item => item.WorkspaceId == Id.Value);
         }
 
         internal async Task<NativeWorkspaceContinuationReview> ReviewAsync()
@@ -1985,6 +2107,46 @@ internal static partial class AfterRunAuthorityHarness
             if (Runtime is not null) await Runtime.DisposeAsync();
             Account.Dispose();
             _sourceDirectory.Delete(recursive: true);
+            _recoveryDirectory?.Delete(recursive: true);
+        }
+    }
+
+    // Keep the resume capability visible to the coordinator while forwarding every
+    // call, including RecoverAsync, to the real client. The fixture owns the count
+    // so replacing the client on restart cannot reset the observation.
+    public interface INativeRecoveryRuleEnvironmentClient : IOwnerBoundWorkspaceRuleEnvironmentClient,
+        IOwnerBoundWorkspaceRuleEnvironmentResumeClient
+    {
+    }
+
+    public class NativeRecoveryResumeSpy : DispatchProxy
+    {
+        private IOwnerBoundWorkspaceRuleEnvironmentClient _inner = null!;
+        private Action _onResume = null!;
+
+        internal static IOwnerBoundWorkspaceRuleEnvironmentClient Wrap(
+            IOwnerBoundWorkspaceRuleEnvironmentClient inner, Action onResume)
+        {
+            Require(inner is IOwnerBoundWorkspaceRuleEnvironmentResumeClient,
+                "The real recovery client must support missing-target resume for this regression.");
+            var client = Create<INativeRecoveryRuleEnvironmentClient, NativeRecoveryResumeSpy>();
+            var spy = (NativeRecoveryResumeSpy)client;
+            spy._inner = inner;
+            spy._onResume = onResume;
+            return client;
+        }
+
+        protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
+        {
+            ArgumentNullException.ThrowIfNull(targetMethod);
+            if (targetMethod.Name == nameof(IOwnerBoundWorkspaceRuleEnvironmentResumeClient.ResumeOriginalMissingTargetAsync))
+                _onResume();
+            try { return targetMethod.Invoke(_inner, args); }
+            catch (TargetInvocationException error) when (error.InnerException is not null)
+            {
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error.InnerException).Throw();
+                throw;
+            }
         }
     }
 

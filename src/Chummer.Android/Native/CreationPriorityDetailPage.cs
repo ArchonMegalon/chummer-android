@@ -156,7 +156,8 @@ public sealed class CreationPriorityDetailPage : NativePageBase
             // keeping one detail page lets selection return straight to the overview.
             foreach (var group in options.GroupBy(option => option.MetatypeName, StringComparer.Ordinal))
             {
-                if (!group.Any(option => option.IsEnabled && option.Blockers.Count == 0))
+                if (!group.Any(option => option.IsEnabled && option.Blockers.Count == 0
+                        && HasHeritageChoiceEvidence(option)))
                     continue;
 
                 bool isSelected = selected is not null
@@ -176,6 +177,29 @@ public sealed class CreationPriorityDetailPage : NativePageBase
                         return Task.CompletedTask;
                     },
                     automationId: $"creation-prerequisite-heritage-option-metatype-{Token(group.Key)}"));
+            }
+            var blockedFamilies = options.GroupBy(option => option.MetatypeName, StringComparer.Ordinal)
+                .Where(group => group.All(option => !option.IsEnabled || option.Blockers.Count != 0))
+                .SelectMany(group => group.Where(HasHeritageChoiceEvidence)).ToArray();
+            if (blockedFamilies.Length > 0)
+            {
+                Button explain = NativeTheme.SecondaryButton(CreationFlowStrings.Get(
+                    "Priority.Heritage.Rook.BlockedFamilies", "Ask Rook · Explain unavailable families"));
+                explain.AutomationId = "creation-heritage-blocked-families-rook";
+                VerticalStackLayout answer = new() { Spacing = 8, IsVisible = false,
+                    AutomationId = "creation-heritage-blocked-families-answer" };
+                explain.Clicked += (_, _) =>
+                {
+                    if (!IsCurrentSelection(render, appearance, rank)) return;
+                    if (answer.Children.Count == 0)
+                    {
+                        foreach (var option in blockedFamilies)
+                            answer.Add(NativeTheme.Body(ExplainHeritageChoice(option, options)));
+                    }
+                    answer.IsVisible = !answer.IsVisible;
+                };
+                _body.Add(explain);
+                _body.Add(answer);
             }
             if (!options.Any(option => option.IsEnabled && option.Blockers.Count == 0))
                 AddBlockers([CharacterCreationPrerequisiteBlockers.AuthorityUnavailable]);
@@ -207,16 +231,45 @@ public sealed class CreationPriorityDetailPage : NativePageBase
         {
             Label note = NativeTheme.Body(CreationFlowStrings.Get(
                 "Priority.Heritage.ElfVariantsUnavailableNote",
-                "Run Faster includes Elf variants. This wizard cannot apply all their traits yet, so only standard Elf is available."),
+                "Standard Elf is available. The listed Elf variants are unavailable in this draft."),
                 NativeTheme.Muted);
             note.AutomationId = "creation-prerequisite-heritage-elf-variants-unavailable-note";
             _body.Add(note);
         }
+        if (leaves.Any(HasHeritageChoiceEvidence))
+        {
+            // The rank can be an unsaved draft. Explain the same typed leaves the picker uses.
+            Button ask = NativeTheme.SecondaryButton(CreationFlowStrings.Get(
+                "Priority.Heritage.Rook.Ask", "Ask Rook · Why these choices?"));
+            ask.AutomationId = "creation-heritage-ask-rook";
+            VerticalStackLayout answer = new() { Spacing = 8, IsVisible = false };
+            answer.AutomationId = "creation-heritage-rook-answer";
+            ask.Clicked += (_, _) =>
+            {
+                if (!IsCurrentSelection(render, appearance, rank)) return;
+                if (answer.Children.Count == 0)
+                {
+                    answer.Add(NativeTheme.FieldLabel(CreationFlowStrings.Format(
+                        "Priority.Heritage.Rook.Heading", "Rook · Heritage {0} · {1}",
+                        rank.Rank, MagicCatalogStrings.MetatypeName(leaves[0].MetatypeName))));
+                    foreach (var leaf in leaves.Where(HasHeritageChoiceEvidence))
+                        answer.Add(NativeTheme.Body(ExplainHeritageChoice(leaf, options)));
+                    if (!leaves.Any(leaf => leaf.Kind == CharacterCreationPriorityChildKinds.Metavariant))
+                        answer.Add(NativeTheme.Body(CreationFlowStrings.Get(
+                            "Priority.Heritage.Rook.NoVariants",
+                            "This draft lists no variants for this family. I can’t tell whether another rank would offer any.")));
+                }
+                answer.IsVisible = !answer.IsVisible;
+            };
+            _body.Add(ask);
+            _body.Add(answer);
+        }
+
         foreach (CharacterCreationPriorityHeritageOptionProjection option in leaves)
         {
             // Keep Core's rejected choices in diagnostics, not in the selectable list.
             // Selection and save still revalidate the original authority projection.
-            if (!option.IsEnabled || option.Blockers.Count != 0)
+            if (!option.IsEnabled || option.Blockers.Count != 0 || !HasHeritageChoiceEvidence(option))
                 continue;
 
             bool isSelected = selected is not null
@@ -252,6 +305,44 @@ public sealed class CreationPriorityDetailPage : NativePageBase
         }
         if (!leaves.Any(option => option.IsEnabled && option.Blockers.Count == 0))
             AddBlockers([CharacterCreationPrerequisiteBlockers.AuthorityUnavailable]);
+    }
+
+    internal static bool HasHeritageChoiceEvidence(CharacterCreationPriorityHeritageOptionProjection option)
+        => CreationPrerequisitePhoneAuthority.IsExactHeritageOption(option);
+
+    internal static string ExplainHeritageChoice(
+        CharacterCreationPriorityHeritageOptionProjection option,
+        IReadOnlyList<CharacterCreationPriorityHeritageOptionProjection> options)
+    {
+        string title = option.Kind == CharacterCreationPriorityChildKinds.Metavariant
+            && string.IsNullOrWhiteSpace(option.MetavariantName)
+            ? CreationFlowStrings.Get("Priority.Heritage.Rook.Unnamed", "Unnamed variant")
+            : HeritageTitle(option);
+        if (string.IsNullOrWhiteSpace(option.SelectionId)
+            || options.Count(row => row.SelectionId == option.SelectionId) != 1)
+            return JoinDetails(title, CreationFlowStrings.Get("Priority.Heritage.Rook.Duplicate",
+                "I can’t identify this choice uniquely. Reopen Heritage before choosing."));
+
+        if (!option.IsEnabled || option.Blockers.Count != 0 || !HasHeritageChoiceEvidence(option))
+        {
+            // A missing projection or unknown blocker is not evidence that the rank is too low.
+            string[] reasons = option.Blockers.Select(CreationFlowStrings.KnownPrerequisiteChoiceBlocker)
+                .OfType<string>().Distinct(StringComparer.Ordinal).ToArray();
+            if (option.Blockers.Any(code => CreationFlowStrings.KnownPrerequisiteChoiceBlocker(code) is null))
+                reasons = [.. reasons, CreationFlowStrings.Get("Priority.Heritage.Rook.UnknownRestriction",
+                    "The current rules supply a restriction that I can’t explain here.")];
+            return JoinDetails(title, option.Blockers.Count == 0
+                ? CreationFlowStrings.Get("Priority.Heritage.Rook.Unclear",
+                    "Unavailable here. The current rules give no specific reason.")
+                : string.Join(" ", reasons));
+        }
+
+        return JoinDetails(title, CreationFlowStrings.Format("Priority.Heritage.Rook.Available",
+                "Available for this rank. Special Attribute points {0} · Karma {1}",
+                option.SpecialAttributePoints, option.KarmaCost),
+            option.HalvesNormalAttributePoints
+                ? CreationFlowStrings.Get("Priority.Heritage.Rook.Half", "Normal Attribute points are halved.")
+                : null);
     }
 
     private static string HeritageTitle(CharacterCreationPriorityHeritageOptionProjection option)

@@ -23,6 +23,25 @@ public sealed class CareerGearPurchasePage : NativePageBase
     private string _search = "";
     private const int CatalogPageSize = 40;
     private int _catalogPage;
+    private CatalogPresentation? _catalogPresentation;
+    private readonly SemaphoreSlim _catalogPreparationGate = new(1, 1);
+    private CatalogRequest? _catalogRequest;
+    private CancellationTokenSource? _catalogPreparationCancellation;
+    private Task? _catalogPreparationWork;
+
+    private sealed record CatalogRequest(CareerGearPurchaseScreen Screen,
+        CharacterCareerGearPurchaseCatalog Catalog, string Search, CultureInfo Culture,
+        CancellationTokenSource Lifetime, long Appearance);
+
+    // One presentation for this screen, never a cache of workspaces or past searches.
+    private sealed record CatalogPresentation(CareerGearPurchaseScreen Screen,
+        CharacterCareerGearPurchaseCatalog Catalog, string Search, CultureInfo Culture,
+        (CharacterCareerGearPurchaseCatalogRow Row, bool Available)[] Rows)
+    {
+        internal bool Matches(CareerGearPurchaseScreen screen, CharacterCareerGearPurchaseCatalog catalog,
+            string search, CultureInfo culture) => ReferenceEquals(Screen, screen)
+            && ReferenceEquals(Catalog, catalog) && Search == search && Culture.Equals(culture);
+    }
 
     internal CareerGearPurchasePage(RunnerSessionCoordinator coordinator, CareerSocialEntry entry) : base(coordinator)
     {
@@ -87,9 +106,12 @@ public sealed class CareerGearPurchasePage : NativePageBase
 
     private async Task LoadAsync(Func<bool> currentPage, CancellationToken token)
     {
+        _catalogRequest = null;
+        _catalogPreparationCancellation?.Cancel();
         if (_review is { } old) Coordinator.CancelCareerGearPurchase(old);
         _review = null;
         _screen = null;
+        _catalogPresentation = null;
         _completedPurchase = null;
         _catalogLoadFailed = false;
         try
@@ -97,6 +119,21 @@ public sealed class CareerGearPurchasePage : NativePageBase
             // A synchronous Core catalog read may finish after the page is gone.
             // Stop waiting here while the coordinator retains its workspace lock until the read exits.
             var screen = await Coordinator.LoadCareerGearPurchaseAsync(_entry, currentPage, token).WaitAsync(token);
+            if (screen?.CatalogResult is { Outcome: CharacterCareerGearPurchaseOutcome.Available, Blockers.Count: 0, Catalog: { } catalog })
+            {
+                // Keep the opening controls responsive while preparing the immutable catalog.
+                // Typing during preparation can change the query; only publish its latest result.
+                while (!token.IsCancellationRequested && currentPage() && Coordinator.IsCareerSocialEntryCurrent(_entry))
+                {
+                    string query = _openingSearch?.Text?.Trim() ?? _search;
+                    var culture = CultureInfo.CurrentCulture;
+                    var presentation = await PrepareCatalogAsync(screen, catalog, query, culture, token).WaitAsync(token);
+                    if (token.IsCancellationRequested || !currentPage() || !Coordinator.IsCareerSocialEntryCurrent(_entry)) return;
+                    if (query != (_openingSearch?.Text?.Trim() ?? _search) || !culture.Equals(CultureInfo.CurrentCulture)) continue;
+                    _catalogPresentation = presentation;
+                    break;
+                }
+            }
             if (!token.IsCancellationRequested && currentPage() && Coordinator.IsCareerSocialEntryCurrent(_entry)) _screen = screen;
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
@@ -108,6 +145,8 @@ public sealed class CareerGearPurchasePage : NativePageBase
 
     protected override void OnDisappearing()
     {
+        _catalogRequest = null;
+        _catalogPreparationCancellation?.Cancel();
         EndCatalogWait();
         _lifetime?.Cancel();
         _lifetime?.Dispose();
@@ -117,6 +156,7 @@ public sealed class CareerGearPurchasePage : NativePageBase
         if (_review is { } review) Coordinator.CancelCareerGearPurchase(review);
         _review = null;
         _screen = null;
+        _catalogPresentation = null;
         _completedPurchase = null;
         _notice = null;
         base.OnDisappearing();
@@ -143,6 +183,7 @@ public sealed class CareerGearPurchasePage : NativePageBase
             if (_review is { } stale) Coordinator.CancelCareerGearPurchase(stale);
             _review = null;
             _screen = null;
+            _catalogPresentation = null;
             _completedPurchase = null;
             _notice = null;
         }
@@ -237,34 +278,164 @@ public sealed class CareerGearPurchasePage : NativePageBase
         _body.Add(back);
     }
 
+    private static CatalogPresentation PrepareCatalog(CareerGearPurchaseScreen screen,
+        CharacterCareerGearPurchaseCatalog catalog, string query, CultureInfo culture, CancellationToken token)
+    {
+        // A book variant can contain the entire name of the stock item.
+        // Keep both entries and their original Core selections.
+        var comparison = culture.CompareInfo;
+        var comparer = StringComparer.Create(culture, ignoreCase: true);
+        var rows = catalog.Rows
+            .Where(row =>
+            {
+                token.ThrowIfCancellationRequested();
+                return comparison.IndexOf(row.Name, query, CompareOptions.IgnoreCase) >= 0;
+            })
+            .Select(row => (Row: row, Available: CareerGearPurchaseScreen.CanSelect(row)))
+            .OrderByDescending(item => item.Available)
+            .ThenByDescending(item => comparer.Equals(item.Row.Name, query))
+            .ThenByDescending(item => comparison.IsPrefix(item.Row.Name, query, CompareOptions.IgnoreCase))
+            .ThenBy(item => item.Row.Name, comparer)
+            .ThenBy(item => item.Row.SourceBook, comparer)
+            .ToArray();
+        token.ThrowIfCancellationRequested();
+        return new(screen, catalog, query, culture, rows);
+    }
+
+    private async Task<CatalogPresentation> PrepareCatalogAsync(CareerGearPurchaseScreen screen,
+        CharacterCareerGearPurchaseCatalog catalog, string query, CultureInfo culture, CancellationToken token)
+    {
+        // Include opening/reload work in the same bound. Hold the gate until sorting exits,
+        // even if its caller stops waiting; never throw cancellation from a comparer.
+        await _catalogPreparationGate.WaitAsync(token);
+        try { return await Task.Run(() => PrepareCatalog(screen, catalog, query, culture, token), token); }
+        finally { _catalogPreparationGate.Release(); }
+    }
+
+    private void RequestCatalog(CareerGearPurchaseScreen screen, CharacterCareerGearPurchaseCatalog catalog)
+    {
+        if (_lifetime is not { IsCancellationRequested: false } lifetime) return;
+        var request = new CatalogRequest(screen, catalog, _search, CultureInfo.CurrentCulture,
+            lifetime, CaptureAppearanceGeneration());
+        if (_catalogRequest != request)
+        {
+            _catalogRequest = request;
+            _catalogPreparationCancellation?.Cancel();
+        }
+        // One running preparation and one replaceable request, regardless of typing/Find frequency.
+        if (_catalogPreparationWork is { IsCompleted: false }) return;
+        _catalogPreparationWork = PrepareRequestedCatalogAsync();
+        TrackPageWork(_catalogPreparationWork);
+    }
+
+    private async Task PrepareRequestedCatalogAsync()
+    {
+        await Task.Yield(); // Let Refresh finish adding search, progress and Back first.
+        while (_catalogRequest is { } request)
+        {
+            bool Current() => ReferenceEquals(_lifetime, request.Lifetime)
+                && !request.Lifetime.IsCancellationRequested && IsCurrentAppearanceGeneration(request.Appearance)
+                && ReferenceEquals(_screen, request.Screen) && request.Screen.Input is null && _search == request.Search
+                && Navigation.ModalStack.Count == 0 && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this)
+                && Coordinator.IsCareerGearPurchaseIdentityCurrent(_entry)
+                && Coordinator.IsCareerSocialEntryCurrent(_entry);
+            if (!Current())
+            {
+                if (ReferenceEquals(_catalogRequest, request)) _catalogRequest = null;
+                continue;
+            }
+            using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(request.Lifetime.Token);
+            _catalogPreparationCancellation = cancellation;
+            try
+            {
+                var presentation = await PrepareCatalogAsync(request.Screen, request.Catalog,
+                    request.Search, request.Culture, cancellation.Token);
+                if (cancellation.IsCancellationRequested || !Current()
+                    || !ReferenceEquals(_catalogRequest, request) || _search != request.Search) continue;
+                _catalogRequest = null;
+                _catalogPresentation = presentation;
+                // A refresh may have requested a new culture while this continuation was suspended.
+                CultureInfo.CurrentCulture = request.Culture;
+                Refresh();
+            }
+            catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+            catch (Exception error) when (error is not OutOfMemoryException)
+            {
+                if (!ReferenceEquals(_catalogRequest, request)) continue;
+                _catalogRequest = null;
+                if (Current())
+                {
+                    _screen = null;
+                    _catalogLoadFailed = true;
+                    Refresh();
+                }
+            }
+            finally { _catalogPreparationCancellation = null; }
+        }
+    }
+
     private void RenderCatalog(CareerGearPurchaseScreen screen, CharacterCareerGearPurchaseCatalog catalog, Func<bool> currentPage)
     {
         Notice(Text("Choose an item, check its options, then review the cost before confirming."), "sr5-career-gear-catalog-help");
         var search = new Entry { Text = _search, Placeholder = Text("Find gear"), AutomationId = "sr5-career-gear-search" };
         _body.Add(search);
-        Action("Find gear", "sr5-career-gear-find", currentPage, _ =>
-        { _search = search.Text?.Trim() ?? ""; _catalogPage = 0; return Task.CompletedTask; });
-        // A book variant can contain the entire name of the stock item.
-        // Keep both entries and their original Core selections.
-        const StringComparison comparison = StringComparison.CurrentCultureIgnoreCase;
-        var rows = catalog.Rows
-            .Where(row => row.Name.Contains(_search, comparison))
-            .Select(row => (Row: row, Available: CareerGearPurchaseScreen.CanSelect(row)))
-            .OrderByDescending(item => item.Available)
-            .ThenByDescending(item => item.Row.Name.Equals(_search, comparison))
-            .ThenByDescending(item => item.Row.Name.StartsWith(_search, comparison))
-            .ThenBy(item => item.Row.Name, StringComparer.CurrentCultureIgnoreCase)
-            .ThenBy(item => item.Row.SourceBook, StringComparer.CurrentCultureIgnoreCase)
-            .ToArray();
+        View[] resultViews = [];
+        search.TextChanged += (_, _) =>
+        {
+            if (!currentPage() || !_body.Children.Contains(search)) return;
+            string query = search.Text?.Trim() ?? "";
+            foreach (var view in resultViews) view.IsVisible = query == _search;
+            if (_catalogRequest is null) return;
+            _search = query;
+            _catalogPage = 0;
+            RequestCatalog(screen, catalog);
+        };
+        var find = NativeTheme.SecondaryButton(Text("Find gear"));
+        find.AutomationId = "sr5-career-gear-find";
+        find.Clicked += async (_, _) =>
+        {
+            if (!currentPage() || _busy || _lifetime is not { IsCancellationRequested: false }
+                || !_body.Children.Contains(find)) return;
+            _search = search.Text?.Trim() ?? "";
+            _catalogPage = 0;
+            Refresh();
+            // Retain the async event contract without adding one preparation waiter per tap.
+            await Task.CompletedTask;
+        };
+        _body.Add(find);
+        if (_catalogPresentation?.Matches(screen, catalog, _search, CultureInfo.CurrentCulture) != true)
+        {
+            _catalogPresentation = null;
+            // Preserve immediate small-fixture rendering with a strict, one-page work bound.
+            if (catalog.Rows.Count <= CatalogPageSize && _catalogRequest is null
+                && _lifetime is { IsCancellationRequested: false } lifetime && _catalogPreparationGate.Wait(0))
+            {
+                try { _catalogPresentation = PrepareCatalog(screen, catalog, _search, CultureInfo.CurrentCulture, lifetime.Token); }
+                finally { _catalogPreparationGate.Release(); }
+            }
+            else
+            {
+                Notice(Text("Loading the gear catalog…"), "sr5-career-gear-preparing-status");
+                _body.Add(new ActivityIndicator { IsRunning = true, HeightRequest = 24,
+                    AutomationId = "sr5-career-gear-preparing-progress" });
+                RequestCatalog(screen, catalog);
+                return;
+            }
+        }
+        var presentation = _catalogPresentation;
+        bool CurrentCatalog() => currentPage() && ReferenceEquals(_catalogPresentation, presentation)
+            && presentation.Matches(screen, catalog, search.Text?.Trim() ?? "", CultureInfo.CurrentCulture);
+        int resultsStart = _body.Children.Count;
+        var rows = _catalogPresentation.Rows;
         int lastPage = Math.Max(0, (rows.Length - 1) / CatalogPageSize);
         _catalogPage = Math.Clamp(_catalogPage, 0, lastPage);
         void AddPageNavigation(string suffix)
         {
             if (_catalogPage > 0)
-                Action("Previous results", "sr5-career-gear-previous" + suffix, currentPage,
+                Action("Previous results", "sr5-career-gear-previous" + suffix, CurrentCatalog,
                     _ => { _catalogPage--; return Task.CompletedTask; });
             if (_catalogPage < lastPage)
-                Action("Next results", "sr5-career-gear-next" + suffix, currentPage,
+                Action("Next results", "sr5-career-gear-next" + suffix, CurrentCatalog,
                     _ => { _catalogPage++; return Task.CompletedTask; });
         }
         AddPageNavigation("");
@@ -277,7 +448,7 @@ public sealed class CareerGearPurchasePage : NativePageBase
             if (!string.IsNullOrWhiteSpace(row.SourceBook)) _body.Add(NativeTheme.Body(row.SourceBook, NativeTheme.Muted));
             if (available)
             {
-                Action("Choose item", "sr5-career-gear-select-" + index, currentPage, _ =>
+                Action("Choose item", "sr5-career-gear-select-" + index, CurrentCatalog, _ =>
                 {
                     if (Coordinator.SelectCareerGearPurchase(screen, row)) _notice = null;
                     return Task.CompletedTask;
@@ -291,6 +462,7 @@ public sealed class CareerGearPurchasePage : NativePageBase
         }
         // A page can be many screens tall. Let the runner continue at either end.
         if (rows.Length - first > 5) AddPageNavigation("-bottom");
+        resultViews = _body.Children.Skip(resultsStart).OfType<View>().ToArray();
         if (Content is ScrollView { Handler: not null, ScrollY: > 0 } scroll && currentPage())
             _ = scroll.ScrollToAsync(0, 0, animated: false);
     }
@@ -467,6 +639,7 @@ public sealed class CareerGearPurchasePage : NativePageBase
         RenderAutosoftSelection(request, quote, "confirm");
         if (request.BlackMarketDiscount) _body.Add(NativeTheme.Body(Text("Black market discount included.")));
         CareerGearPurchaseIncludedEquipment.AddTo(_body, contents, purchaseName, saved: false);
+        Notice(Sr5CareerFlowStrings.Format("Base unit cost: {0} Nuyen", Number(quote.UnitCost)), "sr5-career-gear-unit-cost");
         Notice(Sr5CareerFlowStrings.Format("Quoted cost: {0} Nuyen", Number(quote.TotalCost)), "sr5-career-gear-cost");
         Notice(Sr5CareerFlowStrings.Format("Nuyen before purchase: {0}", Number(quote.NuyenBefore)), "sr5-career-gear-balance-before");
         Notice(Sr5CareerFlowStrings.Format("Projected Nuyen after purchase: {0}", Number(quote.NuyenAfter)), "sr5-career-gear-balance-after");
@@ -530,6 +703,7 @@ public sealed class CareerGearPurchasePage : NativePageBase
         if (result is { Pending: null, Status: CareerGearPurchaseStatus.Saved, Receipt: not null })
         {
             _screen = null;
+            _catalogPresentation = null;
             _review = null;
             _completedPurchase = result;
             return;

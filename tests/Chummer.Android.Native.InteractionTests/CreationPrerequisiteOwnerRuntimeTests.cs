@@ -191,6 +191,33 @@ internal static partial class AfterRunAuthorityHarness
                 foreach (var option in ai)
                     Require(!draft.TrySelectHeritage(state, runtime.Coordinator.State, option.SelectionId),
                         "A.I. guidance bypassed exact Core admission.");
+                const string blockedAskId = "creation-heritage-blocked-families-rook";
+                const string blockedAnswerId = "creation-heritage-blocked-families-answer";
+                Require(!MinimalVisible(page).Any(view => view.AutomationId == blockedAnswerId),
+                    "Blocked-only family explanations must be opt-in.");
+                if (ai.Length > 0)
+                {
+                    // Rook toggles the disclosure synchronously, like the Back control.
+                    var askBlocked = FindButton(page, blockedAskId);
+                    ((IButtonController)askBlocked).SendClicked();
+                    var answer = MinimalVisible(page).OfType<VerticalStackLayout>()
+                        .Single(view => view.AutomationId == blockedAnswerId);
+                    Require(answer.Children.All(view => view is Label)
+                        && answer.Children.OfType<Label>().Any(label =>
+                            label.Text?.Contains(MagicCatalogStrings.MetatypeName("A.I.")) == true)
+                        && !MinimalVisibleText(answer).Contains("creation-prerequisite-", StringComparison.Ordinal)
+                        && !MinimalVisible(page).Any(view => view.AutomationId == GroupId("A.I.")
+                            || ai.Any(option => view.AutomationId == LeafId(option.SelectionId)))
+                        && Selection() == selection,
+                        "Blocked-only families need read-only explanations without selectable rows or mutation.");
+                    ((IButtonController)askBlocked).SendClicked();
+                    Require(!MinimalVisible(page).Any(view => view.AutomationId == blockedAnswerId),
+                        "Blocked-family explanation did not close.");
+                    MinimalRender(page);
+                    ((IButtonController)askBlocked).SendClicked();
+                    Require(!MinimalVisible(page).Any(view => view.AutomationId == blockedAnswerId),
+                        "An obsolete blocked-family callback displayed old facts.");
+                }
                 MinimalRender(page);
                 AssertAiNote(page, expected, "family-refresh");
                 AssertElfNote(page, null);
@@ -231,7 +258,30 @@ internal static partial class AfterRunAuthorityHarness
                 Back(page, page);
                 await OpenGroup(page, elf.MetatypeName);
                 AssertElfNote(page, expected);
+                const string askId = "creation-heritage-ask-rook";
+                const string answerId = "creation-heritage-rook-answer";
+                var ask = FindButton(page, askId);
+                Require(!MinimalVisible(page).Any(view => view.AutomationId == answerId),
+                    "Heritage help should be opt-in.");
+                ((IButtonController)ask).SendClicked();
+                var explanation = MinimalVisible(page).OfType<VerticalStackLayout>()
+                    .Single(view => view.AutomationId == answerId);
+                var lines = explanation.Children.OfType<Label>().Select(label => label.Text ?? string.Empty).ToArray();
+                Require(lines.Length == variants.Length + 2 && lines[0].Contains("D")
+                    && lines.Any(line => line.Contains(elf.SpecialAttributePoints.ToString())
+                        && line.Contains(elf.KarmaCost.ToString())),
+                    "Rook needs the actual draft rank, standard Elf cost and all variants.");
+                foreach (var variant in variants)
+                    Require(lines.Any(line => line.Contains(variant.MetavariantName!)
+                        && !line.Contains(variant.SelectionId, StringComparison.Ordinal)),
+                        "Missing or unredacted Rook variant explanation.");
+                ((IButtonController)ask).SendClicked();
+                Require(!MinimalVisible(page).Any(view => view.AutomationId == answerId),
+                    "Rook disclosure did not close.");
                 MinimalRender(page);
+                ((IButtonController)ask).SendClicked();
+                Require(!MinimalVisible(page).Any(view => view.AutomationId == answerId),
+                    "A stale Rook callback displayed an earlier draft.");
                 AssertElfNote(page, expected);
                 MinimalRequireNoMachineValues(page);
                 foreach (var variant in variants)
@@ -257,11 +307,11 @@ internal static partial class AfterRunAuthorityHarness
                 foreach (var (locale, aiNote, elfNote) in new[]
                 {
                     ("en-GB", "Data Trails lists A.I. at Heritage A, B and C. This wizard cannot create A.I. characters yet.",
-                        "Run Faster includes Elf variants. This wizard cannot apply all their traits yet, so only standard Elf is available."),
+                        "Standard Elf is available. The listed Elf variants are unavailable in this draft."),
                     ("de-AT", "Data Trails führt A.I. unter Herkunft A, B und C auf. Dieser Assistent kann noch keine A.I.-Charaktere erstellen.",
-                        "Run Faster enthält Elfenvarianten. Dieser Assistent kann noch nicht alle ihre Eigenschaften anwenden, daher ist nur der Standardelf verfügbar."),
+                        "Standardelf ist verfügbar. Die aufgeführten Elfenvarianten sind in diesem Entwurf nicht verfügbar."),
                     ("es-MX", "Data Trails incluye A.I. en Herencia A, B y C. Este asistente aún no permite crear personajes A.I.",
-                        "Run Faster incluye variantes de elfo. Este asistente aún no puede aplicar todos sus rasgos, así que solo está disponible el elfo estándar.")
+                        "El elfo estándar está disponible. Las variantes de elfo indicadas no están disponibles en este borrador.")
                 })
                 {
                     System.Globalization.CultureInfo.CurrentUICulture = System.Globalization.CultureInfo.GetCultureInfo(locale);
@@ -272,6 +322,28 @@ internal static partial class AfterRunAuthorityHarness
                     foreach (string rank in new[] { "A", "B", "C", "D", "E" })
                         await CheckAiGuidance(locale, rank, rank is "A" or "B" or "C" ? aiNote : null);
                     await CheckElfGuidance(elfNote);
+                    var blocked = options.First(option => !option.IsEnabled && option.Blockers.Contains(
+                        CharacterCreationPrerequisiteBlockers.HeritageSelectionUnsupported));
+                    string noReason = CreationPriorityDetailPage.ExplainHeritageChoice(
+                        blocked with { Blockers = [] }, [blocked]);
+                    string unknown = CreationPriorityDetailPage.ExplainHeritageChoice(
+                        blocked with { Blockers = ["private-unknown-restriction"] }, [blocked]);
+                    string mixed = CreationPriorityDetailPage.ExplainHeritageChoice(blocked with
+                        { Blockers = [CharacterCreationPrerequisiteBlockers.HeritageSelectionUnsupported,
+                            "private-unknown-restriction"] }, [blocked]);
+                    string missingReason = CreationFlowStrings.Get("Priority.Heritage.Rook.Unclear", "missing");
+                    string unknownReason = CreationFlowStrings.Get("Priority.Heritage.Rook.UnknownRestriction", "missing");
+                    Require(noReason.Contains(missingReason) && !noReason.Contains(unknownReason)
+                        && unknown.Contains(unknownReason) && !unknown.Contains(missingReason)
+                        && mixed.Contains(unknownReason)
+                        && mixed.Contains(CreationFlowStrings.Get("Priority.Choice.Unsupported", "missing"))
+                        && !mixed.Contains("private-unknown-restriction")
+                        && !mixed.Contains(CharacterCreationPrerequisiteBlockers.HeritageSelectionUnsupported),
+                        "Rook must distinguish absent, unknown and mixed restrictions without exposing codes: " + locale);
+                    Require(CreationPriorityDetailPage.HasHeritageChoiceEvidence(blocked)
+                        && !CreationPriorityDetailPage.HasHeritageChoiceEvidence(blocked with
+                            { PriorityChildNodeDigest = "placeholder", SourceAnchorIds = [] }),
+                        "Unsupported placeholders must not enable an explanation action.");
                     Require(draft.TrySelect(state, runtime.Coordinator.State, CharacterCreationPriorityCategoryIds.Heritage, "A"),
                         "SETUP: restore Heritage A after guidance checks.");
                     var page = new CreationPriorityDetailPage(runtime.Coordinator, draft, state,

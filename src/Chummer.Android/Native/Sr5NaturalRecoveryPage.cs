@@ -22,8 +22,12 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
     private RecoveryAttempt? _recoveryAttempt;
     private sealed record TransferAttempt(CareerSocialEntry Entry, long Generation);
     private TransferAttempt? _transferAttempt;
+    private sealed record UnverifiedTransferCheck(CareerSocialEntry Entry, Sr5ConditionTransferPending Pending, long Generation);
+    private UnverifiedTransferCheck? _unverifiedTransferCheck;
     private enum TransferStage { Saving, Checking, Refreshing, NotDispatched, Unresolved, Saved }
     private sealed record TransferStatus(CareerSocialEntry Entry, SessionConditionTransferReview Original, TransferStage Stage);
+    private Sr5ConditionTransferPending? _inspectionCandidate;
+    private bool _inspectionRefused;
     private TransferStatus? _transferStatus;
     private Label? _transferStatusLabel;
     private NativeRecoveryReview? _review;
@@ -63,6 +67,7 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
     }
     protected override async Task PrepareForAppearanceRefreshAsync(CancellationToken cancellationToken)
     {
+        _unverifiedTransferCheck = null;
         _transferAttempt = null;
         _transferStatus = null;
         _completionCheck = null;
@@ -104,6 +109,7 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
     }
     protected override void OnDisappearing()
     {
+        _unverifiedTransferCheck = null;
         _transferAttempt = null;
         _transferStatus = null;
         StopRecoveryProgress();
@@ -113,6 +119,7 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
         _review = null; _transferReview = null; _screen = null; _savedOutcome = null; _context = null; _notice = null; _busy = false; base.OnDisappearing();
         _recoveryStatus = null; _recoveryStatusLabel = null;
         _checkedReservation = null;
+        _inspectionCandidate = null; _inspectionRefused = false;
         _completionCheck = null;
         _recoveryAttempt = null;
     }
@@ -164,6 +171,7 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
         CareerSocialEntry? openingEntry = null)
     {
         _checkedReservation = null;
+        _inspectionCandidate = null; _inspectionRefused = false;
         _completionCheck = null;
         if (_transferAttempt is null && _screen is { TransferPending: { } pendingTransfer } pendingScreen)
             _transferStatus = new(pendingScreen.Entry, pendingTransfer.Review, TransferStage.Unresolved);
@@ -186,7 +194,7 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
         {
             if (ownsProgress) StartRecoveryProgress(generation, token);
             var entry = next;
-            // Check an interrupted recovery before loading optional details. Do not start
+            // Check an interrupted recovery or pending Play save before optional details. Do not start
             // optional reads that could hide that choice or hold the gate behind it.
             // Keep the just-verified readback handoff on its existing route.
             var retainedCheck = entry is not null && preparedScreen is null
@@ -219,7 +227,12 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
                 // proven non-dispatch may be cleared by an authoritative empty read;
                 // losing an issued operation's journal cannot authorize another save.
                 if (screen is { TransferPending: { } transfer })
+                {
+                    // A directory sync can fail after deletion. If the journal returns,
+                    // its original request supersedes feedback from the earlier dismissal.
+                    _notice = null;
                     _transferStatus = new(screen.Entry, transfer.Review, TransferStage.Unresolved);
+                }
                 else if (screen is { Pending: null, TransferPending: null }
                     && _transferStatus is { Stage: TransferStage.NotDispatched })
                     _transferStatus = null;
@@ -281,6 +294,11 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
         if (_transferStatus is { } status && (!Coordinator.IsNaturalRecoverySelectionCurrent(status.Entry)
             || status.Stage == TransferStage.Saved && !Coordinator.IsNaturalRecoveryEntryCurrent(status.Entry)))
             _transferStatus = null;
+        if (_unverifiedTransferCheck is { } checkedTransfer && (!Current(checkedTransfer.Generation)
+            || !Coordinator.IsNaturalRecoveryEntryCurrent(checkedTransfer.Entry)
+            || _screen is { } checkedScreen && (checkedScreen.Entry != checkedTransfer.Entry
+                || !checkedTransfer.Pending.SameOriginal(checkedScreen.TransferPending))))
+            _unverifiedTransferCheck = null;
         // Reopening reconstructs the unresolved status from the retained original,
         // never from live wounds or a previous page's success message.
         var transferStatus = _transferStatus;
@@ -351,7 +369,7 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
             saved.AutomationId = "sr5-healing-saved-outcome";
             _body.Add(saved);
         }
-        if (_busy) AddWorking(transferStatus is not null);
+        if (_busy) AddWorking(transferStatus);
         if (_transferReview is { } transferReview)
         {
             if (transferReview.Review.AiCondition is { } ai)
@@ -434,6 +452,26 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
                 // issued, unresolved transfer. Reload remains available below.
                 if (screen.TransferPending is not null)
                     AddButton(Text("Check original Play save result"), "sr5-healing-condition-recover", () => ExecuteTransferAsync(true));
+                if (screen is { Session: null, TransferPending: { IsValid: true } original })
+                {
+                    // These are the retained review's contents, never a live projection
+                    // or proof that the save succeeded. Keep ammunition visible too.
+                    const string reviewedCondition = "Reviewed condition in the unconfirmed save";
+                    if (original.Review.AiCondition is { } reviewedAi)
+                        _body.Add(NativeTheme.Body(AiSummary10984(Text(reviewedCondition), reviewedAi.Current)));
+                    else if (original.Review.Condition is { } reviewed)
+                        _body.Add(NativeTheme.Body(ConditionSummary(Text(reviewedCondition), reviewed.Current)));
+                    if (original.Review.Ammunition is { } ammunition)
+                        foreach (var line in Sr5AmmunitionSettlementSummary5712.Lines(ammunition))
+                            _body.Add(NativeTheme.Body(line));
+                }
+                if (screen.TransferPending is { } retained && _inspectionCandidate?.SameOriginal(retained) == true)
+                {
+                    _body.Add(NativeTheme.Body(_inspectionRefused
+                        ? Text("Chummer could not verify that this review can be dismissed. Check the original save result.")
+                        : Text("Chummer can dismiss this review only if it verifies the save never reached storage. Live Play changes stay on this device.")));
+                    AddButton(Text("Check and dismiss unsaved review"), "sr5-healing-dismiss-transfer", DismissTransferAsync);
+                }
             }
             else if (historyCurrent && screen.Pending is null && screen.Session?.Blocker is not null)
             {
@@ -524,12 +562,14 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
         AddBack(render);
     }
 
-    private void AddWorking(bool hasTransferStatus = false)
+    private void AddWorking(TransferStatus? transferStatus = null)
     {
         _body.Add(new ActivityIndicator { IsRunning = true, AutomationId = "sr5-healing-working" });
-        if (hasTransferStatus) return;
+        // Active transfers already show elapsed progress on their own status. A
+        // verified save keeps that authoritative message while its reload waits.
+        if (transferStatus is { Stage: not TransferStage.Saved }) return;
         var status = NativeTheme.Body(RecoveryProgressText());
-        status.AutomationId = "sr5-healing-status";
+        status.AutomationId = transferStatus is null ? "sr5-healing-status" : "sr5-healing-reload-status";
         _body.Add(status);
         _recoveryStatusLabel = status;
         if (_recoveryStatus is not null)
@@ -878,6 +918,7 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
         if (_busy || _screen is null || _lifetime is null || !recover && _review is null) return;
         var pending = _screen.Pending;
         _checkedReservation = null;
+        _inspectionCandidate = null; _inspectionRefused = false;
         _completionCheck = null;
         var action = recover ? _screen.Pending?.Command.Request.Action : _review?.Review.Command.Request.Action;
         Sr5RecoveryCommand? attemptedCommand = null;
@@ -1089,6 +1130,12 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
             TransferStage.Saved => status.Original.AiCondition is not null
                 ? Text("Core and Home damage saved. Recovery is unavailable for this runner.")
                 : Text("Play condition saved. Review natural recovery below."),
+            _ when _busy => Text("Refreshing runner…"),
+            TransferStage.Unresolved when _notice is null && _unverifiedTransferCheck is { } check
+                && _screen is { TransferPending: { } pending } screen && screen.Entry == check.Entry
+                && check.Pending.SameOriginal(pending)
+                => Text("The check couldn't confirm your Play save. Your review is still here. Do not save these changes again.")
+                    + " " + Text(RunnerSessionCoordinator.PendingPlayReadOnlyNotice),
             _ => PendingPlaySaveNotice() + " " + (_screen?.TransferPending is not null
                 ? Text(RunnerSessionCoordinator.PendingPlayReadOnlyNotice)
                 : Text("Reload to check the original saved result."))
@@ -1195,6 +1242,64 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
         finally { if (Current(generation)) { _busy = false; Refresh(); } }
     }
 
+    private async Task DismissTransferAsync()
+    {
+        if (_busy || _lifetime is null || _screen is not { TransferPending: { } pending } screen
+            || _inspectionCandidate?.SameOriginal(pending) != true) return;
+        long generation = _generation;
+        var token = _lifetime.Token;
+        var attempt = new TransferAttempt(screen.Entry, generation);
+        _unverifiedTransferCheck = null;
+        _transferAttempt = attempt;
+        _transferStatus = new(screen.Entry, pending.Review, TransferStage.Checking);
+        _busy = true;
+        try
+        {
+            StartRecoveryProgress(generation, token);
+            Refresh();
+            var result = await Coordinator.DismissUnpublishedConditionTransferAsync(screen,
+                () => Current(generation) && ReferenceEquals(_transferAttempt, attempt), token);
+            if (!Current(generation) || !ReferenceEquals(_transferAttempt, attempt)) return;
+            if (result == NativeTransferDismissal.Refused)
+            {
+                _inspectionRefused = true;
+                return;
+            }
+
+            // Reload renders its busy state before reading the journal. Keep the
+            // original request attached until that read can replace its status.
+            _screen = null;
+            _transferStatus = new(screen.Entry, pending.Review, TransferStage.Refreshing);
+            _inspectionCandidate = null;
+            _notice = null;
+            await ReloadAsync(generation, token, refreshWhenComplete: false);
+            if (!Current(generation) || !ReferenceEquals(_transferAttempt, attempt)
+                || !Coordinator.IsNaturalRecoveryEntryCurrent(screen.Entry)) return;
+            if (result == NativeTransferDismissal.CleanupUnconfirmed)
+                _notice = Text("Chummer could not confirm dismissal. Check the current review before continuing.");
+            else if (_screen is { Pending: null, TransferPending: null, Session: { NeedsTransfer: true, Blocker: null } })
+                _notice = Text("Unsaved review dismissed. Your live Play changes are ready to review again.");
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            if (Current(generation)) _inspectionRefused = true;
+        }
+        finally
+        {
+            if (ReferenceEquals(_transferAttempt, attempt) && generation == _generation)
+            {
+                StopRecoveryProgress();
+                _transferAttempt = null;
+                if (_inspectionRefused)
+                    _transferStatus = new(screen.Entry, pending.Review, TransferStage.Unresolved);
+                else if (_transferStatus?.Stage == TransferStage.Refreshing)
+                    _transferStatus = null;
+                _busy = false;
+                if (Current(generation)) Refresh();
+            }
+        }
+    }
+
     private async Task ExecuteTransferAsync(bool recover)
     {
         if (_busy || _screen is not { } screen || _lifetime is null || !recover && _transferReview is null) return;
@@ -1202,6 +1307,8 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
         if (original is null) return;
         long generation = _generation; var token = _lifetime.Token;
         var attempt = new TransferAttempt(screen.Entry, generation);
+        _unverifiedTransferCheck = null;
+        _inspectionCandidate = null; _inspectionRefused = false;
         _transferAttempt = attempt;
         _transferStatus = new(screen.Entry, original, recover ? TransferStage.Checking : TransferStage.Saving);
         try
@@ -1220,11 +1327,35 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
             var result = recover
                 ? await Coordinator.RecoverRecoveryConditionTransferAsync(screen, () => Current(generation), token, StageChanged)
                 : await Coordinator.ConfirmRecoveryConditionTransferAsync(_transferReview!, () => Current(generation), token, StageChanged);
-            if (!Current(generation)) return;
+            if (!Current(generation) || !ReferenceEquals(_transferAttempt, attempt)) return;
             _transferReview = null; _screen = null;
             if (result is { NotDispatched: true })
             {
                 _transferStatus = new(screen.Entry, original, TransferStage.NotDispatched);
+                return;
+            }
+            if (result is { Pending: true })
+            {
+                // The explicit result belongs only to this confirmed/checked original. Optional
+                // history/session reads cannot settle it or gate the next explicit check.
+                var retainedScreen = await Coordinator.LoadRetainedNaturalRecoveryCheckAsync(screen.Entry,
+                    () => Current(generation) && ReferenceEquals(_transferAttempt, attempt), token,
+                    checkedTransfer: screen.TransferPending, checkedTransferReview: recover ? null : original);
+                if (!Current(generation) || !ReferenceEquals(_transferAttempt, attempt)) return;
+                _transferStatus = new(screen.Entry, original, TransferStage.Unresolved);
+                _savedOutcome = null; _notice = null; _recoveryAttempt = null;
+                _checkedReservation = null; _completionCheck = null;
+                if (!Coordinator.IsNaturalRecoveryEntryCurrent(screen.Entry)) return;
+                _screen = retainedScreen; _context = screen.Entry;
+                // A click or a rejected callback is not evidence that an original was checked.
+                // Keep this feedback only for the admitted, still-matching unresolved result.
+                if (recover && !result.MayInspectUnpublished && result.Entry == screen.Entry
+                    && screen.TransferPending is { } checkedOriginal
+                    && retainedScreen is { TransferPending: { } checkedPending } && retainedScreen.Entry == screen.Entry
+                    && checkedOriginal.SameOriginal(checkedPending))
+                    _unverifiedTransferCheck = new(screen.Entry, checkedOriginal, generation);
+                if (recover && result.MayInspectUnpublished && retainedScreen?.TransferPending is { } retained)
+                    _inspectionCandidate = retained;
                 return;
             }
             // Only the coordinator's exact original lookup and authoritative

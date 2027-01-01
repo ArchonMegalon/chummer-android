@@ -34,11 +34,12 @@ public static class CharacterPdfSharePolicy
         return CharacterPdfShareFailure.PreparationFailed;
     }
 
-    // The native adapter translates ActivityNotFoundException to ChooserUnavailable.
-    // That refusal proves no handoff occurred; every other dispatch failure remains
-    // uncertain and must preserve the immutable publication for a possible reader.
-    public static void DispatchChooser(Action startActivity, ref bool uncertainOrDispatched)
+    // Only the adapter's typed ActivityNotFoundException translation proves
+    // the chooser did not open. Other attempted launches may have readers.
+    public static void DispatchChooser(Action startActivity, ref bool uncertainOrDispatched,
+        Action? prepareDispatch = null)
     {
+        prepareDispatch?.Invoke();
         uncertainOrDispatched = true;
         try { startActivity(); }
         catch (CharacterPdfShareException error) when (error.Failure == CharacterPdfShareFailure.ChooserUnavailable)
@@ -48,16 +49,130 @@ public static class CharacterPdfSharePolicy
         }
     }
 
-    // Work cleanup may fail independently of publication cleanup. A canceled or
-    // stale-context export never received the seven-day share grace period.
+    // Work cleanup may fail independently of publication cleanup. Only a
+    // definitely undispatched export can be removed before its grace period.
     // Keep an uncertain/dispatched handoff intact even when work cleanup fails.
     public static void CleanupFinishedExport(Action removeWorkDirectory, string publishedPath,
-        bool uncertainOrDispatched)
+        bool uncertainOrDispatched, Action? removeUndispatchedPublication = null)
     {
         try { removeWorkDirectory(); }
         finally
         {
-            if (!uncertainOrDispatched) File.Delete(publishedPath);
+            if (!uncertainOrDispatched)
+            {
+                if (removeUndispatchedPublication is null) File.Delete(publishedPath);
+                else removeUndispatchedPublication();
+            }
+        }
+    }
+
+    // This namespace was never used by legacy publications. Evidence is private,
+    // contains no paths/owner data, and binds one fresh name to its exact bytes.
+    public const string RecoverablePublicationPrefix = "character-sheet-v1-";
+    private const string EvidenceSuffix = ".pending";
+
+    private static bool IsRecoverablePublicationName(string name) =>
+        name.Length == RecoverablePublicationPrefix.Length + 36
+        && name.StartsWith(RecoverablePublicationPrefix, StringComparison.Ordinal)
+        && name.EndsWith(".pdf", StringComparison.Ordinal)
+        && Guid.TryParseExact(name[RecoverablePublicationPrefix.Length..^4], "N", out var id)
+        && name == RecoverablePublicationPrefix + id.ToString("N") + ".pdf";
+
+    private static string EvidencePath(string directory, string publishedPath)
+    {
+        string name = Path.GetFileName(publishedPath);
+        if (!IsRecoverablePublicationName(name))
+            throw new InvalidDataException("Invalid PDF publication identity.");
+        return Path.Combine(directory, name + EvidenceSuffix);
+    }
+
+    private static string PublicationEvidence(string name, string path)
+    {
+        using var stream = File.OpenRead(path);
+        return name + "\n" + Convert.ToHexString(SHA256.HashData(stream));
+    }
+
+    // All evidence operations and publication moves require the SAME admission
+    // lease as dispatch and expiry. Never overwrite/reuse a publication identity.
+    public static Action CreateUndispatchedPublicationEvidence(string directory,
+        string publishedPath, string privatePath, Action<string> syncDirectory)
+    {
+        string marker = EvidencePath(directory, publishedPath);
+        try
+        {
+            _ = File.GetAttributes(publishedPath);
+            throw new IOException("The PDF publication identity is already in use.");
+        }
+        catch (FileNotFoundException) { /* Only definite absence permits a new identity. */ }
+        Directory.CreateDirectory(directory);
+        if ((File.GetAttributes(directory) & FileAttributes.ReparsePoint) != 0)
+            throw new IOException("Invalid PDF evidence directory.");
+        // Persist the new private directory before relying on any child entry.
+        syncDirectory(Path.GetDirectoryName(Path.GetFullPath(directory))!);
+        byte[] evidence = Encoding.ASCII.GetBytes(PublicationEvidence(Path.GetFileName(publishedPath), privatePath));
+        void Persist()
+        {
+            using (var stream = new FileStream(marker, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                stream.Write(evidence);
+                stream.Flush(flushToDisk: true);
+            }
+            syncDirectory(directory);
+        }
+
+        Persist();
+        // Keep the original digest in memory. A proven refusal after disarming
+        // must never bless different bytes currently occupying the same name.
+        return () =>
+        {
+            if (!File.Exists(marker)) Persist();
+        };
+    }
+
+    public static void DisarmUndispatchedPublicationEvidence(string directory,
+        string publishedPath, Action<string> syncDirectory)
+    {
+        File.Delete(EvidencePath(directory, publishedPath));
+        // Failure forbids dispatch. A crash after this acknowledgement is uncertain
+        // and must retain the PDF even if StartActivity had not yet been reached.
+        syncDirectory(directory);
+    }
+
+    public static void CleanupUndispatchedPublications(string publishedDirectory,
+        string evidenceDirectory, Action<string> syncDirectory,
+        Action<string>? deletePublication = null, string? activeGenerationPath = null,
+        string? currentHandoffPath = null)
+    {
+        if (!Directory.Exists(evidenceDirectory)) return;
+        if ((File.GetAttributes(evidenceDirectory) & FileAttributes.ReparsePoint) != 0
+            || (File.GetAttributes(publishedDirectory) & FileAttributes.ReparsePoint) != 0) return;
+        foreach (string marker in Directory.EnumerateFiles(evidenceDirectory))
+        {
+            string markerName = Path.GetFileName(marker);
+            if (!markerName.EndsWith(EvidenceSuffix, StringComparison.Ordinal)) continue;
+            string name = markerName[..^EvidenceSuffix.Length];
+            if (!IsRecoverablePublicationName(name)) continue;
+            var info = new FileInfo(marker);
+            if ((info.Attributes & FileAttributes.ReparsePoint) != 0 || info.Length != name.Length + 65) continue;
+            string evidence = File.ReadAllText(marker);
+            if (evidence.Length != name.Length + 65 || !evidence.StartsWith(name + "\n", StringComparison.Ordinal)
+                || evidence[(name.Length + 1)..].Any(c => c is not (>= '0' and <= '9') and not (>= 'A' and <= 'F'))) continue;
+            string published = Path.Combine(publishedDirectory, name);
+            if (string.Equals(published, activeGenerationPath, StringComparison.Ordinal)
+                || string.Equals(published, currentHandoffPath, StringComparison.Ordinal)) continue;
+            if (File.Exists(published))
+            {
+                var publication = new FileInfo(published);
+                if ((publication.Attributes & FileAttributes.ReparsePoint) != 0
+                    || publication.Length > MaximumPdfBytes
+                    || evidence != PublicationEvidence(name, published)) continue;
+                (deletePublication ?? File.Delete)(published);
+            }
+            // A failed unlink/sync retains the proof for the next admission. Persist
+            // removal of the publication before retiring its only cleanup evidence.
+            syncDirectory(publishedDirectory);
+            File.Delete(marker);
+            syncDirectory(evidenceDirectory);
         }
     }
 

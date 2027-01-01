@@ -10,6 +10,26 @@ internal sealed class CareerCustomDrugPurchaseScreen(CareerSocialEntry entry,
     internal CareerSocialEntry Entry { get; } = entry;
     internal CareerCustomDrugPurchasePending? Pending { get; } = pending;
     internal CharacterCareerCustomDrugPurchaseCatalogResult? CatalogResult { get; } = catalog;
+    // Number namesakes across the entire snapshot so filtering or paging cannot renumber them.
+    private readonly Dictionary<Guid, string> _namesakes = Namesakes(catalog?.Catalog);
+
+    internal string DisplayName(Guid target, string name)
+        => _namesakes.TryGetValue(target, out var suffix) ? $"{name} · {suffix}" : name;
+
+    private static Dictionary<Guid, string> Namesakes(CharacterCareerCustomDrugPurchaseCatalog? catalog)
+    {
+        var result = new Dictionary<Guid, string>();
+        if (catalog is null) return result;
+        foreach (var group in catalog.Rows.GroupBy(row => row.Name.Trim(), StringComparer.OrdinalIgnoreCase))
+        {
+            if (group.Count() < 2) continue;
+            var targets = group.Select(row => row.TargetDrugId).Distinct().Order().ToArray();
+            for (int i = 0; i < targets.Length; ++i)
+                result[targets[i]] = $"{i + 1}/{targets.Length}";
+        }
+        return result;
+    }
+
     internal CareerCustomDrugPurchaseInput? Input { get; private set; }
     internal long SelectionVersion { get; private set; }
     internal bool Invalidated { get; private set; }

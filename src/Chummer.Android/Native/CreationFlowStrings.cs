@@ -17,7 +17,11 @@ public static class CreationFlowStrings
 
     // Choice-list copy only. Keep exact codes in the page's technical disclosure;
     // Core's enabled state and blockers, not this explanation, govern selection.
-    internal static string PrerequisiteChoiceBlocker(string code) => code switch
+    internal static string PrerequisiteChoiceBlocker(string code)
+        => KnownPrerequisiteChoiceBlocker(code)
+            ?? Get("Priority.Choice.Unavailable", "This choice is unavailable with your current priorities.");
+
+    internal static string? KnownPrerequisiteChoiceBlocker(string code) => code switch
     {
         "creation-prerequisite-heritage-selection-unsupported"
             or "creation-prerequisite-talent-selection-unsupported"
@@ -29,7 +33,7 @@ public static class CreationFlowStrings
             or "creation-prerequisite-skills-source-drift"
             or "creation-prerequisite-stale-workspace-revision"
             => Get("Priority.Choice.Changed", "Your runner or rules changed. Return to Build method and reopen the choices."),
-        _ => Get("Priority.Choice.Unavailable", "This choice is unavailable with your current priorities.")
+        _ => null
     };
 
     // Dashboard display only. Callers retain the original codes in technical

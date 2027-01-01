@@ -105,11 +105,13 @@ public sealed class CareerContactsJournal(string directory)
         if (bytes.Length > MaximumBytes) throw new InvalidDataException("Contact recovery record is too large.");
         Directory.CreateDirectory(directory);
         AndroidPrivateFileDurability.SyncDirectory(Path.GetDirectoryName(Path.GetFullPath(directory))!);
-        // Never expire unresolved evidence. Abandoned temporary records count against the bound.
-        if (Directory.EnumerateFileSystemEntries(directory).Take(MaximumEntries).Count() >= MaximumEntries)
-            throw new IOException("Contact recovery storage is full.");
         string path = FileName(pending);
         if (ReadPath(path) != expected) throw new InvalidOperationException("Contact recovery changed.");
+        // Never expire unresolved evidence. Abandoned temporary records count against the bound.
+        // Only an exact validated replacement may stage one extra entry under the write lock.
+        int entries = Directory.EnumerateFileSystemEntries(directory).Take(MaximumEntries + 1).Count();
+        if (entries > MaximumEntries || (expected is null && entries >= MaximumEntries))
+            throw new IOException("Contact recovery storage is full.");
         string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {

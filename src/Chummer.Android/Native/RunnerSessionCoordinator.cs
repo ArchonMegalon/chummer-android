@@ -1099,6 +1099,12 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         return _careerVehicleWorkshopService!.UpdateSelection(workspaceId, selection);
     }
 
+    internal Sr5CareerVehicleWorkshopSnapshot UpdateCareerVehicleWorkshopSelection(
+        Sr5CareerVehicleWorkshopSnapshot displayed, CharacterVehicleWorkshopSelection selection,
+        CareerSocialEntry? entry, Func<bool> currentPage)
+        => ApplyCareerVehicleWorkshopForm(displayed, entry, currentPage,
+            service => service.UpdateSelection(displayed, selection));
+
     public Sr5CareerVehicleWorkshopSnapshot ReviewCareerVehicleWorkshop()
     {
         CharacterWorkspaceId workspaceId = RequireCareerVehicleWorkshopWorkspace();
@@ -6387,13 +6393,24 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
             return null;
         }
 
-        CharacterAfterRunSettlementResult result = await Task.Run(
+        // Transfer publication and new settlement dispatch share admission.
+        // Original receipt inspection remains available while a transfer waits.
+        if (!lookupOnly) await _workspaceActivationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        CharacterAfterRunSettlementResult result;
+        try
+        {
+            result = await Task.Run(
             () =>
             {
+                if (!lookupOnly && ReadAfterRunConditionTransferBlocker(
+                        original.DisplayOwnerContext, command.WorkspaceId) is { } blocker)
+                    throw new Sr5AfterRunMutationBlockedException(blocker);
                 RequireOriginalSelection(requireOriginalRevision: true);
                 return lookupOnly ? ((ICharacterAfterRunSettlementRecoveryService)service).Lookup(command) : service.Settle(command);
             },
             cancellationToken).ConfigureAwait(false);
+        }
+        finally { if (!lookupOnly) _workspaceActivationGate.Release(); }
         if (!string.Equals(
                 result.ContractName,
                 CharacterAfterRunSettlementServiceSchemas.ResultV1,
@@ -7982,6 +7999,19 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         }
     }
 
+    private void InvalidateWorkspaceObservation()
+    {
+        lock (_workspaceAuthoritySync)
+        {
+            unchecked
+            {
+                _workspaceAuthorityEpoch++;
+            }
+            _workspaceAuthority = null;
+            _workspaceAuthorityOptInGeneration = 0;
+        }
+    }
+
     private void ClearWorkspaceAuthority()
     {
         lock (_workspaceAuthoritySync)
@@ -8888,15 +8918,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         }
         RetireSpecializationAcknowledgementNotice();
         ObserveAfterRunRewardSelection();
-        lock (_workspaceAuthoritySync)
-        {
-            unchecked
-            {
-                _workspaceAuthorityEpoch++;
-            }
-            _workspaceAuthority = null;
-            _workspaceAuthorityOptInGeneration = 0;
-        }
+        InvalidateWorkspaceObservation();
         if (IsWorkspaceOwnerInitialized()) PersistCharacterSettingsCatalog();
         RefreshSurface();
         NotifySaveFeedbackProgress();
@@ -9022,15 +9044,7 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         TabletInspectorDrafts.Clear();
         AdvanceAfterRunRewardSelection();
         _lifetime.Cancel();
-        lock (_workspaceAuthoritySync)
-        {
-            unchecked
-            {
-                _workspaceAuthorityEpoch++;
-            }
-            _workspaceAuthority = null;
-            _workspaceAuthorityOptInGeneration = 0;
-        }
+        InvalidateWorkspaceObservation();
         _presenter.StateChanged -= OnPresenterStateChanged;
         _shellPresenter.StateChanged -= OnShellStateChanged;
         if (_continuationRoaming is not null) _continuationRoaming.ProgressChanged -= OnContinuationSyncProgressChanged;

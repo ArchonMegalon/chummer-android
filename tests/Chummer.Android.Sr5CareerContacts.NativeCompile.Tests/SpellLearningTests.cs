@@ -180,7 +180,8 @@ internal static partial class Program
         var entry = coordinator.Current;
         var response = HoldSpellRead(coordinator);
         var page = new CareerSpellLearningPage(coordinator, entry);
-        _ = new NavigationPage(page);
+        var navigation = new NavigationPage(new ContentPage());
+        await navigation.PushAsync(page, animated: false);
         Lifecycle(page, "OnAppearing");
         coordinator.Current = change switch
         {
@@ -193,12 +194,106 @@ internal static partial class Program
         await page.CompleteInitialNavigationAsync();
         Equal(0, SpellRows(page).Length, "changed binding rejects the old catalog");
         Equal(1, coordinator.SpellReads.Count, "navigation callback cannot adopt a changed revision or identity");
+        Check(!Views(page).Any(x => x.AutomationId == SpellPrefix + "reload"),
+            "a stale entry must not offer a Retry that cannot read");
+        Equal(Sr5CareerFlowStrings.Text("The runner changed. Close this page and reopen spell learning from Career."),
+            Find<Label>(page, SpellPrefix + "reopen").Text,
+            "stale entry explains where to reopen learning");
+        var close = Button(page, SpellPrefix + "close");
+        await CloseStaleSpellPageAsync(page, navigation);
         Lifecycle(page, "OnDisappearing");
+        await navigation.PushAsync(page, animated: false);
         Lifecycle(page, "OnAppearing");
         await page.AppearanceRead.WaitAsync(TimeSpan.FromSeconds(5));
         Equal(change == "revision" ? 2 : 1, coordinator.SpellReads.Count, "reappearance only rereads within the same identity");
         Equal(change == "revision", SpellRows(page).Any(x => x.IsEnabled), "only the original owner and workspace can reopen learning");
+        ((IButtonController)close).SendClicked();
+        Check(ReferenceEquals(navigation.CurrentPage, page), "a detached Close cannot pop the new appearance");
         Equal(0, coordinator.SpellPreviews.Count + coordinator.SpellConfirmations.Count, "identity changes never purchase learning");
+        if (change == "revision")
+            foreach (bool reviewed in new[] { false, true }) await SpellStaleRevisionAsync(reviewed);
+    }
+
+    private static async Task SpellStaleRevisionAsync(bool reviewed)
+    {
+        var coordinator = SpellCoordinator();
+        var entry = coordinator.Current;
+        var page = new CareerSpellLearningPage(coordinator, entry);
+        var navigation = new NavigationPage(new ContentPage());
+        await navigation.PushAsync(page, animated: false);
+        Lifecycle(page, "OnAppearing");
+        await page.AppearanceRead.WaitAsync(TimeSpan.FromSeconds(5));
+        await page.CompleteInitialNavigationAsync();
+        var row = SpellRows(page).First(x => x.IsEnabled);
+        var reload = Button(page, SpellPrefix + "reload");
+        Button? confirm = null;
+        if (reviewed)
+        {
+            await ClickAsync(page, row);
+            confirm = Button(page, SpellPrefix + "confirm");
+        }
+        var review = coordinator.LastSpellReview;
+        int reads = coordinator.SpellReads.Count;
+        // Only the revision advances: owner, workspace and activation stay fixed.
+        coordinator.Current = entry with { Revision = entry.Revision + 1 };
+        page.NotifyCoordinatorChanged();
+        Equal(0, SpellRows(page).Length, "revision refresh clears the old chooser");
+        Check(!Views(page).Any(x => x.AutomationId == SpellPrefix + "reload"
+            || x.AutomationId == SpellPrefix + "confirm" || x.AutomationId == SpellPrefix + "saved"),
+            "stale refresh offers neither dead Retry nor an old confirmation or saved receipt");
+        Check(Find<Label>(page, SpellPrefix + "reopen").IsVisible, "revision refresh shows reopen guidance");
+        LearningFooterIdle(page, SpellPrefix);
+        if (reviewed)
+            Check(ReferenceEquals(review, coordinator.SpellCancellations.Single()), "stale refresh cancels the exact old review");
+        await ClickAsync(page, reload);
+        await ClickAsync(page, row);
+        if (confirm is not null) await ClickAsync(page, confirm);
+        await page.CompleteInitialNavigationAsync();
+        Equal(reads, coordinator.SpellReads.Count, "refresh and detached callbacks cannot adopt the later revision");
+        Equal(reviewed ? 1 : 0, coordinator.SpellPreviews.Count, "stale controls cannot create a new review");
+        Equal(0, coordinator.SpellConfirmations.Count, "stale controls cannot submit learning");
+
+        var close = Button(page, SpellPrefix + "close");
+        await CloseStaleSpellPageAsync(page, navigation);
+        Lifecycle(page, "OnDisappearing");
+        await navigation.PushAsync(page, animated: false);
+        Lifecycle(page, "OnAppearing");
+        await page.AppearanceRead.WaitAsync(TimeSpan.FromSeconds(5));
+        Equal(reads + 1, coordinator.SpellReads.Count, "fresh appearance reads the later revision once");
+        Equal(coordinator.Current, coordinator.SpellReads.Last(), "fresh appearance retains the original identity at N+1");
+        Check(SpellRows(page).Any(x => x.IsEnabled), "fresh appearance restores the chooser");
+        Check(!Views(page).Any(x => x.AutomationId == SpellPrefix + "reopen"
+            || x.AutomationId == SpellPrefix + "confirm" || x.AutomationId == SpellPrefix + "saved"),
+            "reappearance discards stale guidance, review and receipt");
+        ((IButtonController)close).SendClicked();
+        if (confirm is not null) await ClickAsync(page, confirm);
+        Check(ReferenceEquals(navigation.CurrentPage, page), "old Close cannot leave the fresh appearance");
+        Equal(0, coordinator.SpellConfirmations.Count, "reappearance never reuses the old review");
+    }
+
+    private static async Task CloseStaleSpellPageAsync(CareerSpellLearningPage page, NavigationPage navigation)
+    {
+        var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        void ObserveClose()
+        {
+            if (!ReferenceEquals(navigation.CurrentPage, page)
+                && !navigation.Navigation.NavigationStack.Contains(page)) closed.TrySetResult();
+        }
+        void OnCurrentPageChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
+        {
+            if (args.PropertyName == nameof(NavigationPage.CurrentPage)) ObserveClose();
+        }
+        navigation.PropertyChanged += OnCurrentPageChanged;
+        try
+        {
+            var close = Button(page, SpellPrefix + "close");
+            Check(close.IsEnabled, "Close remains enabled for a stale entry");
+            ((IButtonController)close).SendClicked();
+            ObserveClose();
+            await closed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+        finally { navigation.PropertyChanged -= OnCurrentPageChanged; }
+        Check(!navigation.Navigation.NavigationStack.Contains(page), "Close returns from the stale learning page");
     }
 
     private static Button[] SpellRows(CareerSpellLearningPage page)
@@ -217,8 +312,11 @@ internal static partial class Program
         coordinator.SpellReadFailures = 1;
         var page = await OpenSpellAsync(coordinator);
         Check(!Button(page, SpellPrefix + "select").IsEnabled, "failed read disables the chooser");
+        Check(!Views(page).Any(x => x.AutomationId == SpellPrefix + "reopen"),
+            "a transient read failure does not require reopening the page");
         var retry = Button(page, SpellPrefix + "reload");
         await ClickAsync(page, retry);
+        Equal(2, coordinator.SpellReads.Count, "transient Retry performs one new read of the current entry");
         Equal(Sr5CareerFlowStrings.Text("Checking spell learning…"), retry.Text, "retry shows localized progress on itself");
         Check(SpellRows(page).Any(row => row.IsEnabled), "retry restores available sources");
         var fresh = await OpenSpellAsync(SpellCoordinator());

@@ -333,8 +333,9 @@ public sealed class Sr5CareerAttributeWizardPage : NativePageBase
 
     private async Task OpenReviewAsync()
     {
-        if (!RecoveryView().CanChoose || _selected is null) return;
         long appearance = CaptureAppearanceGeneration();
+        if (!CanHandleWizardAction(appearance)
+            || !RecoveryView().CanChoose || _selected is null) return;
         Sr5CareerRunnerGuard.RequireCreated(
             new RunnerSessionSr5CareerAttributePresenter(Coordinator).Binding);
         if (!Sr5CareerAttributeDraft.TryCreate(
@@ -391,7 +392,9 @@ public sealed class Sr5CareerAttributeWizardPage : NativePageBase
 
     private async Task ResumeReviewAsync()
     {
-        if (!RecoveryView().CanResume) return;
+        long appearance = CaptureAppearanceGeneration();
+        if (!CanHandleWizardAction(appearance)
+            || !RecoveryView().CanResume) return;
         if (_recoveryDraft is null
             || _checkpoint is null
             || !_checkpointAuthority.OwnsReviewed(_checkpoint)
@@ -417,8 +420,9 @@ public sealed class Sr5CareerAttributeWizardPage : NativePageBase
 
     private async Task ResolveCheckpointAsync()
     {
-        if (_checkingAdvancement || !RecoveryView().CanCheck || _checkpoint is not { } original) return;
         long appearance = CaptureAppearanceGeneration();
+        if (!CanHandleWizardAction(appearance)
+            || _checkingAdvancement || !RecoveryView().CanCheck || _checkpoint is not { } original) return;
         _checkingAdvancement = true;
         RefreshEnabledState();
         try
@@ -494,9 +498,12 @@ public sealed class Sr5CareerAttributeWizardPage : NativePageBase
             && live.CanDiscardSuperseded(_checkpoint);
 
     private bool IsCurrentReviewRequest(long appearance, long read, Sr5CareerRunnerBinding binding)
-        => IsCurrentAppearanceGeneration(appearance) && read == _checkpointReadGeneration
+        => read == _checkpointReadGeneration && CanHandleWizardAction(appearance)
+            && new RunnerSessionSr5CareerAttributePresenter(Coordinator).Binding == binding;
+
+    private bool CanHandleWizardAction(long appearance)
+        => IsCurrentAppearanceGeneration(appearance)
             && _checkpointAuthority.CurrentOwnerId != Guid.Empty
-            && new RunnerSessionSr5CareerAttributePresenter(Coordinator).Binding == binding
             && Navigation.ModalStack.Count == 0
             && (Navigation.NavigationStack.Count == 0 || Navigation.NavigationStack.Last() == this);
 
@@ -724,6 +731,10 @@ public sealed class Sr5CareerAttributeReviewPage : NativePageBase
         _apply.AutomationId = "sr5-career-attribute-apply";
         _apply.Clicked += async (_, _) =>
         {
+            if (!IsCurrentAppearanceGeneration(CaptureAppearanceGeneration())
+                || Navigation.ModalStack.Count != 0
+                || (Navigation.NavigationStack.Count > 0
+                    && !ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this))) return;
             if (Interlocked.CompareExchange(ref _attempted, 1, 0) == 0)
             {
                 RefreshEnabledState();
@@ -967,25 +978,32 @@ public sealed class Sr5CareerAttributeReceiptPage : NativePageBase
         var retainTrainingReceipt = Sr5TrainingReceiptRetention.Capture(coordinator,
             (plans, owner, current) => plans.RetainReceipt(owner, current, checkpoint, receipt));
         _acknowledge.AutomationId = "sr5-career-attribute-receipt-acknowledge";
-        _acknowledge.Clicked += async (_, _) => await RunAsync(async () =>
+        _acknowledge.Clicked += async (_, _) =>
         {
-            if (!_checkpointAuthority.OwnsCurrentRunner(_checkpoint)) return;
             long appearance = CaptureAppearanceGeneration();
-            var expected = Sr5CareerAttributeCheckpointCas.From(_checkpoint);
-            var removed = await Task.Run(() =>
+            if (!IsCurrentAppearanceGeneration(appearance)
+                || Navigation.ModalStack.Count != 0
+                || (Navigation.NavigationStack.Count > 0
+                    && !ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this))) return;
+            await RunAsync(async () =>
             {
-                bool success = _store.TryDeleteApplied(expected, _receipt, out var failure, retainTrainingReceipt);
-                return (Success: success, Blocker: failure);
+                if (!_checkpointAuthority.OwnsCurrentRunner(_checkpoint)) return;
+                var expected = Sr5CareerAttributeCheckpointCas.From(_checkpoint);
+                var removed = await Task.Run(() =>
+                {
+                    bool success = _store.TryDeleteApplied(expected, _receipt, out var failure, retainTrainingReceipt);
+                    return (Success: success, Blocker: failure);
+                });
+                if (!IsCurrentAppearanceGeneration(appearance) || !_checkpointAuthority.OwnsCurrentRunner(_checkpoint)) return;
+                string blocker = removed.Blocker;
+                if (!removed.Success)
+                {
+                    await DisplayAlertAsync(Text("Receipt remains pending"), blocker, Text("OK"));
+                    return;
+                }
+                await Navigation.PopToRootAsync();
             });
-            if (!IsCurrentAppearanceGeneration(appearance) || !_checkpointAuthority.OwnsCurrentRunner(_checkpoint)) return;
-            string blocker = removed.Blocker;
-            if (!removed.Success)
-            {
-                await DisplayAlertAsync(Text("Receipt remains pending"), blocker, Text("OK"));
-                return;
-            }
-            await Navigation.PopToRootAsync();
-        });
+        };
         body.Add(_acknowledge);
         if (NativeTheme.TechnicalDetailsEnabled)
         {

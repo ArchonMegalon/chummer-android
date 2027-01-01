@@ -32,6 +32,8 @@ public interface ISr5SessionRecoveryBridge
     Sr5SessionRecoveryView Read(OwnerContextStamp owner, IOwnerContextLease lease, string characterId);
     Sr5SessionRecoveryView ReadAcknowledged(OwnerContextStamp owner, IOwnerContextLease lease, string characterId,
         Guid operationId, string expectedReceiptDigest);
+    SessionApiResult<SessionConditionTransferAbsence> InspectUnpublishedTransfer(OwnerContextStamp owner,
+        IOwnerContextLease lease, SessionConditionTransferReview review) => throw new NotSupportedException();
     SessionApiResult<SessionConditionTransferReview> ReviewTransfer(OwnerContextStamp owner, IOwnerContextLease lease, string characterId, string operationId);
     SessionApiResult<SessionConditionTransferReceipt> Transfer(OwnerContextStamp owner, IOwnerContextLease lease, SessionConditionTransferReview review);
     SessionApiResult<SessionConditionTransferReceipt> RecoverTransfer(OwnerContextStamp owner, IOwnerContextLease lease, string characterId, string operationId);
@@ -139,6 +141,9 @@ public sealed class Sr5SessionRecoveryBridge(FileWorkspaceStore workspace,
         ? "An earlier Play save or recovery action needs its original result checked. Return to the original action and check its result before reviewing recovery. Do not record the action again."
         : "Live condition is unavailable. Check the original pending result or reopen Play before reviewing recovery.";
 
+    public SessionApiResult<SessionConditionTransferAbsence> InspectUnpublishedTransfer(OwnerContextStamp owner,
+        IOwnerContextLease lease, SessionConditionTransferReview review)
+        => Bound(owner, lease).InspectUnpublishedConditionTransfer(owner.Owner, review.CharacterId, review, TransferStore(owner, lease));
     public SessionApiResult<SessionConditionTransferReview> ReviewTransfer(OwnerContextStamp owner, IOwnerContextLease lease, string characterId, string operationId)
         => Bound(owner, lease).ReviewConditionTransfer(owner.Owner, characterId, operationId, TransferStore(owner, lease));
     public SessionApiResult<SessionConditionTransferReceipt> Transfer(OwnerContextStamp owner, IOwnerContextLease lease, SessionConditionTransferReview review)

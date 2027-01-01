@@ -45,6 +45,7 @@ internal static partial class AfterRunAuthorityHarness
                 await runtime.Coordinator.SwitchWorkspaceAsync(runtime.Coordinator.State.OpenWorkspaces.Single(x => x.Id == runtime.Id));
                 var entry = runtime.Coordinator.CaptureCareerSocialEntry()!;
                 Require(entry is not null, "Saved SR5 runner did not activate.");
+                await VerifyBusySavedDrugDoseEntryAsync(runtime, owners, ui);
                 var parent = new Sr5TableWizardPage(runtime.Coordinator, Sr5TableWizardLane.Playtime);
                 var navigation = new NavigationPage(parent);
                 Task Appear(NativePageBase page) => JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
@@ -328,7 +329,135 @@ internal static partial class AfterRunAuthorityHarness
         });
     }
 
-    private static async Task VerifyLastSavedDrugDoseAsync(string contentRoot, IssuedPageUiContext ui, bool lostReply)
+    private static async Task VerifyBusySavedDrugDoseEntryAsync(NativeRewardRuntime runtime,
+        ControlledLinkedOwner owners, IssuedPageUiContext ui)
+    {
+        // Managed native controls only. The dose opener and read-only panel action
+        // are held locally; neither prepares nor submits an operation.
+        const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+        var body = new VerticalStackLayout();
+        int opens = 0;
+        CareerSocialEntry? openedEntry = null;
+        TaskCompletionSource? release = null;
+        Task? pending = null;
+        var panel = new Sr5LocalPlayPanel(runtime.Coordinator, body, (_, _) => Task.FromResult(true),
+            openDrugDoseReview: entry =>
+            {
+                opens++;
+                openedEntry = entry;
+                return release?.Task ?? Task.CompletedTask;
+            });
+        var working = DoseRetryField(typeof(Sr5LocalPlayPanel), "_working");
+        var renderEntry = typeof(Sr5LocalPlayPanel).GetMethod("RenderDrugDoseEntry", flags)!;
+        const string doseId = "sr5-local-play-drug-dose";
+        Button Dose() => body.Children.OfType<Button>().SingleOrDefault(x => x.AutomationId == doseId)
+            ?? throw new InvalidOperationException("The Play panel has no saved dose entry where one was expected.");
+        void AssertProgressOnly(Button retired, string phase)
+        {
+            Require(!retired.IsEnabled && body.Children.OfType<Button>().All(x => x.AutomationId != doseId)
+                && body.Children.OfType<ActivityIndicator>().Any(x => x.IsRunning)
+                && body.Children.OfType<Label>().Any(x => x.AutomationId == "sr5-local-play-progress"),
+                $"{phase}: a busy repaint must retire the original entry and show progress without a second dose control.");
+        }
+        void RenderEntry() { body.Clear(); renderEntry.Invoke(panel, null); }
+        var culture = CultureInfo.CurrentUICulture;
+        try
+        {
+            // The repaint and callback cases exercise the full Play panel. Establish
+            // the same runner admission and recovery state as an actual appearance.
+            Require(await panel.AppearAsync(CancellationToken.None, openAllActions: true),
+                "SETUP: open the current runner before exercising Saved Doses.");
+            Require(Dose().IsEnabled, "An admitted Play panel must expose the saved dose entry.");
+            foreach (string locale in new[] { "en-US", "de-AT", "es-MX" })
+            {
+                CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(locale);
+                working.SetValue(panel, true);
+                int reads = owners.ReadCount;
+                RenderEntry();
+                var busy = Dose();
+                Require(!busy.IsEnabled && busy.Text == Sr5CareerFlowStrings.Text("Saved doses")
+                    && owners.ReadCount == reads,
+                    $"{locale}: a busy dose entry must retain its disabled localized label without capturing an owner.");
+                working.SetValue(panel, false);
+                // Force event delivery after becoming idle, before any repaint.
+                // A disabled busy control must have no retained entry or handler.
+                busy.IsEnabled = true;
+                ((IButtonController)busy).SendClicked();
+                Require(opens == 0 && owners.ReadCount == reads,
+                    "A control rendered while busy must have no dose opener or entry freshness reads.");
+                RenderEntry();
+                Require(Dose().IsEnabled && owners.ReadCount > reads,
+                    "An idle repaint must capture the current entry and restore admission.");
+            }
+            CultureInfo.CurrentUICulture = culture;
+            foreach (string interruption in new[] { "retained", "repaint", "reappear", "leave" })
+            {
+                RenderEntry();
+                var original = Dose();
+                var expected = runtime.Coordinator.CaptureCareerSocialEntry();
+                int before = opens;
+                release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                pending = ui.BeginAsyncVoid(() => ((IButtonController)original).SendClicked());
+                Require(opens == before + 1 && openedEntry == expected && !original.IsEnabled,
+                    "The available dose control must open its current entry once and disable during the callback.");
+                if (interruption == "repaint") panel.Render();
+                if (interruption is "reappear" or "leave") panel.Disappear();
+                if (interruption == "reappear")
+                    Require(await panel.AppearAsync(CancellationToken.None, openAllActions: true),
+                        "SETUP: the panel must reappear while its original dose callback is held.");
+                if (interruption is "repaint" or "reappear")
+                    AssertProgressOnly(original, interruption);
+                else
+                    Require(ReferenceEquals(Dose(), original) && !original.IsEnabled,
+                        "Without a repaint the held callback must keep its original control disabled.");
+                release.SetResult();
+                await JoinIssuedPageAsync(pending);
+                pending = null;
+                if (interruption == "leave")
+                    Require(ReferenceEquals(Dose(), original) && !original.IsEnabled,
+                        "A callback completing off-screen must not repaint the departed panel.");
+                else
+                    Require(Dose().IsEnabled,
+                        $"{interruption}: callback completion must restore a current dose control, including a new appearance.");
+                if (!ReferenceEquals(Dose(), original) || interruption == "leave")
+                {
+                    original.IsEnabled = true;
+                    await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)original).SendClicked()));
+                    Require(opens == before + 1, "A retired or hidden dose control must not open another review.");
+                }
+            }
+
+            Require(await panel.AppearAsync(CancellationToken.None, openAllActions: true),
+                "SETUP: the panel must be current for its read-only action.");
+            var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var actionRelease = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            release = actionRelease;
+            var retiredDose = Dose();
+            Require(retiredDose.IsEnabled, "The active runner must offer saved doses before the read.");
+            Func<Task> action = () => { started.SetResult(); return actionRelease.Task; };
+            pending = (Task)typeof(Sr5LocalPlayPanel).GetMethod("RunPanelActionAsync", flags)!
+                .Invoke(panel, [action, true, false, null, null, CancellationToken.None, false])!;
+            await JoinIssuedPageAsync(started.Task);
+            AssertProgressOnly(retiredDose, "read-only action");
+            actionRelease.SetResult();
+            await JoinIssuedPageAsync(pending);
+            pending = null;
+            Require(Dose().IsEnabled, "The panel action's idle render must restore Saved Doses.");
+        }
+        finally
+        {
+            release?.TrySetResult();
+            try { if (pending is not null) await JoinIssuedPageAsync(pending); }
+            finally
+            {
+                panel.Disappear();
+                CultureInfo.CurrentUICulture = culture;
+            }
+        }
+    }
+
+    private static async Task VerifyLastSavedDrugDoseAsync(string contentRoot, IssuedPageUiContext ui, bool lostReply,
+        Func<Task>? failRefresh = null)
     {
         var culture = CultureInfo.CurrentUICulture;
         CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo("en-US");
@@ -393,6 +522,21 @@ internal static partial class AfterRunAuthorityHarness
                 && WorkspaceDrugDoseLifecycle.Read(original, entry.Owner.Owner) is null,
                 "SETUP: the real recipe must have exactly one unused dose.");
             Drug(expectedXml).SetElementValue("quantity", "0");
+            void VerifySavedGraph()
+            {
+                var saved = ReadPersisted();
+                var lifecycle = WorkspaceDrugDoseLifecycle.Read(saved, entry.Owner.Owner)!;
+                Require(saved.ContentRevision == original.ContentRevision + 1 && saved.SavedRevision == saved.ContentRevision
+                    && XNode.DeepEquals(expectedXml, XElement.Parse(saved.Document.Content))
+                    && lifecycle.Instances.Count == 1 && lifecycle.ClockChanges.Count == 1
+                    && lifecycle.Instances[0].ApplicationId == reply.Command!.Request.OperationId
+                    && lifecycle.Instances[0].QuantityBefore == 1 && lifecycle.Instances[0].QuantityAfter == 0
+                    && lifecycle.Instances[0].Plan.Aftermath == WorkspaceDrugDoseAftermath.PendingTableResolution
+                    && saved.Document.AuxiliaryState.WorkspaceWizardReceipts!.Count
+                        == (original.Document.AuxiliaryState.WorkspaceWizardReceipts?.Count ?? 0) + 1
+                    && reply.Commits == 1 && reply.Lookups == (lostReply ? 1 : 0),
+                    "Cold persisted graph must retain the Windows recipe, money and unrelated XML, one decrement, one use and one receipt.");
+            }
 
             var parent = new Sr5TableWizardPage(coordinator, Sr5TableWizardLane.Playtime);
             var navigation = new NavigationPage(parent);
@@ -447,20 +591,81 @@ internal static partial class AfterRunAuthorityHarness
                 "Real preview must show the last dose without changing the saved graph.");
             var oldFrame = Frame();
             var departedToken = ((CancellationTokenSource)DoseRetryField(page.GetType(), "_lifetime").GetValue(page)!).Token;
+            var presenterField = DoseRetryField(typeof(RunnerSessionCoordinator), "_presenter");
+            SavedDoseRefreshFailureProbe? refreshFailure = null;
             Task commit = ui.BeginAsyncVoid(() => ((IButtonController)confirm).SendClicked());
             try
             {
                 var result = await reply.Persisted.Task.WaitAsync(TimeSpan.FromSeconds(30));
                 Require(result.Outcome == WorkspaceWizardOutcome.Applied && result.Receipt is not null,
                     "SETUP: Core must persist the actual reviewed dose before its reply is interrupted.");
-                IssuedPageLifecycle(page, "OnDisappearing");
-                await navigation.PopAsync(false);
+                if (failRefresh is not null)
+                {
+                    var presenter = DispatchProxy.Create<ISavedDoseRefreshPresenter, SavedDoseRefreshFailureProbe>();
+                    refreshFailure = (SavedDoseRefreshFailureProbe)(object)presenter;
+                    refreshFailure.Inner = runtime.Presenter;
+                    refreshFailure.FailRefresh = failRefresh;
+                    presenterField.SetValue(coordinator, presenter);
+                }
+                else
+                {
+                    IssuedPageLifecycle(page, "OnDisappearing");
+                    await navigation.PopAsync(false);
+                }
             }
             finally
             {
                 release.Set();
-                await JoinIssuedPageAsync(commit);
+                try
+                {
+                    await JoinIssuedPageAsync(commit);
+                    await ui.DrainDispatchedAsyncVoidAsync();
+                }
+                finally { presenterField.SetValue(coordinator, runtime.Presenter); }
+            }
+            if (failRefresh is not null)
+            {
+                const string savedNotice = "Dose change saved. Reopen the original runner and account to refresh.";
+                bool ShowsSaved() => IssuedElements(page).OfType<Label>().Any(x => x.Text == savedNotice);
+                void RefreshPage() => page.GetType().GetMethod("Refresh", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(page, null);
+                Require(refreshFailure?.Refreshes == 1 && ReferenceEquals(navigation.CurrentPage, page)
+                    && ShowsSaved() && journal.Inspect(entry.Owner, runtime.Id) is null
+                    && !Has("sr5-play-drug-dose-retry") && !Has("sr5-play-drug-dose-recover")
+                    && !Has("sr5-play-drug-dose-confirm") && reply.Commits == 1 && reply.Lookups == 0,
+                    "A verified save with failed presenter refresh must show saved/reopen feedback on the current page, without retry.");
+                await Click(confirm);
+                Require(reply.Commits == 1 && reply.Lookups == 0 && ShowsSaved(),
+                    "A retained confirmation must not resubmit a saved dose after refresh failure.");
+
+                // A later display update can expose the new revision before this
+                // page reloads. Keep saved feedback visible, but no stale actions.
+                var actionGate = (NativePageActionGate)DoseRetryField(typeof(NativePageBase), "_actionGate").GetValue(page)!;
+                Require(actionGate.TryClaim(), "SETUP: hold the page gate while delivering the refreshed display.");
+                try { await runtime.Presenter.LoadAsync(runtime.Id, default); }
+                finally { actionGate.Release(); }
                 await ui.DrainDispatchedAsyncVoidAsync();
+                RefreshPage();
+                Require(coordinator.IsDrugDoseCurrent(entry, false) && !coordinator.IsDrugDoseCurrent(entry)
+                    && !coordinator.IsDrugDoseCurrent((CareerSocialEntry)DoseRetryField(page.GetType(), "_entry").GetValue(page)!)
+                    && ShowsSaved() && Has("sr5-play-drug-dose-reload")
+                    && !Has("sr5-play-drug-dose-confirm") && !Has("sr5-play-drug-dose-retry"),
+                    "The original page must retain saved feedback while its dose frame awaits the newer revision.");
+                await Click(confirm);
+                VerifySavedGraph();
+
+                await runtime.LoadRunnerAsync(await CreateRunContactImportAsync(contentRoot, Guid.NewGuid(), Guid.NewGuid()));
+                await ui.DrainDispatchedAsyncVoidAsync();
+                RefreshPage();
+                Require(coordinator.State.WorkspaceId != entry.Runner.WorkspaceId
+                    && ReferenceEquals(navigation.CurrentPage, page) && !ShowsSaved()
+                    && !Has("sr5-play-drug-dose-confirm") && !Has("sr5-play-drug-dose-retry"),
+                    "Saved dose feedback and controls must never follow a replacement runner on the same page.");
+                await Click(confirm);
+                Require(reply.Commits == 1 && reply.Lookups == 0,
+                    "A retained confirmation must not dispatch against the replacement runner.");
+                IssuedPageLifecycle(page, "OnDisappearing");
+                Console.WriteLine("PASS actual last-dose Play refresh failure: saved/reopen feedback, newer revision, replacement runner, stale confirmation; commits=1, lookups=0");
+                return;
             }
             Require(DoseRetryField(page.GetType(), "_frame").GetValue(page) is null
                 && !Has("sr5-play-drug-dose-confirm"), "A late commit reply must not repopulate the departed page.");
@@ -508,18 +713,7 @@ internal static partial class AfterRunAuthorityHarness
                 "A canceled dose-result continuation must not erase the reopened last-dose frame.");
             await Click(confirm);
             await Click(Find<Button>("sr5-play-drug-dose-reload"));
-            var saved = ReadPersisted();
-            var lifecycle = WorkspaceDrugDoseLifecycle.Read(saved, entry.Owner.Owner)!;
-            Require(saved.ContentRevision == original.ContentRevision + 1 && saved.SavedRevision == saved.ContentRevision
-                && XNode.DeepEquals(expectedXml, XElement.Parse(saved.Document.Content))
-                && lifecycle.Instances.Count == 1 && lifecycle.ClockChanges.Count == 1
-                && lifecycle.Instances[0].ApplicationId == reply.Command!.Request.OperationId
-                && lifecycle.Instances[0].QuantityBefore == 1 && lifecycle.Instances[0].QuantityAfter == 0
-                && lifecycle.Instances[0].Plan.Aftermath == WorkspaceDrugDoseAftermath.PendingTableResolution
-                && saved.Document.AuxiliaryState.WorkspaceWizardReceipts!.Count
-                    == (original.Document.AuxiliaryState.WorkspaceWizardReceipts?.Count ?? 0) + 1
-                && reply.Commits == 1 && reply.Lookups == (lostReply ? 1 : 0),
-                "Cold persisted graph must retain the Windows recipe, money and unrelated XML, one decrement, one use and one receipt.");
+            VerifySavedGraph();
             IssuedPageLifecycle(page, "OnDisappearing");
             Console.WriteLine($"PASS actual last-dose Play controls: {(lostReply ? "lost" : "delayed")} reply, leave/return, cold graph, retained recipe, commits=1");
         }

@@ -204,6 +204,7 @@ internal static partial class Checks
         Check(panel.Views.Where(v => v is Picker or CheckBox).All(v => v.MinimumHeightRequest >= 48 && !string.IsNullOrEmpty(v.Description)),
             "ranged inputs retain touch targets and semantic labels without animation");
         var reopened = new Sr5LocalPlayPanel(coordinator); await reopened.Open(coordinator.FreshFrame!);
+        await reopened.ShowEquipment();
         Check(reopened.Picker("sr5-quick-ranged-range").SelectedIndex == -1, "reopened view retains pin but requires new shot review");
     }
 
@@ -216,7 +217,9 @@ internal static partial class Checks
             var (coordinator, client) = Coordinator(frame);
             var store = new Sr5QuickActionStore(key => Preferences.Default.Get<string?>(key, null), (key, value) => Preferences.Default.Set(key, value));
             store.Write(frame.Context, Pins(Pistol), () => true);
-            var panel = new Sr5LocalPlayPanel(coordinator); await panel.Open(frame); FillShot(panel);
+            var panel = new Sr5LocalPlayPanel(coordinator); await panel.Open(frame);
+            await panel.ShowEquipment();
+            FillShot(panel);
             if (change == "character") coordinator.BeforeProjection = () => { coordinator.Context = frame.Context with { CharacterId = "runner-b" }; return Task.CompletedTask; };
             if (change == "owner") coordinator.BeforeProjection = () => { coordinator.Context = frame.Context with { Owner = frame.Context.Owner with { Owner = new("owner-b") } }; return Task.CompletedTask; };
             if (change == "revision") coordinator.BeforeProjection = () => { coordinator.Context = frame.Context with { Revision = 9 }; return Task.CompletedTask; };
@@ -242,6 +245,7 @@ internal static partial class Checks
         var blockedStore = new Sr5QuickActionStore(key => Preferences.Default.Get<string?>(key, null), (key, value) => Preferences.Default.Set(key, value));
         blockedStore.Write(unavailable.Context, Pins(Pistol), () => true);
         var blockedPanel = new Sr5LocalPlayPanel(blockedCoordinator); await blockedPanel.Open(unavailable);
+        await blockedPanel.ShowEquipment();
         Check(!blockedPanel.Button("sr5-quick-primary-roll").IsEnabled && !blockedPanel.Views.OfType<Picker>().Any(),
             "unsupported favorite remains explained without guessed pool or unusable inputs");
         Check(blockedPanel.Views.OfType<Label>().Any(label => label.Text.Contains("equip a supported weapon and reload Play")),

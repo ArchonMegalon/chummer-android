@@ -40,7 +40,8 @@ internal static partial class AfterRunAuthorityHarness
             }
             string[] cases = ["same", "owner-b", "owner-aba", "queued-b", "queued-aba",
                 "departure", "old-render", "duplicate", "private-save", "saving-refresh", "saving-reentry",
-                "feedback-start-failure", "feedback-stop-failure", "committed-redraw", "checkpoint-feedback"];
+                "feedback-start-failure", "feedback-stop-failure", "committed-redraw", "checkpoint-feedback",
+                "covered-stack", "covered-modal", "queued-stack", "queued-modal", "committed-stack", "committed-modal"];
             var failures = new List<string>();
             int executed = 0, passed = 0;
             foreach (string scenario in cases)
@@ -203,7 +204,8 @@ internal static partial class AfterRunAuthorityHarness
             "SETUP: actual projection could not be quoted.");
         var aBackend = JournalAccountBackend(ContactsOwnerA, runtime.Id);
         var privacyBackend = scenario == "private-save" ? new DamagePrivacyBackend(aBackend) : null;
-        using var checkpointBackend = scenario == "checkpoint-feedback" ? new DamageAppliedPauseBackend(aBackend) : null;
+        using var checkpointBackend = scenario is "checkpoint-feedback" or "committed-stack" or "committed-modal"
+            ? new DamageAppliedPauseBackend(aBackend) : null;
         ISr5CareerCheckpointBackend? decoratedBackend = privacyBackend ?? (ISr5CareerCheckpointBackend?)checkpointBackend;
         var store = decoratedBackend is null ? JournalAccountStore(ContactsOwnerA, runtime.Id)
             : new Sr5PlaytimeDamageJournalStore(decoratedBackend, Sr5CareerMutationOwnerStore.CreateDefault(),
@@ -263,6 +265,8 @@ internal static partial class AfterRunAuthorityHarness
         bool gateHeld = false, unjoined = false;
         Exception? actionFailure = null;
         Page expectedTop = page;
+        Page? cover = null;
+        bool modalCover = scenario.EndsWith("-modal", StringComparison.Ordinal);
         Button? reenteredConfirm = null;
         Button? reenteredCancel = null;
         string? applyingBytes = null, applyingReservation = null;
@@ -337,7 +341,10 @@ internal static partial class AfterRunAuthorityHarness
                             button.AutomationId == "sr5-playtime-damage-physical-confirm").IsEnabled,
                     "SETUP: actual Refresh did not replace only the original confirmation render.");
             }
-            if (scenario is "queued-b" or "queued-aba" or "departure" or "duplicate" or "saving-refresh" or "saving-reentry")
+            if (scenario is "covered-stack" or "covered-modal")
+                await CoverAsync();
+            if (scenario is "queued-b" or "queued-aba" or "departure" or "duplicate" or "saving-refresh" or "saving-reentry"
+                or "queued-stack" or "queued-modal")
             {
                 await activation.WaitAsync();
                 gateHeld = true;
@@ -415,6 +422,7 @@ internal static partial class AfterRunAuthorityHarness
                         "Elapsed feedback lost the held save, stable accessible guidance, spinner or no-replay boundary.");
                 }
                 if (scenario is "queued-b" or "queued-aba") await ChangeOwnerAsync(scenario == "queued-aba", hydrate: false);
+                if (scenario is "queued-stack" or "queued-modal") await CoverAsync();
                 if (scenario == "departure")
                 {
                     IssuedPageLifecycle(page, "OnDisappearing");
@@ -571,6 +579,7 @@ internal static partial class AfterRunAuthorityHarness
                 finally
                 {
                     owners.BeforeRead = null;
+                    if (scenario is "committed-stack" or "committed-modal") await CoverAsync();
                     checkpointBackend.ContinueWrite.Set();
                 }
             }
@@ -612,6 +621,17 @@ internal static partial class AfterRunAuthorityHarness
             }
             await JoinPendingAsync();
             CheckRetiredFeedback();
+            if (cover is not null)
+            {
+                Button coveredCancel = IssuedElements(page).OfType<Button>().Single(button =>
+                    button.AutomationId == "sr5-playtime-damage-physical-cancel");
+                string journalBeforeCancel = aBackend.Read(), reservationBeforeCancel = reservationBackend.Read();
+                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)coveredCancel).SendClicked()));
+                DamageReviewDispatchRequire(navigationObserver.PopCalls == 0 && alerts.Titles.Count == 0
+                        && aBackend.Read() == journalBeforeCancel && reservationBackend.Read() == reservationBeforeCancel,
+                    "Covered Confirm/Cancel changed the durable result, displayed an outcome or popped another route.");
+                await UncoverAsync();
+            }
             if (scenario is "departure" or "saving-refresh" or "saving-reentry")
             {
                 // A captured callback must not unlock an older render or a
@@ -695,6 +715,17 @@ internal static partial class AfterRunAuthorityHarness
                             label.Text == Sr5PlaytimeDamageWizardPage.Detail(quote)
                             || label.Text == Sr5CareerFlowStrings.Text("Damage saved")),
                     "Losing the original runner during a save must leave only safe recovery guidance and a way back.");
+                foreach (bool modal in new[] { false, true })
+                {
+                    modalCover = modal;
+                    await CoverAsync();
+                    Button back = IssuedElements(page).OfType<Button>().Single();
+                    await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)back).SendClicked()));
+                    DamageReviewDispatchRequire(navigationObserver.PopCalls == 0
+                            && aBackend.Read() == applyingBytes && reservationBackend.Read() == applyingReservation,
+                        "Covered Back popped another page or changed the uncertain operation.");
+                    await UncoverAsync();
+                }
             }
             // Native activation uses the same barrier as the queued mutation.
             // Change the real owner while queued, then hydrate only after the
@@ -755,7 +786,7 @@ internal static partial class AfterRunAuthorityHarness
                 && journal.Quote == quote && bBackend.Read().Length == 0,
             "Dispatch lost its original A review binding or wrote a foreign journal.");
         bool positive = scenario is "same" or "duplicate" or "feedback-start-failure" or "feedback-stop-failure" or "checkpoint-feedback";
-        if (positive || privacyBackend is not null || scenario == "committed-redraw")
+        if (positive || privacyBackend is not null || scenario is "committed-redraw" or "committed-stack" or "committed-modal")
         {
             var expected = XDocument.Parse(originalXml);
             expected.Root!.Element("physicalcmfilled")!.Value = "3";
@@ -765,7 +796,7 @@ internal static partial class AfterRunAuthorityHarness
                     && after["a"] is { Content: 2, Saved: 2, Filled: "3" }
                     && XDocument.Parse(actual).ToString(SaveOptions.DisableFormatting) == expected.ToString(SaveOptions.DisableFormatting),
                 "The real damage save did not produce exactly one original-owner successor.");
-            if (scenario == "committed-redraw")
+            if (scenario is "committed-redraw" or "committed-stack" or "committed-modal")
             {
                 DamageReviewDispatchRequire(journal == ReadReviewJournal() && reservationBackend.Read().Length == 0
                         && navigationObserver.PopCalls == 0 && alerts.Titles.Count == 0,
@@ -817,6 +848,28 @@ internal static partial class AfterRunAuthorityHarness
             "SETUP: live owner admission unavailable after joined review.");
         releasedLease!.Dispose();
         DamageReviewDispatchRequire(owners.ActiveLeases == 0, "Post-review owner admission leaked its lease.");
+
+        async Task CoverAsync()
+        {
+            long generation = IssuedPageField<long>(page, "_appearanceGeneration");
+            cover = new ContentPage { Title = "Cover without lifecycle delivery" };
+            if (modalCover) await navigation.Navigation.PushModalAsync(cover, animated: false);
+            else await navigation.PushAsync(cover, animated: false);
+            Require(IssuedPageField<int>(page, "_subscribed") == 1
+                    && IssuedPageField<long>(page, "_appearanceGeneration") == generation
+                    && (modalCover ? navigation.Navigation.ModalStack.LastOrDefault() == cover
+                        : navigation.CurrentPage == cover),
+                "SETUP: cover must retain the actual active appearance; no lifecycle fields are synthesized.");
+        }
+
+        async Task UncoverAsync()
+        {
+            Page? popped = modalCover ? await navigation.Navigation.PopModalAsync(animated: false)
+                : await navigation.PopAsync(animated: false);
+            Require(ReferenceEquals(popped, cover) && ReferenceEquals(navigation.CurrentPage, page),
+                "SETUP: the covered action displaced its covering route.");
+            cover = null;
+        }
 
         Sr5PlaytimeDamageJournal ReadReviewJournal()
             => (Sr5PlaytimeDamageJournal)typeof(Sr5PlaytimeDamageReviewPage)

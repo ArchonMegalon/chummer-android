@@ -41,13 +41,49 @@ public sealed class Sr5CareerVehicleWorkshopService(
             Sr5CareerVehicleWorkshopSnapshot live = RequireReady(LoadLocked(workspaceId));
             if (live.Checkpoint?.Phase is not (null or Sr5CareerVehicleWorkshopPhase.Editing))
                 throw new InvalidOperationException("Resolve or reopen the durable vehicle workshop before editing.");
-            CharacterVehicleWorkshopSelection rebound = RebindSelection(live.Preparation!, selection);
-            Sr5CareerVehicleWorkshopCheckpoint editing = EditingCheckpoint(
-                workspaceId, live.Preparation!, rebound);
-            checkpoints.Write(editing);
-            return Snapshot(workspaceId, live.Preparation!, editing,
-                Sr5CareerVehicleWorkshopNotices.DraftRestored);
+            return UpdateSelectionLocked(live, selection);
         }
+    }
+
+    public Sr5CareerVehicleWorkshopSnapshot UpdateSelection(
+        Sr5CareerVehicleWorkshopSnapshot displayed,
+        CharacterVehicleWorkshopSelection selection)
+    {
+        ArgumentNullException.ThrowIfNull(displayed);
+        ArgumentNullException.ThrowIfNull(selection);
+        lock (_gate)
+        {
+            Sr5CareerVehicleWorkshopSnapshot Expired() => Sr5CareerVehicleWorkshopSnapshot.Blocked(
+                displayed.WorkspaceId, CharacterVehicleWorkshopBlockers.StaleRevision) with
+                { Notice = Sr5CareerVehicleWorkshopNotices.ConfirmationExpired };
+            if (!displayed.CanEditSelection)
+                return Expired();
+            LiveAuthority live;
+            try { live = RequireLiveAuthority(displayed.WorkspaceId); }
+            catch (InvalidOperationException) { return Expired(); }
+            // Read without LoadLocked: a stale picker must neither rebind a draft
+            // nor recover a purchase before its displayed inputs are validated.
+            var saved = checkpoints.Read(displayed.WorkspaceId);
+            if (!live.Preparation.Exact
+                || saved is not { Phase: Sr5CareerVehicleWorkshopPhase.Editing }
+                || !saved.BelongsTo(displayed.WorkspaceId) || !saved.Matches(live.Preparation))
+                return Expired();
+            var current = Snapshot(displayed.WorkspaceId, live.Preparation, saved, string.Empty);
+            if (!displayed.IsCurrentEditableSelection(current))
+                return current with { Notice = Sr5CareerVehicleWorkshopNotices.ConfirmationExpired };
+            return UpdateSelectionLocked(current, selection);
+        }
+    }
+
+    private Sr5CareerVehicleWorkshopSnapshot UpdateSelectionLocked(
+        Sr5CareerVehicleWorkshopSnapshot live, CharacterVehicleWorkshopSelection selection)
+    {
+        CharacterVehicleWorkshopSelection rebound = RebindSelection(live.Preparation!, selection);
+        Sr5CareerVehicleWorkshopCheckpoint editing = EditingCheckpoint(
+            live.WorkspaceId, live.Preparation!, rebound);
+        checkpoints.Write(editing);
+        return Snapshot(live.WorkspaceId, live.Preparation!, editing,
+            Sr5CareerVehicleWorkshopNotices.DraftRestored);
     }
 
     public Sr5CareerVehicleWorkshopSnapshot Review(CharacterWorkspaceId workspaceId)

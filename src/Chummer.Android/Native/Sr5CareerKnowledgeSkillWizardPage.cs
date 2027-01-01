@@ -823,6 +823,7 @@ public sealed class Sr5CareerKnowledgeSkillReviewPage : NativePageBase
         _apply.AutomationId = "sr5-career-knowledge-skill-apply";
         _apply.Clicked += async (_, _) =>
         {
+            if (!IsCurrentAppearanceGeneration(CaptureAppearanceGeneration())) return;
             if (Interlocked.CompareExchange(ref _attempted, 1, 0) == 0)
             {
                 RefreshEnabledState();
@@ -895,6 +896,7 @@ public sealed class Sr5CareerKnowledgeSkillReviewPage : NativePageBase
 
     private async Task ApplyAsync()
     {
+        if (!IsCurrentAppearanceGeneration(CaptureAppearanceGeneration())) return;
         if (!_checkpoint.MatchesActionDraft(_draft)
             || !_checkpointAuthority.OwnsReviewed(_checkpoint))
         {
@@ -1031,6 +1033,7 @@ public sealed class Sr5CareerKnowledgeSkillReceiptPage : NativePageBase
         acknowledge.Clicked += async (_, _) => await RunAsync(async () =>
         {
             long appearance = CaptureAppearanceGeneration();
+            if (!IsCurrentAppearanceGeneration(appearance)) return;
             var expected = Sr5CareerKnowledgeSkillCheckpointCas.From(_checkpoint);
             var removed = await Task.Run(() =>
             {

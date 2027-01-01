@@ -13,11 +13,14 @@ internal sealed record NativeRecoveryScreen(CareerSocialEntry Entry, Sr5Recovery
     Sr5SessionRecoveryView? Session = null, Sr5ConditionTransferPending? TransferPending = null);
 internal sealed record NativeRecoveryReview(NativeRecoveryScreen Screen, Sr5RecoveryReview Review, SessionNaturalRecoveryReview? SessionReview = null);
 internal sealed record NativeConditionTransferReview(NativeRecoveryScreen Screen, SessionConditionTransferReview Review);
+internal enum NativeTransferDismissal { Refused, CleanupUnconfirmed, Dismissed }
 internal sealed record NativeConditionTransferResolution(CareerSocialEntry Entry, bool Pending)
 {
     // Only the journal can prove creation failed without an earlier retained original.
-    // Pending remains true: this is not a verified saved result.
     internal bool NotDispatched { get; init; }
+
+    // A missing intent permits a separate check. The original stays pending.
+    internal bool MayInspectUnpublished { get; init; }
 }
 internal sealed record NativeRecoveryResolution(CareerSocialEntry Entry, Sr5RecoveryResult Result, bool Pending,
     NativeRecoveryScreen? PreparedScreen = null, NativeRecoveryPlanFailure? PlanFailure = null)
@@ -37,6 +40,53 @@ public sealed partial class RunnerSessionCoordinator
     private readonly ConditionalWeakTable<NativeConditionTransferReview, object> _conditionTransferReviews = new();
     private readonly ConditionalWeakTable<NativeRecoveryScreen, object> _recoveryScreens = new();
     private readonly ConditionalWeakTable<NativeRecoveryReview, object> _recoveryReviews = new();
+
+    // Read one bounded, owner/runner-specific record on the worker thread. A
+    // current saved revision does not prove an interrupted Play save resolved.
+    // This is a veto only: it never looks up, retries or clears the original.
+    internal string? ReadAfterRunConditionTransferBlocker(OwnerContextStamp? owner,
+        Chummer.Contracts.Workspaces.CharacterWorkspaceId workspace)
+    {
+        if (_naturalRecoveryJournal is null) return null;
+        try
+        {
+            if (owner is not { IsValid: true } current)
+                throw new InvalidDataException("The condition-transfer owner is unavailable.");
+            if (_naturalRecoveryJournal.ReadTransfer(current, workspace) is null) return null;
+            return Sr5CareerFlowStrings.Text("Your Play save is unconfirmed. Check the original result. Do not save these changes again.")
+                + " " + Sr5CareerFlowStrings.Text("Review recorded Play ammunition and wounds");
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            return PhoneStrings.Get("AfterRunRewardJournalUnavailable",
+                "A pending Career operation or unreadable journal prevents a new reward. Resolve that operation first; nothing has been cleared.");
+        }
+    }
+
+    internal async Task<IDisposable> AdmitAfterRunRewardMutationAsync(Sr5AfterRunRewardRunnerBinding expected,
+        CancellationToken token)
+    {
+        var owner = State.DisplayOwnerContext;
+        await _workspaceActivationGate.WaitAsync(token).ConfigureAwait(false);
+        try
+        {
+            await Task.Run(() =>
+            {
+                if (CaptureAfterRunRewardBinding(expected.OwnerId) != expected
+                    || State.DisplayOwnerContext != owner || !IsNativePersistenceOwnerCurrent(owner))
+                    throw new InvalidOperationException("The selected reward runner changed.");
+            }, token).ConfigureAwait(false);
+            // Transfer publication uses this same asynchronous gate. Retain it
+            // through preparation/dispatch, never through presenter reload.
+            return new AfterRunMutationAdmission(_workspaceActivationGate);
+        }
+        catch { _workspaceActivationGate.Release(); throw; }
+    }
+
+    private sealed class AfterRunMutationAdmission(SemaphoreSlim gate) : IDisposable
+    {
+        public void Dispose() => gate.Release();
+    }
 
     // Navigation must not inherit an unrelated legacy action-probe error (for
     // example, a portable runner with no legacy <weapons> collection). Keep
@@ -161,7 +211,8 @@ public sealed partial class RunnerSessionCoordinator
     }
 
     internal Task<NativeRecoveryScreen?> LoadRetainedNaturalRecoveryCheckAsync(CareerSocialEntry entry,
-        Func<bool> current, CancellationToken token, Sr5RecoveryCommand? attemptedCommand = null, bool openingPage = false)
+        Func<bool> current, CancellationToken token, Sr5RecoveryCommand? attemptedCommand = null, bool openingPage = false,
+        Sr5ConditionTransferPending? checkedTransfer = null, SessionConditionTransferReview? checkedTransferReview = null)
         => WithWorkspaceActivationGateAsync<NativeRecoveryScreen?>(async () =>
     {
         if (!current() || !IsNaturalRecoveryEntryCurrent(entry) || _naturalRecovery is null
@@ -169,9 +220,28 @@ public sealed partial class RunnerSessionCoordinator
         var screen = await ReadNaturalRecoveryDisplayAsync(entry, () => WithRecoveryOwner<NativeRecoveryScreen?>(entry, true, lease =>
         {
             token.ThrowIfCancellationRequested();
-            if (!current() || _naturalRecoveryJournal.ReadTransfer(entry.Owner, entry.Runner.WorkspaceId) is not null) return null;
+            if (!current()) return null;
+            var transfer = _naturalRecoveryJournal.ReadTransfer(entry.Owner, entry.Runner.WorkspaceId);
             var pending = _naturalRecoveryJournal.Read(entry.Owner, entry.Runner.WorkspaceId);
-            if (pending is not { IsValid: true, SessionReview: not null, OriginalReview: { Activity: not null } }
+            if (transfer is not null)
+            {
+                // Opening or an unresolved confirmation/check needs only the durable original.
+                // Compare a fresh confirmation's review with the actual journal; do not
+                // manufacture a pending record from the page's proposed selections.
+                // Its reviewed revision may precede a committed save's reply; it
+                // cannot establish current condition, eligibility or save authority.
+                if ((!openingPage && checkedTransfer is null && checkedTransferReview is null)
+                    || (checkedTransfer is not null && !checkedTransfer.SameOriginal(transfer))
+                    || (checkedTransferReview is not null
+                        && SessionPlayEncoding.Digest(checkedTransferReview) != SessionPlayEncoding.Digest(transfer.Review))
+                    || attemptedCommand is not null || pending is not null
+                    || !transfer.IsValid || !transfer.Matches(entry.Owner, entry.Runner.WorkspaceId)) return null;
+                var lookup = new Sr5RecoveryScreen(entry.Runner.WorkspaceId, entry.Runner.SavedRevision,
+                    "", "", [], [], [], PendingPlayReadOnlyNotice);
+                return new NativeRecoveryScreen(entry, lookup, null, TransferPending: transfer);
+            }
+            if (checkedTransfer is not null || checkedTransferReview is not null
+                || pending is not { IsValid: true, SessionReview: not null, OriginalReview: { Activity: not null } }
                 || !pending.Matches(entry.Owner, entry.Runner.WorkspaceId)
                 || !CanCheckRetainedRecovery(pending, entry.Runner.SavedRevision, attemptedCommand, openingPage)) return null;
             var state = new Sr5RecoveryScreen(entry.Runner.WorkspaceId, entry.Runner.SavedRevision, "", "", [], [], [],
@@ -695,6 +765,44 @@ public sealed partial class RunnerSessionCoordinator
         return await ResolveRecoveryConditionTransferAsync(screen.Entry, pending, current, token, stageChanged);
     }, token);
 
+    internal Task<NativeTransferDismissal> DismissUnpublishedConditionTransferAsync(NativeRecoveryScreen screen,
+        Func<bool> current, CancellationToken token) => WithWorkspaceActivationGateAsync<NativeTransferDismissal>(async () =>
+    {
+        if (!current() || !RecoveryScreenCurrent(screen) || screen.Pending is not null
+            || screen.TransferPending is not { IsValid: true } pending) return NativeTransferDismissal.Refused;
+        var entry = screen.Entry;
+        if (pending.Review.Canonical.SavedRevision != entry.Runner.SavedRevision) return NativeTransferDismissal.Refused;
+        try
+        {
+            return await Task.Run(() => WithRecoveryOwner(entry, true, lease =>
+            {
+                bool OriginalCurrent() => current() && !token.IsCancellationRequested && RecoveryScreenCurrent(screen)
+                    && pending.Matches(entry.Owner, entry.Runner.WorkspaceId)
+                    && pending.SameOriginal(_naturalRecoveryJournal!.ReadTransfer(entry.Owner, entry.Runner.WorkspaceId))
+                    && _naturalRecoveryJournal.Read(entry.Owner, entry.Runner.WorkspaceId) is null;
+                if (!OriginalCurrent()) return NativeTransferDismissal.Refused;
+                var proof = _sessionRecovery?.InspectUnpublishedTransfer(entry.Owner, lease, pending.Review);
+                if (proof is not { IsImplemented: true, Failure: null, Payload: { } absent }
+                    || absent.OperationId != pending.Review.OperationId || absent.ReviewDigest != pending.Review.Digest
+                    || !OriginalCurrent()) return NativeTransferDismissal.Refused;
+                // Clear only the exact phone review. Neither the live operation
+                // ledger nor the saved runner is changed or redispatched.
+                try
+                {
+                    _naturalRecoveryJournal!.ClearTransfer(pending);
+                    return NativeTransferDismissal.Dismissed;
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    // A directory sync can fail after deletion. Only a fresh
+                    // read can say whether the phone still has this review.
+                    return NativeTransferDismissal.CleanupUnconfirmed;
+                }
+            }), token);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException) { return NativeTransferDismissal.Refused; }
+    }, token);
+
     private async Task<NativeConditionTransferResolution> ResolveRecoveryConditionTransferAsync(CareerSocialEntry entry,
         Sr5ConditionTransferPending pending, Func<bool> current, CancellationToken token,
         Action<NativeRecoveryStage>? stageChanged)
@@ -713,14 +821,16 @@ public sealed partial class RunnerSessionCoordinator
                 return !token.IsCancellationRequested && current() && RecoveryIdentityCurrent(entry);
             }
             if (!Report(NativeRecoveryStage.CheckingOriginalResult)) return unknown;
-            var original = await Task.Run(() => WithRecoveryOwner(entry, false, lease =>
+            var lookup = await Task.Run(() => WithRecoveryOwner(entry, false, lease =>
             {
                 if (!current() || !pending.Matches(entry.Owner, entry.Runner.WorkspaceId)
                     || !pending.SameOriginal(_naturalRecoveryJournal!.ReadTransfer(entry.Owner, entry.Runner.WorkspaceId))) return null;
-                var result = _sessionRecovery?.RecoverTransfer(entry.Owner, lease, entry.Runner.WorkspaceId.Value, pending.Review.OperationId);
-                return result?.Failure is null ? result?.Payload : null;
+                return _sessionRecovery?.RecoverTransfer(entry.Owner, lease, entry.Runner.WorkspaceId.Value, pending.Review.OperationId);
             }));
-            if (!current() || !RecoveryIdentityCurrent(entry) || token.IsCancellationRequested || original is null
+            if (!current() || !RecoveryIdentityCurrent(entry) || token.IsCancellationRequested || lookup is null) return unknown;
+            if (lookup is { Payload: null, Failure.Code: "condition-transfer-not-prepared" })
+                return unknown with { MayInspectUnpublished = true };
+            if (lookup is not { IsImplemented: true, Failure: null, Payload: { } original }
                 || SessionPlayEncoding.Digest(original.Canonical.Intent.Review) != SessionPlayEncoding.Digest(pending.Review)
                 || _presenter is not IOwnerBoundWorkspaceRefreshPresenter refresh
                 || !CaptureAfterRunRewardBinding(entry.Runner.OwnerId).CanReloadSavedSr5()) return unknown;
@@ -728,11 +838,11 @@ public sealed partial class RunnerSessionCoordinator
             var beforeRefresh = State;
             await refresh.LoadBeforeShellSyncAsync(entry.Owner, entry.Runner.WorkspaceId, token);
             if (!current() || !RecoveryIdentityCurrent(entry) || token.IsCancellationRequested || CaptureNaturalRecoveryEntry() is not { } fresh) return unknown;
-            // A direct wound checkpoint leaves navigation and commands unchanged.
-            // Reuse the shell only when the existing gate also matches the entire
-            // roster and the owner. Reopen, later saves and other transfers keep
-            // full synchronization. Always verify the live and saved wounds below.
-            if (pending.Review is { Condition: not null, AiCondition: null, Ammunition: null }
+            // Checkpointing damage or ammunition changes neither shell commands
+            // nor navigation. The presenter has already loaded the saved runner.
+            // Reuse only an exact owner and roster on a direct successor. The
+            // live and saved quantities must still match before clearing intent.
+            if (pending.Review is { Condition: not null, AiCondition: null }
                 && pending.Review.Canonical.SavedRevision == entry.Runner.SavedRevision
                 && beforeRefresh.ContentRevision == entry.Runner.SavedRevision
                 && beforeRefresh.SavedRevision == beforeRefresh.ContentRevision
@@ -747,7 +857,16 @@ public sealed partial class RunnerSessionCoordinator
                 _naturalRecoveryJournal!.ClearTransfer(pending); return true;
             }));
             if (!cleared || !current() || !RecoveryIdentityCurrent(entry) || !IsNaturalRecoveryEntryCurrent(fresh) || token.IsCancellationRequested) return unknown;
-            NotifyChanged(); return new(fresh, false);
+            // The original transfer and readback matched and the journal was
+            // cleared. A view subscriber cannot make that operation pending.
+            try { NotifyChanged(); }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                // A subscriber may have navigated away. Recheck before returning.
+            }
+            if (token.IsCancellationRequested || !current() || !RecoveryIdentityCurrent(entry)
+                || !IsNaturalRecoveryEntryCurrent(fresh)) return unknown;
+            return new(fresh, false);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException) { return unknown; }
     }

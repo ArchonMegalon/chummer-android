@@ -58,6 +58,8 @@ public sealed partial class Sr5DrugDoseReviewPage
         token.ThrowIfCancellationRequested();
         ClearMutationReview();
         await LoadAsync(token);
+        token.ThrowIfCancellationRequested();
+        if (!Current(false)) return;
         _canRetry = result.CanRetry && Sr5DrugDoseReviewContract.CanRetryOriginal(checkedFrame, _frame);
         _notice = result.Message;
     }
