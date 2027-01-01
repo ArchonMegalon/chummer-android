@@ -1882,6 +1882,126 @@ internal static partial class AfterRunAuthorityHarness
         Console.WriteLine("PASS native routing rejects live-owner mismatch while genuine old-owner presenter state awaits rebind");
     }
 
+    private static async Task CheckNativeAmendmentCancellationAsync(NativeContinuationFixture fixture,
+        WorkspaceRuleEnvironmentTransfer transfer, string admission, string decision, string before)
+    {
+        string boundaryDirectory = Directory.CreateDirectory(
+            Path.Combine(fixture.Runtime.StateDirectory, "amendment-confirm-boundary")).FullName;
+        var boundaryJournal = new AndroidRuleEnvironmentTransferJournal(boundaryDirectory);
+        int confirmations = 0;
+        Task<WorkspaceContinuationRestoreResult> UnexpectedConfirmation(
+            AndroidRuleEnvironmentTransferJournal.PendingRestore pending)
+        {
+            confirmations++;
+            return Task.FromResult(new WorkspaceContinuationRestoreResult(WorkspaceContinuationRestoreOutcome.Canceled));
+        }
+
+        Guid canceledOperation = Guid.NewGuid();
+        using (var cancellation = new CancellationTokenSource())
+        {
+            bool checkedBeforeWrite = false;
+            bool canceledAfterWrite = false;
+            var canceled = await RunnerSessionCoordinator.ConfirmAmendmentAsync(fixture.Account.Service,
+                boundaryJournal, fixture.Owner, transfer, canceledOperation, admission, null, () =>
+                {
+                    var pending = boundaryJournal.ReadRestore(fixture.Owner, fixture.Id);
+                    if (pending is null) checkedBeforeWrite = true;
+                    else
+                    {
+                        Require(pending.OperationId == canceledOperation,
+                            "Cancellation must observe the exact fresh amendment journal.");
+                        canceledAfterWrite = true;
+                        cancellation.Cancel();
+                    }
+                    return true;
+                }, UnexpectedConfirmation, cancellation.Token);
+            Require(checkedBeforeWrite && canceledAfterWrite && canceled.Identity is null
+                && canceled.Result.Outcome == WorkspaceContinuationRestoreOutcome.Canceled && confirmations == 0
+                && fixture.TargetBytes() == before
+                && new AndroidRuleEnvironmentTransferJournal(boundaryDirectory).ReadRestore(fixture.Owner, fixture.Id) is null,
+                "Cancellation after recording but before Core must retire the fresh journal without confirming or changing the runner.");
+        }
+
+        bool selectionBecameStale = false;
+        var staleSelection = await RunnerSessionCoordinator.ConfirmAmendmentAsync(fixture.Account.Service,
+            boundaryJournal, fixture.Owner, transfer, Guid.NewGuid(), admission, null, () =>
+            {
+                if (boundaryJournal.ReadRestore(fixture.Owner, fixture.Id) is null) return true;
+                selectionBecameStale = true;
+                return false;
+            }, UnexpectedConfirmation, CancellationToken.None);
+        Require(selectionBecameStale && staleSelection.Identity is null
+            && staleSelection.Result.Outcome == WorkspaceContinuationRestoreOutcome.Canceled && confirmations == 0
+            && fixture.TargetBytes() == before
+            && new AndroidRuleEnvironmentTransferJournal(boundaryDirectory).ReadRestore(fixture.Owner, fixture.Id) is null,
+            "A selection retired after recording must cancel before Core and leave no fresh pending amendment.");
+
+        string staleOwnerDirectory = Directory.CreateDirectory(Path.Combine(boundaryDirectory, "stale-owner")).FullName;
+        var staleOwner = new OwnerContextStamp(fixture.Owner.Owner, fixture.Owner.AuthorityInstanceId,
+            fixture.Owner.TransitionRevision - 1);
+        Require(staleOwner.IsValid && staleOwner != fixture.Owner, "The stale-owner case requires a valid retired owner stamp.");
+        var ownerConflict = await RunnerSessionCoordinator.ConfirmAmendmentAsync(fixture.Account.Service,
+            new AndroidRuleEnvironmentTransferJournal(staleOwnerDirectory), staleOwner, transfer, Guid.NewGuid(),
+            admission, null, () => true, UnexpectedConfirmation, CancellationToken.None);
+        Require(ownerConflict.Identity is null && ownerConflict.Result.Outcome == WorkspaceContinuationRestoreOutcome.Conflict
+            && confirmations == 0 && fixture.TargetBytes() == before
+            && new AndroidRuleEnvironmentTransferJournal(staleOwnerDirectory).ReadRestore(fixture.Owner, fixture.Id) is null,
+            "A stale owner stamp must block recording and dispatch.");
+
+        // A successor with the same operation and admission still cannot be
+        // retired using a different decision. Reopen to check its full identity.
+        var changedJournal = new AndroidRuleEnvironmentTransferJournal(staleOwnerDirectory);
+        var sharedOperation = Guid.NewGuid();
+        AndroidRuleEnvironmentTransferJournal.PendingRestore? successor = null;
+        var mismatch = await RunnerSessionCoordinator.ConfirmAmendmentAsync(fixture.Account.Service,
+            changedJournal, fixture.Owner, transfer, sharedOperation, admission, null, () =>
+            {
+                if (changedJournal.ReadRestore(fixture.Owner, fixture.Id) is not { } recorded) return true;
+                changedJournal.CompleteRestore(fixture.Owner, fixture.Id, sharedOperation, admission, expected: recorded);
+                successor = changedJournal.RecordRestore(fixture.Owner, transfer, sharedOperation, admission);
+                return false;
+            }, UnexpectedConfirmation, CancellationToken.None);
+        Require(mismatch.Identity is null && mismatch.Result.Outcome == WorkspaceContinuationRestoreOutcome.Unavailable
+            && mismatch.Result.Blockers?.Contains("restore-journal-identity-mismatch") == true && confirmations == 0
+            && successor is not null && successor.Decision is null && fixture.TargetBytes() == before
+            && new AndroidRuleEnvironmentTransferJournal(staleOwnerDirectory).ReadRestore(fixture.Owner, fixture.Id) == successor,
+            "Cancellation must preserve a replacement entry with a different decision.");
+
+        string dispatchedDirectory = Directory.CreateDirectory(Path.Combine(boundaryDirectory, "dispatched")).FullName;
+        Guid dispatchedOperation = Guid.NewGuid();
+        AndroidRuleEnvironmentTransferJournal.PendingRestore? dispatchedIdentity = null;
+        bool confirmationCanceled = false;
+        using (var cancellation = new CancellationTokenSource())
+        {
+            try
+            {
+                await RunnerSessionCoordinator.ConfirmAmendmentAsync(fixture.Account.Service,
+                    new AndroidRuleEnvironmentTransferJournal(dispatchedDirectory), fixture.Owner, transfer,
+                    dispatchedOperation, admission, null, () => true, pending =>
+                    {
+                        confirmations++;
+                        Require(fixture.Account.Owner.TryAcquire(fixture.Owner, out var coreLease),
+                            "Confirmation must enter Core after releasing the preparation lease.");
+                        coreLease!.Dispose();
+                        dispatchedIdentity = pending;
+                        cancellation.Cancel();
+                        return Task.FromCanceled<WorkspaceContinuationRestoreResult>(cancellation.Token);
+                    }, cancellation.Token);
+            }
+            catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+            {
+                confirmationCanceled = true;
+            }
+        }
+        Require(confirmationCanceled && confirmations == 1 && dispatchedIdentity is not null
+            && dispatchedIdentity.OperationId == dispatchedOperation && dispatchedIdentity.AdmissionDigest == admission
+            && dispatchedIdentity.Decision == decision
+            && new AndroidRuleEnvironmentTransferJournal(dispatchedDirectory).ReadRestore(fixture.Owner, fixture.Id) == dispatchedIdentity
+            && fixture.TargetBytes() == before,
+            "Cancellation thrown after Core handoff must retain the exact pending amendment on reopen without changing the runner.");
+        Console.WriteLine("PASS native amendment cancellation before Core retires only its exact fresh journal and retains dispatched uncertainty");
+    }
+
     private static async Task RunNativeAmendmentRestoreBeforeConfirmRestartAsync(string contentRoot)
     {
         using var issuer = ECDsa.Create(ECCurve.NamedCurves.nistP256);
@@ -1904,6 +2024,8 @@ internal static partial class AfterRunAuthorityHarness
         var local = new FileWorkspaceStore(fixture.Runtime.StateDirectory).Get(fixture.Owner.Owner, fixture.Id).Value;
         Require(local is { ContentRevision: 2, SavedRevision: 1 } && local.LocalHistory?.LastRestore is null,
             "The isolated crash-cut fixture must start with a real dirty local runner and no restore proof.");
+
+        await CheckNativeAmendmentCancellationAsync(fixture, transfer, admission, decision, before);
 
         // Model the durable Android boundary only: no rule review, amendment
         // authorization or Core ConfirmAsync has been issued for these identities.
