@@ -429,7 +429,8 @@ internal static class CommerceSelectionRuntimeTests
     }
 
     internal static async Task VerifyInstalledImplantDraftAsync(AfterRunAuthorityHarness.IssuedPageUiContext ui,
-        RunnerSessionCoordinator coordinator, Func<Task> changeRevisionAsync)
+        RunnerSessionCoordinator coordinator, Func<Task> changeRevisionAsync,
+        string stateDirectory, bool loseSaleResponse)
     {
         var originalCulture = CultureInfo.CurrentCulture;
         CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("de-DE");
@@ -627,13 +628,114 @@ internal static class CommerceSelectionRuntimeTests
             var soldId = Screen().Catalog!.Rows[0].InstanceId;
             var remaining = rows.Single(row => row.InstanceId != soldId);
             await ClickAsync(Sell());
-            await ClickAsync(Find<Button>("confirm"));
+            var saleReview = (CareerImplantCommerceReview)typeof(CareerImplantCommercePage)
+                .GetField("_review", flags)!.GetValue(page)!;
+            var saleCommand = saleReview.Preview.Command with { ExplicitlyConfirmed = true };
+            var expectedPending = new CareerImplantCommercePending(saleCommand,
+                CharacterCareerImplantCommerceTransaction.CommandDigest(saleCommand));
+            Require(saleCommand.Request.InstanceId == soldId
+                && saleReview.Preview.Quote.Item.InstanceId == soldId,
+                "Lost-response sale must use the actual checked copy of the same-name implants.");
+            string journalDirectory = Path.Combine(stateDirectory, "career-implant-commerce");
+            var reopenedJournal = new CareerImplantCommerceJournal(journalDirectory);
+            var beforeSale = new FileWorkspaceStore(stateDirectory).Get(saleCommand.Request.WorkspaceId).Value!;
+            Require(reopenedJournal.Read(saleReview.Screen.Entry.Owner, saleCommand.Request.WorkspaceId) is null,
+                "Canceled reviews left a durable implant command.");
+            if (!loseSaleResponse)
+            {
+                await ClickAsync(Find<Button>("confirm"));
+            }
+            else
+            {
+                var journalField = typeof(RunnerSessionCoordinator).GetField("_careerImplantCommerceJournal", flags)!;
+                var originalJournal = journalField.GetValue(coordinator);
+                delayed.LoseCommitResponse = true;
+                delayed.LoseLookupResponse = true;
+                serviceField.SetValue(coordinator, delayedService);
+                try
+                {
+                    await ClickAsync(Find<Button>("confirm"));
+                    Require(delayed.CommitCalls == 1 && delayed.CommitResponseLost
+                        && delayed.CommitReceipt is { NeverApplied: false }
+                        && Screen() is { Catalog: null } unresolved && unresolved.Pending == expectedPending
+                        && !body.Children.OfType<View>().Any(view => view.AutomationId is
+                            "sr5-career-implant-commerce-saved" or "sr5-career-implant-commerce-confirm"
+                            or "sr5-career-implant-commerce-acknowledge"),
+                        "A lost successful commit response must leave only the original pending action.");
+                    Require(reopenedJournal.Read(saleReview.Screen.Entry.Owner, saleCommand.Request.WorkspaceId) == expectedPending,
+                        "The original command was not durable after Core committed and the response was lost.");
+                    var committed = new FileWorkspaceStore(stateDirectory).Get(saleCommand.Request.WorkspaceId).Value!;
+                    var committedXml = System.Xml.Linq.XElement.Parse(committed.Document.Content);
+                    Require(committed.ContentRevision > beforeSale.ContentRevision
+                        && committed.SavedRevision == committed.ContentRevision
+                        && committed.ContentRevision == delayed.CommitReceipt!.CommittedRevision
+                        && saleReview.Preview.Quote.NuyenAfter > decimal.Parse(
+                            System.Xml.Linq.XElement.Parse(beforeSale.Document.Content).Element("nuyen")!.Value,
+                            CultureInfo.InvariantCulture)
+                        && decimal.Parse(committedXml.Element("nuyen")!.Value, CultureInfo.InvariantCulture)
+                            == saleReview.Preview.Quote.NuyenAfter
+                        && !committedXml.Descendants("cyberware").Any(item =>
+                            Guid.TryParse(item.Element("guid")?.Value, out var id) && id == soldId)
+                        && committedXml.Descendants("cyberware").Count(item =>
+                            Guid.TryParse(item.Element("guid")?.Value, out var id) && id == remaining.InstanceId) == 1,
+                        "The real commit must save the quoted refund and remove only the checked implant copy.");
+
+                    // Reopen the real journal and page, discarding the coordinator's warm pending cache.
+                    // The existing owner/presenter still supplies authority; this is not a process restart.
+                    Lifecycle("OnDisappearing");
+                    journalField.SetValue(coordinator, new CareerImplantCommerceJournal(journalDirectory));
+                    ((System.Collections.Concurrent.ConcurrentDictionary<string, CareerImplantCommercePending>)
+                        typeof(RunnerSessionCoordinator).GetField("_implantCommercePending", flags)!.GetValue(coordinator)!).Clear();
+                    page = new CareerImplantCommercePage(coordinator, coordinator.CaptureCareerSocialEntry()!);
+                    navigation = new NavigationPage(page);
+                    body = (VerticalStackLayout)((ScrollView)page.Content!).Content;
+                    await AppearAsync();
+                    Require(Screen() is { Catalog: null } reopened && reopened.Pending == expectedPending
+                        && Find<Button>("recover").IsEnabled && delayed.CommitCalls == 1,
+                        "Reopening must recover the disk intent without another commit or catalog action.");
+                    delayed.LoseLookupResponse = false;
+                    await ClickAsync(Find<Button>("recover"));
+                    var recoveredReceipt = (CharacterCareerImplantCommerceReceipt?)typeof(CareerImplantCommercePage)
+                        .GetField("_receipt", flags)!.GetValue(page);
+                    string receiptJson = JsonSerializer.Serialize(delayed.CommitReceipt);
+                    Require(recoveredReceipt is { NeverApplied: false }
+                        && JsonSerializer.Serialize(recoveredReceipt) == receiptJson
+                        && recoveredReceipt.Command == saleCommand
+                        && recoveredReceipt.CommandDigest == expectedPending.CommandDigest,
+                        "Lookup must recover exactly the receipt returned by the original real commit.");
+                    var recoveredAgain = await coordinator.RecoverCareerImplantCommerceAsync(Screen(), () => true, CancellationToken.None);
+                    Require(recoveredAgain is { Status: CareerImplantCommerceStatus.Saved }
+                        && JsonSerializer.Serialize(recoveredAgain.Receipt) == receiptJson
+                        && delayed.CommitCalls == 1 && delayed.FinalizeDispatchCalls == 0
+                        && delayed.Lookups.Count >= 3 && delayed.Lookups.All(lookup =>
+                            lookup.WorkspaceId == saleCommand.Request.WorkspaceId
+                            && lookup.OperationId == saleCommand.Request.OperationId
+                            && lookup.CommandDigest == expectedPending.CommandDigest)
+                        && reopenedJournal.Read(saleReview.Screen.Entry.Owner, saleCommand.Request.WorkspaceId) == expectedPending,
+                        "Repeated recovery must only look up the original receipt and retain intent until acknowledgement.");
+                    var afterRecovery = new FileWorkspaceStore(stateDirectory).Get(saleCommand.Request.WorkspaceId).Value!;
+                    Require(afterRecovery.Document.Content == committed.Document.Content
+                        && afterRecovery.ContentRevision == committed.ContentRevision
+                        && afterRecovery.SavedRevision == committed.SavedRevision,
+                        "Receipt recovery duplicated a sale/removal, refund, or workspace write.");
+                }
+                finally
+                {
+                    serviceField.SetValue(coordinator, service);
+                    journalField.SetValue(coordinator, originalJournal);
+                    delayed.LoseCommitResponse = false;
+                    delayed.LoseLookupResponse = false;
+                }
+            }
             Require(Screen() is { Pending: { } pendingSale, Catalog: null }
                 && pendingSale.Command.Request.InstanceId == soldId
                 && !string.IsNullOrWhiteSpace(Find<Label>("saved").Text)
                 && !body.Children.OfType<Button>().Any(b => b.AutomationId == prefix + "confirm"),
                 "Confirmed sale must retain the selected implant receipt and withhold further purchases.");
+            var recoveredWorkspace = new FileWorkspaceStore(stateDirectory).Get(saleCommand.Request.WorkspaceId).Value!;
             await ClickAsync(Find<Button>("acknowledge"));
+            Require(reopenedJournal.Read(saleReview.Screen.Entry.Owner, saleCommand.Request.WorkspaceId) is null,
+                "Acknowledging the recovered original receipt did not retire the durable journal.");
             Require(Screen() is { Pending: null, Catalog.Rows.Count: 1 } settled
                 && settled.Catalog.Rows[0].InstanceId == remaining.InstanceId
                 && !body.Children.OfType<Button>().Any(b => b.AutomationId == prefix + "acknowledge"),
@@ -648,6 +750,11 @@ internal static class CommerceSelectionRuntimeTests
             departed.Text = "91,25";
             await AppearAsync();
             RequireDefault("Leaving and returning retained a refund draft or admitted a departed callback.");
+            var afterDeparture = new FileWorkspaceStore(stateDirectory).Get(saleCommand.Request.WorkspaceId).Value!;
+            Require(afterDeparture.Document.Content == recoveredWorkspace.Document.Content
+                && afterDeparture.ContentRevision == recoveredWorkspace.ContentRevision
+                && afterDeparture.SavedRevision == recoveredWorkspace.SavedRevision,
+                "Acknowledgement or page reentry repeated the implant sale or refund.");
             ui.AssertHealthy();
         }
         finally
@@ -656,7 +763,9 @@ internal static class CommerceSelectionRuntimeTests
             CultureInfo.CurrentCulture = originalCulture;
             GC.KeepAlive(navigation);
         }
-        Console.WriteLine("PASS installed implant delayed preview edits, unchanged review, raw refund refresh, cancellation, invalid input, revision, sale and departure boundaries.");
+        Console.WriteLine(loseSaleResponse
+            ? "PASS installed implant lost sale response, durable original receipt and no duplicate refund."
+            : "PASS installed implant delayed preview edits, unchanged review, raw refund refresh, cancellation, invalid input, revision, sale and departure boundaries.");
     }
 
     private static void VerifyCustomDrugPurchaseQuantities()
@@ -1803,11 +1912,37 @@ public class CommerceImplantPreviewService : DispatchProxy
 {
     public ICharacterCareerImplantCommerceService Inner { get; set; } = null!;
     public Action? AfterPreview { get; set; }
+    public bool LoseCommitResponse { get; set; }
+    public bool LoseLookupResponse { get; set; }
+    public bool CommitResponseLost { get; private set; }
+    public int CommitCalls { get; private set; }
+    public int FinalizeDispatchCalls { get; private set; }
+    public CharacterCareerImplantCommerceReceipt? CommitReceipt { get; private set; }
+    public List<(CharacterWorkspaceId WorkspaceId, Guid OperationId, string CommandDigest)> Lookups { get; } = [];
 
     protected override object? Invoke(MethodInfo? method, object?[]? args)
     {
+        if (method!.Name == "Commit")
+        {
+            CommitCalls++;
+            var committed = Inner.Commit((OwnerContextStamp)args![0]!,
+                (CharacterCareerImplantCommerceCommand)args[1]!, (CancellationToken)args[2]!);
+            CommitReceipt = committed.Receipt;
+            if (LoseCommitResponse && committed.Outcome == CharacterCareerImplantCommerceOutcome.Applied
+                && committed.Receipt is { NeverApplied: false })
+            {
+                CommitResponseLost = true;
+                throw new IOException("Implant commit response lost after the real Core commit.");
+            }
+            return committed;
+        }
+        if (method.Name == "Lookup")
+            Lookups.Add(((CharacterWorkspaceId)args![1]!, (Guid)args[2]!, (string)args[3]!));
+        if (method.Name == "FinalizeDispatch") FinalizeDispatchCalls++;
         object? result = method!.Invoke(Inner, args);
         if (method.Name == "Preview") AfterPreview?.Invoke();
+        if (method.Name == "Lookup" && LoseLookupResponse)
+            throw new IOException("Implant lookup response unavailable until the page is reopened.");
         return result;
     }
 }

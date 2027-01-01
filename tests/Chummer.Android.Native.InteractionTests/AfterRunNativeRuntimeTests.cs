@@ -326,13 +326,17 @@ internal static partial class AfterRunAuthorityHarness
                 imported.Element("augmentationpurchases")?.Remove();
                 implanted = imported.ToString(System.Xml.Linq.SaveOptions.DisableFormatting);
             }
-            await runtime.LoadRunnerAsync(implanted);
-            await runtime.Coordinator.SwitchWorkspaceAsync(runtime.Coordinator.State.OpenWorkspaces.Single(x => x.Id == runtime.Id));
-            await CommerceSelectionRuntimeTests.VerifyInstalledImplantDraftAsync(ui, runtime.Coordinator, async () =>
+            // Keep the ordinary success case and exercise the lost response on a separate runner.
+            foreach (bool loseSaleResponse in new[] { false, true })
             {
-                var reward = await runtime.PrepareRewardAsync();
-                await reward.ConfirmAsync();
-            });
+                await runtime.LoadRunnerAsync(implanted);
+                await runtime.Coordinator.SwitchWorkspaceAsync(runtime.Coordinator.State.OpenWorkspaces.Single(x => x.Id == runtime.Id));
+                await CommerceSelectionRuntimeTests.VerifyInstalledImplantDraftAsync(ui, runtime.Coordinator, async () =>
+                {
+                    var reward = await runtime.PrepareRewardAsync();
+                    await reward.ConfirmAsync();
+                }, runtime.StateDirectory, loseSaleResponse);
+            }
             // The collections editor requires a simple, source-priced item. Keep the
             // two installed Simrigs above for the separate implant ledger route.
             const string dataLock = """
