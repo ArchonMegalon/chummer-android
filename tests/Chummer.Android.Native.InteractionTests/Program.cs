@@ -1886,6 +1886,7 @@ if (args.Length == 3 && args[0] == "--before-run-contacts-cloned-local")
             (nameof(CareerCommerceNavigationDoesNotLoadAuthoritiesAsync), CareerCommerceNavigationDoesNotLoadAuthoritiesAsync),
             (nameof(VehicleWorkshopPresenterRecoveryAsync), VehicleWorkshopPresenterRecoveryAsync),
             (nameof(VehicleWorkshopOrdinaryConfirmationAsync), VehicleWorkshopOrdinaryConfirmationAsync),
+            (nameof(VehicleWorkshopPresenterRecoveryPageAsync), VehicleWorkshopPresenterRecoveryPageAsync),
             (nameof(CommerceSelectionRuntimeTests), CommerceSelectionRuntimeTests.RunAsync),
             (nameof(ResourcesRawCharacterXmlDigestNormalizationFailsClosedAsync), ResourcesRawCharacterXmlDigestNormalizationFailsClosedAsync),
             (nameof(ResourcesStageRehydrationRejectsEveryHostileAuthorityShapeAsync), ResourcesStageRehydrationRejectsEveryHostileAuthorityShapeAsync),
@@ -6469,6 +6470,97 @@ if (args.Length == 3 && args[0] == "--before-run-contacts-cloned-local")
         }
     }
 
+    private static async Task VehicleWorkshopPresenterRecoveryPageAsync()
+    {
+        using var ui = new AfterRunAuthorityHarness.IssuedPageUiContext();
+        await ui.RunAsync(async () =>
+        {
+            foreach (bool dismissBeforeReload in new[] { false, true })
+            {
+                using var fixture = new VehiclePresenterRecoveryFixture();
+                // This fixture supplies the initialized owner/display; startup IO is
+                // outside the saved-receipt page lifecycle under test.
+                typeof(RunnerSessionCoordinator).GetField("_initialized",
+                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+                    .SetValue(fixture.Coordinator, true);
+                var page = new Sr5CareerVehicleWorkshopPage(fixture.Coordinator);
+                var root = new ContentPage();
+                var navigation = new NavigationPage(root);
+                await navigation.PushAsync(page, animated: false);
+                var window = new Window(navigation);
+                using var alerts = new AfterRunAuthorityHarness.IssuedPageAlerts(page, window);
+                await alerts.PreflightAsync();
+                alerts.Messages.Clear();
+                var release = NewSignal();
+                Task? pending = null;
+                try
+                {
+                    await ui.BeginAsyncVoid(() => ResourcesDisclosureLifecycle(page, "OnAppearing"))
+                        .WaitAsync(TimeSpan.FromSeconds(10));
+                    await ui.DrainDispatchedAsyncVoidAsync();
+                    var body = (VerticalStackLayout)((ScrollView)page.Content!).Content;
+                    var reload = body.Children.OfType<Button>().Single();
+                    Require(ReferenceEquals(navigation.NavigationStack.Last(), page)
+                        && reload.AutomationId == "career-vehicle-workshop-refresh-saved" && reload.IsEnabled
+                        && !body.Children.OfType<Border>().Any(card => card.AutomationId == "career-vehicle-workshop-receipt")
+                        && fixture.RefreshCalls == 0 && fixture.ShellSyncs == 0 && fixture.Mutations == 0,
+                        "Visible stale receipt offers only Reload saved runner without charging or refreshing on appearance.");
+                    if (!dismissBeforeReload)
+                    {
+                        var started = NewSignal();
+                        fixture.BeforeRefresh = async () => { started.SetResult(); await release.Task; };
+                        pending = ui.BeginAsyncVoid(() => ((IButtonController)reload).SendClicked());
+                        await started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                        int notifications = 0;
+                        fixture.Coordinator.Changed += (_, _) => notifications++;
+                        fixture.NotifyPresenterChanged();
+                        await Task.Yield();
+                        Require(ReferenceEquals(body.Children.OfType<Button>().Single(), reload)
+                            && notifications > 0 && fixture.RefreshCalls == 1 && fixture.ShellSyncs == 0,
+                            "Presenter notification during reload must retain the active button until its await completes.");
+                        release.SetResult();
+                        await pending.WaitAsync(TimeSpan.FromSeconds(10));
+                        pending = null;
+                        await ui.DrainDispatchedAsyncVoidAsync();
+                        var recovered = fixture.Coordinator.LoadCareerVehicleWorkshop();
+                        Require(recovered.IsReady && recovered.HasAppliedReceipt && !recovered.RequiresPresenterRefresh
+                            && recovered.Preparation!.AvailableNuyen == 90000
+                            && recovered.Checkpoint!.Receipt!.NuyenDelta == -10000
+                            && fixture.State.ContentRevision == 8 && fixture.State.SavedRevision == 8
+                            && fixture.RefreshCalls == 1 && fixture.ShellSyncs == 1 && fixture.Mutations == 0,
+                            "The real reload click recovers the durable receipt and balance without a second charge.");
+                        Require(body.Children.OfType<Border>().Count(card =>
+                                card.AutomationId == "career-vehicle-workshop-receipt") == 1
+                            && body.Children.OfType<Button>().Select(button => button.AutomationId)
+                                .SequenceEqual(["career-vehicle-workshop-undo", "career-vehicle-workshop-reopen"])
+                            && body.Children.OfType<Button>().All(button => button.IsEnabled)
+                            && reload.Parent is null,
+                            "Completed reload replaces recovery with the saved receipt and available Undo/reopen controls.");
+                    }
+                    ResourcesDisclosureLifecycle(page, "OnDisappearing");
+                    Require(ReferenceEquals(await navigation.PopAsync(animated: false), page)
+                        && ReferenceEquals(navigation.NavigationStack.Last(), root),
+                        "Retained reload must be exercised after the workshop is dismissed from navigation.");
+                    var dismissedChildren = body.Children.ToArray();
+                    await ui.BeginAsyncVoid(() => ((IButtonController)reload).SendClicked())
+                        .WaitAsync(TimeSpan.FromSeconds(10));
+                    await ui.DrainDispatchedAsyncVoidAsync();
+                    Require(fixture.RefreshCalls == (dismissBeforeReload ? 0 : 1)
+                        && fixture.ShellSyncs == (dismissBeforeReload ? 0 : 1) && fixture.Mutations == 0
+                        && fixture.State.ContentRevision == (dismissBeforeReload ? 7 : 8)
+                        && body.Children.SequenceEqual(dismissedChildren) && alerts.Messages.Count == 0,
+                        "A dismissed page's retained reload, including an unused callback, cannot refresh, charge or redraw.");
+                }
+                finally
+                {
+                    release.TrySetResult();
+                    if (pending is not null) await pending.WaitAsync(TimeSpan.FromSeconds(10));
+                    ResourcesDisclosureLifecycle(page, "OnDisappearing");
+                }
+            }
+        });
+    }
+
     private sealed class VehiclePresenterRecoveryFixture : IDisposable,
         ICharacterVehicleWorkshopAuthority, ICharacterSourceDataResolver, ICharacterSourceDataContext,
         ISr5CareerVehicleWorkshopWorkspaceStore, ISr5CareerVehicleWorkshopCheckpointStore
@@ -6493,6 +6585,7 @@ if (args.Length == 3 && args[0] == "--before-run-contacts-cloned-local")
         public bool FailCheckpoint { get; set; }
         public Func<Task>? BeforeRefresh { get; set; }
         public Func<Task>? BeforeShell { get; set; }
+        public Action NotifyPresenterChanged { get; }
 
         public VehiclePresenterRecoveryFixture()
         {
@@ -6514,9 +6607,10 @@ if (args.Length == 3 && args[0] == "--before-run-contacts-cloned-local")
                 _command.NewExpenseId, -10000, _digest, _digest, true, _digest);
             _checkpoint = new(Sr5CareerVehicleWorkshopSchemas.CheckpointV1, _workspace, 7,
                 _digest, _digest, selection, Sr5CareerVehicleWorkshopPhase.Applying, _command, _receipt);
-            var presenter = ResourcesDisclosureDependencyProxy.Create<IVehicleRecoveryPresenter>((method, args) =>
+            var presenter = VehicleRecoveryPresenterProxy.Create((method, args) =>
                 method == "get_State" ? State : method == "LoadAsync" ? RefreshAsync(args!)
                     : throw new InvalidOperationException("Unexpected recovery presenter call: " + method));
+            NotifyPresenterChanged = ((VehicleRecoveryPresenterProxy)(object)presenter).NotifyStateChanged;
             var client = ResourcesDisclosureDependencyProxy.Create<IResourcesDisclosureClient>((method, args) =>
                 method == "CaptureOwnerContext" ? _owners.Capture()
                     : throw new InvalidOperationException("Unexpected recovery client call: " + method));
@@ -7466,6 +7560,29 @@ public interface IResourcesDisclosureClient : Chummer.Presentation.IChummerClien
 
 public interface IVehicleRecoveryPresenter : ICharacterOverviewPresenter,
     IOwnerBoundWorkspaceRefreshPresenter { }
+
+public class VehicleRecoveryPresenterProxy : System.Reflection.DispatchProxy
+{
+    private Func<string, object?[]?, object?> _invoke = null!;
+    private EventHandler? _stateChanged;
+
+    public static IVehicleRecoveryPresenter Create(Func<string, object?[]?, object?> invoke)
+    {
+        var instance = Create<IVehicleRecoveryPresenter, VehicleRecoveryPresenterProxy>();
+        ((VehicleRecoveryPresenterProxy)(object)instance)._invoke = invoke;
+        return instance;
+    }
+
+    public void NotifyStateChanged() => _stateChanged?.Invoke(this, EventArgs.Empty);
+
+    protected override object? Invoke(System.Reflection.MethodInfo? method, object?[]? args)
+    {
+        string name = method?.Name ?? throw new InvalidOperationException("Missing recovery presenter method.");
+        if (name == "add_StateChanged") { _stateChanged += (EventHandler)args![0]!; return null; }
+        if (name == "remove_StateChanged") { _stateChanged -= (EventHandler)args![0]!; return null; }
+        return _invoke(name, args);
+    }
+}
 
 public class ResourcesDisclosureDependencyProxy : System.Reflection.DispatchProxy
 {
