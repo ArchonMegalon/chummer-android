@@ -70,10 +70,21 @@ internal static partial class AfterRunAuthorityHarness
                     Require(!Has("reload") && service.Catalogs == 2, "A loaded catalog must not offer a destructive refresh.");
                     var quantitySummaries = body.Children.OfType<Label>().Where(x => x.AutomationId == prefix + "row")
                         .Select(x => x.Text).ToArray();
-                    Require(quantitySummaries.Length == 2 && quantitySummaries[0] != quantitySummaries[1],
-                        "The saved recipes must have distinct quantity summaries for selection checks.");
+                    Require(quantitySummaries.Length == 3 && quantitySummaries[0] != quantitySummaries[1]
+                        && quantitySummaries[0] == quantitySummaries[2], "Two namesakes also have identical saved quantities.");
+                    bool Shows(string text) => body.Children.OfType<Label>().Any(l => l.IsVisible && l.Text == text);
+                    Require(Shows("Saved recipe · 1/2") && Shows("Saved recipe · 2/2") && Shows("Other recipe"),
+                        "Only namesakes need a visible distinction.");
+                    Find<Entry>("search").Text = "saved";
+                    await Click("find");
+                    Require(Shows("Saved recipe · 1/2") && Shows("Saved recipe · 2/2") && !Shows("Other recipe"),
+                        "Search must retain both namesakes.");
+                    Find<Entry>("search").Text = "";
+                    await Click("find");
                     await JoinIssuedPageAsync(Tap(Find<Button>("select-" + service.Target.ToString("N"))));
                     await ui.DrainDispatchedAsyncVoidAsync();
+                    Require(Shows("Saved recipe · 2/2") && !Shows("Saved recipe · 1/2"),
+                        "Quantity entry must identify the selected namesake independently of list order.");
                     Require(!Has("reload") && Has("change-item"), "Quantity entry needs a recipe chooser, not catalog reload.");
                     Require(Find<Label>("current-quantity").Text == quantitySummaries[0],
                         "Quantity entry must show the selected recipe's saved quantity from its catalog row.");
@@ -170,6 +181,10 @@ internal static partial class AfterRunAuthorityHarness
                     await Click("preview");
                     var firstRequest = service.LastRequest!;
                     var firstSelection = service.LastSelection!;
+                    Require(Shows("Saved recipe · 2/2") && !Shows("Saved recipe · 1/2")
+                        && Find<Label>("component").Text == Sr5CareerFlowStrings.Format("{0} · level {1} · {2} {3}",
+                            "Smoothtalk", 2, "TEST", "17"),
+                        "Review must identify the same saved recipe and show the actual quoted component and level.");
                     Require(Has("confirm") && Has("cancel") && !Has("reload") && !Has("quantity")
                         && service.OtherCalls == 0, "An offered quote requires explicit review without reload or dispatch.");
                     Require(Find<Label>("doses-before").Text == Sr5CareerFlowStrings.Format("Doses before purchase: {0}", "2")
@@ -489,7 +504,8 @@ internal static partial class AfterRunAuthorityHarness
     private sealed class DosePurchasePreview(ManualResetEventSlim release) : ICharacterCareerCustomDrugPurchaseService
     {
         internal TaskCompletionSource<CharacterCareerCustomDrugPurchaseRequest> Entered { get; private set; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        internal readonly Guid Target = Guid.NewGuid();
+        internal readonly Guid Target = new("00000000-0000-0000-0000-000000000002");
+        private readonly Guid _namesake = new("00000000-0000-0000-0000-000000000001");
         internal readonly Guid OtherTarget = Guid.NewGuid();
         internal bool CatalogUnavailable = true;
         internal string? PreviewError = CharacterCustomDrugBlockers.InsufficientFunds;
@@ -519,8 +535,9 @@ internal static partial class AfterRunAuthorityHarness
                 query.ExpectedWorkspaceRevision, digest, digest, digest, digest, digest, "profile", digest, digest);
             var row = new CharacterCareerCustomDrugPurchaseCatalogRow(Target, "Saved recipe", "Standard", 2m, true,
                 new(CharacterCareerCustomDrugPurchaseQuantityUnit.Dose, 2, 0.01m, 8m, 0.01m, 1m, 10m), [], new(Target, binding));
-            var other = row with { TargetDrugId = OtherTarget, Name = "Other saved recipe", CurrentQuantity = 5m, Selection = new(OtherTarget, binding) };
-            return new(CharacterCareerCustomDrugPurchaseOutcome.Available, new(binding, [row, other]), query.ExpectedWorkspaceRevision, []);
+            var other = row with { TargetDrugId = OtherTarget, Name = "Other recipe", CurrentQuantity = 5m, Selection = new(OtherTarget, binding) };
+            var namesake = row with { TargetDrugId = _namesake, Selection = new(_namesake, binding) };
+            return new(CharacterCareerCustomDrugPurchaseOutcome.Available, new(binding, [row, other, namesake]), query.ExpectedWorkspaceRevision, []);
         }
 
         public CharacterCareerCustomDrugPurchasePreviewResult Preview(OwnerScope owner, CharacterCareerCustomDrugPurchaseRequest request,
@@ -535,12 +552,15 @@ internal static partial class AfterRunAuthorityHarness
             // Synthetic service response for native interaction only; not a pricing or receipt-validity test.
             string digest = new('b', 64);
             var grade = new CharacterCustomDrugGradeId(Guid.Parse("11111111-1111-4111-8111-111111111111"));
-            string name = request.TargetDrugId == Target ? "Saved recipe" : "Other saved recipe";
+            string name = request.TargetDrugId == OtherTarget ? "Other recipe" : "Saved recipe";
+            var component = new CharacterCustomDrugSelectedComponent(new(Guid.NewGuid()),
+                request.TargetDrugId == Target ? "Smoothtalk" : "Crush", CharacterCustomDrugComponentCategory.Block,
+                2, 10m, 0, default, "TEST", "17", []);
             decimal cost = request.AdditionalQuantity * 10m;
             var price = new CharacterCustomDrugQuote(true, "", name, grade, "Standard", request.AdditionalQuantity,
-                10m, 10m, cost, -cost, 0, default, 0, 0, new([], [], [], [], 0, 0, 0, 0, 0), [], digest);
+                10m, 10m, cost, -cost, 0, default, 0, 0, new([], [], [], [], 0, 0, 0, 0, 0), [component], digest);
             var quote = new CharacterCareerCustomDrugPurchaseQuote(null!, "", "",
-                new(name, grade, request.AdditionalQuantity, false, false, 0m, []), "", price,
+                new(name, grade, request.AdditionalQuantity, false, false, 0m, [new(component.ComponentId, component.Level)]), "", price,
                 2m, 2m + request.AdditionalQuantity, 1000m, 1000m - cost, Guid.NewGuid());
             return new(CharacterCareerCustomDrugPurchaseOutcome.Available,
                 new(new(request, selection.Binding, ExpectedPreviewDigest: digest), quote, digest));

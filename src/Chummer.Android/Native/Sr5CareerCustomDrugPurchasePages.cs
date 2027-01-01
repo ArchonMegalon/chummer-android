@@ -196,7 +196,7 @@ public sealed class Sr5CareerCustomDrugPurchasePage : NativePageBase
         if (rows.Length == 0) Notice(Text("No saved recipes match this search."), "sr5-career-custom-drug-purchase-empty");
         foreach (var row in rows.Take(_visibleRows))
         {
-            _body.Add(NativeTheme.FieldLabel(row.Name));
+            _body.Add(NativeTheme.FieldLabel(screen.DisplayName(row.TargetDrugId, row.Name)));
             Notice(Sr5CareerFlowStrings.Format("Grade: {0}; saved doses: {1}", row.GradeName, Number(row.CurrentQuantity)), "sr5-career-custom-drug-purchase-row");
             if (CareerCustomDrugPurchaseScreen.CanSelect(row))
                 Action("Choose recipe", "sr5-career-custom-drug-purchase-select-" + row.TargetDrugId.ToString("N"), currentPage, _ =>
@@ -214,7 +214,7 @@ public sealed class Sr5CareerCustomDrugPurchasePage : NativePageBase
 
     private void RenderOptions(CareerCustomDrugPurchaseScreen screen, CareerCustomDrugPurchaseInput input, Func<bool> currentPage, Label? notice)
     {
-        _body.Add(NativeTheme.FieldLabel(input.Row.Name));
+        _body.Add(NativeTheme.FieldLabel(screen.DisplayName(input.Row.TargetDrugId, input.Row.Name)));
         Notice(Sr5CareerFlowStrings.Format("Grade: {0}; saved doses: {1}", input.Row.GradeName, Number(input.Row.CurrentQuantity)),
             "sr5-career-custom-drug-purchase-current-quantity");
         var descriptor = input.Row.Quantity!;
@@ -275,7 +275,10 @@ public sealed class Sr5CareerCustomDrugPurchasePage : NativePageBase
     {
         var quote = review.Preview.Quote;
         var request = review.Preview.Command.Request;
-        _body.Add(NativeTheme.FieldLabel(quote.Price.Name));
+        _body.Add(NativeTheme.FieldLabel(review.Screen.DisplayName(request.TargetDrugId, quote.Price.Name)));
+        foreach (var component in quote.Price.Components)
+            Notice(Sr5CareerFlowStrings.Format("{0} · level {1} · {2} {3}", component.Name,
+                component.Level, component.SourceBook, component.Page), "sr5-career-custom-drug-purchase-component");
         Notice(Sr5CareerFlowStrings.Format("Doses before purchase: {0}", Number(quote.QuantityBefore)), "sr5-career-custom-drug-purchase-doses-before");
         Notice(Sr5CareerFlowStrings.Format("Additional doses: {0}", Number(request.AdditionalQuantity)), "sr5-career-custom-drug-purchase-doses-additional");
         Notice(Sr5CareerFlowStrings.Format("Doses after purchase: {0}", Number(quote.QuantityAfter)), "sr5-career-custom-drug-purchase-doses-after");
