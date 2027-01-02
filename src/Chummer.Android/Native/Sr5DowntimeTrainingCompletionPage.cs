@@ -111,12 +111,16 @@ public sealed partial class Sr5DowntimeTrainingCompletionPage : NativePageBase
 
     private Task RunTrainingActionAsync(Button source, Func<Task> action)
     {
-        // A queued tap can arrive after Back with the same runner and revision.
-        // Check appearance at entry only so an admitted save can finish recording its outcome.
+        // A navigation push can cover the review before OnDisappearing runs.
+        // Guard admission only. An admitted save still needs to record its outcome.
         long appearance = CaptureAppearanceGeneration();
-        if (!IsCurrentAppearanceGeneration(appearance) || !source.IsVisible || !source.IsEnabled)
+        bool IsCurrentReview() => IsCurrentAppearanceGeneration(appearance)
+            && Navigation.ModalStack.Count == 0
+            && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this);
+
+        if (!IsCurrentReview() || !source.IsVisible || !source.IsEnabled)
             return Task.CompletedTask;
-        return RunAsync(() => IsCurrentAppearanceGeneration(appearance) ? action() : Task.CompletedTask);
+        return RunAsync(() => IsCurrentReview() ? action() : Task.CompletedTask);
     }
 
     private Button Button(string id, string label, Func<Task> action)

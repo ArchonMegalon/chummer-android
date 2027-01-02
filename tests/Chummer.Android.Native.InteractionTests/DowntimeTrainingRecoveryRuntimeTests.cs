@@ -1025,6 +1025,40 @@ internal static partial class AfterRunAuthorityHarness
                     "The review must offer both Apply and Cancel before leaving.");
                 var load = CalendarField<Sr5DowntimeCalendarPhoneLoadResult>(page, "_load");
                 int reads = probe.Reads, localReads = backend.Reads, writes = backend.Writes;
+                if (reviewed is not null)
+                {
+                    var review = completion!;
+                    long appearance = IssuedPageField<long>(review, "_appearanceGeneration");
+                    foreach (bool modal in new[] { false, true })
+                    {
+                        var cover = new ContentPage();
+                        if (modal) await navigation.Navigation.PushModalAsync(cover, animated: false);
+                        else await navigation.PushAsync(cover, animated: false);
+
+                        bool IsCovered() => modal
+                            ? ReferenceEquals(review.Navigation.ModalStack.LastOrDefault(), cover)
+                            : ReferenceEquals(review.Navigation.NavigationStack.LastOrDefault(), cover);
+                        foreach (Button stale in retained)
+                        {
+                            Require(IsCovered() && appearance > 0
+                                && IssuedPageField<long>(review, "_appearanceGeneration") == appearance
+                                && IssuedPageField<int>(review, "_subscribed") != 0
+                                && stale.IsVisible && stale.IsEnabled,
+                                "The navigation cover must precede the review's disappearance callback.");
+                            await ui.BeginAsyncVoid(() => ((IButtonController)stale).SendClicked());
+                            await ui.DrainDispatchedAsyncVoidAsync().WaitAsync(TimeSpan.FromSeconds(45));
+                            Require(IsCovered() && backend.Writes == writes && backend.Reads == localReads
+                                && probe.Reads == reads && stale.IsVisible && stale.IsEnabled,
+                                "A covered training action ran or changed navigation: " + stale.AutomationId);
+                            RequireSameRewardDocument(original, workspaceStore.Get(runtime.Id).Value!);
+                        }
+                        if (modal) await navigation.Navigation.PopModalAsync(animated: false);
+                        else await navigation.PopAsync(animated: false);
+                        Require(navigation.CurrentPage == review && review.Navigation.ModalStack.Count == 0,
+                            "Dismissing the cover must reveal the same review.");
+                    }
+                    Console.WriteLine($"PASS covered training review {reviewed.Subject} refused Apply and Cancel before disappearance.");
+                }
                 IssuedPageLifecycle(completion!, "OnDisappearing");
                 await navigation.PopAsync();
                 completion = null;
