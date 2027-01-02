@@ -134,6 +134,8 @@ internal static partial class AfterRunAuthorityHarness
                 async Task ReappearContacts()
                 {
                     IssuedPageLifecycle(page, "OnDisappearing");
+                    Require(!IssuedElements(page).Any(item => item is Label or Button or CheckBox),
+                        "A covered contact plan must release the displayed names, review and selection controls.");
                     await navigation.PushAsync(new ContentPage());
                     await navigation.PopAsync();
                     await Appear(page);
@@ -143,12 +145,39 @@ internal static partial class AfterRunAuthorityHarness
                     var before = (Sr5RunContactsFrame)Field(page, "_frame")!;
                     var capability = typeof(RunnerSessionCoordinator).GetField("_runContactWorkspaces", BindingFlags.Instance | BindingFlags.NonPublic)!;
                     var original = (IWorkspaceWizardMutationCapability)capability.GetValue(coordinator)!;
+                    using var release = new ManualResetEventSlim();
+                    var readStarted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                     var probe = new PreparationReadProbe(original)
                     {
-                        Result = (read, _) => read with { Snapshot = change(read.Snapshot!) }
+                        Result = (read, token) =>
+                        {
+                            readStarted.TrySetResult(true);
+                            if (!release.Wait(TimeSpan.FromSeconds(20), token))
+                                throw new TimeoutException("Timed out waiting to release the contact snapshot.");
+                            return read with { Snapshot = change(read.Snapshot!) };
+                        }
                     };
                     capability.SetValue(coordinator, probe);
-                    try { await ReappearContacts(); }
+                    try
+                    {
+                        var returning = ReappearContacts();
+                        try
+                        {
+                            await readStarted.Task.WaitAsync(TimeSpan.FromSeconds(20));
+                            var controls = IssuedElements(page).ToArray();
+                            Require(controls.Count(item => item.AutomationId == "run-contacts-loading") == 1
+                                && !controls.Any(item => item is CheckBox or Button)
+                                && !controls.OfType<Label>().Any(label => before.Snapshot!.Contacts.Any(contact =>
+                                    !string.IsNullOrWhiteSpace(contact.Name)
+                                    && label.Text?.Contains(contact.Name, StringComparison.Ordinal) == true)),
+                                "While checking the new snapshot, show progress without old names or draft controls.");
+                        }
+                        finally
+                        {
+                            release.Set();
+                            await returning;
+                        }
+                    }
                     finally { capability.SetValue(coordinator, original); }
                     var after = (Sr5RunContactsFrame)Field(page, "_frame")!;
                     Require(probe.Reads > 0 && probe.NonReadCalls == 0
