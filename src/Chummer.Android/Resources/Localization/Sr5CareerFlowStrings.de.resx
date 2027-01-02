@@ -913,6 +913,7 @@ Vorschau: {3}…</value></data>
   <data name="The purchase outcome is uncertain. This draft is locked so the mutation cannot be replayed." xml:space="preserve"><value>Das Kaufergebnis ist ungewiss. Dieser Entwurf ist gesperrt, damit die Änderung nicht wiederholt werden kann.</value></data>
   <data name="Update workshop quote" xml:space="preserve"><value>Werkstattangebot aktualisieren</value></data>
   <data name="Vehicle" xml:space="preserve"><value>Fahrzeug</value></data>
+  <data name="Loading vehicle and drone workshop…" xml:space="preserve"><value>Fahrzeug- und Drohnenwerkstatt wird geladen…</value></data>
   <data name="Vehicle and drone workshop" xml:space="preserve"><value>Fahrzeug- und Drohnenwerkstatt</value></data>
   <data name="Vehicle modifications" xml:space="preserve"><value>Fahrzeugmodifikationen</value></data>
   <data name="Vehicle or drone" xml:space="preserve"><value>Fahrzeug oder Drohne</value></data>

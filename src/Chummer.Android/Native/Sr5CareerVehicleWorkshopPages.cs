@@ -4,7 +4,79 @@ using static Chummer.Android.Native.Sr5CareerFlowStrings;
 
 namespace Chummer.Android.Native;
 
-public sealed class Sr5CareerVehicleWorkshopPage : NativePageBase
+public abstract class Sr5CareerVehicleWorkshopReadPage : NativePageBase
+{
+    private CancellationTokenSource? _workshopRead;
+
+    private protected Sr5CareerVehicleWorkshopReadPage(RunnerSessionCoordinator coordinator)
+        : base(coordinator) { }
+
+    protected override void OnDisappearing()
+    {
+        _workshopRead?.Cancel();
+        base.OnDisappearing();
+    }
+
+    private protected void ReadWorkshop(VerticalStackLayout body,
+        Action<Sr5CareerVehicleWorkshopSnapshot, CareerSocialEntry> render)
+    {
+        _workshopRead?.Cancel();
+        body.Clear();
+        var entry = Coordinator.CaptureCareerSocialEntry();
+        if (entry is null || !Coordinator.IsCareerGearSaleIdentityCurrent(entry))
+        {
+            ShowUnavailable(body);
+            return;
+        }
+        var pending = _workshopRead = new CancellationTokenSource();
+        var progress = new ActivityIndicator { AutomationId = "career-vehicle-workshop-reading", IsRunning = true };
+        body.Add(progress);
+        body.Add(NativeTheme.Body(Text("Loading vehicle and drone workshop…"), NativeTheme.Muted));
+        TrackPageWork(LoadAsync());
+
+        async Task LoadAsync()
+        {
+            long appearance = CaptureAppearanceGeneration();
+            bool Current() => ReferenceEquals(_workshopRead, pending)
+                && !pending.IsCancellationRequested && IsCurrentAppearanceGeneration(appearance);
+            try
+            {
+                var snapshot = await Coordinator.LoadCareerVehicleWorkshopAsync(entry, pending.Token);
+                if (!Current()) return;
+                body.Clear();
+                if (snapshot.WorkspaceId != entry.Runner.WorkspaceId
+                    || !Coordinator.IsCareerSocialEntryCurrent(entry)
+                    || !Coordinator.IsCareerGearSaleIdentityCurrent(entry))
+                {
+                    ShowUnavailable(body);
+                    return;
+                }
+                render(snapshot, entry);
+            }
+            catch (OperationCanceledException) when (pending.IsCancellationRequested) { }
+            catch (Exception error) when (error is not OutOfMemoryException)
+            {
+                if (Current())
+                {
+                    body.Clear();
+                    ShowUnavailable(body);
+                }
+            }
+            finally
+            {
+                progress.IsRunning = false;
+                if (ReferenceEquals(_workshopRead, pending)) _workshopRead = null;
+                pending.Dispose();
+            }
+        }
+    }
+
+    private static void ShowUnavailable(VerticalStackLayout body)
+        => body.Add(NativeTheme.Body(
+            Text("The runner or available options changed. Check your choices again."), NativeTheme.Danger));
+}
+
+public sealed class Sr5CareerVehicleWorkshopPage : Sr5CareerVehicleWorkshopReadPage
 {
     private readonly VerticalStackLayout _body = new()
     {
@@ -23,17 +95,20 @@ public sealed class Sr5CareerVehicleWorkshopPage : NativePageBase
 
     protected override void Refresh()
     {
-        ++_confirmationRenderGeneration;
-        _body.Clear();
-        CareerSocialEntry? entry = Coordinator.CaptureCareerSocialEntry();
-        Sr5CareerVehicleWorkshopSnapshot snapshot = Coordinator.LoadCareerVehicleWorkshop();
-        long appearance = CaptureAppearanceGeneration(), render = _confirmationRenderGeneration;
+        long appearance = CaptureAppearanceGeneration(), render = ++_confirmationRenderGeneration;
+        string? operationNotice = _operationNotice;
+        _operationNotice = null;
+        ReadWorkshop(_body, (snapshot, entry) =>
+            RenderWorkshop(snapshot, entry, appearance, render, operationNotice));
+    }
+
+    private void RenderWorkshop(Sr5CareerVehicleWorkshopSnapshot snapshot,
+        CareerSocialEntry entry, long appearance, long render, string? operationNotice)
+    {
         bool CurrentPage() => IsCurrentAppearanceGeneration(appearance)
             && render == _confirmationRenderGeneration && Navigation.ModalStack.Count == 0
             && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this);
-        string notice = _operationNotice ?? snapshot.Notice;
-        _operationNotice = null;
-        AddNotice(notice);
+        AddNotice(operationNotice ?? snapshot.Notice);
         if (snapshot.RequiresPresenterRefresh)
         {
             var action = new Sr5CareerVehicleWorkshopPresenterRefreshAction(snapshot);
@@ -363,7 +438,7 @@ public sealed class Sr5CareerVehicleWorkshopPage : NativePageBase
                .Count() == 4;
 }
 
-public abstract class Sr5CareerVehicleWorkshopSelectionPage : NativePageBase
+public abstract class Sr5CareerVehicleWorkshopSelectionPage : Sr5CareerVehicleWorkshopReadPage
 {
     private long _selectionRenderGeneration;
     private bool _selectionExpired;
@@ -371,11 +446,19 @@ public abstract class Sr5CareerVehicleWorkshopSelectionPage : NativePageBase
 
     protected Sr5CareerVehicleWorkshopSelectionPage(RunnerSessionCoordinator coordinator) : base(coordinator) { }
 
-    protected Sr5CareerVehicleWorkshopSnapshot LoadSelection(VerticalStackLayout body)
+    protected void ReadSelection(VerticalStackLayout body, Action<Sr5CareerVehicleWorkshopSnapshot> render)
     {
         ++_selectionRenderGeneration;
-        _selectionEntry = Coordinator.CaptureCareerSocialEntry();
-        Sr5CareerVehicleWorkshopSnapshot snapshot = Coordinator.LoadCareerVehicleWorkshop();
+        _selectionEntry = null;
+        ReadWorkshop(body, (snapshot, entry) =>
+        {
+            _selectionEntry = entry;
+            render(snapshot);
+        });
+    }
+
+    protected void AddSelectionStatus(VerticalStackLayout body, Sr5CareerVehicleWorkshopSnapshot snapshot)
+    {
         if (_selectionExpired || snapshot.Notice is Sr5CareerVehicleWorkshopNotices.ConfirmationExpired
                 or Sr5CareerVehicleWorkshopNotices.ReviewStale)
         {
@@ -401,7 +484,6 @@ public abstract class Sr5CareerVehicleWorkshopSelectionPage : NativePageBase
             foreach (string blocker in snapshot.Blockers.Distinct(StringComparer.Ordinal))
                 body.Add(NativeTheme.Body(blocker, NativeTheme.Danger));
         }
-        return snapshot;
     }
 
     protected Func<Func<Func<CharacterVehicleWorkshopSelection, bool>, Task>, Task> CaptureSelectionAction(
@@ -466,11 +548,16 @@ public sealed class Sr5CareerVehicleChassisPage : Sr5CareerVehicleWorkshopSelect
 
     protected override void Refresh()
     {
-        long render = ++_catalogRenderGeneration;
-        _body.Clear();
+        ++_catalogRenderGeneration;
         _results.Clear();
+        ReadSelection(_body, RenderSelection);
+    }
+
+    private void RenderSelection(Sr5CareerVehicleWorkshopSnapshot snapshot)
+    {
+        long render = _catalogRenderGeneration;
         _body.Add(NativeTheme.Title(Text("Choose vehicle or drone chassis")));
-        Sr5CareerVehicleWorkshopSnapshot snapshot = LoadSelection(_body);
+        AddSelectionStatus(_body, snapshot);
         if (!snapshot.CanEditSelection || snapshot.Preparation is null)
             return;
         var runSelectionAction = CaptureSelectionAction(snapshot);
@@ -622,11 +709,12 @@ public sealed class Sr5CareerVehicleModificationPage : Sr5CareerVehicleWorkshopS
         Content = new ScrollView { Content = _body };
     }
 
-    protected override void Refresh()
+    protected override void Refresh() => ReadSelection(_body, RenderSelection);
+
+    private void RenderSelection(Sr5CareerVehicleWorkshopSnapshot snapshot)
     {
-        _body.Clear();
         _body.Add(NativeTheme.Title(Text("Choose compatible modifications")));
-        Sr5CareerVehicleWorkshopSnapshot snapshot = LoadSelection(_body);
+        AddSelectionStatus(_body, snapshot);
         if (!snapshot.CanEditSelection || snapshot.Preparation is null)
             return;
         var runSelectionAction = CaptureSelectionAction(snapshot);
@@ -744,14 +832,15 @@ public sealed class Sr5CareerVehicleWeaponMountsPage : Sr5CareerVehicleWorkshopS
         Content = new ScrollView { Content = _body };
     }
 
-    protected override void Refresh()
+    protected override void Refresh() => ReadSelection(_body, RenderSelection);
+
+    private void RenderSelection(Sr5CareerVehicleWorkshopSnapshot snapshot)
     {
-        _body.Clear();
         _body.Add(NativeTheme.Title(Text("Compose weapon mounts")));
         _body.Add(NativeTheme.Body(
             Text("Choose the size, visibility, flexibility and controls for each mount."),
             NativeTheme.Muted));
-        Sr5CareerVehicleWorkshopSnapshot snapshot = LoadSelection(_body);
+        AddSelectionStatus(_body, snapshot);
         if (!snapshot.CanEditSelection || snapshot.Preparation is null)
             return;
         var runSelectionAction = CaptureSelectionAction(snapshot);
@@ -836,11 +925,12 @@ public sealed class Sr5CareerVehicleWeaponMountPage : Sr5CareerVehicleWorkshopSe
         Content = new ScrollView { Content = _body };
     }
 
-    protected override void Refresh()
+    protected override void Refresh() => ReadSelection(_body, RenderSelection);
+
+    private void RenderSelection(Sr5CareerVehicleWorkshopSnapshot snapshot)
     {
-        _body.Clear();
         _body.Add(NativeTheme.Title(Text("Choose mount components")));
-        Sr5CareerVehicleWorkshopSnapshot snapshot = LoadSelection(_body);
+        AddSelectionStatus(_body, snapshot);
         if (!snapshot.CanEditSelection || snapshot.Preparation is null)
             return;
         var runSelectionAction = CaptureSelectionAction(snapshot);
@@ -964,12 +1054,13 @@ public sealed class Sr5CareerVehicleWeaponMountComponentPage : Sr5CareerVehicleW
         Content = new ScrollView { Content = _body };
     }
 
-    protected override void Refresh()
+    protected override void Refresh() => ReadSelection(_body, RenderSelection);
+
+    private void RenderSelection(Sr5CareerVehicleWorkshopSnapshot snapshot)
     {
-        _body.Clear();
         string localizedKind = Sr5CareerVehicleWeaponMountPage.Kind(_kind);
         _body.Add(NativeTheme.Title(Format("Choose {0} component", localizedKind)));
-        Sr5CareerVehicleWorkshopSnapshot snapshot = LoadSelection(_body);
+        AddSelectionStatus(_body, snapshot);
         if (!snapshot.CanEditSelection || snapshot.Preparation is null)
             return;
         var runSelectionAction = CaptureSelectionAction(snapshot);

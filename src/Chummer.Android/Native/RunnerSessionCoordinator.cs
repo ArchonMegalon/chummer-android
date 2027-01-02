@@ -1070,8 +1070,18 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
             return _careerCustomDrugRecipeService!.Reopen(id);
         });
 
+    internal Task<Sr5CareerVehicleWorkshopSnapshot> LoadCareerVehicleWorkshopAsync(
+        CareerSocialEntry entry, CancellationToken token)
+        => WithWorkspaceActivationGateAsync(
+            () => Task.Run(() => ReadCareerVehicleWorkshop(entry, token), token), token);
+
     public Sr5CareerVehicleWorkshopSnapshot LoadCareerVehicleWorkshop()
+        => ReadCareerVehicleWorkshop(CaptureCareerSocialEntry(), CancellationToken.None);
+
+    private Sr5CareerVehicleWorkshopSnapshot ReadCareerVehicleWorkshop(
+        CareerSocialEntry? entry, CancellationToken token)
     {
+        token.ThrowIfCancellationRequested();
         if (_careerVehicleWorkshopService is null
             || State.WorkspaceId is not { } workspaceId
             || State.Profile?.Created != true
@@ -1084,8 +1094,8 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
                 State.WorkspaceId ?? default,
                 CharacterVehicleWorkshopBlockers.SourceAuthorityUnavailable);
         }
-        var entry = CaptureCareerSocialEntry();
-        if (entry is null || !IsCareerGearSaleIdentityCurrent(entry)
+        if (entry is null || workspaceId != entry.Runner.WorkspaceId
+            || !IsCareerSocialEntryCurrent(entry) || !IsCareerGearSaleIdentityCurrent(entry)
             || !TryAcquireDamageJournalOwner(entry.Owner, workspaceId, out var lease))
             return Sr5CareerVehicleWorkshopSnapshot.Blocked(
                 workspaceId, CharacterVehicleWorkshopBlockers.StaleRevision);
@@ -1096,7 +1106,11 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
                 if (!IsCareerSocialEntryCurrent(entry) || !IsCareerGearSaleIdentityCurrent(entry))
                     return Sr5CareerVehicleWorkshopSnapshot.Blocked(
                         workspaceId, CharacterVehicleWorkshopBlockers.StaleRevision);
+                // Load may reconcile a durable checkpoint. Once entered, keep the
+                // original lease and activation gate until reconciliation finishes.
+                token.ThrowIfCancellationRequested();
                 var snapshot = _careerVehicleWorkshopService.Load(workspaceId);
+                token.ThrowIfCancellationRequested();
                 if (!IsCareerSocialEntryCurrent(entry) || !IsCareerGearSaleIdentityCurrent(entry))
                     return Sr5CareerVehicleWorkshopSnapshot.Blocked(
                         workspaceId, CharacterVehicleWorkshopBlockers.StaleRevision);
