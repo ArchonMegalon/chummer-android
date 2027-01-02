@@ -20,6 +20,7 @@ internal static partial class ReputationTests
         ("NativeReputationReopenPendingBurnBeforeRetry", ViewPendingBurn),
         ("NativeReputationSupersededCloseShowsClosedResult", ViewSupersededClose),
         ("NativeReputationQueuedOldAppearanceCannotConfirm", ViewOldAppearance),
+        ("NativeReputationDepartureClearsFieldsWithoutReplacingDraft", ViewDeparture),
         ("NativeReputationLostResponseLocksEditorsUntilLookup", ViewRecovery),
         ("NativeReputationHistoryIsPagedAndExplicit", ViewHistory),
         ("NativeReputationHidesReviewOnOwnerChange", () => ViewSelectionChange(owner: true)),
@@ -239,6 +240,46 @@ internal static partial class ReputationTests
         SavedControlsVisible(ui);
     }
 
+    private static async Task ViewDeparture()
+    {
+        using var f = new Fixture();
+        var preview = await f.Coordinator.PreviewAsync(f.Request());
+        Recorded(await f.Coordinator.ConfirmAsync(preview.Review!));
+        await f.Refresh.ReloadAsync(f.Id, default);
+        var ui = await ReputationView.Create(f);
+        ui.Find<Picker>("history").SelectedIndex = 0;
+        ui.Find<Entry>("street-cred").Text = "1";
+        ui.Find<Entry>("notoriety").Text = "1";
+        ui.Find<Entry>("awareness").Text = "1";
+        ui.Find<Editor>("reason").Text = "Private reputation draft";
+        await ui.Click("preview");
+        Check(ui.Model.CanConfirm && ui.Find<Label>("review").Text.Length > 0);
+        var draft = ui.Model.Draft;
+        var review = ui.Model.Review;
+        var operation = ui.Model.OperationId;
+        int writes = f.Backend.Writes;
+
+        ui.View.SetLifetime(new CancellationToken(canceled: true));
+        CheckPrivateFieldsCleared(ui);
+        Check(!ui.Find<ActivityIndicator>("working").IsRunning);
+        ui.View.RefreshForObservation();
+        CheckPrivateFieldsCleared(ui);
+        Check(ui.Find<ActivityIndicator>("working").IsRunning);
+        await ui.Click("confirm");
+        CheckPrivateFieldsCleared(ui);
+        Equal(draft, ui.Model.Draft);
+        Check(ReferenceEquals(review, ui.Model.Review));
+        Equal(operation, ui.Model.OperationId);
+        Equal(writes, f.Backend.Writes);
+        Equal(1, f.Core.Commits);
+
+        ui.View.SetLifetime(default);
+        Equal(draft.Reason, ui.Find<Editor>("reason").Text);
+        Equal(1, ui.Find<Picker>("history").ItemsSource.Count);
+        Equal(-1, ui.Find<Picker>("history").SelectedIndex);
+        Check(ui.Find<Button>("confirm").IsEnabled && !ui.Find<ActivityIndicator>("working").IsRunning);
+    }
+
     private static async Task ViewOldAppearance()
     {
         using var f = new Fixture();
@@ -417,6 +458,12 @@ internal static partial class ReputationTests
         await ui.Click("confirm");
         Check(ui.Model.CanRecover);
         var operation = ui.Model.OperationId;
+        ui.View.SetLifetime(new CancellationToken(canceled: true));
+        CheckPrivateFieldsCleared(ui);
+        Check(ui.Model.HasRetainedIntent);
+        Equal(operation, ui.Model.OperationId);
+        ui.View.SetLifetime(default);
+        Check(ui.Find<Button>("recover").IsEnabled);
         var original = f.Authority.Current;
         f.Authority.Current = original with { OwnerId = Guid.NewGuid(), ActivationGeneration = 2 };
         ui.View.Refresh();

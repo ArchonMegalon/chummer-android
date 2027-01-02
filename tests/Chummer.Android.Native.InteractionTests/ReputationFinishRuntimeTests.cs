@@ -138,7 +138,11 @@ internal static partial class AfterRunAuthorityHarness
                 var unattached = await OpenAsync(new BuildPage(runtime.Coordinator), acceptAppearance: false);
                 await DeniedAsync(unattached, "unaccepted appearance");
                 var departed = await OpenAsync(new BuildPage(runtime.Coordinator));
+                var receipt = ReputationElement<Label>(ReputationField<Sr5CareerReputationView>(departed.Page, "_view"), "receipt");
+                Require(receipt.IsVisible && !string.IsNullOrEmpty(receipt.Text), "SETUP: original receipt not visible.");
                 DepartReputationFinishPage(departed.Page);
+                Require(!receipt.IsVisible && string.IsNullOrEmpty(receipt.Text)
+                    && !ReputationButton(departed.Page, "done").IsVisible, "Departure retained the previous runner's receipt.");
                 await DeniedAsync(departed, "departed appearance");
 
                 var covered = await OpenAsync(new BuildPage(runtime.Coordinator));

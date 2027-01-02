@@ -141,25 +141,33 @@ public sealed class Sr5CareerReputationView : ContentView
             T(e.Phase == Sr5CareerReputationPhase.Applied ? "Recorded" : "Superseded"), e.Command.Request.Reason)).ToArray();
         _history.SelectedIndex = -1;
     }
-    public void Refresh()
+    public void Refresh() => RefreshCore(preparing: false);
+
+    internal void RefreshForObservation() => RefreshCore(preparing: true);
+
+    private void RefreshCore(bool preparing)
     {
         if (_rendering) return;
         _rendering = true;
         try
         {
-            bool current = _model.HasCurrentSelection;
+            // The navigation stack can retain this view after the runner has
+            // left it. Bind the controls only for an admitted appearance.
+            bool admitted = !_lifetime.IsCancellationRequested;
+            bool current = admitted && _model.HasCurrentSelection;
             bool busy = _actionActive || _model.IsBusy;
-            bool active = current && !_lifetime.IsCancellationRequested;
             bool editable = current && _model.CanEdit;
-            bool edit = active && !busy && _model.CanEdit;
+            bool edit = editable && !busy;
             // Keep the original operation and draft in the model for recovery.
             // A disabled editor still exposes its text to the next runner.
             var pending = current ? _model.PendingOperation : null;
             bool pendingBurn = pending == CharacterCareerReputationOperation.BurnStreetCred;
             _inputs.IsVisible = current && !_model.CanFinish && !pendingBurn
                 && _model.Status != Sr5CareerReputationPhoneStatus.OtherRunnerPending;
-            _working.IsVisible = _working.IsRunning = current && (busy || _model.Status == Sr5CareerReputationPhoneStatus.Loading);
-            _status.Text = !current ? T("RunnerChanged") : busy ? T("Working") : T(_model.Status.ToString());
+            _working.IsVisible = _working.IsRunning = preparing
+                || current && (busy || _model.Status == Sr5CareerReputationPhoneStatus.Loading);
+            _status.Text = !admitted ? T("Loading") : !current ? T("RunnerChanged")
+                : busy ? T("Working") : T(_model.Status.ToString());
             var draft = current ? _model.Draft : null;
             if (_streetCred.Text != draft?.StreetCred) _streetCred.Text = draft?.StreetCred ?? "";
             if (_notoriety.Text != draft?.Notoriety) _notoriety.Text = draft?.Notoriety ?? "";
@@ -173,7 +181,7 @@ public sealed class Sr5CareerReputationView : ContentView
             _burn.IsEnabled = edit && _burn.IsVisible;
             _cancel.IsVisible = _confirm.IsVisible = current && _model.CanConfirm;
             _review.IsVisible = _confirm.IsVisible || pending.HasValue;
-            _cancel.IsEnabled = _confirm.IsEnabled = active && !busy && _model.CanConfirm;
+            _cancel.IsEnabled = _confirm.IsEnabled = current && !busy && _model.CanConfirm;
             _review.Text = pendingBurn ? T("PendingBurn") +
                     (string.IsNullOrWhiteSpace(draft?.Reason) ? "" : Environment.NewLine + draft.Reason)
                 : pending.HasValue ? T("PendingAdjustment")
@@ -185,16 +193,16 @@ public sealed class Sr5CareerReputationView : ContentView
             _recover.IsVisible = current && _model.HasRetainedIntent && !_model.CanFinish;
             _close.IsVisible = current && _model.HasRetainedIntent && _model.Checkpoint?.IsTerminal != true;
             _retry.IsVisible = _close.IsVisible && !_model.ExpiredReview;
-            _recover.IsEnabled = active && !busy && _model.CanRecover;
-            _close.IsEnabled = active && !busy && _model.CanCloseSuperseded;
-            _retry.IsEnabled = active && !busy && _model.CanRetry;
+            _recover.IsEnabled = current && !busy && _model.CanRecover;
+            _close.IsEnabled = current && !busy && _model.CanCloseSuperseded;
+            _retry.IsEnabled = current && !busy && _model.CanRetry;
             _reload.IsVisible = current && !busy && !_model.HasRetainedIntent
                 && (_model.Snapshot is null || !_model.CanEdit
                     || _model.Status is Sr5CareerReputationPhoneStatus.Unavailable
                         or Sr5CareerReputationPhoneStatus.ReviewUnavailable or Sr5CareerReputationPhoneStatus.RunnerChanged
                     || _model.Status == Sr5CareerReputationPhoneStatus.Review && !_model.CanConfirm);
-            _reload.IsEnabled = active && !busy && _reload.IsVisible;
-            _done.IsVisible = current && _model.CanFinish; _done.IsEnabled = active && !busy && _model.CanFinish;
+            _reload.IsEnabled = current && !busy && _reload.IsVisible;
+            _done.IsVisible = current && _model.CanFinish; _done.IsEnabled = current && !busy && _model.CanFinish;
             _receipt.Text = current && _model.Checkpoint is { IsTerminal: true } checkpoint
                 ? checkpoint.Receipt is { } receipt ? Format("SavedReceipt", receipt.CommittedWorkspaceRevision, Facts(receipt.Quote.After))
                     : Format("ClosedReceipt", checkpoint.SupersededAtRevision!) : "";

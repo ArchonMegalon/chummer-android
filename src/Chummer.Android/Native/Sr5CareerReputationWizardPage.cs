@@ -95,7 +95,7 @@ public sealed class Sr5CareerReputationWizardPage : NativePageBase
                 throw new OperationCanceledException(cancellationToken);
             RequireCurrentEntry(cancellationToken);
             Task preparation = _model.InitializeAsync(cancellationToken);
-            _view.Refresh();
+            _view.RefreshForObservation();
             await preparation;
             RequireCurrentEntry(cancellationToken);
             if (!ReferenceEquals(lifetime, _lifetime) || lifetime.IsCancellationRequested)
