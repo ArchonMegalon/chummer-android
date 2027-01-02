@@ -5888,4 +5888,5 @@ Cost {3} Karma · Expected balance {4} Karma</value></data>
   <data name="Chummer found the original Play save result but couldn't finish checking the saved runner. Do not save these changes again." xml:space="preserve">
     <value>Chummer found the original Play save result but couldn't finish checking the saved runner. Do not save these changes again.</value>
   </data>
+  <data name="Saved ammunition changes" xml:space="preserve"><value>Saved ammunition changes</value></data>
 </root>

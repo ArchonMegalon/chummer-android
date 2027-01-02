@@ -5889,4 +5889,5 @@ Coste de {3} Karma · Saldo previsto de {4} Karma</value></data>
   <data name="Chummer found the original Play save result but couldn't finish checking the saved runner. Do not save these changes again." xml:space="preserve">
     <value>Chummer encontró el resultado del guardado original de la partida, pero no pudo terminar de comprobar al runner guardado. No vuelvas a guardar estos cambios.</value>
   </data>
+  <data name="Saved ammunition changes" xml:space="preserve"><value>Cambios de munición guardados</value></data>
 </root>

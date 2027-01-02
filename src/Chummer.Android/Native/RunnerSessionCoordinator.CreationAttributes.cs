@@ -191,7 +191,7 @@ public sealed partial class RunnerSessionCoordinator
         var original = issued.Load.Display;
         Task<T> SaveStepAsync<T>(Func<T> step)
             => _damageJournalOwnerAccessor is AndroidAccountOwnerContextAccessor androidOwner
-                ? androidOwner.RunAttributeSaveStepAsync(owner, step, ct)
+                ? androidOwner.RunSingleLeaseSaveStepAsync(owner, step, ct)
                 : Task.Run(step, ct);
 
         CharacterCreationFoundationResult<CharacterCreationAttributesReceipt> result;

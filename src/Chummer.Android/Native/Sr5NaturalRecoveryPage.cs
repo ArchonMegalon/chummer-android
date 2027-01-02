@@ -332,6 +332,16 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
             if (transferStatus.Stage is TransferStage.Saving or TransferStage.Checking or TransferStage.Refreshing)
                 _transferStatusLabel = transferStatusLabel;
             _body.Add(transferStatusLabel);
+            // Saved is issued after matching the original review and both the
+            // live and canonical quantities. A pending review cannot issue it.
+            if (transferStatus is { Stage: TransferStage.Saved, Original: { AiCondition: null, Ammunition: { } savedAmmunition } }
+                && Sr5AmmunitionSettlementSummary5712.SavedChanges(savedAmmunition) is { } changes)
+            {
+                var receipt = NativeTheme.Body(changes);
+                receipt.AutomationId = "sr5-healing-saved-ammunition";
+                SemanticProperties.SetDescription(receipt, changes);
+                _body.Add(receipt);
+            }
         }
         if (transferStatus is null && (!_busy || _recoveryStatus is null) && _notice is not null && _notice != (_screen?.Pending is { } awaiting
             ? PendingRecoveryNotice(awaiting.Command.Request.Action) : null))
