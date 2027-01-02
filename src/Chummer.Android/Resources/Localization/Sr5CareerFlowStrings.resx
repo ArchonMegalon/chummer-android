@@ -913,6 +913,7 @@ Preview: {3}…</value></data>
   <data name="The purchase outcome is uncertain. This draft is locked so the mutation cannot be replayed." xml:space="preserve"><value>The purchase outcome is uncertain. This draft is locked so the mutation cannot be replayed.</value></data>
   <data name="Update workshop quote" xml:space="preserve"><value>Update workshop quote</value></data>
   <data name="Vehicle" xml:space="preserve"><value>Vehicle</value></data>
+  <data name="Loading vehicle and drone workshop…" xml:space="preserve"><value>Loading vehicle and drone workshop…</value></data>
   <data name="Vehicle and drone workshop" xml:space="preserve"><value>Vehicle and drone workshop</value></data>
   <data name="Vehicle modifications" xml:space="preserve"><value>Vehicle modifications</value></data>
   <data name="Vehicle or drone" xml:space="preserve"><value>Vehicle or drone</value></data>

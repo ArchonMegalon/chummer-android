@@ -54,6 +54,17 @@ internal static class Program
 
         NativeTheme.TechnicalDetailsEnabled = true;
 
+        if (args is ["--career-vehicle-workshop"])
+        {
+            await VehicleWorkshopOrdinaryConfirmationAsync();
+            Console.WriteLine($"PASS {nameof(VehicleWorkshopOrdinaryConfirmationAsync)}");
+            await VehicleWorkshopPresenterRecoveryAsync();
+            Console.WriteLine($"PASS {nameof(VehicleWorkshopPresenterRecoveryAsync)}");
+            await VehicleWorkshopPresenterRecoveryPageAsync();
+            Console.WriteLine($"PASS {nameof(VehicleWorkshopPresenterRecoveryPageAsync)}");
+            return;
+        }
+
         if (args is ["--career-autosoft-same-name-reload", var autosoftReloadContentRoot, var autosoftReloadEvidence])
         {
             await AfterRunAuthorityHarness.RunCareerAutosoftSameNameReloadAsync(autosoftReloadContentRoot,
@@ -6386,13 +6397,22 @@ if (args.Length == 3 && args[0] == "--before-run-contacts-cloned-local")
             var snapshot = fixture.Coordinator.LoadCareerVehicleWorkshop();
             Require(snapshot.RequiresPresenterRefresh && !snapshot.IsReady && snapshot.HasAppliedReceipt,
                 "Saved revision 8 with presenter 7 must offer receipt-bound recovery, not an endless stale blocker.");
-            var page = new Sr5CareerVehicleWorkshopPage(fixture.Coordinator);
-            typeof(Sr5CareerVehicleWorkshopPage).GetMethod("Refresh",
-                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.Invoke(page, null);
-            var body = (VerticalStackLayout)((ScrollView)page.Content!).Content;
-            Require(body.Children.OfType<Button>().Select(button => button.AutomationId)
-                .SequenceEqual(["career-vehicle-workshop-refresh-saved"]),
-                "The stale receipt page offers reload without purchase, Undo or reopen controls.");
+            using (var ui = new AfterRunAuthorityHarness.IssuedPageUiContext())
+            {
+                await ui.RunAsync(async () =>
+                {
+                    var page = await OpenWorkshopAsync(ui, fixture);
+                    try
+                    {
+                        await page.JoinPageWorkAsync().WaitAsync(TimeSpan.FromSeconds(10));
+                        var body = (VerticalStackLayout)((ScrollView)page.Content!).Content;
+                        Require(body.Children.OfType<Button>().Select(button => button.AutomationId)
+                            .SequenceEqual(["career-vehicle-workshop-refresh-saved"]),
+                            "The stale receipt page offers reload without purchase, Undo or reopen controls.");
+                    }
+                    finally { ResourcesDisclosureLifecycle(page, "OnDisappearing"); }
+                });
+            }
             var action = new Sr5CareerVehicleWorkshopPresenterRefreshAction(snapshot);
             var recovered = await fixture.Coordinator.RefreshCareerVehicleWorkshopPresenterAsync(action, entry, () => true);
             Require(recovered.IsReady && recovered.HasAppliedReceipt && fixture.State.ContentRevision == 8
@@ -6485,11 +6505,63 @@ if (args.Length == 3 && args[0] == "--before-run-contacts-cloned-local")
         }
     }
 
+    private static async Task<Sr5CareerVehicleWorkshopPage> OpenWorkshopAsync(
+        AfterRunAuthorityHarness.IssuedPageUiContext ui, VehiclePresenterRecoveryFixture fixture)
+    {
+        typeof(RunnerSessionCoordinator).GetField("_initialized",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+            .SetValue(fixture.Coordinator, true);
+        var page = new Sr5CareerVehicleWorkshopPage(fixture.Coordinator);
+        await ui.BeginAsyncVoid(() => ResourcesDisclosureLifecycle(page, "OnAppearing"))
+            .WaitAsync(TimeSpan.FromSeconds(10));
+        return page;
+    }
+
     private static async Task VehicleWorkshopPresenterRecoveryPageAsync()
     {
         using var ui = new AfterRunAuthorityHarness.IssuedPageUiContext();
         await ui.RunAsync(async () =>
         {
+            foreach (string change in new[] { "depart", "workspace" })
+            {
+                using var fixture = new VehiclePresenterRecoveryFixture();
+                var started = NewSignal();
+                var releaseRead = NewSignal();
+                int dispatcher = Environment.CurrentManagedThreadId;
+                int reader = dispatcher;
+                fixture.BeforeRead = () =>
+                {
+                    reader = Environment.CurrentManagedThreadId;
+                    started.TrySetResult();
+                    if (reader != dispatcher && !releaseRead.Task.Wait(TimeSpan.FromSeconds(10)))
+                        throw new TimeoutException("UI did not respond during vehicle workshop loading.");
+                };
+                var page = await OpenWorkshopAsync(ui, fixture);
+                var body = (VerticalStackLayout)((ScrollView)page.Content!).Content;
+                try
+                {
+                    await started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                    Require(reader != dispatcher && body.Children.OfType<ActivityIndicator>().Single().IsRunning
+                        && !body.Children.OfType<Button>().Any(),
+                        "The workshop must return to the dispatcher with progress before the workspace read finishes.");
+                    if (change == "depart") ResourcesDisclosureLifecycle(page, "OnDisappearing");
+                    else fixture.Change(change);
+                    releaseRead.TrySetResult();
+                    await page.JoinPageWorkAsync().WaitAsync(TimeSpan.FromSeconds(10));
+                    Require(!body.Children.OfType<ActivityIndicator>().Any(progress => progress.IsRunning)
+                        && !body.Children.OfType<Button>().Any()
+                        && !body.Children.OfType<Border>().Any() && fixture.Mutations == 0
+                        && fixture.RefreshCalls == 0 && fixture.ShellSyncs == 0,
+                        "A late read cannot offer controls for a departed page or a different runner.");
+                }
+                finally
+                {
+                    releaseRead.TrySetResult();
+                    if (change != "depart") ResourcesDisclosureLifecycle(page, "OnDisappearing");
+                    await page.JoinPageWorkAsync().WaitAsync(TimeSpan.FromSeconds(10));
+                }
+            }
+
             foreach (bool dismissBeforeReload in new[] { false, true })
             {
                 using var fixture = new VehiclePresenterRecoveryFixture();
@@ -6513,6 +6585,7 @@ if (args.Length == 3 && args[0] == "--before-run-contacts-cloned-local")
                     await ui.BeginAsyncVoid(() => ResourcesDisclosureLifecycle(page, "OnAppearing"))
                         .WaitAsync(TimeSpan.FromSeconds(10));
                     await ui.DrainDispatchedAsyncVoidAsync();
+                    await page.JoinPageWorkAsync().WaitAsync(TimeSpan.FromSeconds(10));
                     var body = (VerticalStackLayout)((ScrollView)page.Content!).Content;
                     var reload = body.Children.OfType<Button>().Single();
             Require(ReferenceEquals(navigation.CurrentPage, page)
@@ -6537,6 +6610,7 @@ if (args.Length == 3 && args[0] == "--before-run-contacts-cloned-local")
                         await pending.WaitAsync(TimeSpan.FromSeconds(10));
                         pending = null;
                         await ui.DrainDispatchedAsyncVoidAsync();
+                        await page.JoinPageWorkAsync().WaitAsync(TimeSpan.FromSeconds(10));
                         var recovered = fixture.Coordinator.LoadCareerVehicleWorkshop();
                         Require(recovered.IsReady && recovered.HasAppliedReceipt && !recovered.RequiresPresenterRefresh
                             && recovered.Preparation!.AvailableNuyen == 90000
@@ -6691,8 +6765,12 @@ if (args.Length == 3 && args[0] == "--before-run-contacts-cloned-local")
             CharacterVehicleWorkshopCommitCommand command) { Mutations++; throw new InvalidOperationException("Recovery attempted Commit."); }
         public CharacterVehicleWorkshopCommitResult Undo(string xml, long revision, CharacterVehicleWorkshopCatalog catalog,
             CharacterVehicleWorkshopUndoCommand command) { Mutations++; throw new InvalidOperationException("Recovery attempted Undo."); }
+        public Action? BeforeRead { get; set; }
         public Sr5CareerVehicleWorkshopWorkspaceSnapshot? Read(CharacterWorkspaceId id)
-            => id == _workspace ? new(id, 8, 8, new WorkspaceDocument("<character/>", RulesetDefaults.Sr5)) : null;
+        {
+            BeforeRead?.Invoke();
+            return id == _workspace ? new(id, 8, 8, new WorkspaceDocument("<character/>", RulesetDefaults.Sr5)) : null;
+        }
         public Sr5CareerVehicleWorkshopWorkspaceWriteResult ReplaceAndCheckpoint(Sr5CareerVehicleWorkshopWorkspaceSnapshot expected, string xml)
         { Mutations++; throw new InvalidOperationException("Recovery attempted a workspace write."); }
         Sr5CareerVehicleWorkshopCheckpoint? ISr5CareerVehicleWorkshopCheckpointStore.Read(CharacterWorkspaceId id) => _checkpoint;

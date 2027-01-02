@@ -152,6 +152,8 @@ namespace Chummer.Android.Native
         public Task<Sr5CareerVehicleWorkshopSnapshot> ConfirmCareerVehicleWorkshopAsync(
             Sr5CareerVehicleWorkshopSnapshot displayed, CareerSocialEntry entry, Func<bool> currentPage)
             => Task.FromResult(LoadCareerVehicleWorkshop());
+        public Task<Sr5CareerVehicleWorkshopSnapshot> LoadCareerVehicleWorkshopAsync(
+            CareerSocialEntry entry, CancellationToken token) => Task.FromResult(LoadCareerVehicleWorkshop());
         public Sr5CareerVehicleWorkshopSnapshot LoadCareerVehicleWorkshop()
             => Sr5CareerVehicleWorkshopSnapshot.Blocked(
                 default,
@@ -212,6 +214,8 @@ namespace Chummer.Android.Native
             => Coordinator = coordinator;
         protected RunnerSessionCoordinator Coordinator { get; }
         protected abstract void Refresh();
+        protected void TrackPageWork(Task work) => LastPageWork = work;
+        internal Task LastPageWork { get; private set; } = Task.CompletedTask;
         protected long CaptureAppearanceGeneration() => 1;
         protected bool IsCurrentAppearanceGeneration(long generation) => generation == 1;
         protected async Task RunAsync(Func<Task> action) => await action();
