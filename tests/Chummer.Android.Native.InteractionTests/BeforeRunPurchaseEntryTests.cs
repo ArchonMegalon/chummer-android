@@ -419,6 +419,9 @@ internal static partial class AfterRunAuthorityHarness
                         Button back;
                         try
                         {
+                            if (buttonId == "sr5-career-gear-reload")
+                                IssuedElements(shop).OfType<Entry>().Single(x => x.AutomationId == "sr5-career-gear-search")
+                                    .Text = "  Flashlight  ";
                             Task loading = buttonId is not null
                                 ? ui.BeginAsyncVoid(() => ((IButtonController)Find(shop, buttonId)).SendClicked())
                                 : ui.BeginAsyncVoid(() => IssuedPageLifecycle(shop, "OnAppearing"));
@@ -429,6 +432,9 @@ internal static partial class AfterRunAuthorityHarness
                                     .Single(x => x.AutomationId == "sr5-career-gear-opening-search");
                                 Require(filter.IsEnabled && Field(shop, "_catalogWait") is not null,
                                     "The catalog wait must allow typing and keep its progress feedback live.");
+                                if (buttonId == "sr5-career-gear-reload")
+                                    Require(filter.Text == "Flashlight",
+                                        "Reload discarded the typed filter before Find was pressed.");
                                 filter.Text = "discard on departure";
                             }
                             else
@@ -659,7 +665,8 @@ internal static partial class AfterRunAuthorityHarness
                         var search = IssuedElements(shop).OfType<Entry>().Single(x => x.AutomationId == "sr5-career-gear-search");
                         Require(search.Text == "no-such-gear-in-stock", "SETUP: clear the real opening-search empty result.");
                         search.Text = "";
-                        await Click(Find(shop, "sr5-career-gear-find"));
+                        ((IEntryController)search).SendCompleted();
+                        await AwaitCatalog();
                         RequireCatalogPage(0);
                         var allPresentation = Presentation();
                         Require(!ReferenceEquals(allPresentation, openingPresentation),
@@ -676,6 +683,13 @@ internal static partial class AfterRunAuthorityHarness
                         var firstScroll = shop.Content;
                         await Click(next);
                         RequireCatalogPage(1);
+                        search.Text = "no-such-gear-in-stock";
+                        ((IEntryController)search).SendCompleted();
+                        await AwaitCatalog();
+                        RequireCatalogPage(1);
+                        Require(ReferenceEquals(screen, Field(shop, "_screen")) && screen.Input is null
+                            && screen.SelectionVersion == versionBeforeBrowsing && Field(shop, "_review") is null,
+                            "A detached keyboard search must not replace the catalog, select an item or issue a review.");
                         Require(ReferenceEquals(Presentation(), allPresentation),
                             "Next must page through the prepared catalog without filtering or sorting again.");
                         Require(ReferenceEquals(shop.Content, firstScroll)

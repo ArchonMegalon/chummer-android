@@ -202,6 +202,7 @@ public sealed class CareerGearPurchasePage : NativePageBase
             _completedPurchase = null;
             _notice = null;
         }
+        Entry? filter = null;
         if (_notice is not null) Notice(_notice, "sr5-career-gear-notice");
         if (_completedPurchase is { } completed)
         {
@@ -242,15 +243,15 @@ public sealed class CareerGearPurchasePage : NativePageBase
                     _search = openingSearch;
                     _catalogPage = 0;
                 }
-                RenderCatalog(screen, catalog, Current);
+                filter = RenderCatalog(screen, catalog, Current);
             }
         }
 
-        if (canReload) AddReload(CurrentPage, entry);
+        if (canReload) AddReload(CurrentPage, entry, filter);
         AddBack(() => CurrentPage() && !_busy);
     }
 
-    private void AddReload(Func<bool> currentPage, CareerSocialEntry entry)
+    private void AddReload(Func<bool> currentPage, CareerSocialEntry entry, Entry? filter)
     {
         bool CanRead() => currentPage() && Coordinator.IsCareerGearPurchaseIdentityCurrent(entry)
             && Coordinator.IsCareerSocialEntryCurrent(entry);
@@ -265,6 +266,9 @@ public sealed class CareerGearPurchasePage : NativePageBase
                 Refresh();
                 return;
             }
+            // The player can reload before pressing Find, including after clearing the field.
+            // Carry the current text only. The new catalog owns all choices and prices.
+            string query = filter is null ? _search : filter.Text?.Trim() ?? "";
             await RunAsync(async () =>
             {
                 if (!CanRead() || !ReferenceEquals(lifetime, _lifetime)) return;
@@ -272,7 +276,7 @@ public sealed class CareerGearPurchasePage : NativePageBase
                 try
                 {
                     if (_completedPurchase is not null) _notice = null;
-                    ShowCatalogWait(_search);
+                    ShowCatalogWait(query);
                     await LoadAsync(CanRead, lifetime.Token);
                 }
                 finally
@@ -395,10 +399,14 @@ public sealed class CareerGearPurchasePage : NativePageBase
         }
     }
 
-    private void RenderCatalog(CareerGearPurchaseScreen screen, CharacterCareerGearPurchaseCatalog catalog, Func<bool> currentPage)
+    private Entry RenderCatalog(CareerGearPurchaseScreen screen, CharacterCareerGearPurchaseCatalog catalog, Func<bool> currentPage)
     {
         Notice(Text("Choose an item, check its options, then review the cost before confirming."), "sr5-career-gear-catalog-help");
-        var search = new Entry { Text = _search, Placeholder = Text("Find gear"), AutomationId = "sr5-career-gear-search" };
+        var search = new Entry
+        {
+            Text = _search, Placeholder = Text("Find gear"),
+            ReturnType = ReturnType.Search, AutomationId = "sr5-career-gear-search"
+        };
         _body.Add(search);
         if (screen.PausedDraft is { } draft)
         {
@@ -422,13 +430,18 @@ public sealed class CareerGearPurchasePage : NativePageBase
         };
         var find = NativeTheme.SecondaryButton(Text("Find gear"));
         find.AutomationId = "sr5-career-gear-find";
-        find.Clicked += async (_, _) =>
+        void SubmitSearch()
         {
             if (!currentPage() || _busy || _lifetime is not { IsCancellationRequested: false }
-                || !_body.Children.Contains(find)) return;
+                || !_body.Children.Contains(search) || !_body.Children.Contains(find)) return;
             _search = search.Text?.Trim() ?? "";
             _catalogPage = 0;
             Refresh();
+        }
+        search.Completed += (_, _) => SubmitSearch();
+        find.Clicked += async (_, _) =>
+        {
+            SubmitSearch();
             // Retain the async event contract without adding one preparation waiter per tap.
             await Task.CompletedTask;
         };
@@ -449,7 +462,7 @@ public sealed class CareerGearPurchasePage : NativePageBase
                 _body.Add(new ActivityIndicator { IsRunning = true, HeightRequest = 24,
                     AutomationId = "sr5-career-gear-preparing-progress" });
                 RequestCatalog(screen, catalog);
-                return;
+                return search;
             }
         }
         var presentation = _catalogPresentation;
@@ -495,6 +508,7 @@ public sealed class CareerGearPurchasePage : NativePageBase
         resultViews = _body.Children.Skip(resultsStart).OfType<View>().ToArray();
         if (Content is ScrollView { Handler: not null, ScrollY: > 0 } scroll && currentPage())
             _ = scroll.ScrollToAsync(0, 0, animated: false);
+        return search;
     }
 
     private void RenderOptions(CareerGearPurchaseScreen screen, CareerGearPurchaseInput input, Func<bool> currentPage)
