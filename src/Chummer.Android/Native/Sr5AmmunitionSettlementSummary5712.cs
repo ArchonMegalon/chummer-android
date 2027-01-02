@@ -27,20 +27,42 @@ public static class Sr5AmmunitionSettlementSummary5712
         yield return Format("Recorded Play ammunition: {0} operation(s), {1} event(s).",
             review.Operations.Count, review.Operations.SelectMany(x => x.EventIds).Distinct(StringComparer.Ordinal).Count());
         yield return Text("Ammunition totals include loaded rounds. Available rounds exclude loaded rounds.");
+        foreach (var line in Quantities(review, changesOnly: false)) yield return line;
+        yield return Text("The accepted Play operations and original results will be retained with this saved character for return sync.");
+    }
+
+    // Only the verified save receipt uses this shorter view. The original review
+    // and pending journal still show every row, including unchanged equipment.
+    internal static string? SavedChanges(SessionAmmunitionSettlement5712 review)
+    {
+        string changes = string.Join("
+", Quantities(review, changesOnly: true));
+        return changes.Length == 0 ? null : Text("Saved ammunition changes") + "
+" + changes;
+    }
+
+    private static IEnumerable<string> Quantities(SessionAmmunitionSettlement5712 review, bool changesOnly)
+    {
+        var stock = review.Before.Inventory.ToDictionary(row => row.GearId);
         foreach (var after in review.After.Inventory)
         {
-            var before = review.Before.Inventory.Single(x => x.GearId == after.GearId);
+            var before = stock[after.GearId];
+            if (changesOnly && before.TotalRounds == after.TotalRounds && before.AvailableRounds == after.AvailableRounds)
+                continue;
             yield return Format("{0}: total {1} → {2}; available {3} → {4}.",
                 after.DisplayName, before.TotalRounds, after.TotalRounds, before.AvailableRounds, after.AvailableRounds);
         }
+        var weapons = review.Before.Weapons.ToDictionary(row => row.WeaponId);
+        var names = review.After.Inventory.ToDictionary(row => row.GearId, row => row.DisplayName);
+        string Name(Guid gear) => gear == Guid.Empty ? Text("empty") : names[gear];
         foreach (var after in review.After.Weapons)
         {
-            var before = review.Before.Weapons.Single(x => x.WeaponId == after.WeaponId);
-            string Name(Guid gear) => gear == Guid.Empty ? Text("empty") : review.After.Inventory.Single(x => x.GearId == gear).DisplayName;
+            var before = weapons[after.WeaponId];
+            if (changesOnly && before.LoadedRounds == after.LoadedRounds && before.LoadedGearId == after.LoadedGearId)
+                continue;
             yield return Format("{0}: loaded {1} {2} → {3} {4}; feed {5}.",
                 after.DisplayName, before.LoadedRounds, Name(before.LoadedGearId), after.LoadedRounds,
                 Name(after.LoadedGearId), Text(after.Feed ?? "unselected"));
         }
-        yield return Text("The accepted Play operations and original results will be retained with this saved character for return sync.");
     }
 }
