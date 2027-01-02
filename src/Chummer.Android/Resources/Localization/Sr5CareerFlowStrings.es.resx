@@ -2475,6 +2475,7 @@ Estado: {6}
   <data name="Checking available Magic choices…" xml:space="preserve"><value>Comprobando las opciones de Magia disponibles…</value></data>
   <data name="Checking the saved result…" xml:space="preserve"><value>Comprobando el resultado guardado…</value></data>
   <data name="Cancel loading" xml:space="preserve"><value>Cancelar carga</value></data>
+  <data name="Canceling. Waiting for the current check to finish…" xml:space="preserve"><value>Cancelación solicitada. Esperando a que termine la comprobación…</value></data>
   <data name="Loading canceled. Retry when you are ready." xml:space="preserve"><value>Carga cancelada. Reinténtalo cuando estés listo.</value></data>
   <data name="The cost could not be checked. Retry with your current choices." xml:space="preserve"><value>No se pudo comprobar el coste. Vuelve a intentarlo con las opciones elegidas.</value></data>
   <data name="Magic could not be checked. Retry to reload this runner." xml:space="preserve"><value>No se pudo comprobar la Magia. Reinténtalo para recargar este runner.</value></data>

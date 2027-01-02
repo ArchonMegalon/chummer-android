@@ -1063,6 +1063,7 @@ Vorschau: {3}…</value></data>
   <data name="Checking available Magic choices…" xml:space="preserve"><value>Verfügbare Magieoptionen werden geprüft…</value></data>
   <data name="Checking the saved result…" xml:space="preserve"><value>Das gespeicherte Ergebnis wird geprüft…</value></data>
   <data name="Cancel loading" xml:space="preserve"><value>Laden abbrechen</value></data>
+  <data name="Canceling. Waiting for the current check to finish…" xml:space="preserve"><value>Abbruch angefordert. Die laufende Prüfung wird noch abgeschlossen…</value></data>
   <data name="Loading canceled. Retry when you are ready." xml:space="preserve"><value>Laden abgebrochen. Versuche es erneut, wenn du bereit bist.</value></data>
   <data name="The cost could not be checked. Retry with your current choices." xml:space="preserve"><value>Die Kosten konnten nicht geprüft werden. Versuche es mit deiner aktuellen Auswahl erneut.</value></data>
   <data name="Magic could not be checked. Retry to reload this runner." xml:space="preserve"><value>Magie konnte nicht geprüft werden. Versuche erneut, diesen Runner zu laden.</value></data>

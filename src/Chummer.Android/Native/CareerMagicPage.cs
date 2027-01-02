@@ -13,6 +13,7 @@ public sealed partial class CareerMagicPage : NativePageBase
     private CharacterCareerMagicPowerTarget? _target;
     private CharacterCareerInitiationSelection _initiationSelection = new(Guid.Empty);
     private CancellationTokenSource? _work;
+    private NativePlayOpeningProgress? _progress;
     private bool _busy;
     private bool _initiationOpen;
     private bool _retryInitiationQuote;
@@ -54,8 +55,10 @@ public sealed partial class CareerMagicPage : NativePageBase
     protected override bool TryDeferCoordinatorRefresh() => _busy;
     protected override void OnDisappearing()
     {
-        _work?.Cancel();
         _render++;
+        EndWait();
+        _work?.Cancel();
+        _body.Clear();
         base.OnDisappearing();
     }
 
@@ -98,27 +101,71 @@ public sealed partial class CareerMagicPage : NativePageBase
         });
     }
 
+    private void EndWait()
+    {
+        _progress?.Dispose();
+        _progress = null;
+    }
+
+    private void RenderWait(CancellationTokenSource work)
+    {
+        long appearance = CaptureAppearanceGeneration();
+        bool read = _cancelableRead;
+        string message = S(read
+            ? FamilyText("Checking available Magic choices…", "Checking available Resonance choices…")
+            : "Checking the saved result…");
+        _body.Add(new ActivityIndicator { IsRunning = true, AutomationId = "career-magic-loading" });
+        var status = NativeTheme.Body(message);
+        status.AutomationId = "career-magic-progress";
+        _body.Add(status);
+
+        // A synchronous Core read can outlive Cancel. Keep its gate until it finishes.
+        // Progress and navigation must not try to acquire the owner lease it may hold.
+        bool Visible() => _busy && ReferenceEquals(_work, work) && Here(appearance)
+            && _body.Children.Contains(status);
+        _progress = new NativePlayOpeningProgress(TimeProvider.System, _body.Dispatcher.CreateTimer(), Visible,
+            seconds => status.Text = message + "\n" + F("Still working. {0} s elapsed.", seconds));
+        if (!read) return;
+
+        var cancel = NativeTheme.ReadingButton(S("Cancel loading"));
+        cancel.AutomationId = "career-magic-cancel-loading";
+        SemanticProperties.SetDescription(cancel, cancel.Text);
+        cancel.Clicked += (_, _) =>
+        {
+            if (!Visible() || !cancel.IsEnabled || work.IsCancellationRequested) return;
+            cancel.IsEnabled = false;
+            message = S("Canceling. Waiting for the current check to finish…");
+            status.Text = message;
+            work.Cancel();
+        };
+        _body.Add(cancel);
+        if (Navigation.NavigationStack.Count < 2) return;
+
+        bool leaving = false;
+        AddButton("Back", "career-magic-read-back", async () =>
+        {
+            if (leaving || !Visible() || Navigation.NavigationStack.Count < 2) return;
+            leaving = true;
+            try
+            {
+                work.Cancel();
+                if (Here(appearance) && Navigation.NavigationStack.Count > 1)
+                    await Navigation.PopAsync();
+            }
+            finally { leaving = false; }
+        });
+    }
+
     protected override void Refresh()
     {
+        EndWait();
         long render = _busy ? _render : ++_render;
         _body.Clear();
         Title = S(FamilyText("Magic", "Resonance"));
         _body.Add(NativeTheme.Title(Title));
         if (_busy)
         {
-            _body.Add(new ActivityIndicator { IsRunning = true, AutomationId = "career-magic-loading" });
-            _body.Add(NativeTheme.Body(S(_cancelableRead
-                ? FamilyText("Checking available Magic choices…", "Checking available Resonance choices…") : "Checking the saved result…")));
-            if (_cancelableRead && _work is { } loading)
-            {
-                long loadingAppearance = CaptureAppearanceGeneration();
-                AddButton("Cancel loading", "career-magic-cancel-loading", () =>
-                {
-                    if (_busy && _cancelableRead && ReferenceEquals(_work, loading) && Here(loadingAppearance))
-                        loading.Cancel();
-                    return Task.CompletedTask;
-                });
-            }
+            if (_work is { } work) RenderWait(work);
             return;
         }
         if (_message is not null) _body.Add(NativeTheme.Body(_message, NativeTheme.Danger));

@@ -201,7 +201,10 @@ internal static partial class AfterRunAuthorityHarness
                             try
                             {
                                 await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
-                                ((IButtonController)Button("career-magic-cancel-loading")).SendClicked();
+                                var stop = Button("career-magic-cancel-loading");
+                                ((IButtonController)stop).SendClicked();
+                                Require(!stop.IsEnabled && Has("career-magic-read-back") && !Has("career-magic-retry-quote"),
+                                    "A canceled quote must acknowledge cancellation before Core returns.");
                             }
                             finally
                             {
@@ -463,7 +466,8 @@ internal static partial class AfterRunAuthorityHarness
                                 "Confirmation did not persist its exact reviewed operation before dispatch.");
                             var busyControls = MinimalVisible(page).ToArray();
                             // An event queued while opening must never cancel a later purchase.
-                            Require(priorLoadCancel is not null && !Has("career-magic-cancel-loading"),
+                            Require(priorLoadCancel is not null && !Has("career-magic-cancel-loading")
+                                && !Has("career-magic-read-back") && Has("career-magic-progress"),
                                 "Expected a retired loading control and a non-cancelable commit.");
                             ((IButtonController)priorLoadCancel!).SendClicked();
                             ((IButtonController)cancel).SendClicked();
@@ -1225,7 +1229,25 @@ internal static partial class AfterRunAuthorityHarness
                 {
                     var cancel = MinimalVisible(page).OfType<Button>().Single(x => x.AutomationId == "career-magic-cancel-loading");
                     // Appearance already owns the tracked async-void lifetime.
+                    var back = MinimalVisible(page).OfType<Button>().Single(x => x.AutomationId == "career-magic-read-back");
+                    var status = MinimalVisible(page).OfType<Label>().Single(x => x.AutomationId == "career-magic-progress");
+                    string? before = status.Text;
                     ((IButtonController)cancel).SendClicked();
+                    Require(!appearance.IsCompleted && !cancel.IsEnabled && back.IsEnabled
+                        && !string.IsNullOrWhiteSpace(status.Text) && status.Text != before && !OffersChoices(),
+                        "Cancel must acknowledge the held read immediately without publishing choices.");
+                    if (scenario == "cancel")
+                    {
+                        ((IButtonController)back).SendClicked();
+                        await Task.Yield();
+                        Require(!appearance.IsCompleted && !ReferenceEquals(navigation.CurrentPage, page),
+                            "Back must leave before the read is released.");
+                        IssuedPageLifecycle(page, "OnDisappearing");
+                        Require(((VerticalStackLayout)((ScrollView)page.Content!).Content!).Children.Count == 0,
+                            "The departing Magic page retained its controls.");
+                        ((IButtonController)back).SendClicked();
+                        Require(navigation.NavigationStack.Count == 1, "The detached Back action must be inert.");
+                    }
                 }
             }
             finally { release.Set(); }
