@@ -1503,6 +1503,9 @@ public sealed class Sr5TableWizardPage : NativePageBase, ISr5QuickDiceHost
 public sealed class Sr5TableWizardQuotePage : NativePageBase
 {
     private readonly Sr5TableWizardSession _session;
+    private readonly Sr5TableWizardState _quotedState;
+    private readonly long _quoteActivation;
+    private readonly Chummer.Application.Owners.OwnerContextStamp? _quoteOwner;
     private readonly Sr5TableWizardTransactionStore _transactionStore;
     private readonly VerticalStackLayout _body = new()
     {
@@ -1517,7 +1520,10 @@ public sealed class Sr5TableWizardQuotePage : NativePageBase
     {
         _session = session ?? throw new ArgumentNullException(nameof(session));
         _transactionStore = transactionStore ?? throw new ArgumentNullException(nameof(transactionStore));
-        if (_session.State.SelectedAction is null)
+        _quotedState = _session.State;
+        _quoteOwner = coordinator.State.DisplayOwnerContext;
+        _quoteActivation = coordinator.CaptureAfterRunRewardBinding(Guid.Empty).ActivationGeneration;
+        if (_quotedState.SelectedAction is null)
             throw new ArgumentException("Quote requires an exact selected table action.", nameof(session));
         Title = Text("Exact table quote");
         AutomationId = "sr5-table-wizard-quote";
@@ -1527,8 +1533,12 @@ public sealed class Sr5TableWizardQuotePage : NativePageBase
     protected override void Refresh()
     {
         _body.Clear();
-        Sr5TableWizardActionState quote = _session.State.SelectedAction
-            ?? throw new InvalidOperationException("The exact table quote disappeared.");
+        if (!IsOriginalQuote())
+        {
+            _body.Add(NativeTheme.Body(Text("Reopen Playtime and request a current quote.")));
+            return;
+        }
+        Sr5TableWizardActionState quote = _quotedState.SelectedAction!;
         _body.Add(NativeTheme.Eyebrow(Text("Configure → quote")));
         _body.Add(NativeTheme.Title(Sr5TableWizardReviewPage.TitleFor(quote)));
         _body.Add(NativeTheme.Card(NativeTheme.Body(
@@ -1558,7 +1568,13 @@ public sealed class Sr5TableWizardQuotePage : NativePageBase
 
         Button review = NativeTheme.PrimaryButton(Text("Review exact diff"));
         review.AutomationId = "sr5-table-wizard-open-review";
-        review.Clicked += async (_, _) => await RunWithConditionalRefreshAsync(OpenReviewAsync);
+        long appearance = CaptureAppearanceGeneration();
+        review.Clicked += async (_, _) =>
+        {
+            // Saving a review replaces the previous draft, even before Confirm.
+            if (IsCurrentAppearanceGeneration(appearance) && _body.Children.Contains(review) && IsQuoteOnTop())
+                await RunWithConditionalRefreshAsync(OpenReviewAsync);
+        };
         _body.Add(review);
 #if CHUMMER_API36_PROOF_INSTRUMENTATION
         Api36ProofStatePublisher.TryPublishTableWizard(
@@ -1575,13 +1591,25 @@ public sealed class Sr5TableWizardQuotePage : NativePageBase
 #endif
     }
 
+    private bool IsQuoteOnTop() => Navigation.ModalStack.Count == 0
+        && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this);
+
+    private bool IsOriginalQuote()
+    {
+        CharacterOverviewState runner = Coordinator.State;
+        Sr5TableWizardSnapshot snapshot = _quotedState.Snapshot;
+        return ReferenceEquals(_session.State, _quotedState)
+            && Coordinator.CaptureAfterRunRewardBinding(Guid.Empty).ActivationGeneration == _quoteActivation
+            && runner.DisplayOwnerContext == _quoteOwner && runner.Session.OwnerContext == _quoteOwner
+            && runner.Session.ActiveWorkspaceId == snapshot.WorkspaceId && runner.WorkspaceId == snapshot.WorkspaceId
+            && runner.ContentRevision == snapshot.WorkspaceRevision && runner.SavedRevision == snapshot.WorkspaceRevision
+            && !runner.IsDirty;
+    }
+
     private async Task<bool> OpenReviewAsync()
     {
-        Sr5TableWizardSnapshot snapshot = _session.State.Snapshot;
-        if (Coordinator.State.WorkspaceId != snapshot.WorkspaceId
-            || Coordinator.State.ContentRevision != snapshot.WorkspaceRevision
-            || Coordinator.State.SavedRevision != snapshot.WorkspaceRevision
-            || Coordinator.State.IsDirty)
+        if (!IsQuoteOnTop()) return false;
+        if (!IsOriginalQuote())
         {
             await DisplayAlertAsync(
                 Text("Runner changed"),
@@ -1593,7 +1621,7 @@ public sealed class Sr5TableWizardQuotePage : NativePageBase
                 _session,
                 Guid.NewGuid(),
                 Guid.NewGuid(),
-                out Sr5TableWizardTransactionJournal? review, Coordinator.State.DisplayOwnerContext?.Owner.NormalizedValue))
+                out Sr5TableWizardTransactionJournal? review, _quoteOwner?.Owner.NormalizedValue))
         {
             await DisplayAlertAsync(
                 Text("Review unavailable"),
