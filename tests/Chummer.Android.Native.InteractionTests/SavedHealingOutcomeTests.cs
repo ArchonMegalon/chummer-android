@@ -1213,6 +1213,7 @@ internal static partial class AfterRunAuthorityHarness
     public static async Task RunSavedHealingOutcomeAsync(string contentRoot)
     {
         CheckLocalPlayDamageSummary();
+        await CheckPlayResultOwnerChangeAsync();
         using var ui = new IssuedPageUiContext();
         await ui.RunAsync(() => CheckCommittedHealingAsync(contentRoot, ui, returnReceipt: true));
         await ui.RunAsync(() => CheckConditionTransferRenderAsync(contentRoot, ui));
@@ -2023,6 +2024,47 @@ internal static partial class AfterRunAuthorityHarness
         }
     }
 
+    private static async Task CheckPlayResultOwnerChangeAsync()
+    {
+        using var fixture = new ActualAccountFixture();
+        await fixture.Owner.InitializeAsync();
+        var writer = (SemaphoreSlim)fixture.Account.GetType()
+            .GetField("_credentialCommitGate", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(fixture.Account)!;
+        foreach (bool cancel in new[] { true, false })
+        {
+            var owner = fixture.Owner.Capture();
+            using var stop = new CancellationTokenSource();
+            var entering = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            int attempts = 0;
+            Task<bool> admitted;
+            Require(await writer.WaitAsync(TimeSpan.FromSeconds(5)), "Expected a free synthetic credential gate.");
+            try
+            {
+                admitted = fixture.Owner.RunSingleLeaseSaveStepAsync(owner, () =>
+                {
+                    Interlocked.Increment(ref attempts);
+                    entering.SetResult();
+                    if (!fixture.Owner.TryAcquire(owner, out var lease)) return false;
+                    lease.Dispose();
+                    return true;
+                }, stop.Token);
+                await entering.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                if (cancel) stop.Cancel();
+                else
+                {
+                    fixture.Account.OwnerAuthority.Invalidate();
+                    fixture.Account.OwnerAuthority.PublishLocal();
+                    Require(fixture.Owner.Capture() != owner, "Expected a new local account revision.");
+                }
+            }
+            finally { writer.Release(); }
+            Require(!await admitted.WaitAsync(TimeSpan.FromSeconds(10)) && attempts == 1,
+                "A cancelled or replaced Play owner acquired a lease or retried the result check.");
+        }
+        Require(fixture.Requests == 0, "A local result check contacted the account service.");
+        Console.WriteLine("PASS Play result admission refuses cancellation and a replaced account revision.");
+    }
+
     private static async Task CheckConditionTransferRenderAsync(string contentRoot, IssuedPageUiContext ui)
     {
         var culture = CultureInfo.CurrentUICulture;
@@ -2457,12 +2499,30 @@ internal static partial class AfterRunAuthorityHarness
             probe.OriginalUnavailable = false;
             probe.LiveUnavailable = false;
             liveReads = probe.LiveReads; historyReads = probe.HistoryReads;
-            await SettledTapAsync("sr5-healing-condition-recover");
+            // Exercise the real credential gate on the first explicit lookup
+            // after reopening the pending review. Keep the existing click and
+            // exact receipt, byte, render and call-count checks below.
+            var writer = (SemaphoreSlim)account.Account.GetType()
+                .GetField("_credentialCommitGate", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(account.Account)!;
+            Check(await writer.WaitAsync(TimeSpan.FromSeconds(5)), "Could not hold the credential writer before checking Play.");
+            Task originalCheck;
+            bool waitingForPlayOwner;
+            try
+            {
+                originalCheck = SettledTapAsync("sr5-healing-condition-recover");
+                await Task.WhenAny(originalCheck, Task.Delay(150));
+                waitingForPlayOwner = !originalCheck.IsCompleted && busyField.GetValue(page) is true
+                    && probe.Submits == 2 && probe.Lookups == 2 && probe.Reviews == 2;
+            }
+            finally { writer.Release(); }
+            await originalCheck;
+            Check(waitingForPlayOwner, "Play must wait for the same owner without dispatching or dropping the original check.");
             Check(probe.Submits == 2 && probe.Lookups == 3 && probe.Reviews == 2
                 && probe.LiveReads == liveReads + 1 && probe.HistoryReads == historyReads + 1
                 && await SnapshotAsync() == committed,
                 "Check original result must reuse its one exact readback and read history without resubmitting or changing saved wounds or receipts.");
             CheckSettled(3, 0);
+            Console.WriteLine("PASS Play recovers the original receipt once after a credential writer.");
 
             await RecordHealingAsync(2, 0);
             await TapAsync("sr5-healing-reload");
