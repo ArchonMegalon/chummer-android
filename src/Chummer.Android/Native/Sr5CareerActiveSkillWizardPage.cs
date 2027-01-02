@@ -1027,7 +1027,7 @@ public sealed class Sr5CareerActiveSkillReviewPage : NativePageBase
     }
 }
 
-public sealed class Sr5CareerActiveSkillReceiptPage : NativePageBase
+public sealed class Sr5CareerActiveSkillReceiptPage : Sr5CareerSkillReceiptPageBase
 {
     private readonly Sr5CareerActiveSkillReceipt _receipt;
     private readonly Sr5CareerDraftCheckpoint _checkpoint;
@@ -1066,7 +1066,9 @@ public sealed class Sr5CareerActiveSkillReceiptPage : NativePageBase
         details.Add(NativeTheme.Metric(Text("Rating"), $"{receipt.PreviousRating} → {receipt.SavedRating}"));
         details.Add(NativeTheme.Metric(Text("Karma spent"), receipt.KarmaCost.ToString(CultureInfo.InvariantCulture)));
         details.Add(NativeTheme.Metric(Text("Saved Karma"), receipt.SavedKarma.ToString(CultureInfo.InvariantCulture)));
-        body.Add(NativeTheme.Card(details));
+        var summary = NativeTheme.Card(details);
+        summary.AutomationId = "sr5-career-active-skill-receipt-summary";
+        body.Add(summary);
         _durability = NativeTheme.Body(string.Empty, NativeTheme.Muted);
         body.Add(_durability);
 
@@ -1077,35 +1079,19 @@ public sealed class Sr5CareerActiveSkillReceiptPage : NativePageBase
             () => _checkpointAuthority is Sr5CareerLiveReviewedCheckpointAuthority live
                 && live.HistoricalResult(checkpoint)?.Receipt == receipt);
         acknowledge.AutomationId = "sr5-career-active-skill-receipt-acknowledge";
-        acknowledge.Clicked += async (_, _) => await RunAsync(async () =>
-        {
-            long appearance = CaptureAppearanceGeneration();
-            if (!IsCurrentAppearanceGeneration(appearance)) return;
-            var expected = Sr5CareerCheckpointCas.From(_checkpoint);
-            var removed = await Task.Run(() =>
-            {
-                bool success = _store.TryDeleteApplied(expected, _receipt, out var failure,
-                    retainTrainingReceipt, isCurrent);
-                return (Success: success, Blocker: failure);
-            });
-            if (!IsCurrentAppearanceGeneration(appearance)) return;
-            string blocker = removed.Blocker;
-            if (!removed.Success)
-            {
-                await DisplayAlertAsync(Text("Receipt remains pending"), blocker, Text("OK"));
-                return;
-            }
-            await Navigation.PopToRootAsync();
-        });
         body.Add(acknowledge);
-        if (NativeTheme.TechnicalDetailsEnabled)
+        View? technicalDetails = NativeTheme.TechnicalDetailsEnabled ? CreateTechnicalDetails() : null;
+        if (technicalDetails is not null) body.Add(technicalDetails);
+        BindReceipt(summary, technicalDetails, _durability, acknowledge, () =>
         {
-            AddTechnicalDetails();
-        }
+            var expected = Sr5CareerCheckpointCas.From(_checkpoint);
+            bool success = _store.TryDeleteApplied(expected, _receipt, out var failure, retainTrainingReceipt, isCurrent);
+            return (success, failure);
+        });
         Content = new ScrollView { Content = body };
         Refresh();
 
-        void AddTechnicalDetails()
+        View CreateTechnicalDetails()
         {
             VerticalStackLayout technical = new() { Spacing = 8 };
             technical.Add(NativeTheme.Metric(Text("Saved revision"), receipt.SavedContentRevision.ToString(CultureInfo.InvariantCulture)));
@@ -1132,11 +1118,13 @@ public sealed class Sr5CareerActiveSkillReceiptPage : NativePageBase
                     receipt.OwnerId.ToString("D"),
                     receipt.ActionId.ToString("D")),
                 NativeTheme.Muted));
-            body.Add(NativeTheme.TechnicalDetails(technical, "sr5-career-active-skill-receipt-details"));
+            return NativeTheme.TechnicalDetails(technical, "sr5-career-active-skill-receipt-details");
         }
     }
 
-    protected override void Refresh()
+    private protected override bool OwnsReceipt() => _checkpointAuthority.OwnsCurrentRunner(_checkpoint);
+
+    private protected override void RefreshSavedStatus()
     {
         bool stillExact = Coordinator.State.WorkspaceId == _receipt.WorkspaceId
             && Coordinator.State.ContentRevision == _receipt.SavedContentRevision

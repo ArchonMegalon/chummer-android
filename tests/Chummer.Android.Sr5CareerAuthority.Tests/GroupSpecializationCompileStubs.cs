@@ -57,7 +57,6 @@ namespace Chummer.Android.Native
 {
     public sealed partial class RunnerSessionCoordinator
     {
-        public event EventHandler? Changed { add { } remove { } }
         internal ISr5CareerCheckpointOwnerAuthority CreateSkillGroupCheckpointOwnerAuthority()
             => new PreferencesSr5CareerCheckpointOwnerAuthority();
         public Task<CareerSkillGroupAdvanceEditorState?> PrepareCurrentCareerSkillGroupsAsync(CancellationToken token)
