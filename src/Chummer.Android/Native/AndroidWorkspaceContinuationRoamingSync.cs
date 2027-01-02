@@ -431,13 +431,10 @@ public sealed class AndroidWorkspaceContinuationRoamingSync(
                     LocalIncarnationId = target.IncarnationId, LocalSlotGeneration = target.SlotGeneration }
                     : Advance(originalOwner, expected, pending.Submitted,
                     acknowledged!.Revision, acknowledged.Token, target, pending.OperationId);
-                Persist(originalOwner, () =>
-                {
-                    _journal.WriteRoamingBase(originalOwner, workspaceId, reconciled);
-                    // An explicit check must remain available until the current
-                    // online copy and local slot have also been verified.
-                    if (!recoveryOnly) _journal.CompleteRoamingWrite(originalOwner, workspaceId, pending);
-                });
+                // Persist the proof now, but keep the original check available
+                // across restart if the roster read fails. Otherwise reopen can
+                // mistake a newer checkpoint for a new upload to start.
+                Persist(originalOwner, () => _journal.WriteRoamingBase(originalOwner, workspaceId, reconciled));
                 known = reconciled;
                 recoveredWrite = true;
             }
@@ -447,7 +444,10 @@ public sealed class AndroidWorkspaceContinuationRoamingSync(
             catch (Exception error) when (recoveredWrite && error is not OutOfMemoryException)
             {
                 if (!Current() || error is UnauthorizedAccessException) return Result(DesktopWorkspaceRoamingOutcome.Unauthorized);
-                return Pending(PhoneStrings.Get("RoamingSyncCurrentOnlineUnavailable", "The earlier upload was saved online, but the current online copy could not be checked. Your local edits are kept; check again when connected."));
+                string message = PhoneStrings.Get("RoamingSyncCurrentOnlineUnavailable",
+                    "The earlier upload was saved online, but the current online copy could not be checked. Your local edits are kept; check again when connected.");
+                needsAttention?.Invoke(message);
+                return Pending(message) with { SourceRecoveryMessage = message };
             }
             if (!Current()) return Result(DesktopWorkspaceRoamingOutcome.Unauthorized);
             var matches = candidates.Where(item => item.Character.WorkspaceId == workspaceId.Value).Take(2).ToArray();
@@ -460,22 +460,23 @@ public sealed class AndroidWorkspaceContinuationRoamingSync(
 
             // Check revision/token BEFORE the identical-content fast path: a
             // deleted/recreated row is not the original CAS base, even if equal.
-            if (known is not null && (remoteIdentity != known.Remote || remote?.RemoteRevision != known.Revision
-                || remote?.ServerToken != known.Token))
-                return Conflict(PhoneStrings.Get("RoamingSyncOnlineChanged", "The online runner changed or was deleted and replaced. Keep your local runner and review the online copy before syncing."));
-            if (recoveredWrite)
+            bool onlineChanged = known is not null && (remoteIdentity != known.Remote
+                || remote?.RemoteRevision != known.Revision || remote?.ServerToken != known.Token);
+            // A lookup must preserve a conflict for explicit Sync. Normal Sync
+            // can retire a proven upload and expose that conflict for review.
+            if (recoveredWrite && (!onlineChanged || !recoveryOnly))
             {
                 var latest = await Task.Run(() => exporter.ObserveStorage(originalOwner, exported.Value), ct).ConfigureAwait(false);
                 if (!Current()) return Result(DesktopWorkspaceRoamingOutcome.Unauthorized);
                 if (!latest.Success || latest.Value != target)
                     return ChangedDuringCheck();
-                // Normal sync already retired this write when it stored the original
-                // receipt. Only a lookup defers retirement until both copies match.
-                if (recoveryOnly)
-                {
-                    RequireCurrentPreparation();
-                    Persist(originalOwner, () => _journal.CompleteRoamingWrite(originalOwner, workspaceId, pending!));
-                }
+                RequireCurrentPreparation();
+                Persist(originalOwner, () => _journal.CompleteRoamingWrite(originalOwner, workspaceId, pending!));
+            }
+            if (onlineChanged)
+                return Conflict(PhoneStrings.Get("RoamingSyncOnlineChanged", "The online runner changed or was deleted and replaced. Keep your local runner and review the online copy before syncing."));
+            if (recoveredWrite)
+            {
                 if (local != known!.Local)
                 {
                     string message = PhoneStrings.Get("RoamingSyncNewerEditsLocal", "The earlier upload was saved online. Your newer edits are still only on this device. Choose Sync saved runner when connected to sync them.");

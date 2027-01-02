@@ -45,13 +45,16 @@ internal static partial class AfterRunAuthorityHarness
 
     private static async Task RunRoamingRecoveryProcessesAsync()
     {
-        foreach (string scenario in new[] { "newer", "saved-sync", "conflict", "owner" })
+        foreach (string scenario in new[] { "newer", "saved-sync", "conflict", "owner", "roster-loss" })
         {
             var packet = System.IO.Directory.CreateTempSubdirectory("roaming-original-cold-");
             try
             {
                 File.WriteAllText(Path.Combine(packet.FullName, "scenario"), scenario);
-                foreach (string phase in new[] { "save", "offline", "recover" })
+                string[] phases = scenario == "roster-loss"
+                    ? ["save", "sync-without-roster", "check-without-roster", "recover"]
+                    : ["save", "offline", "recover"];
+                foreach (string phase in phases)
                 {
                     var start = new System.Diagnostics.ProcessStartInfo(Environment.ProcessPath!)
                         { RedirectStandardOutput = true, RedirectStandardError = true };
@@ -95,7 +98,32 @@ internal static partial class AfterRunAuthorityHarness
         {
             string before = File.ReadAllText(Path.Combine(packet, "local-before.json"));
             Require(fixture.LocalBytes() == before, "A fresh OS process lost the saved local edit.");
-            if (phase == "offline")
+            if (phase is "sync-without-roster" or "check-without-roster")
+            {
+                bool check = phase == "check-without-roster";
+                string? attention = null;
+                int reads = 0;
+                fixture.Account.ListResponse = () =>
+                {
+                    reads++;
+                    throw new HttpRequestException("Roster unavailable after original receipt");
+                };
+                var result = check
+                    ? await fixture.Sync.RecoverPendingOutboundAsync(fixture.Stamp, fixture.Id, 3, 3, () => true,
+                        default, message => attention = message)
+                    : await fixture.Sync.SynchronizeSavedRunnerAsync(fixture.Stamp, fixture.Id, 3, () => true);
+                string expected = PhoneStrings.Get("RoamingSyncCurrentOnlineUnavailable",
+                    "The earlier upload was saved online, but the current online copy could not be checked. Your local edits are kept; check again when connected.");
+                Require(reads > 0 && fixture.PublicationRequests == (check ? 0 : 1)
+                    && result.Outcome == DesktopWorkspaceRoamingOutcome.Unavailable
+                    && result.SourceRecoveryMessage == expected && fixture.Sync.RecoveryMessage == expected
+                    && (!check || attention == expected) && fixture.Upserts == 0
+                    && fixture.Sync.ReadPendingSync(fixture.Stamp, fixture.Id) == true
+                    && fixture.Sync.ReadReopenWork(fixture.Stamp, fixture.Id, 3)
+                        == AndroidWorkspaceContinuationRoamingSync.ReopenWork.CheckOriginal,
+                    "Roster loss hid the confirmed receipt or allowed automatic publication of newer work.");
+            }
+            else if (phase == "offline")
             {
                 fixture.Account.ListResponse = () => throw new HttpRequestException("Offline test roster");
                 fixture.Account.UpsertResponse = _ => throw new HttpRequestException("Offline test lookup");
@@ -116,9 +144,19 @@ internal static partial class AfterRunAuthorityHarness
                 bool conflict = scenario == "conflict";
                 if (conflict) fixture.Remote!["serverToken"] = new string('f', 64);
                 var original = (fixture.RemoteRevision, fixture.RemoteToken);
+                if (scenario == "roster-loss")
+                {
+                    Require(fixture.Sync.ReadReopenWork(fixture.Stamp, fixture.Id, 3)
+                        == AndroidWorkspaceContinuationRoamingSync.ReopenWork.CheckOriginal,
+                        "Reopen must check the recovered original before syncing newer work.");
+                }
                 var result = scenario == "saved-sync"
                     ? await fixture.Sync.SynchronizeSavedRunnerAsync(fixture.Stamp, fixture.Id, 3, () => true)
-                    : await fixture.Sync.RecoverPendingOutboundAsync(fixture.Stamp, fixture.Id, 3, 3, () => true, default);
+                    : scenario == "roster-loss"
+                        ? await fixture.Sync.SynchronizeReopenedRunnerAsync(fixture.Stamp, fixture.Id, 3, () => true, default)
+                        : await fixture.Sync.RecoverPendingOutboundAsync(fixture.Stamp, fixture.Id, 3, 3, () => true, default);
+                if (scenario == "roster-loss")
+                    Require(fixture.PublicationRequests == 0, "Reopen must reuse proof without issuing another request to publish or recover.");
                 if (!conflict)
                     Require(!result.Success && result.SourceRecoveryMessage == fixture.Sync.RecoveryMessage
                         && !string.IsNullOrWhiteSpace(result.SourceRecoveryMessage)
@@ -702,6 +740,7 @@ internal static partial class AfterRunAuthorityHarness
         internal AndroidWorkspaceContinuationRoamingSync Sync { get; }
         internal JsonObject? Remote;
         internal int Upserts;
+        internal int PublicationRequests;
         internal readonly List<(long Revision, string? Token)> Preconditions = new();
         private readonly Dictionary<Guid, JsonObject> _publicationReceipts = new();
         internal Action? BeforePublication;
@@ -747,6 +786,7 @@ internal static partial class AfterRunAuthorityHarness
 
         private HttpResponseMessage RespondToPublication(HttpRequestMessage request)
         {
+            PublicationRequests++;
             using JsonDocument wire = JsonDocument.Parse(request.Content!.ReadAsStringAsync().GetAwaiter().GetResult());
             JsonElement envelope = wire.RootElement;
             Guid operation = envelope.GetProperty("operationId").GetGuid();
