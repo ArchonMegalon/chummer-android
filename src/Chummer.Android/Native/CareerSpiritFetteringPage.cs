@@ -13,6 +13,7 @@ public sealed class CareerSpiritFetteringPage : NativePageBase
     private CancellationTokenSource? _lifetime;
     private CancellationTokenSource? _operation;
     private string? _notice;
+    private string? _settledNotice;
     private bool _busy;
     private bool _reloadRequired;
     private long _render;
@@ -48,13 +49,30 @@ public sealed class CareerSpiritFetteringPage : NativePageBase
     }
     private void OnContextChanged(object? sender, EventArgs args)
     {
-        if (Coordinator.IsCareerSpiritFetteringIdentityCurrent(_entry)) return;
+        if (Coordinator.IsCareerSpiritFetteringIdentityCurrent(_entry))
+        {
+            // Normal refresh waits for the action. Do not retain a visible
+            // result if a different saved revision arrives during the read.
+            var receipt = _settledNotice;
+            if (receipt is null || Coordinator.IsCareerSocialEntryCurrent(_entry)) return;
+            long appearance = CaptureAppearanceGeneration();
+            void RetireResult()
+            {
+                if (!IsCurrentAppearanceGeneration(appearance) || !ReferenceEquals(receipt, _settledNotice)) return;
+                _operation?.Cancel();
+                _settledNotice = null; _screen = null; _notice = null;
+                Refresh();
+            }
+            if (Dispatcher.IsDispatchRequired) Dispatcher.Dispatch(RetireResult);
+            else RetireResult();
+            return;
+        }
         Interlocked.Exchange(ref _identityEnded, 1);
         void ClearPreviousRunner()
         {
             _operation?.Cancel();
             if (_review is { } review) Coordinator.CancelCareerSpiritFettering(review);
-            _review = null; _screen = null; _notice = null; _reloadRequired = false;
+            _review = null; _screen = null; _notice = _settledNotice = null; _reloadRequired = false;
             _activity.IsVisible = _activity.IsRunning = false;
             _activityText.Text = "";
             SemanticProperties.SetDescription(_activity, "");
@@ -80,7 +98,7 @@ public sealed class CareerSpiritFetteringPage : NativePageBase
         Coordinator.Changed -= OnContextChanged;
         _operation?.Cancel(); _lifetime?.Cancel(); _lifetime?.Dispose(); _lifetime = null;
         if (_review is { } review) Coordinator.CancelCareerSpiritFettering(review);
-        _review = null; _screen = null; _notice = null; _reloadRequired = false;
+        _review = null; _screen = null; _notice = _settledNotice = null; _reloadRequired = false;
         _body.Clear();
         _activity.IsVisible = _activity.IsRunning = false;
         _activityText.Text = "";
@@ -93,13 +111,23 @@ public sealed class CareerSpiritFetteringPage : NativePageBase
         _render++; var current = CurrentPage(); _body.Clear(); _body.Add(NativeTheme.Title(Title));
         if (Volatile.Read(ref _identityEnded) != 0 || !Coordinator.IsCareerSpiritFetteringIdentityCurrent(_entry))
         {
-            _notice = null;
+            _notice = _settledNotice = null;
             Notice(PhoneStrings.Get("SpiritFetteredChanged", "The runner or account changed. Reopen Spirits and sprites. Check any previous save before trying again."),
                 "sr5-career-spirit-fettering-unavailable");
             return;
         }
-        if (_notice is not null) Notice(_notice, "sr5-career-spirit-fettering-notice");
-        if (!Coordinator.IsCareerSocialEntryCurrent(_entry) || (_screen is null && !_reloadRequired))
+        bool valid = Coordinator.IsCareerSocialEntryCurrent(_entry);
+        if (!valid) _settledNotice = null;
+        if ((_settledNotice ?? _notice) is { } message) Notice(message, "sr5-career-spirit-fettering-notice");
+        if (valid && _settledNotice is not null && (_screen is null || _screen.Blocker is not null))
+        {
+            if (!_busy)
+            {
+                if (_notice is not null) Notice(_notice, "sr5-career-spirit-fettering-list-status");
+                AddAction("Reload catalog", "sr5-career-spirit-fettering-reload", current, ReloadSettledChoicesAsync);
+            }
+        }
+        else if (!valid || (_screen is null && !_reloadRequired))
         {
             Notice(Text("Fettering is unavailable. Reopen this saved runner to check its state."), "sr5-career-spirit-fettering-unavailable");
         }
@@ -151,6 +179,7 @@ public sealed class CareerSpiritFetteringPage : NativePageBase
                 AddAction(row.Fettered ? "Review unfettering" : row.EntityType == "Sprite" ? "Review Sprite Pet" : "Review Spirit fettering",
                     "spirit-fettering-review-" + row.SpiritId.ToString("N"), current, async token =>
                     {
+                        _settledNotice = null;
                         var result = await Coordinator.PreviewCareerSpiritFetteringAsync(screen, selected, current, token);
                         if (!current() || token.IsCancellationRequested) return;
                         _review = result?.Review;
@@ -182,13 +211,13 @@ public sealed class CareerSpiritFetteringPage : NativePageBase
                 else if (control.AutomationId != "sr5-career-spirit-fettering-close") control.IsEnabled = false;
             }
             if (stop is not null) stop.IsVisible = true;
-            string progress = id == "sr5-career-spirit-fettering-confirm"
-                ? PhoneStrings.Get("SpiritFetteredSaving", "Saving Fettered/Pet state…")
-                : PhoneStrings.Get("SpiritFetteredChecking", "Checking the saved spirit or sprite…");
-            _activityText.Text = progress;
-            SemanticProperties.SetDescription(_activity, progress);
-            SemanticProperties.SetDescription(_activityText, progress);
-            _activity.IsVisible = _activity.IsRunning = true;
+            string progress = id switch
+            {
+                "sr5-career-spirit-fettering-confirm" => PhoneStrings.Get("SpiritFetteredSaving", "Saving Fettered/Pet state…"),
+                "sr5-career-spirit-fettering-reload" => Text("Loading…"),
+                _ => PhoneStrings.Get("SpiritFetteredChecking", "Checking the saved spirit or sprite…")
+            };
+            ShowProgress(progress);
             using var operation = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token); _operation = operation;
             try
             {
@@ -226,6 +255,14 @@ public sealed class CareerSpiritFetteringPage : NativePageBase
         });
         _body.Add(button);
     }
+    private void ShowProgress(string message)
+    {
+        _activityText.Text = message;
+        SemanticProperties.SetDescription(_activity, message);
+        SemanticProperties.SetDescription(_activityText, message);
+        _activity.IsVisible = _activity.IsRunning = true;
+    }
+
     private async Task ReloadScreenAsync(Func<bool> current, CancellationToken token)
     {
         var screen = await Coordinator.LoadCareerSpiritFetteringAsync(_entry, current, token);
@@ -250,19 +287,58 @@ public sealed class CareerSpiritFetteringPage : NativePageBase
             || !Coordinator.IsCareerSocialEntryCurrent(result.Entry)) return;
         bool rebound = result.Status == CareerSpiritFetteringStatus.Pending && result.Entry != _entry;
         _entry = result.Entry;
-        if (rebound || result.Status is CareerSpiritFetteringStatus.Saved or CareerSpiritFetteringStatus.NotApplied)
-            _reloadRequired = true;
-        _notice = result.Status switch
+        _settledNotice = result.Status switch
         {
-            CareerSpiritFetteringStatus.NotStarted => NotStartedNotice,
             CareerSpiritFetteringStatus.NotApplied => Text("The original operation was not applied. A new review is required."),
             CareerSpiritFetteringStatus.Saved when result.Receipt is { NeverApplied: false, Quote: { } quote }
                 => string.Format(CultureInfo.CurrentCulture, Text("Saved. Karma: {0}."), quote.KarmaAfter),
-            _ => Text("A fettering result is pending. Check the original operation before making another change.")
+            _ => null
         };
+        if (_settledNotice is not null)
+        {
+            // The journal has settled. Retire Confirm and Recover before
+            // waiting on the independent list read for the saved revision.
+            _screen = null; _notice = null; _reloadRequired = false;
+            ShowProgress(Text("Loading…"));
+            Refresh();
+            await ReloadSettledChoicesAsync(token);
+            return;
+        }
+        if (rebound) _reloadRequired = true;
+        _notice = result.Status == CareerSpiritFetteringStatus.NotStarted ? NotStartedNotice
+            : Text("A fettering result is pending. Check the original operation before making another change.");
         // A post-load entry needs a newly admitted pending screen even when
         // Stop waiting canceled the operation. This read never resolves it.
         if (_reloadRequired && current() && (rebound || !token.IsCancellationRequested))
             await ReloadScreenAsync(current, rebound ? lifetime.Token : token);
+    }
+
+    private async Task ReloadSettledChoicesAsync(CancellationToken token)
+    {
+        var current = CurrentPage();
+        var entry = _entry;
+        bool CanRead() => current() && !token.IsCancellationRequested && Coordinator.IsCareerSocialEntryCurrent(entry);
+        if (!CanRead() || _settledNotice is null) return;
+
+        async Task<CareerSpiritFetteringScreen?> ReadAsync()
+        {
+            try { return await Coordinator.LoadCareerSpiritFetteringAsync(entry, CanRead, token); }
+            catch (Exception error) when (error is not OutOfMemoryException) { return null; }
+        }
+
+        // List is synchronous inside the workspace gate. A stopped waiter
+        // must never publish its late result or clear a pending operation.
+        try
+        {
+            var next = await ReadAsync().WaitAsync(token);
+            if (!CanRead()) return;
+            _screen = next?.Entry == entry ? next : null;
+            if (_screen?.Pending is not null) _settledNotice = null;
+            _notice = _screen is null || _screen.Blocker is not null ? Text("Choices could not be loaded.") : null;
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            if (current()) _notice = Text("Loading canceled. Retry when you are ready.");
+        }
     }
 }
