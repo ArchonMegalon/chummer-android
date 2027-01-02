@@ -15,7 +15,7 @@ internal static partial class AfterRunAuthorityHarness
         await ui.RunAsync(async () =>
         {
             foreach (bool sprite in new[] { false, true })
-            foreach (string phase in new[] { "preview", "confirm", "recover", "return-after-reload", "stale-without-journal" })
+            foreach (string phase in new[] { "preview", "confirm", "recover", "return-after-reload", "stale-without-journal", "confirmed-list" })
             {
                 bool returningAfterReload = phase == "return-after-reload";
                 var owners = new ControlledLinkedOwner();
@@ -36,7 +36,7 @@ internal static partial class AfterRunAuthorityHarness
                     <improvement><improvementttype>AllowSpriteFettering</improvementttype><enabled>True</enabled></improvement>
                     """));
                 await runtime.LoadRunnerAsync(xml.ToString(SaveOptions.DisableFormatting));
-                var service = returningAfterReload
+                var service = (returningAfterReload || phase == "confirmed-list")
                     ? DispatchProxy.Create<ICharacterCareerSpiritFetteringService, SpiritCareerReturnProbe>()
                     : DispatchProxy.Create<ICharacterCareerSpiritFetteringService, SpiritCareerFeedbackProbe>();
                 var probe = (SpiritCareerFeedbackProbe)(object)service;
@@ -100,6 +100,36 @@ internal static partial class AfterRunAuthorityHarness
                     await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => SpiritFeedbackLifecycle(page, "OnAppearing")));
                     await ui.DrainDispatchedAsyncVoidAsync();
                     if (phase != "preview") await Tap(Find(page, reviewId));
+                    if (phase == "confirmed-list")
+                    {
+                        var direct = (SpiritCareerReturnProbe)probe;
+                        var confirm = Find(page, confirmId);
+                        direct.Release.Set();
+                        direct.HoldList = true;
+                        waiting = ui.BeginAsyncVoid(() => ((IButtonController)confirm).SendClicked());
+                        await direct.ListEntered.Task.WaitAsync(TimeSpan.FromSeconds(20));
+                        Require(!waiting.IsCompleted && direct.Commits == 1 && direct.Lookups == 2
+                            && journal.Read(entry.Owner, entry.Runner.WorkspaceId) is null
+                            && IssuedElements(page).OfType<Label>().Any(label => label.IsVisible
+                                && label.AutomationId == "sr5-career-spirit-fettering-notice")
+                            && !IssuedElements(page).Any(item => item.AutomationId is confirmId or recoverId or reviewId),
+                            "A verified direct save must retire Confirm before its next List returns.");
+                        ((IButtonController)Find(page, closeId)).SendClicked();
+                        Require(ReferenceEquals(navigation.CurrentPage, root), "Close did not leave the held choices.");
+                        SpiritFeedbackLifecycle(page, "OnDisappearing");
+                        await waiting.WaitAsync(TimeSpan.FromSeconds(5));
+                        Require(!direct.ListRelease.IsSet, "Close waited for the held choices.");
+                        direct.ListRelease.Set();
+                        await direct.ListReturned.Task.WaitAsync(TimeSpan.FromSeconds(20));
+                        await ui.DrainDispatchedAsyncVoidAsync();
+                        await Tap(confirm);
+                        Require(!IssuedElements(page).Any(item => item.AutomationId == "sr5-career-spirit-fettering-notice")
+                            && ReferenceEquals(navigation.CurrentPage, root) && direct.Commits == 1 && direct.Lookups == 2
+                            && direct.Finalizes == 0 && alerts.Titles.Count == 0 && runtime.Coordinator.State.SavedRevision == 2,
+                            "Late choices revived an old receipt or repeated the paid save.");
+                        Console.WriteLine($"PASS Career {entity} Close during post-confirm choices, one save.");
+                        continue;
+                    }
                     if (phase == "recover" || returningAfterReload)
                     {
                         probe.Scenario = returningAfterReload ? "lost-reply" : "stop-recovery";
@@ -193,7 +223,62 @@ internal static partial class AfterRunAuthorityHarness
                         Require(IssuedElements(reopened).OfType<Button>().SingleOrDefault(x => x.AutomationId == recoverId)
                             is { IsEnabled: true },
                             "Returning after a saved reload did not admit recovery of the original operation.");
-                        await Tap(Find(reopened, recoverId));
+                        var recover = Find(reopened, recoverId);
+                        if (probe is SpiritCareerReturnProbe gate)
+                        {
+                            const string reloadId = "sr5-career-spirit-fettering-reload";
+                            var paid = saved.Document.AuxiliaryState.CharacterCareerSpiritFetteringReceipts!.Single();
+                            string savedNotice = string.Format(System.Globalization.CultureInfo.CurrentCulture,
+                                Sr5CareerFlowStrings.Text("Saved. Karma: {0}."), paid.Quote!.KarmaAfter);
+                            int listsBefore = gate.Lists;
+                            void RequireSettled()
+                            {
+                                Require(journal.Read(entry.Owner, entry.Runner.WorkspaceId) is null
+                                    && gate.Commits == 1 && gate.Lookups == lookups + 2 && gate.Finalizes == finalizes
+                                    && IssuedElements(reopened).OfType<Label>().Count(label =>
+                                        label.AutomationId == "sr5-career-spirit-fettering-notice" && label.IsVisible
+                                        && label.Text == savedNotice) == 1
+                                    && !IssuedElements(reopened).Any(item => item.AutomationId is confirmId or recoverId or reviewId),
+                                    "Loading choices must preserve the paid receipt and retire old recovery and review controls.");
+                            }
+
+                            gate.HoldList = true;
+                            waiting = ui.BeginAsyncVoid(() => ((IButtonController)recover).SendClicked());
+                            await gate.ListEntered.Task.WaitAsync(TimeSpan.FromSeconds(20));
+                            RequireSettled();
+                            Require(!waiting.IsCompleted && gate.Lists == listsBefore + 1
+                                && Find(reopened, stopId) is { IsVisible: true, IsEnabled: true }
+                                && Find(reopened, closeId) is { IsVisible: true, IsEnabled: true }
+                                && IssuedElements(reopened).OfType<Label>().Any(label =>
+                                    label.AutomationId == "sr5-career-spirit-fettering-saving-status" && label.IsVisible
+                                    && label.Text == Sr5CareerFlowStrings.Text("Loading…")),
+                                "The saved Karma must be visible while the next List is still held.");
+                            ((IButtonController)Find(reopened, stopId)).SendClicked();
+                            await waiting.WaitAsync(TimeSpan.FromSeconds(5));
+                            RequireSettled();
+                            Require(!gate.ListRelease.IsSet && Find(reopened, reloadId).IsEnabled
+                                && !Find(reopened, stopId).IsVisible, "Stop waited for List or hid the read-only retry.");
+                            gate.ListRelease.Set();
+                            await gate.ListReturned.Task.WaitAsync(TimeSpan.FromSeconds(20));
+                            gate.HoldList = false;
+                            await ui.DrainDispatchedAsyncVoidAsync();
+                            await Tap(recover);
+                            RequireSettled();
+                            gate.FailNextList = true;
+                            await Tap(Find(reopened, reloadId));
+                            RequireSettled();
+                            Require(!gate.FailNextList && gate.Lists == listsBefore + 2 && Find(reopened, reloadId).IsEnabled
+                                && IssuedElements(reopened).OfType<Label>().Any(label =>
+                                    label.AutomationId == "sr5-career-spirit-fettering-list-status" && label.IsVisible
+                                    && label.Text == Sr5CareerFlowStrings.Text("Choices could not be loaded.")),
+                                "A failed refresh must keep the original receipt and offer a list-only retry.");
+                            await Tap(Find(reopened, reloadId));
+                            Require(gate.Lists == listsBefore + 3 && Find(reopened, reviewId).IsEnabled
+                                && !IssuedElements(reopened).Any(item => item.AutomationId is reloadId or confirmId or recoverId),
+                                "Retry did not load fresh choices for the settled revision.");
+                            Console.WriteLine($"PASS Career {entity} receipt before choices, Stop and list-only retry.");
+                        }
+                        else await Tap(recover);
                         // Recovery looks up the original receipt, then checks it again
                         // after reloading the saved runner before clearing the journal.
                         Require(journal.Read(entry.Owner, entry.Runner.WorkspaceId) is null && probe.Commits == 1
@@ -234,10 +319,12 @@ internal static partial class AfterRunAuthorityHarness
                 finally
                 {
                     probe.Release.Set();
+                    if (probe is SpiritCareerReturnProbe held) held.ListRelease.Set();
                     if (waiting is not null) await JoinIssuedPageAsync(waiting);
                     SpiritFeedbackLifecycle(page, "OnDisappearing");
                     if (reopened is not null && !ReferenceEquals(reopened, page)) SpiritFeedbackLifecycle(reopened, "OnDisappearing");
                     probe.Release.Dispose();
+                    if (probe is SpiritCareerReturnProbe stopped) stopped.ListRelease.Dispose();
                 }
                 Console.WriteLine($"PASS Career {entity} Close during {phase}: late reply fenced, original operation retained.");
             }
@@ -246,8 +333,31 @@ internal static partial class AfterRunAuthorityHarness
 
     public class SpiritCareerReturnProbe : SpiritCareerFeedbackProbe
     {
+        public bool HoldList;
+        public ManualResetEventSlim ListRelease = new();
+        public TaskCompletionSource ListEntered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource ListReturned = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public bool FailNextList;
+
         protected override object? Invoke(MethodInfo? method, object?[]? args)
         {
+            if (method?.Name == "List" && FailNextList)
+            {
+                FailNextList = false;
+                Lists++;
+                throw new IOException("Simulated unavailable spirit list.");
+            }
+            if (method?.Name == "List" && HoldList)
+            {
+                var response = base.Invoke(method, args);
+                ListEntered.TrySetResult();
+                try
+                {
+                    Require(ListRelease.Wait(TimeSpan.FromSeconds(20)), "Post-save choices were not released.");
+                    return response;
+                }
+                finally { ListReturned.TrySetResult(); }
+            }
             if (method?.Name == "Lookup" && Lookups == 2)
             {
                 Entered.TrySetResult();
