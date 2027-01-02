@@ -3724,6 +3724,11 @@ internal static partial class AfterRunAuthorityHarness
         {
             await Appear(play);
             await ExpandPlay();
+            var controls = IssuedElements(play).ToList();
+            var review = controls.OfType<Button>().Single(b => b.AutomationId == "sr5-local-play-save-condition");
+            var injuries = controls.Single(e => e.AutomationId == "sr5-table-playtime-injuries");
+            Check(review.IsVisible && review.IsEnabled && controls.IndexOf(review) < controls.IndexOf(injuries),
+                "Review saved Play changes must stay above the expanding injury controls.");
             await Tap(play, "sr5-local-play-save-condition");
             recovery = navigation.CurrentPage as Sr5NaturalRecoveryPage
                 ?? throw new Exception("Play's existing recovery action did not push the recovery page.");
