@@ -2254,11 +2254,36 @@ internal static partial class AfterRunAuthorityHarness
             bool transfer = id is "sr5-healing-condition-confirm" or "sr5-healing-condition-recover" or "sr5-healing-dismiss-transfer";
             int submits = probe.Submits, lookups = probe.Lookups, baselineLiveReads = probe.LiveReads;
             var statuses = new List<(long Render, string? Text, string? Description, bool Visible, bool Busy, int Submits, int Lookups, int LiveReads)>();
+            bool preview = id == "sr5-healing-condition-review";
+            bool compactWait = false;
             bool genericProgress = false;
             DamageSaveFeedbackTimer? issuedTimer = null;
             bool slowFeedback = false;
             void ObserveStatus(object? sender, ElementEventArgs args)
             {
+                if ((preview || transfer) && !compactWait && busyField.GetValue(page) is true
+                    && args.Element is Button { AutomationId: "sr5-healing-back", IsEnabled: true })
+                {
+                    var children = body.Children;
+                    compactWait = children.OfType<Button>().All(control => ReferenceEquals(control, args.Element))
+                        && children.OfType<Label>().Count() == 2
+                        && children.OfType<ActivityIndicator>().Count(x => x.AutomationId == "sr5-healing-working" && x.IsRunning) == 1;
+                    if (preview && transferTimer is { IsRunning: true } timer)
+                    {
+                        issuedTimer = timer;
+                        var progress = children.OfType<Label>().Single(x => x.AutomationId == "sr5-healing-status");
+                        string checking = Sr5CareerFlowStrings.Text("Checking live and saved condition…");
+                        long render = (long)renderField.GetValue(page)!;
+                        bool initialPreview = progress.Text == checking;
+                        transferClock.Advance(5);
+                        timer.Fire();
+                        slowFeedback = initialPreview && progress.Text == checking + "
+"
+                            + Sr5CareerFlowStrings.Format("Still working. {0} s elapsed.", 5)
+                            && (long)renderField.GetValue(page)! == render
+                            && (probe.Submits, probe.Lookups, probe.LiveReads) == (submits, lookups, baselineLiveReads);
+                    }
+                }
                 if (!transfer || args.Element is not Label label) return;
                 if (label.AutomationId == "sr5-healing-status") genericProgress = true;
                 if (label.AutomationId is "sr5-healing-condition-status" or "sr5-healing-ammunition-status")
@@ -2310,6 +2335,9 @@ internal static partial class AfterRunAuthorityHarness
                 }
                 else await JoinIssuedPageAsync(callback);
                 await ui.DrainDispatchedAsyncVoidAsync();
+                if (transfer || preview)
+                    Check(compactWait && issuedTimer is { IsRunning: false } && slowFeedback,
+                        "The Play wait must expose Back beside timed progress before any review or action controls.");
                 if (transfer)
                 {
                     string initial = Sr5CareerFlowStrings.Text(id is "sr5-healing-condition-recover" or "sr5-healing-dismiss-transfer"
@@ -2643,6 +2671,7 @@ internal static partial class AfterRunAuthorityHarness
                 IssuedPageLifecycle(page, "OnDisappearing");
                 long hiddenRender = (long)renderField.GetValue(page)!;
                 var hiddenChildren = body.Children.ToArray();
+                Check(hiddenChildren.Length == 0, "Leaving recovery must retire the previous runner's displayed result.");
                 string? hiddenProgress = loading.Text;
                 transferClock.Advance(1);
                 loadingTimer.Fire();
