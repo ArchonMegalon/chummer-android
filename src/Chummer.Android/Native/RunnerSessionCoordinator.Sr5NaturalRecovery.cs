@@ -847,6 +847,14 @@ public sealed partial class RunnerSessionCoordinator
         catch (Exception ex) when (ex is not OutOfMemoryException) { return NativeTransferDismissal.Refused; }
     }, token);
 
+    // A credential refresh can overlap either check after the one confirmed
+    // save. Wait off the UI thread for one lease on the same account revision.
+    // The local intent, dispatch and any subsequent UI refresh stay outside it.
+    private Task<T> CheckTransferResultAsync<T>(CareerSocialEntry entry, Func<T> check, CancellationToken token)
+        => _damageJournalOwnerAccessor is AndroidAccountOwnerContextAccessor android
+            ? android.RunSingleLeaseSaveStepAsync(entry.Owner, check, token)
+            : Task.Run(check, token);
+
     private async Task<NativeConditionTransferResolution> ResolveRecoveryConditionTransferAsync(CareerSocialEntry entry,
         Sr5ConditionTransferPending pending, Func<bool> current, CancellationToken token,
         Action<NativeRecoveryStage>? stageChanged, Func<NativeConditionTransferRefresh, bool>? refreshDisplay)
@@ -865,12 +873,12 @@ public sealed partial class RunnerSessionCoordinator
                 return !token.IsCancellationRequested && current() && RecoveryIdentityCurrent(entry);
             }
             if (!Report(NativeRecoveryStage.CheckingOriginalResult)) return unknown;
-            var lookup = await Task.Run(() => WithRecoveryOwner(entry, false, lease =>
+            var lookup = await CheckTransferResultAsync(entry, () => WithRecoveryOwner(entry, false, lease =>
             {
-                if (!current() || !pending.Matches(entry.Owner, entry.Runner.WorkspaceId)
+                if (token.IsCancellationRequested || !current() || !pending.Matches(entry.Owner, entry.Runner.WorkspaceId)
                     || !pending.SameOriginal(_naturalRecoveryJournal!.ReadTransfer(entry.Owner, entry.Runner.WorkspaceId))) return null;
                 return _sessionRecovery?.RecoverTransfer(entry.Owner, lease, entry.Runner.WorkspaceId.Value, pending.Review.OperationId);
-            }));
+            }), token);
             if (!current() || !RecoveryIdentityCurrent(entry) || token.IsCancellationRequested || lookup is null) return unknown;
             if (lookup is { Payload: null, Failure.Code: "condition-transfer-not-prepared" })
                 return unknown with { MayInspectUnpublished = true };
@@ -909,14 +917,15 @@ public sealed partial class RunnerSessionCoordinator
                 && fresh.Runner.SavedRevision - 1 == entry.Runner.SavedRevision)
                 unknown = unknown with { Entry = fresh };
             Sr5SessionRecoveryView? verifiedReadback = null;
-            bool cleared = await Task.Run(() => WithRecoveryOwner(fresh, true, lease =>
+            bool cleared = await CheckTransferResultAsync(fresh, () => WithRecoveryOwner(fresh, true, lease =>
             {
                 if (!current() || token.IsCancellationRequested) return false;
                 var readback = ReadRecoverySession(fresh, lease);
-                if (!ConditionTransferReadbackMatches10984(fresh, readback, pending.Review)) return false;
+                if (!ConditionTransferReadbackMatches10984(fresh, readback, pending.Review)
+                    || token.IsCancellationRequested || !current() || !RecoverySelectionCurrent(fresh, true)) return false;
                 verifiedReadback = readback;
                 _naturalRecoveryJournal!.ClearTransfer(pending); return true;
-            }));
+            }), token);
             if (!cleared || !current() || !RecoveryIdentityCurrent(entry) || !IsNaturalRecoveryEntryCurrent(fresh) || token.IsCancellationRequested) return unknown;
             // The original transfer and readback matched and the journal was
             // cleared. A view subscriber cannot make that operation pending.

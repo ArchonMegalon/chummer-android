@@ -83,7 +83,7 @@ public sealed class AndroidAccountOwnerContextAccessor(AndroidAccountLinkService
         OwnerContextStamp Expected, CancellationToken CancellationToken);
 
     // While scheduled reads are paused, account metadata can still be writing.
-    // Permit one lease per attribute step. A reputation commit also performs
+    // Permit one lease per attribute step or Play result check. Reputation performs
     // a receipt lookup before and after the write, each with its own lease.
     // Never hold a credential lease across steps, await, or retry a confirmation.
     [ThreadStatic] private static SaveAdmission? _saveAdmission;
@@ -93,7 +93,7 @@ public sealed class AndroidAccountOwnerContextAccessor(AndroidAccountLinkService
         internal int Remaining { get; set; } = LeaseLimit;
     }
 
-    internal Task<T> RunAttributeSaveStepAsync<T>(OwnerContextStamp expected, Func<T> step, CancellationToken ct)
+    internal Task<T> RunSingleLeaseSaveStepAsync<T>(OwnerContextStamp expected, Func<T> step, CancellationToken ct)
         => Task.Run(() => RunSaveStep(expected, step, ct, leaseLimit: 1), ct);
 
     // Called on the reputation coordinator's worker thread for a single
