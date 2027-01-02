@@ -42,11 +42,11 @@ public sealed class Sr5AfterRunRewardWizardPage : NativePageBase
         _naturalRecovery.Clicked += async (_, _) => await RunAsync(OpenNaturalRecoveryAsync);
         _injuries = new(coordinator,
             () => _lifetime is { IsCancellationRequested: false } && (_model.CanEdit || _model.CanContinue)
-                && Navigation.ModalStack.Count == 0 && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this),
+                && IsCurrentRewardPage(),
             RunAsync, page => Navigation.PushAsync(page), pageLifetime: InjuryLifetime);
         _savedReceipt = new(coordinator, () => _lifetime is { IsCancellationRequested: false }
             && (_model.CanEdit || _model.CanContinue)
-            && Navigation.ModalStack.Count == 0 && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this),
+            && IsCurrentRewardPage(),
             RunAsync, page => Navigation.PushAsync(page),
             () => _model.CanContinue ? _model.Handoff : null);
         Content = new ScrollView { Content = new VerticalStackLayout { Children = { _view, _savedReceipt, _injuries, _naturalRecovery,
@@ -58,6 +58,9 @@ public sealed class Sr5AfterRunRewardWizardPage : NativePageBase
             : _model.CanChangeReview ? Sr5AfterRunRewardPhoneStatus.Review
             : _model.CanEdit && _model.Review is null ? Sr5AfterRunRewardPhoneStatus.Editing : null;
 
+    private bool IsCurrentRewardPage()
+        => Navigation.ModalStack.Count == 0 && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this);
+
     private Task RunRewardActionAsync(Func<Task> action)
     {
         var lifetime = _lifetime;
@@ -65,8 +68,7 @@ public sealed class Sr5AfterRunRewardWizardPage : NativePageBase
         var scroll = Content as ScrollView;
         bool Current() => lifetime is not null && ReferenceEquals(lifetime, _lifetime)
             && !token.IsCancellationRequested && ReferenceEquals(Content, scroll)
-            && Navigation.ModalStack.Count == 0
-            && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this);
+            && IsCurrentRewardPage();
         return RunAsync(async () =>
         {
             if (!Current()) return;
@@ -149,6 +151,7 @@ public sealed class Sr5AfterRunRewardWizardPage : NativePageBase
             Sr5DowntimeCalendarJournalStore.CreateDefault(),
             entryStillCurrent: () => _model.CanContinue && ReferenceEquals(saved, _model.Handoff));
         RequireCurrentReward(saved, cancellationToken);
+        if (!IsCurrentRewardPage()) return;
         await Navigation.PushAsync(destination);
     }
 
@@ -161,6 +164,7 @@ public sealed class Sr5AfterRunRewardWizardPage : NativePageBase
         var destination = new Sr5CareerReputationWizardPage(Coordinator, model,
             entryStillCurrent: () => _model.CanContinue && ReferenceEquals(saved, _model.Handoff));
         destination.RequireCurrentEntry(cancellationToken);
+        if (!IsCurrentRewardPage()) return;
         await Navigation.PushAsync(destination);
     }
 
@@ -173,6 +177,7 @@ public sealed class Sr5AfterRunRewardWizardPage : NativePageBase
         // missing proposals must never loop back into another reward entry.
         var destination = new Sr5AfterRunSettlementWizardPage(Coordinator, editor);
         RequireCurrentConsequences(editor, saved, cancellationToken);
+        if (!IsCurrentRewardPage()) return;
         await Navigation.PushAsync(destination);
     }
 
@@ -209,8 +214,7 @@ public sealed class Sr5AfterRunRewardWizardPage : NativePageBase
 
     private CancellationToken InjuryLifetime()
         => _lifetime is { IsCancellationRequested: false } lifetime
-            && Navigation.ModalStack.Count == 0
-            && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this)
+            && IsCurrentRewardPage()
             ? lifetime.Token : new CancellationToken(canceled: true);
 
     protected override void OnAppearing()
@@ -256,7 +260,7 @@ public sealed class Sr5AfterRunRewardWizardPage : NativePageBase
     private async Task OpenNaturalRecoveryAsync()
     {
         if (!CanOpenNaturalRecovery() || Coordinator.CaptureNaturalRecoveryEntry() is not { } entry
-            || Navigation.ModalStack.Count != 0 || !ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this)) return;
+            || !IsCurrentRewardPage()) return;
         _naturalRecovery.IsEnabled = false;
         if (CanOpenNaturalRecovery() && Coordinator.IsNaturalRecoveryEntryCurrent(entry))
             await Navigation.PushAsync(new Sr5NaturalRecoveryPage(Coordinator));

@@ -606,6 +606,7 @@ internal static partial class AfterRunAuthorityHarness
             await NativeRewardRefreshFailureRecoversWithoutCreditAsync(contentRoot, cancel: true);
             await NativeRewardLostCommitResponseRecoversAfterRestartAsync(contentRoot, ui);
             await NativeRewardDoneReturnsToCareerAsync(contentRoot, ui);
+            await NativeRewardConsequencesContinuationIsReadOnlyOnUiAsync(contentRoot, ui);
             ui.AssertHealthy();
         });
         Console.WriteLine("PASS actual reward wizard staging, Change/review/save, continuation disclosure, lifetime/busy denial and retained-result recovery");
@@ -2140,6 +2141,34 @@ internal static partial class AfterRunAuthorityHarness
             await ExpectConsequencesRejectedAsync(() => unconfirmed.PrepareConsequencesAsync(canceled.Token), canceled: true);
             Require(queries == 0, "Canceled entry queried governed proposals.");
         }
+
+        // A push can cover the reward page before MAUI delivers Disappearing.
+        // Keep the handoff and token current to isolate navigation ownership.
+        foreach (bool modal in new[] { false, true })
+        {
+            var response = new TaskCompletionSource<Sr5AfterRunSettlementEditorState>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var delayed = new Sr5AfterRunRewardWizardPage(runtime.Coordinator, model, _ => response.Task);
+            var delayedNavigation = new NavigationPage(delayed);
+            var originalHandoff = model.Handoff;
+            Task pending = delayed.OpenConsequencesAsync(default);
+            Require(!pending.IsCompleted, "Consequence read did not wait for the governed proposal.");
+            var cover = new ContentPage();
+            if (modal) await delayedNavigation.Navigation.PushModalAsync(cover, animated: false);
+            else await delayedNavigation.PushAsync(cover, animated: false);
+
+            bool CoverIsCurrent() => modal
+                ? ReferenceEquals(delayed.Navigation.ModalStack.LastOrDefault(), cover)
+                    && ReferenceEquals(delayedNavigation.CurrentPage, delayed)
+                : ReferenceEquals(delayedNavigation.CurrentPage, cover);
+            Require(CoverIsCurrent(), "The delayed reward page was not covered.");
+            response.SetResult(editor);
+            await pending;
+            Require(CoverIsCurrent() && delayed.Navigation.NavigationStack.Count == (modal ? 1 : 2)
+                    && model.CanContinue && ReferenceEquals(originalHandoff, model.Handoff),
+                "A delayed reward continuation navigated past the new page or changed the saved handoff.");
+            if (modal) await delayedNavigation.Navigation.PopModalAsync(animated: false);
+        }
+        RequireSameRewardDocument(stored, new FileWorkspaceStore(runtime.StateDirectory).Get(runtime.Id).Value!);
 
         foreach (string change in new[] { "cancellation", "handoff-replaced", "selection-roundtrip" })
         {
