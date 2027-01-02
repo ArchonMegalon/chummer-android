@@ -74,6 +74,9 @@ internal static partial class Program
             {
                 await Case($"{culture}: gear {kind} duplicate labels, reordered chooser and retired review",
                     () => OnContactsUiThreadAsync(() => GearDuplicateItemsAsync(kind)));
+                foreach (var outcome in new[] { CareerGearSaleStatus.Saved, CareerGearSaleStatus.NotApplied })
+                    await Case($"{culture}: gear {kind} {outcome} before stopped inventory wait",
+                        () => OnContactsUiThreadAsync(() => GearStopInventoryWaitAsync(kind, outcome)));
                 foreach (string refresh in new[] { "throw", "missing", "success" })
                     await Case($"{culture}: gear {kind} saved / {refresh} catalog / read-only retry",
                         () => GearSavedAsync(kind, refresh));

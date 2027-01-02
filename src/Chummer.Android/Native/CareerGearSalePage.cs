@@ -92,37 +92,54 @@ public sealed class CareerGearSalePage : NativePageBase
         if (appearance != _readAppearance || !IsCurrentAppearanceGeneration(appearance) || !IsTopPage()
             || !Coordinator.IsCareerGearSaleIdentityCurrent(_entry)
             || _lifetime is not { IsCancellationRequested: false } lifetime) return Task.CompletedTask;
-        return _appearanceRead ??= ReadAppearanceAsync(appearance, lifetime.Token);
+        return _appearanceRead ??= ReadAppearanceAsync(lifetime.Token);
     }
 
-    private async Task ReadAppearanceAsync(long appearance, CancellationToken cancellationToken)
+    private async Task ReadAppearanceAsync(CancellationToken cancellationToken)
     {
         // Refresh the revision only on an actual appearance of this same owner/workspace activation.
         if (Coordinator.CaptureCareerSocialEntry() is not { } fresh
             || !Coordinator.IsCareerGearSaleIdentityCurrent(_entry)) return;
         _entry = fresh;
-        bool Current() => IsCurrentAppearanceGeneration(appearance) && IsTopPage()
-            && Coordinator.IsCareerGearSaleIdentityCurrent(fresh);
-        using var load = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        _body.Clear();
+        await ReadInventoryAsync(cancellationToken);
+    }
+
+    private bool HasFinalOutcome => _resolvedStatus is CareerGearSaleStatus.Saved
+        or CareerGearSaleStatus.HistoricalSaved or CareerGearSaleStatus.NotApplied;
+
+    private async Task ReadInventoryAsync(CancellationToken lifetime)
+    {
+        // Retire the action buttons before installing a separate, read-only wait.
+        // Stopping this read must never cancel or replay the original change.
+        ++_renderGeneration;
+        var currentPage = CaptureCurrentPage();
+        using var load = CancellationTokenSource.CreateLinkedTokenSource(lifetime);
+        bool waiting = true;
+        bool Current() => waiting && currentPage();
+        ClearControls();
         _body.Add(NativeTheme.Title(Title));
+        if (Coordinator.IsCareerSocialEntryCurrent(_entry)) AddOutcome(includeReceipt: false);
         AddNotice(Sr5CareerFlowStrings.Text("Checking saved gear…"), Id("progress"));
         var stop = NativeTheme.SecondaryButton(Sr5CareerFlowStrings.Text("Stop waiting"));
         stop.AutomationId = Id("stop");
         stop.Clicked += (_, _) => { if (Current()) { stop.IsEnabled = false; load.Cancel(); } };
         _body.Add(stop);
         var close = NativeTheme.SecondaryButton(PhoneStrings.Get("CommonClose", "Close"));
+        close.AutomationId = Id("close");
         close.Clicked += async (_, _) => { if (Current()) await Navigation.PopAsync(); };
         _body.Add(close);
         try { await LoadAsync(Current, load.Token); }
         catch (OperationCanceledException) when (load.IsCancellationRequested)
         {
-            if (Current()) _notice = Sr5CareerFlowStrings.Text("Stopped waiting. Check any pending gear result before trying again.");
+            if (Current() && !HasFinalOutcome)
+                _notice ??= Sr5CareerFlowStrings.Text("Stopped waiting. Check any pending gear result before trying again.");
         }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
-            if (Current()) _notice = Sr5CareerFlowStrings.Text("The gear result could not be checked. Reopen this page before starting another operation.");
+            if (Current() && !HasFinalOutcome)
+                _notice ??= Sr5CareerFlowStrings.Text("The gear result could not be checked. Reopen this page before starting another operation.");
         }
+        finally { waiting = false; }
     }
 
     private async Task LoadAsync(Func<bool> currentPage, CancellationToken token)
@@ -132,7 +149,22 @@ public sealed class CareerGearSalePage : NativePageBase
         if (_review is { } review) Coordinator.CancelCareerGearSale(review);
         _review = null;
         _screen = null;
-        var screen = await Coordinator.LoadCareerGearSaleAsync(_entry, currentPage, token, _operationKind);
+        var read = Coordinator.LoadCareerGearSaleAsync(_entry, currentPage, token, _operationKind);
+        CareerGearSaleScreen? screen;
+        try
+        {
+            // A synchronous Core catalog read may still own the activation gate.
+            // Only the wait is cancellable. Never publish its late result.
+            screen = await read.WaitAsync(token);
+            token.ThrowIfCancellationRequested();
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            _ = read.ContinueWith(static failed => { _ = failed.Exception; },
+                CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
+            throw;
+        }
         if (currentPage() && Coordinator.IsCareerSocialEntryCurrent(_entry))
         {
             _screen = screen;
@@ -156,10 +188,12 @@ public sealed class CareerGearSalePage : NativePageBase
 
     protected override void OnDisappearing()
     {
+        ++_renderGeneration;
         _operation?.Cancel();
         _lifetime?.Cancel();
         _lifetime?.Dispose();
         _lifetime = null;
+        ClearControls();
         if (_review is { } review) Coordinator.CancelCareerGearSale(review);
         _review = null;
         _screen = null;
@@ -179,13 +213,37 @@ public sealed class CareerGearSalePage : NativePageBase
             && Navigation.ModalStack.Count == 0 && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this);
     }
 
+    private void ClearControls()
+    {
+        _body.Clear();
+        _actions.Clear();
+        _percentEntry = null;
+        _progress = null;
+        _cancel = null;
+    }
+
+    private void AddOutcome(bool includeReceipt)
+    {
+        if (_notice is not null) _body.Add(NativeTheme.Body(_notice, NativeTheme.Muted));
+        if (_resolvedStatus is CareerGearSaleStatus.Saved or CareerGearSaleStatus.HistoricalSaved)
+        {
+            AddNotice(Sr5CareerFlowStrings.Text(_resolvedStatus == CareerGearSaleStatus.HistoricalSaved
+                ? (IsRemoval ? "The original removal was saved to the earlier runner. No gear was removed from this runner again."
+                    : "The original sale was saved to the earlier runner. This runner was not sold from again.")
+                : (IsRemoval ? "Gear removed." : "Gear sale saved.")), Id("saved"));
+            if (includeReceipt && _receipt is { } receipt) AddQuote(receipt.Command, saved: true);
+        }
+        else if (_resolvedStatus == CareerGearSaleStatus.NotApplied)
+            AddNotice(Sr5CareerFlowStrings.Text(IsRemoval ? "The original removal was confirmed not applied. No gear was removed by that operation."
+                : "The original sale was confirmed not applied. No gear was sold by that operation."),
+                Id("not-applied"));
+    }
+
     protected override void Refresh()
     {
         ++_renderGeneration;
         var currentPage = CaptureCurrentPage();
-        _body.Clear();
-        _actions.Clear();
-        _percentEntry = null;
+        ClearControls();
         _body.Add(NativeTheme.Title(Title));
         if (!Coordinator.IsCareerSocialEntryCurrent(_entry))
         {
@@ -197,19 +255,7 @@ public sealed class CareerGearSalePage : NativePageBase
             _resolvedStatus = null;
             _notice = null;
         }
-        if (_notice is not null) _body.Add(NativeTheme.Body(_notice, NativeTheme.Muted));
-        if (_resolvedStatus is CareerGearSaleStatus.Saved or CareerGearSaleStatus.HistoricalSaved)
-        {
-            AddNotice(Sr5CareerFlowStrings.Text(_resolvedStatus == CareerGearSaleStatus.HistoricalSaved
-                ? (IsRemoval ? "The original removal was saved to the earlier runner. No gear was removed from this runner again."
-                    : "The original sale was saved to the earlier runner. This runner was not sold from again.")
-                : (IsRemoval ? "Gear removed." : "Gear sale saved.")), Id("saved"));
-            if (_receipt is { } receipt) AddQuote(receipt.Command, saved: true);
-        }
-        else if (_resolvedStatus == CareerGearSaleStatus.NotApplied)
-            AddNotice(Sr5CareerFlowStrings.Text(IsRemoval ? "The original removal was confirmed not applied. No gear was removed by that operation."
-                : "The original sale was confirmed not applied. No gear was sold by that operation."),
-                Id("not-applied"));
+        AddOutcome(includeReceipt: true);
 
         if (_screen?.Pending is not null)
         {
@@ -278,9 +324,7 @@ public sealed class CareerGearSalePage : NativePageBase
         }
         else
         {
-            bool resolved = _resolvedStatus is CareerGearSaleStatus.Saved
-                or CareerGearSaleStatus.HistoricalSaved or CareerGearSaleStatus.NotApplied;
-            if (resolved)
+            if (HasFinalOutcome)
                 AddNotice(Sr5CareerFlowStrings.Text("Couldn’t load your inventory. Refresh to see your saved gear."),
                     Id("inventory-refresh"));
             else
@@ -288,7 +332,7 @@ public sealed class CareerGearSalePage : NativePageBase
                     : "Gear sales are unavailable. Reopen this page with the current saved SR5 Career runner."),
                     Id("unavailable"));
             if (_screen?.Blocker is { } blocker) AddTechnicalDetails(blocker, Id("blocker"));
-            AddAction(resolved ? "Refresh saved gear" : "Retry", Id("reload"), "Checking saved gear…",
+            AddAction(HasFinalOutcome ? "Refresh saved gear" : "Retry", Id("reload"), "Checking saved gear…",
                 currentPage, _ => Task.CompletedTask);
         }
         _progress = NativeTheme.Body("", NativeTheme.Muted);
@@ -302,9 +346,9 @@ public sealed class CareerGearSalePage : NativePageBase
         _cancel.Clicked += (_, _) =>
         {
             if (!currentPage() || _operation is null) return;
-            _operation.Cancel();
             _cancel.IsEnabled = false;
             _progress.Text = Sr5CareerFlowStrings.Text("Stopping. Any submitted gear change still needs its result checked.");
+            _operation.Cancel();
         };
         _body.Add(_cancel);
         var close = NativeTheme.SecondaryButton(PhoneStrings.Get("CommonClose", "Close"));
@@ -513,15 +557,15 @@ public sealed class CareerGearSalePage : NativePageBase
             {
                 // A cancellation/write failure may have left durable intent. Reload that exact journal,
                 // using the still-live page token, before enabling any new attempt.
-                if (currentPage() && _lifetime is { IsCancellationRequested: false } lifetime && _review is null)
+                try
                 {
-                    try { await LoadAsync(currentPage, lifetime.Token); }
-                    catch (Exception error) when (error is not OutOfMemoryException)
-                    {
-                        if (currentPage()) _screen = null;
-                    }
+                    if (currentPage() && _lifetime is { IsCancellationRequested: false } lifetime && _review is null)
+                        await ReadInventoryAsync(lifetime.Token);
                 }
-                if (ReferenceEquals(_operation, operation)) _operation = null;
+                finally
+                {
+                    if (ReferenceEquals(_operation, operation)) _operation = null;
+                }
             }
         });
     }
