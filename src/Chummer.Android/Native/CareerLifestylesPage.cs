@@ -193,6 +193,9 @@ public sealed class CareerLifestylesPage : NativePageBase
                 CharacterLifestyleIncrementUnit.Week => "week",
                 _ => "month"
             });
+            if (_screen is { } saved && DuplicateLabels(saved).TryGetValue(
+                    review.Preview.Command.Request.LifestyleId, out var selected))
+                _body.Add(NativeTheme.FieldLabel(selected));
             _body.Add(NativeTheme.FieldLabel(quote.Inputs.DisplayName));
             _body.Add(NativeTheme.Body(Sr5CareerFlowStrings.Format("Pay for one {0} interval: {1} Nuyen",
                 unit, quote.Inputs.TotalIncrementCost.ToString(CultureInfo.CurrentCulture))));
@@ -240,7 +243,9 @@ public sealed class CareerLifestylesPage : NativePageBase
             if (screen.Section.Lifestyles.Count == 0)
                 AddNotice("This runner has no saved lifestyles.",
                     "sr5-career-lifestyles-empty");
-            foreach (var lifestyle in screen.Section.Lifestyles) AddLifestyle(lifestyle, Current);
+            var duplicates = DuplicateLabels(screen);
+            foreach (var lifestyle in screen.Section.Lifestyles)
+                AddLifestyle(lifestyle, duplicates.GetValueOrDefault(SavedId(lifestyle)), Current);
         }
     }
 
@@ -259,11 +264,23 @@ public sealed class CareerLifestylesPage : NativePageBase
             }, PhoneStrings.Get("CareerLifestylesReloading", "Loading saved lifestyles…"));
     }
 
-    private void AddLifestyle(CharacterLifestyleSummary lifestyle, Func<bool> currentPage)
+    private static string SavedName(CharacterLifestyleSummary lifestyle)
+        => string.IsNullOrWhiteSpace(lifestyle.Name) ? lifestyle.BaseLifestyle : lifestyle.Name;
+
+    private static Guid SavedId(CharacterLifestyleSummary lifestyle)
+        => lifestyle.IncrementState?.LifestyleId
+            ?? (Guid.TryParse(lifestyle.Guid, out var id) ? id : Guid.Empty);
+
+    private static Dictionary<Guid, string> DuplicateLabels(CareerLifestylesScreen screen)
+        => CareerLifestyleLabels.Duplicates(screen.Section.Lifestyles.Select(item => (SavedId(item), SavedName(item))));
+
+    private void AddLifestyle(CharacterLifestyleSummary lifestyle, string? duplicateLabel, Func<bool> currentPage)
     {
         var card = new VerticalStackLayout { Spacing = 8 };
-        card.Add(NativeTheme.FieldLabel(string.IsNullOrWhiteSpace(lifestyle.Name)
-            ? lifestyle.BaseLifestyle : lifestyle.Name));
+        card.Add(NativeTheme.FieldLabel(duplicateLabel ?? SavedName(lifestyle)));
+        if (duplicateLabel is not null && !string.IsNullOrWhiteSpace(lifestyle.BaseLifestyle)
+            && lifestyle.BaseLifestyle != lifestyle.Name)
+            card.Add(NativeTheme.Body(lifestyle.BaseLifestyle, NativeTheme.Muted));
         if (!string.IsNullOrWhiteSpace(lifestyle.CustomName))
             card.Add(NativeTheme.Body(lifestyle.CustomName, NativeTheme.Muted));
         if (lifestyle.IncrementState is { CareerMode: true } state)
@@ -284,7 +301,8 @@ public sealed class CareerLifestylesPage : NativePageBase
                     state.Nuyen.ToString(CultureInfo.CurrentCulture)), NativeTheme.Muted));
             if (_payment is { } payment)
             {
-                var review = NativeTheme.SecondaryButton(Sr5CareerFlowStrings.Text("Review one interval payment"));
+                string action = Sr5CareerFlowStrings.Text("Review one interval payment");
+                var review = NativeTheme.SecondaryButton(duplicateLabel is null ? action : $"{action} · {duplicateLabel}");
                 review.AutomationId = "sr5-career-lifestyle-payment-review-" + state.LifestyleId.ToString("D");
                 review.Clicked += async (_, _) =>
                 {

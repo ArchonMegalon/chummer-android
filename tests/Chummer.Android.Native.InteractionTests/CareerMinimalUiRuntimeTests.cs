@@ -276,7 +276,12 @@ internal static partial class AfterRunAuthorityHarness
             var option = new CharacterCreationLifestyleCatalogOption("basic", Guid.NewGuid(), "Basic",
                 100, 1, 1m, 1, 0m, 0m, 0m, 1, 3, 1, 3, 1, 3, true, "month", "Test", "1",
                 [], true, true, [], [], "option");
-            var state = new CharacterCareerLifestyleMaintenanceState([option], [], 0)
+            Guid first = new("00000000-0000-0000-0000-000000000001");
+            Guid second = new("00000000-0000-0000-0000-000000000002");
+            CharacterCareerLifestyleMaintenanceEntry Home(Guid id) =>
+                new(id, "Home", new(id, option.OptionId, "Home", "Standard", "month", 1, 100m, 0,
+                    false, false, 1, 1, 1, 0, "Seattle", "", "", []), 100m, null);
+            var state = new CharacterCareerLifestyleMaintenanceState([option], [Home(second), Home(first)], 0)
             {
                 Authority = new("test", "sr5", "test", [option], [], 0, false, [], [], true,
                     "source", "profile", "policy", "runtime", "authority")
@@ -293,6 +298,19 @@ internal static partial class AfterRunAuthorityHarness
                 await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)button).SendClicked()));
                 await ui.DrainDispatchedAsyncVoidAsync();
             }
+            string ActionText(string action, Guid id) => Field<Button>($"maintenance-{action}-{id:D}").Text;
+            Require(ActionText("edit", first) == "Edit #1 · Home" && ActionText("edit", second) == "Edit #2 · Home"
+                && ActionText("delete", first) != ActionText("delete", second)
+                && ActionText("delete", second).EndsWith("#2 · Home", StringComparison.Ordinal),
+                "Identical saved lifestyle names must have distinct, instance-bound actions.");
+            await Click($"edit-{second:D}");
+            var edited = (CareerLifestyleMaintenanceDraft)typeof(CareerLifestyleMaintenancePage)
+                .GetField("_draft", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(editor)!;
+            Require(edited.LifestyleId == second && Field<Entry>("maintenance-name").Text == "Home"
+                && MinimalVisible(editor).OfType<Label>().Any(label => label.Text == "#2 · Home"),
+                "Editing the second Home changed its saved name or lost its identity.");
+            await Click("draft-cancel");
+            VerifyDuplicateLifestyleReviews(coordinator, screen, first, second);
             await Click("add");
             var prior = Field<Entry>("maintenance-percentage");
             prior.Text = "92.50";
@@ -321,6 +339,57 @@ internal static partial class AfterRunAuthorityHarness
             ui.AssertHealthy();
         }
         finally { IssuedPageLifecycle(editor, "OnDisappearing"); }
+    }
+
+    private static void VerifyDuplicateLifestyleReviews(RunnerSessionCoordinator coordinator,
+        CareerLifestyleMaintenanceScreen screen, Guid first, Guid second)
+    {
+        // Render local projections only. No synthetic command is dispatched.
+        const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+        var entry = screen.Entry;
+        var workspace = entry.Runner.WorkspaceId;
+        var editor = new CareerLifestyleMaintenancePage(coordinator, entry);
+        var deletion = new CharacterCareerLifestyleMaintenancePreview(
+            new(new(workspace, Guid.NewGuid(), second, CharacterCareerLifestyleMaintenanceKind.Delete, "basic", "Home"),
+                new("owner", workspace, entry.Runner.SavedRevision, "", "", "", "", "")),
+            new(Guid.NewGuid(), "Basic", "Test", "1", "Home", 100, 100, 1, null, false), "");
+        typeof(CareerLifestyleMaintenancePage).GetField("_screen", flags)!.SetValue(editor, screen);
+        typeof(CareerLifestyleMaintenancePage).GetField("_review", flags)!.SetValue(editor,
+            new CareerLifestyleMaintenanceReview(screen, deletion));
+        MinimalRender(editor);
+        Require(MinimalVisible(editor).OfType<Label>().Any(label => label.Text == "#2 · Home")
+            && MinimalVisible(editor).OfType<Button>().Any(b => b.AutomationId == "sr5-career-lifestyle-maintenance-confirm"),
+            "The deletion review lost the original lifestyle number.");
+
+        CharacterLifestyleSummary Summary(Guid id, string name = "Home") => new(name, "Basic", "Test", 100, 1)
+        {
+            IncrementState = new(id, 1, CharacterLifestyleIncrementUnit.Month, true, 500, true, 100, true, "Basic")
+        };
+        var list = new CareerLifestylesPage(coordinator, entry);
+        var payment = new CareerLifestylePaymentScreen(entry, null);
+        var chosen = Summary(second);
+        var single = Summary(Guid.NewGuid(), "Flat");
+        var saved = new CareerLifestylesScreen(entry, new(3, [Summary(first), chosen, single]));
+        typeof(CareerLifestylesPage).GetField("_screen", flags)!.SetValue(list, saved);
+        typeof(CareerLifestylesPage).GetField("_payment", flags)!.SetValue(list, payment);
+        MinimalRender(list);
+        string Review(Guid id) => MinimalVisible(list).OfType<Button>().Single(b =>
+            b.AutomationId == $"sr5-career-lifestyle-payment-review-{id:D}").Text;
+        Require(Review(first).EndsWith("#1 · Home", StringComparison.Ordinal)
+            && Review(second).EndsWith("#2 · Home", StringComparison.Ordinal)
+            && Review(single.IncrementState!.LifestyleId) == Sr5CareerFlowStrings.Text("Review one interval payment"),
+            "Reordering changed the payment labels or numbered a unique lifestyle.");
+        var preview = new CharacterCareerLifestylePaymentPreview(
+            new(new(workspace, Guid.NewGuid(), second, new DateTime(2080, 1, 1)),
+                new("owner", workspace, entry.Runner.SavedRevision, "", "", "", "")),
+            new(chosen.IncrementState!, new(CharacterLifestyleIncrementAction.IncreaseCareer, 2, -100, true),
+                400, Guid.NewGuid()), "");
+        typeof(CareerLifestylesPage).GetField("_review", flags)!.SetValue(list,
+            new CareerLifestylePaymentReview(payment, preview));
+        MinimalRender(list);
+        Require(MinimalVisible(list).OfType<Label>().Any(label => label.Text == "#2 · Home")
+            && MinimalVisible(list).OfType<Button>().Any(b => b.AutomationId == "sr5-career-lifestyle-payment-confirm"),
+            "The payment review identified only the shared base lifestyle.");
     }
 
     private static void RequireCareerSkillGroupChoiceDisplay(NativeRewardRuntime runtime)
