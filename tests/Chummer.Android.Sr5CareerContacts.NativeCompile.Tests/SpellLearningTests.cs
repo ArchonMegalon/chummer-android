@@ -200,7 +200,7 @@ internal static partial class Program
             Find<Label>(page, SpellPrefix + "reopen").Text,
             "stale entry explains where to reopen learning");
         var close = Button(page, SpellPrefix + "close");
-        await CloseStaleSpellPageAsync(page, navigation);
+        await CloseStaleLearningPageAsync(page, navigation, SpellPrefix);
         Lifecycle(page, "OnDisappearing");
         await navigation.PushAsync(page, animated: false);
         Lifecycle(page, "OnAppearing");
@@ -254,7 +254,7 @@ internal static partial class Program
         Equal(0, coordinator.SpellConfirmations.Count, "stale controls cannot submit learning");
 
         var close = Button(page, SpellPrefix + "close");
-        await CloseStaleSpellPageAsync(page, navigation);
+        await CloseStaleLearningPageAsync(page, navigation, SpellPrefix);
         Lifecycle(page, "OnDisappearing");
         await navigation.PushAsync(page, animated: false);
         Lifecycle(page, "OnAppearing");
@@ -271,7 +271,7 @@ internal static partial class Program
         Equal(0, coordinator.SpellConfirmations.Count, "reappearance never reuses the old review");
     }
 
-    private static async Task CloseStaleSpellPageAsync(CareerSpellLearningPage page, NavigationPage navigation)
+    private static async Task CloseStaleLearningPageAsync(NativePageBase page, NavigationPage navigation, string prefix)
     {
         var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         void ObserveClose()
@@ -286,7 +286,7 @@ internal static partial class Program
         navigation.PropertyChanged += OnCurrentPageChanged;
         try
         {
-            var close = Button(page, SpellPrefix + "close");
+            var close = Button(page, prefix + "close");
             Check(close.IsEnabled, "Close remains enabled for a stale entry");
             ((IButtonController)close).SendClicked();
             ObserveClose();
@@ -558,6 +558,53 @@ internal static partial class Program
         Check(coordinator.LearningWait.IsCancellationRequested, "disappearance cancels waiting");
         await pending;
         Equal(1, requests(), "cancellation and retries never submit learning");
+    }
+
+    private static async Task LearningSavedBeforeRefreshAsync(string route)
+    {
+        bool spell = route == "spell", recovery = route == "complex form recovery";
+        var coordinator = spell ? SpellCoordinator() : ComplexFormCoordinator();
+        string prefix = spell ? SpellPrefix : ComplexFormPrefix;
+        NativePageBase page = spell ? await OpenSpellAsync(coordinator) : await OpenComplexFormAsync(coordinator);
+        var row = spell ? SpellRows((CareerSpellLearningPage)page).First(x => x.IsEnabled)
+            : ComplexFormRows((CareerComplexFormLearningPage)page).First(x => x.IsEnabled);
+        await ClickAsync(page, row);
+        coordinator.SaveSpellAndHoldReload = spell;
+        coordinator.SaveComplexFormAndHoldReload = !spell;
+        coordinator.ReturnPendingComplexForm = recovery;
+        var confirm = Button(page, prefix + "confirm");
+        if (recovery)
+        {
+            await ClickAsync(page, confirm);
+            Check(!Views(page).Any(x => x.AutomationId == prefix + "saved"), "pending cannot imply saved");
+        }
+        var originalStop = Button(page, prefix + "stop");
+        var pending = ClickAsync(page, recovery ? Button(page, prefix + "recover") : confirm);
+        Check(!pending.IsCompleted && coordinator.LearningWait.CanBeCanceled, "post-save catalog read held");
+        string result = Sr5CareerFlowStrings.Format("Learning saved. Karma spent: {0}.", "5");
+        Equal(result, Find<Label>(page, prefix + "saved").Text, "receipt shown before refresh");
+        Check(!Views(page).Any(x => x.AutomationId == prefix + "confirm" || x.AutomationId == prefix + "pending"),
+            "resolved learning must replace the old controls");
+        ((IButtonController)originalStop).SendClicked();
+        ((IButtonController)confirm).SendClicked();
+        Check(!coordinator.LearningWait.IsCancellationRequested, "detached Stop cannot cancel reload");
+        if (spell)
+            coordinator.HeldSpellReload!.SetException(new IOException("catalog unavailable"));
+        else
+        {
+            ((IButtonController)Button(page, prefix + "stop")).SendClicked();
+            Check(coordinator.LearningWait.IsCancellationRequested, "Stop cancels only the catalog refresh");
+            Check(!VisibleText(page).Contains(Sr5CareerFlowStrings.Text(
+                "Stopping. Any submitted learning still needs its result checked.")), "saved result remains definitive");
+        }
+        await pending;
+        Equal(result, Find<Label>(page, prefix + "saved").Text, "interrupted read keeps receipt");
+        await ClickAsync(page, Button(page, prefix + "reload"));
+        Equal(result, Find<Label>(page, prefix + "saved").Text, "retry keeps the original receipt");
+        Equal(1, coordinator.SpellConfirmations.Count + coordinator.ComplexFormConfirmations.Count,
+            "refresh and stale taps cannot submit another purchase");
+        Equal(recovery ? 1 : 0, coordinator.ComplexFormRecoveries.Count, "only explicit recovery looks up the result");
+        LearningFooterIdle(page, prefix);
     }
 
     private static async Task CheckLearningConfirmationAsync(NativePageBase page, string prefix,

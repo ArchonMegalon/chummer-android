@@ -73,8 +73,26 @@ internal static partial class Program
         await navigation.PushAsync(page, animated: false);
         await page.CompleteInitialNavigationAsync();
         Equal(1, coordinator.ComplexFormReads.Count, "old navigation completion cannot admit a return");
-        await ClickAsync(page, Button(page, ComplexFormPrefix + "reload"));
         bool sameActivation = change == "revision";
+        if (sameActivation)
+            await ClickAsync(page, Button(page, ComplexFormPrefix + "reload"));
+        else
+        {
+            Check(!Views(page).Any(x => x.AutomationId == ComplexFormPrefix + "reload"
+                || x.AutomationId == ComplexFormPrefix + "recover" || x.AutomationId == ComplexFormPrefix + "saved"),
+                "stale learning cannot offer a dead retry, a foreign recovery or a receipt");
+            Equal(Sr5CareerFlowStrings.Text("The runner changed. Close this page and reopen complex form learning from Career."),
+                Find<Label>(page, ComplexFormPrefix + "reopen").Text, "explain how to reopen learning");
+            var close = Button(page, ComplexFormPrefix + "close");
+            await CloseStaleLearningPageAsync(page, navigation, ComplexFormPrefix);
+            Lifecycle(page, "OnDisappearing");
+            await navigation.PushAsync(page, animated: false);
+            Lifecycle(page, "OnAppearing");
+            await page.AppearanceRead.WaitAsync(TimeSpan.FromSeconds(5));
+            ((IButtonController)close).SendClicked();
+            Check(ReferenceEquals(page, navigation.CurrentPage), "a detached Close cannot pop a new appearance");
+            Equal(0, coordinator.ComplexFormRecoveries.Count, "switching runners cannot resolve the old journal");
+        }
         Equal(sameActivation ? 2 : 1, coordinator.ComplexFormReads.Count,
             "retry only reads within the original activation");
         if (sameActivation)

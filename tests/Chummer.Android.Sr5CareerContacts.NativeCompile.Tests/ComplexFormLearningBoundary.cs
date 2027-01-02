@@ -21,6 +21,9 @@ public sealed partial class RunnerSessionCoordinator
     internal List<CareerSocialEntry> ComplexFormRecoveries { get; } = [];
     internal CareerComplexFormLearningPending? ComplexFormPending { get; set; }
     internal bool CommitComplexFormBeforeWaiting { get; set; }
+    internal TaskCompletionSource? HeldComplexFormReload { get; private set; }
+    internal bool ReturnPendingComplexForm { get; set; }
+    internal bool SaveComplexFormAndHoldReload { get; set; }
     internal int ComplexFormReadFailures { get; set; }
 
     internal async Task<CareerComplexFormLearningScreen?> LoadCareerComplexFormLearningAsync(CareerSocialEntry entry,
@@ -68,14 +71,33 @@ public sealed partial class RunnerSessionCoordinator
             Current = Current with { Revision = Current.Revision + 1 };
         }
         await WaitForLearningResponseAsync(token);
+        if (ReturnPendingComplexForm)
+            return new(CareerComplexFormLearningStatus.Pending, Current, ComplexFormPending = new());
+        if (SaveComplexFormAndHoldReload) return SavedComplexFormAndHoldReload(review);
         return new(CareerComplexFormLearningStatus.NotApplied, Current, null);
+    }
+
+    private CareerComplexFormLearningResolution SavedComplexFormAndHoldReload(CareerComplexFormLearningReview review)
+    {
+        Current = Current with { Revision = Current.Revision + 1 };
+        HeldComplexFormReload = PauseLearningResponse();
+        return new(CareerComplexFormLearningStatus.Saved, Current, null,
+            new(review.Preview.Command with { ExplicitlyConfirmed = true }, review.Preview.Quote,
+                "command", Guid.NewGuid(), Guid.NewGuid(), Current.Revision, "after", "previous", "receipt"));
     }
 
     internal Task<CareerComplexFormLearningResolution?> RecoverCareerComplexFormLearningAsync(
         CareerComplexFormLearningScreen screen, Func<bool> currentPage, CancellationToken token)
     {
         if (currentPage() && IsCareerSocialEntryCurrent(screen.Entry) && !token.IsCancellationRequested)
+        {
             ComplexFormRecoveries.Add(screen.Entry);
+            if (SaveComplexFormAndHoldReload && ComplexFormPending is not null)
+            {
+                ComplexFormPending = null;
+                return Task.FromResult<CareerComplexFormLearningResolution?>(SavedComplexFormAndHoldReload(LastComplexFormReview!));
+            }
+        }
         return Task.FromResult<CareerComplexFormLearningResolution?>(null);
     }
 }

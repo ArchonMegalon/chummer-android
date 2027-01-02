@@ -5891,4 +5891,6 @@ Kosten {3} Karma · Erwarteter Rest {4} Karma</value></data>
     <value>Chummer hat das ursprüngliche Speicherergebnis aus dem Spiel gefunden, konnte die Prüfung des gespeicherten Runners aber nicht abschließen. Speichere diese Änderungen nicht erneut.</value>
   </data>
   <data name="Saved ammunition changes" xml:space="preserve"><value>Gespeicherte Munitionsänderungen</value></data>
+  <data name="The runner changed. Close this page and reopen spell learning from Career." xml:space="preserve"><value>Der Runner hat sich geändert. Schließe diese Seite und öffne in der Karriere erneut „Zauber lernen“.</value></data>
+  <data name="The runner changed. Close this page and reopen complex form learning from Career." xml:space="preserve"><value>Der Runner hat sich geändert. Schließe diese Seite und öffne in der Karriere erneut „Komplexe Formen lernen“.</value></data>
 </root>

@@ -159,7 +159,7 @@ public sealed class CareerSpellLearningPage : NativePageBase
 
     protected override void Refresh()
     {
-        long appearance = CaptureAppearanceGeneration(), render = ++_renderGeneration;
+        ++_renderGeneration;
         var currentPage = CaptureCurrentPage();
         _body.Clear();
         _actions.Clear();
@@ -174,10 +174,7 @@ public sealed class CareerSpellLearningPage : NativePageBase
             _notice = null;
             ResetChooser();
         }
-        if (_notice is not null) _body.Add(NativeTheme.Body(_notice, NativeTheme.Muted));
-        if (_receipt is { } receipt)
-            AddNotice(Sr5CareerFlowStrings.Format("Learning saved. Karma spent: {0}.",
-                receipt.Quote.KarmaCost.ToString(CultureInfo.CurrentCulture)), "sr5-career-spell-learning-saved");
+        AddOutcome();
 
         if (_screen?.Pending is not null)
         {
@@ -255,20 +252,37 @@ public sealed class CareerSpellLearningPage : NativePageBase
             });
         }
 
-        _progress = NativeTheme.Body("", NativeTheme.Muted);
+        AddFooter(currentPage, refreshingSources: false);
+    }
+
+    private void AddOutcome()
+    {
+        if (_notice is not null) _body.Add(NativeTheme.Body(_notice, NativeTheme.Muted));
+        if (_receipt is { } receipt)
+            AddNotice(Sr5CareerFlowStrings.Format("Learning saved. Karma spent: {0}.",
+                receipt.Quote.KarmaCost.ToString(CultureInfo.CurrentCulture)), "sr5-career-spell-learning-saved");
+    }
+
+    private void AddFooter(Func<bool> currentPage, bool refreshingSources)
+    {
+        long appearance = CaptureAppearanceGeneration(), render = _renderGeneration;
+        _progress = NativeTheme.Body(refreshingSources
+            ? Sr5CareerFlowStrings.Text("Checking spell learning…") : string.Empty, NativeTheme.Muted);
         _progress.AutomationId = "sr5-career-spell-learning-progress";
-        _progress.IsVisible = false;
+        _progress.IsVisible = refreshingSources;
         _body.Add(_progress);
         _cancel = NativeTheme.SecondaryButton(Sr5CareerFlowStrings.Text("Stop waiting"));
         _cancel.AutomationId = "sr5-career-spell-learning-stop";
-        _cancel.IsEnabled = false;
-        _cancel.IsVisible = false;
-        _cancel.Clicked += (_, _) =>
+        _cancel.IsEnabled = _cancel.IsVisible = refreshingSources;
+        _cancel.Clicked += (sender, _) =>
         {
-            if (!currentPage() || _operation is null) return;
+            if (!ReferenceEquals(sender, _cancel) || !currentPage() || _operation is null) return;
             _cancel.IsEnabled = false;
             _cancel.IsVisible = false;
-            _progress.Text = Sr5CareerFlowStrings.Text("Stopping. Any submitted learning still needs its result checked.");
+            if (refreshingSources)
+                _progress.IsVisible = false;
+            else
+                _progress.Text = Sr5CareerFlowStrings.Text("Stopping. Any submitted learning still needs its result checked.");
             _operation.Cancel();
         };
         _body.Add(_cancel);
@@ -508,11 +522,23 @@ public sealed class CareerSpellLearningPage : NativePageBase
         if (!currentPage()) return Task.CompletedTask;
         _review = null;
         if (result is null) return Task.CompletedTask;
-        if (result.Receipt is not null) ResetChooser();
         _entry = result.Entry;
-        _receipt = result.Receipt;
+        _receipt = result.Status == CareerSpellLearningStatus.Saved && result.Pending is null ? result.Receipt : null;
+        if (_receipt is not null) ResetChooser();
         _notice = result.Status == CareerSpellLearningStatus.NotApplied
             ? Sr5CareerFlowStrings.Text("No learning was saved. A new review is required to try again.") : null;
+        // A slow catalog read must not leave the old confirmation or pending
+        // message on screen after the operation has already been resolved.
+        if (result.Pending is null && (_receipt is not null || _notice is not null)
+            && Coordinator.IsCareerSocialEntryCurrent(_entry))
+        {
+            _screen = null;
+            _body.Clear();
+            _actions.Clear();
+            _body.Add(NativeTheme.Title(Title));
+            AddOutcome();
+            AddFooter(currentPage, refreshingSources: true);
+        }
         return Task.CompletedTask; // ExecuteAsync reloads the resolved entry or original pending intent.
     }
 
