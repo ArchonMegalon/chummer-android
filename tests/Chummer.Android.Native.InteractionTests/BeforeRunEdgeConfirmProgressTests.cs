@@ -42,9 +42,8 @@ internal static partial class AfterRunAuthorityHarness
         Button? confirm = null;
         string originalJournal = "";
         Sr5TableWizardTransactionJournal? originalReview = null;
-        async Task CoverReviewAsync(bool modal)
+        async Task CoverAsync(NativePageBase reviewPage, bool modal)
         {
-            var reviewPage = page!;
             long appearance = IssuedPageField<long>(reviewPage, "_appearanceGeneration");
             var cover = new ContentPage();
             if (modal) await navigation!.Navigation.PushModalAsync(cover, animated: false);
@@ -53,7 +52,7 @@ internal static partial class AfterRunAuthorityHarness
                 && IssuedPageField<int>(reviewPage, "_subscribed") != 0
                 && ReferenceEquals(modal ? reviewPage.Navigation.ModalStack.LastOrDefault()
                     : reviewPage.Navigation.NavigationStack.LastOrDefault(), cover),
-                "SETUP: navigation must cover the review before its disappearance callback.");
+                "SETUP: navigation must cover the page before its disappearance callback.");
         }
 
         int uiThread = 0;
@@ -88,6 +87,43 @@ internal static partial class AfterRunAuthorityHarness
                 Require(session.TrySelect(session.State.Snapshot.Actions.Single(
                     x => x.Identity.Kind == Sr5TableWizardActionKind.SpendEdge).Identity),
                     "SETUP: select the real Before Run Spend Edge quote.");
+                if (departure == "stay" && outcome == HeldEdgeConfirmWriteOutcome.Refuse)
+                {
+                    using var drafts = new HeldEdgeConfirmBackend(outcome);
+                    var draftStore = new Sr5TableWizardTransactionStore(drafts);
+                    var quote = new Sr5TableWizardQuotePage(runtime.Coordinator, session, draftStore);
+                    await navigation.PushAsync(quote, animated: false);
+                    await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(quote, "OnAppearing")));
+                    await ui.DrainDispatchedAsyncVoidAsync();
+                    var open = IssuedElements(quote).OfType<Button>().Single(
+                        x => x.AutomationId == "sr5-table-wizard-open-review");
+                    foreach (bool modal in new[] { false, true })
+                    {
+                        await CoverAsync(quote, modal);
+                        ((IButtonController)open).SendClicked();
+                        await ui.DrainDispatchedAsyncVoidAsync();
+                        Require(drafts.WriteAttempts == 0 && drafts.Payload.Length == 0
+                            && !navigation.Navigation.NavigationStack.OfType<Sr5TableWizardReviewPage>().Any(),
+                            "A covered quote must not replace the draft or open a review.");
+                        if (modal) await navigation.Navigation.PopModalAsync(animated: false);
+                        else await navigation.PopAsync(animated: false);
+                    }
+                    IssuedPageLifecycle(quote, "Refresh");
+                    ((IButtonController)open).SendClicked();
+                    await ui.DrainDispatchedAsyncVoidAsync();
+                    Require(drafts.WriteAttempts == 0 && ReferenceEquals(navigation.Navigation.NavigationStack.Last(), quote),
+                        "A detached button must not open the replacement quote.");
+                    var current = IssuedElements(quote).OfType<Button>().Single(
+                        x => x.AutomationId == "sr5-table-wizard-open-review");
+                    await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)current).SendClicked()));
+                    await ui.DrainDispatchedAsyncVoidAsync();
+                    Require(drafts.WriteAttempts == 1
+                        && navigation.Navigation.NavigationStack.Last() is Sr5TableWizardReviewPage,
+                        "The same quote must open one real review when uncovered.");
+                    IssuedPageLifecycle(quote, "OnDisappearing");
+                    await navigation.PopAsync(animated: false);
+                    await navigation.PopAsync(animated: false);
+                }
                 var entry = runtime.Coordinator.CaptureBeforeRunEntry()!;
                 var transactions = new Sr5TableWizardTransactionStore(backend);
                 Require(transactions.TryWriteReview(session, entry.Runner.OwnerId, Guid.NewGuid(), out var review,
@@ -133,7 +169,7 @@ internal static partial class AfterRunAuthorityHarness
                     int writes = backend.WriteAttempts;
                     foreach (bool modal in new[] { false, true })
                     {
-                        await CoverReviewAsync(modal);
+                        await CoverAsync(page!, modal);
                         ((IButtonController)confirm).SendClicked();
                         await ui.DrainDispatchedAsyncVoidAsync();
                         Require(confirm.IsEnabled && backend.WriteAttempts == writes && backend.Payload == originalJournal
@@ -196,7 +232,7 @@ internal static partial class AfterRunAuthorityHarness
                     if (departure == "stay") return;
                     if (departure is "covered" or "modal")
                     {
-                        await CoverReviewAsync(departure == "modal");
+                        await CoverAsync(page!, departure == "modal");
                         return;
                     }
                     IssuedPageLifecycle(page!, "OnDisappearing");
