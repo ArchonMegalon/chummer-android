@@ -949,7 +949,7 @@ Fuerza {2:N0} · Éxitos netos {3:N0} · Sostenido por ti: {4}</value></data>
   <data name="Sr5SustainedOutcomeUnknown" xml:space="preserve"><value>El resultado original aún no está disponible. Conserva la acción pendiente y vuelve a comprobar; no la repitas.</value></data>
   <data name="Sr5SustainedOriginalCancelled" xml:space="preserve"><value>La acción original se canceló y no se aplicó. Puedes salir o revisar otro hechizo.</value></data>
   <data name="Sr5SustainedSavedReopen" xml:space="preserve"><value>Guardado. Abre de nuevo el personaje original para ver el resultado guardado; no vuelvas a aplicarlo.</value></data>
-  <data name="Sr5SustainedSaved" xml:space="preserve"><value>Hechizo guardado y vuelto a cargar.</value></data>
+  <data name="Sr5SustainedSaved" xml:space="preserve"><value>Hechizo guardado.</value></data>
   <data name="Sr5SustainedJournalUnreadable" xml:space="preserve"><value>No se puede leer el registro de acciones de hechizos pendientes. Conserva los archivos guardados para recuperarlos; no inicies otro guardado.</value></data>
   <data name="Sr5SustainedOtherOperation" xml:space="preserve"><value>Otra acción de Carrera sigue pendiente. Resuelve su resultado original antes de guardar este hechizo.</value></data>
   <data name="Sr5SustainedJournalChanged" xml:space="preserve"><value>El registro de la acción pendiente ha cambiado. Abre de nuevo el personaje original y comprueba su resultado antes de continuar.</value></data>

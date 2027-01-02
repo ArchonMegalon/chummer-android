@@ -949,7 +949,7 @@ Kraftstufe {2:N0} · Nettoerfolge {3:N0} · Selbst aufrechterhalten: {4}</value>
   <data name="Sr5SustainedOutcomeUnknown" xml:space="preserve"><value>Das ursprüngliche Ergebnis ist noch nicht verfügbar. Behalte die ausstehende Aktion und prüfe erneut; wiederhole sie nicht.</value></data>
   <data name="Sr5SustainedOriginalCancelled" xml:space="preserve"><value>Die ursprüngliche Aktion wurde abgebrochen und nicht angewendet. Du kannst die Seite verlassen oder einen anderen Zauber prüfen.</value></data>
   <data name="Sr5SustainedSavedReopen" xml:space="preserve"><value>Gespeichert. Öffne den ursprünglichen Runner erneut, um das gespeicherte Ergebnis zu sehen; wende die Aktion nicht erneut an.</value></data>
-  <data name="Sr5SustainedSaved" xml:space="preserve"><value>Zauber gespeichert und neu geladen.</value></data>
+  <data name="Sr5SustainedSaved" xml:space="preserve"><value>Zauber gespeichert.</value></data>
   <data name="Sr5SustainedJournalUnreadable" xml:space="preserve"><value>Die Aufzeichnung ausstehender Zauberaktionen ist nicht lesbar. Behalte die gespeicherten Dateien zur Wiederherstellung; starte keinen weiteren Speichervorgang.</value></data>
   <data name="Sr5SustainedOtherOperation" xml:space="preserve"><value>Eine andere Karriere-Aktion ist noch ausstehend. Kläre ihr ursprüngliches Ergebnis, bevor du diesen Zauber speicherst.</value></data>
   <data name="Sr5SustainedJournalChanged" xml:space="preserve"><value>Die Aufzeichnung der ausstehenden Aktion hat sich geändert. Öffne den ursprünglichen Runner erneut und prüfe das Ergebnis, bevor du fortfährst.</value></data>

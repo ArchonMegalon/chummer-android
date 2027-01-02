@@ -17,6 +17,8 @@ public sealed class Sr5BeforeRunSustainedSpellsPage : NativePageBase
     private string _force = "", _netHits = "";
     private string _quickeningKarma = "";
     private string? _message;
+    private bool _resolved;
+    private const string DetailsUnavailable = "Saved spell details unavailable.";
     private bool _working;
     private long _version;
     private CancellationTokenSource? _pageLifetime, _workLifetime;
@@ -74,7 +76,13 @@ public sealed class Sr5BeforeRunSustainedSpellsPage : NativePageBase
         Refresh();
         try { await ReloadAsync(work.Token).WaitAsync(work.Token); }
         catch (OperationCanceledException)
-        { if (CanDisplayOutcome(version)) { _message = Get("Sr5SustainedLoadCancelled", "Loading cancelled. Reload before reviewing a spell."); FailRead(); } }
+        {
+            if (CanDisplayOutcome(version))
+            {
+                if (!_resolved) _message = Get("Sr5SustainedLoadCancelled", "Loading cancelled. Reload before reviewing a spell.");
+                FailRead();
+            }
+        }
         catch (Exception e) when (e is not OutOfMemoryException)
         { if (CanDisplayOutcome(version)) FailRead(); }
         finally
@@ -120,10 +128,12 @@ public sealed class Sr5BeforeRunSustainedSpellsPage : NativePageBase
         });
         if (_message is not null && Coordinator.IsBeforeRunSustainedSpellCurrent(_frame, requireRevision: false))
         {
+            var message = NativeTheme.Body(_message);
+            if (_resolved) message.AutomationId = "sustained5111-outcome";
             _body.Add(new VerticalStackLayout
             {
                 Spacing = 8,
-                Children = { NativeTheme.FieldLabel(Get("Sr5SustainedStatus", "Spell status")), NativeTheme.Body(_message) }
+                Children = { NativeTheme.FieldLabel(Get("Sr5SustainedStatus", "Spell status")), message }
             });
         }
         if (!Coordinator.IsBeforeRunSustainedSpellCurrent(_frame))
@@ -136,13 +146,18 @@ public sealed class Sr5BeforeRunSustainedSpellsPage : NativePageBase
         {
             var progress = new VerticalStackLayout { Spacing = 8 };
             progress.Add(SectionHeading(Get("Sr5SustainedWorkingHeading", "Checking spell details")));
-            progress.Add(NativeTheme.LoadingIndicator("sustained5111-progress", Get("Sr5SustainedWorking", "Checking or saving the spell. Please wait.")));
-            progress.Add(NativeTheme.Body(Get("Sr5SustainedWorking", "Checking or saving the spell. Please wait.")));
-            progress.Add(NativeTheme.Body(Get("Sr5SustainedWaitBoundary", "If saving has begun, check the original result before trying again. Cancelling the wait never repeats the action.")));
+            var activity = _resolved ? Get("Sr5SustainedWorkingHeading", "Checking spell details")
+                : Get("Sr5SustainedWorking", "Checking or saving the spell. Please wait.");
+            progress.Add(NativeTheme.LoadingIndicator("sustained5111-progress", activity));
+            if (!_resolved)
+            {
+                progress.Add(NativeTheme.Body(activity));
+                progress.Add(NativeTheme.Body(Get("Sr5SustainedWaitBoundary", "If saving has begun, check the original result before trying again. Cancelling the wait never repeats the action.")));
+            }
             var cancel = NativeTheme.SecondaryButton(Get("Sr5SustainedCancelWait", "Cancel waiting"));
             cancel.AutomationId = "sustained5111-cancel-work";
             SemanticProperties.SetDescription(cancel, Get("Sr5SustainedCancelWait", "Cancel waiting"));
-            SemanticProperties.SetHint(cancel, Get("Sr5SustainedCancelWaitHint", "Stop waiting. If saving has begun, its original result still needs checking."));
+            if (!_resolved) SemanticProperties.SetHint(cancel, Get("Sr5SustainedCancelWaitHint", "Stop waiting. If saving has begun, its original result still needs checking."));
             long version = _version;
             var work = _workLifetime;
             cancel.Clicked += (_, _) =>
@@ -166,9 +181,7 @@ public sealed class Sr5BeforeRunSustainedSpellsPage : NativePageBase
                 long version = _version;
                 var result = await Coordinator.ResolveBeforeRunSustainedSpellAsync(_frame, token,
                     () => version == Volatile.Read(ref _version) && Current());
-                if (version != _version || !Current() || !Coordinator.IsBeforeRunSustainedSpellCurrent(_frame, false)) return;
-                _message = PlayerFeedback(result.Message);
-                await ReloadAsync(token);
+                await ShowResolutionAsync(result, version, token);
             }, container: checkActions);
             _body.Add(checkActions);
             // A recovered terminal needs only an exact lookup and saved-runner
@@ -181,9 +194,7 @@ public sealed class Sr5BeforeRunSustainedSpellsPage : NativePageBase
                 long version = _version;
                 var result = await Coordinator.CancelBeforeRunSustainedSpellAsync(_frame, token,
                     () => version == Volatile.Read(ref _version) && Current());
-                if (version != _version || !Current() || !Coordinator.IsBeforeRunSustainedSpellCurrent(_frame, false)) return;
-                _message = PlayerFeedback(result.Message);
-                await ReloadAsync(token);
+                await ShowResolutionAsync(result, version, token);
             }, container: cancelActions);
             _body.Add(cancelActions);
             return;
@@ -269,10 +280,10 @@ public sealed class Sr5BeforeRunSustainedSpellsPage : NativePageBase
             }
             AddButton(Get("Sr5SustainedReload", "Reload saved spell state"), "sustained5111-reload", async token =>
             {
-                _message = null;
+                if (!_resolved) _message = null;
                 Refresh();
                 await ReloadAsync(token);
-            }, container: recovery);
+            }, container: recovery, reloadOnly: true);
             _body.Add(recovery);
             return;
         }
@@ -301,9 +312,7 @@ public sealed class Sr5BeforeRunSustainedSpellsPage : NativePageBase
                 long version = _version;
                 var result = await Coordinator.CommitBeforeRunSustainedSpellAsync(_frame, review, token,
                     () => version == Volatile.Read(ref _version) && Current());
-                if (version != _version || !Current() || !Coordinator.IsBeforeRunSustainedSpellCurrent(_frame, false)) return;
-                _message = PlayerFeedback(result.Message);
-                await ReloadAsync(token);
+                await ShowResolutionAsync(result, version, token);
             }, primary: true, container: actions);
             AddButton(Get("Sr5SustainedCancelReview", "Cancel review · back to editing"), "sustained5111-cancel-review", _ => { _review = null; return Task.CompletedTask; }, container: actions);
             _body.Add(actions);
@@ -392,6 +401,7 @@ public sealed class Sr5BeforeRunSustainedSpellsPage : NativePageBase
     private static string PlayerFeedback(string message)
         => message switch
         {
+            DetailsUnavailable => Get("Sr5SustainedReadFailed", "Saved spell details could not be loaded. Reopen or reload before reviewing or saving."),
             "Core cannot load sustained spell registration for this saved runner." => Get("Sr5SustainedLoadUnavailable", "This runner's saved spells could not be loaded. Reload before reviewing or saving."),
             "The runner changed. Reopen and review before confirming." => Get("Sr5SustainedRunnerChanged", "The runner changed. Reopen this page and review before confirming."),
             "The saved runner or rules changed. Reopen and prepare a fresh preview." => Get("Sr5SustainedRulesChanged", "The saved runner or rules changed. Reopen this page and review again before saving."),
@@ -400,7 +410,7 @@ public sealed class Sr5BeforeRunSustainedSpellsPage : NativePageBase
             "The original outcome is unavailable. Keep the retained operation and check again." or "The original registration is unresolved. Check again; do not submit it again." => Get("Sr5SustainedOutcomeUnknown", "The original result is not available yet. Keep the pending action and check again; do not repeat it."),
             "Original registration cancelled: Core confirms it was not applied. You can leave or prepare another registration." => Get("Sr5SustainedOriginalCancelled", "The original action was cancelled and was not applied. You can leave or review another spell."),
             "Registration saved. Reopen the original runner to refresh; do not reapply." or "Registration saved. Reopen the original runner to refresh its saved revision." or "Registration saved. Reopen the original runner to refresh." => Get("Sr5SustainedSavedReopen", "Saved. Reopen the original runner to see the saved result; do not apply it again."),
-            "Sustained spell registration saved and reloaded from Core." or "Sustained spell registration saved." => Get("Sr5SustainedSaved", "Spell saved and reloaded."),
+            "Sustained spell registration saved and reloaded from Core." or "Sustained spell registration saved." => Get("Sr5SustainedSaved", "Spell saved."),
             "The sustained spell journal is unreadable. Preserve it for recovery." => Get("Sr5SustainedJournalUnreadable", "The record of pending spell actions cannot be read. Keep the saved files for recovery; do not start another save."),
             "Another Career operation retains mutation custody." => Get("Sr5SustainedOtherOperation", "Another Career action is still pending. Resolve its original result before saving this spell."),
             "The original registration journal changed." or "Registration custody changed; preserve the original operation." => Get("Sr5SustainedJournalChanged", "The pending action record changed. Reopen the original runner and check its result before continuing."),
@@ -460,6 +470,26 @@ public sealed class Sr5BeforeRunSustainedSpellsPage : NativePageBase
         SemanticProperties.SetHeadingLevel(heading, SemanticHeadingLevel.Level2);
         return heading;
     }
+    private async Task ShowResolutionAsync(Sr5BeforeRunSustainedSpellResolution result, long version, CancellationToken token)
+    {
+        if (!CanDisplayOutcome(version)) return;
+        _message = PlayerFeedback(result.Message);
+        _resolved = result.Resolved;
+        if (_resolved)
+        {
+            // A terminal receipt settles the command, even when the subsequent catalog read fails.
+            // Retire the old controls and rebind only to this activation's saved selection.
+            if (Coordinator.CaptureBeforeRunEntry() is { } entry && entry.Owner == _frame.Owner
+                && entry.Runner.SameSelection(_frame.Selection))
+                _frame = new(entry.Owner, entry.Runner);
+            else
+                _frame = _frame with { Retained = null };
+            FailRead();
+            Refresh();
+        }
+        await ReloadAsync(token);
+    }
+
     private async Task ReloadAsync(CancellationToken token)
     {
         long version = _version;
@@ -482,10 +512,10 @@ public sealed class Sr5BeforeRunSustainedSpellsPage : NativePageBase
         _review = null;
         _qualityRecovery = null;
         _mechanicsBoundary = null;
-        _frame = _frame with { Catalog = null, Blocker = Get("Sr5SustainedReadFailed", "Saved spell details could not be loaded. Reopen or reload before reviewing or saving.") };
+        _frame = _frame with { Catalog = null, Blocker = DetailsUnavailable };
     }
     private void AddButton(string title, string id, Func<CancellationToken, Task> action,
-        bool primary = false, VerticalStackLayout? container = null)
+        bool primary = false, VerticalStackLayout? container = null, bool reloadOnly = false)
     {
         var button = primary ? NativeTheme.PrimaryButton(title) : NativeTheme.SecondaryButton(title);
         button.AutomationId = id;
@@ -494,6 +524,11 @@ public sealed class Sr5BeforeRunSustainedSpellsPage : NativePageBase
         button.Clicked += async (_, _) =>
         {
             if (_working || !CanDisplay(version)) return;
+            if (_resolved && !reloadOnly)
+            {
+                _resolved = false;
+                _message = null;
+            }
             _working = true;
             using var work = CancellationTokenSource.CreateLinkedTokenSource(PageToken);
             _workLifetime = work;
@@ -507,7 +542,7 @@ public sealed class Sr5BeforeRunSustainedSpellsPage : NativePageBase
                 if (CanDisplayOutcome(version))
                 {
                     _review = null;
-                    _message = Get("Sr5SustainedWaitCancelled", "Waiting cancelled. Check any retained original action before starting another.");
+                    if (!_resolved) _message = Get("Sr5SustainedWaitCancelled", "Waiting cancelled. Check any retained original action before starting another.");
                     // Do not immediately queue another Core read behind cancelled
                     // work. Reload explicitly inspects retained custody before it
                     // can expose another preview, including after a late commit.
@@ -518,7 +553,7 @@ public sealed class Sr5BeforeRunSustainedSpellsPage : NativePageBase
             {
                 if (CanDisplayOutcome(version))
                 {
-                    _message = Get("Sr5SustainedActionFailed", "The spell could not be reviewed, saved or checked. Reload and check any original action before reviewing again.");
+                    if (!_resolved) _message = Get("Sr5SustainedActionFailed", "The spell could not be reviewed, saved or checked. Reload and check any original action before reviewing again.");
                     // An explicit reload gets its own cancellable wait and checks the journal first.
                     FailRead();
                 }
