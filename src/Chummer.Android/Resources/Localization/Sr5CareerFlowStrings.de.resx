@@ -1037,6 +1037,9 @@ Vorschau: {3}…</value></data>
   <data name="Change preview" xml:space="preserve"><value>Vorschau ändern</value></data>
   <data name="Save change" xml:space="preserve"><value>Änderung speichern</value></data>
   <data name="Calendar change saved." xml:space="preserve"><value>Kalenderänderung gespeichert.</value></data>
+  <data name="{0} · Week {1} added" xml:space="preserve"><value>{0} · Woche {1} hinzugefügt</value></data>
+  <data name="{0} · Week {1} edited" xml:space="preserve"><value>{0} · Woche {1} bearbeitet</value></data>
+  <data name="{0} · Week {1} deleted" xml:space="preserve"><value>{0} · Woche {1} gelöscht</value></data>
   <data name="{0} · Week {1}" xml:space="preserve"><value>{0} · Woche {1}</value></data>
   <data name="No notes" xml:space="preserve"><value>Keine Notizen</value></data>
   <data name="Notes color: {0}" xml:space="preserve"><value>Notizfarbe: {0}</value></data>

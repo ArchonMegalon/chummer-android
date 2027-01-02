@@ -75,8 +75,17 @@ internal static partial class AfterRunAuthorityHarness
                 await ui.DrainDispatchedAsyncVoidAsync();
             }
 
+            void RequireWeekReceipt(string expected)
+            {
+                var week = MinimalVisible(page!).OfType<Label>()
+                    .Single(x => x.AutomationId == "sr5-downtime-calendar-receipt-week");
+                Require(week.Text == expected, "The calendar receipt lost the reviewed action or date.");
+            }
+
             void RequireReview()
             {
+                Require(!MinimalVisible(page!).Any(x => x.AutomationId == "sr5-downtime-calendar-receipt-week"),
+                    "A calendar preview displayed a saved week receipt.");
                 Require(!MinimalVisible(page!).Any(x => x is Entry or Microsoft.Maui.Controls.Editor or Picker),
                     "Review still exposes editable inputs that are not the confirmed preview.");
                 Require(!CalendarField<Entry>(page!, "_week").IsEnabled
@@ -154,8 +163,11 @@ internal static partial class AfterRunAuthorityHarness
                 Require(MinimalVisible(page!).OfType<Label>().Count(x => x.Text == "Calendar change saved.") == 1
                     && !MinimalVisible(page!).Any(x => x is Entry or Microsoft.Maui.Controls.Editor or Picker),
                     "Success duplicates receipts or leaves the old form interactive.");
+                RequireWeekReceipt("2078 · Week 14 added");
 
                 await ClickAsync("sr5-downtime-calendar-clear-applied");
+                Require(CalendarField<Label>(page!, "_receiptWeek").Text == string.Empty,
+                    "Clearing a calendar receipt left its previous date on the page.");
                 CalendarField<Picker>(page!, "_operation").SelectedIndex = 1;
                 Require(CalendarField<Picker>(page!, "_weekPicker").Items[0] == "2078 · Week 14",
                     "Week choice exposes GUIDs instead of a readable date.");
@@ -175,6 +187,8 @@ internal static partial class AfterRunAuthorityHarness
                 editor = await runtime.Coordinator.PrepareCareerCalendarEditAsync();
                 Require(edited.ContentRevision == added.ContentRevision + 1 && editor!.Weeks.Single().Notes == "A quiet week.",
                     "Typed week selection saved the wrong notes or duplicated the change.");
+                RequireWeekReceipt("2078 · Week 14 edited");
+                Require(!MinimalVisibleText(page!).Contains("A quiet week."), "Calendar notes leaked into the receipt.");
 
                 await ClickAsync("sr5-downtime-calendar-clear-applied");
                 CalendarField<Picker>(page!, "_operation").SelectedIndex = 2;
@@ -192,7 +206,9 @@ internal static partial class AfterRunAuthorityHarness
                 editor = await runtime.Coordinator.PrepareCareerCalendarEditAsync();
                 Require(deleted.ContentRevision == edited.ContentRevision + 1 && editor!.Weeks.Count == 0,
                     "Reconfirmed delete did not remove exactly the reviewed week.");
+                RequireWeekReceipt("2078 · Week 14 deleted");
                 await OpenAsync();
+                RequireWeekReceipt("2078 · Week 14 deleted");
                 MinimalRequireNoMachineValues(page!);
                 Require(MinimalVisible(page!).OfType<Button>().Single().AutomationId == "sr5-downtime-calendar-clear-applied",
                     "Applied receipt reopen offers another save or an editable form.");
