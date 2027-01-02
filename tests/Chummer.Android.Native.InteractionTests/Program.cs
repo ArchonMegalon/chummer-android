@@ -6556,6 +6556,18 @@ if (args.Length == 3 && args[0] == "--before-run-contacts-cloned-local")
             var results = (VerticalStackLayout)choices.Children.OfType<ScrollView>().Single().Content!;
             var card = results.Children.OfType<Border>().Single();
             var select = ((Grid)card.Content!).Children.OfType<Button>().Single();
+            // The retained control was drawn against Editing. A different page
+            // can since have put the same draft into a pending confirmation.
+            Sr5CareerVehicleWorkshopCheckpoint? applying = null;
+            var store = (ISr5CareerVehicleWorkshopCheckpointStore)fixture;
+            if (change == "applying")
+            {
+                var review = fixture.Coordinator.ReviewCareerVehicleWorkshop();
+                Require(review.CanConfirm && review.Checkpoint?.Command is not null,
+                    "The pending checkpoint must contain a real reviewed command.");
+                applying = review.Checkpoint! with { Phase = Sr5CareerVehicleWorkshopPhase.Applying, Receipt = null };
+                store.Write(applying);
+            }
             int writes = fixture.CheckpointWrites;
             int reader = uiThread;
             fixture.BeforeRead = () =>
@@ -6571,13 +6583,14 @@ if (args.Length == 3 && args[0] == "--before-run-contacts-cloned-local")
             Require(reader != uiThread && progress.IsVisible && progress.IsRunning && !choices.IsEnabled
                 && fixture.CheckpointWrites == writes, "Check the chassis in the background before changing the draft.");
             if (change == "depart") ResourcesDisclosureLifecycle(page, "OnDisappearing");
-            else if (change != "none") fixture.Change(change);
+            else if (change is "workspace" or "revision") fixture.Change(change);
             release.TrySetResult();
             await pending.WaitAsync(TimeSpan.FromSeconds(10));
             pending = null;
             await page.JoinPageWorkAsync().WaitAsync(TimeSpan.FromSeconds(10));
             Require(!progress.IsVisible && !progress.IsRunning && choices.IsEnabled
                 && fixture.CheckpointWrites == writes + (change == "none" ? 1 : 0)
+                && (applying is null || ReferenceEquals(store.Read(applying.WorkspaceId), applying))
                 && ReferenceEquals(navigation.CurrentPage, change == "none" ? root : page)
                 && fixture.Commits == 0 && fixture.RecoverCalls == 0 && fixture.WorkspaceWrites == 0
                 && alerts.Messages.Count == 0,
@@ -6596,7 +6609,7 @@ if (args.Length == 3 && args[0] == "--before-run-contacts-cloned-local")
         using var ui = new AfterRunAuthorityHarness.IssuedPageUiContext();
         await ui.RunAsync(async () =>
         {
-            foreach (string change in new[] { "depart", "workspace", "revision", "none" })
+            foreach (string change in new[] { "depart", "workspace", "revision", "applying", "none" })
                 await CheckChassisSelectionAsync(ui, change);
 
             foreach (string change in new[] { "depart", "workspace" })
