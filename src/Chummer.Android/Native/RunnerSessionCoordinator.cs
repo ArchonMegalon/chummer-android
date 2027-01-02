@@ -1075,11 +1075,16 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
         => WithWorkspaceActivationGateAsync(
             () => Task.Run(() => ReadCareerVehicleWorkshop(entry, token), token), token);
 
+    internal Task<Sr5CareerVehicleWorkshopSnapshot> CheckCareerVehicleSelectionAsync(
+        CareerSocialEntry entry, CancellationToken token)
+        => WithWorkspaceActivationGateAsync(
+            () => Task.Run(() => ReadCareerVehicleWorkshop(entry, token, selectionOnly: true), token), token);
+
     public Sr5CareerVehicleWorkshopSnapshot LoadCareerVehicleWorkshop()
         => ReadCareerVehicleWorkshop(CaptureCareerSocialEntry(), CancellationToken.None);
 
     private Sr5CareerVehicleWorkshopSnapshot ReadCareerVehicleWorkshop(
-        CareerSocialEntry? entry, CancellationToken token)
+        CareerSocialEntry? entry, CancellationToken token, bool selectionOnly = false)
     {
         token.ThrowIfCancellationRequested();
         if (_careerVehicleWorkshopService is null
@@ -1109,7 +1114,9 @@ public sealed partial class RunnerSessionCoordinator : IDisposable
                 // Load may reconcile a durable checkpoint. Once entered, keep the
                 // original lease and activation gate until reconciliation finishes.
                 token.ThrowIfCancellationRequested();
-                var snapshot = _careerVehicleWorkshopService.Load(workspaceId);
+                var snapshot = selectionOnly
+                    ? _careerVehicleWorkshopService.ReadSelection(workspaceId)
+                    : _careerVehicleWorkshopService.Load(workspaceId);
                 token.ThrowIfCancellationRequested();
                 if (!IsCareerSocialEntryCurrent(entry) || !IsCareerGearSaleIdentityCurrent(entry))
                     return Sr5CareerVehicleWorkshopSnapshot.Blocked(

@@ -6378,12 +6378,21 @@ if (args.Length == 3 && args[0] == "--before-run-contacts-cloned-local")
         }
         public CharacterVehicleWorkshopCommitResult Undo(string xml, long revision, CharacterVehicleWorkshopCatalog catalog,
             CharacterVehicleWorkshopUndoCommand command) => throw new InvalidOperationException("Unexpected Undo.");
+        public Action? BeforeRead { get; set; }
         public Sr5CareerVehicleWorkshopWorkspaceSnapshot? Read(CharacterWorkspaceId id)
-            => id == _workspace ? new(id, _revision, _revision, new WorkspaceDocument(_xml, RulesetDefaults.Sr5)) : null;
+        {
+            BeforeRead?.Invoke();
+            return id == _workspace ? new(id, _revision, _revision, new WorkspaceDocument(_xml, RulesetDefaults.Sr5)) : null;
+        }
         public Sr5CareerVehicleWorkshopWorkspaceWriteResult ReplaceAndCheckpoint(Sr5CareerVehicleWorkshopWorkspaceSnapshot expected, string xml)
         { WorkspaceWrites++; _xml = xml; _revision++; return new(true, false, _revision, _revision, ""); }
         Sr5CareerVehicleWorkshopCheckpoint? ISr5CareerVehicleWorkshopCheckpointStore.Read(CharacterWorkspaceId id) => _checkpoint;
-        public void Write(Sr5CareerVehicleWorkshopCheckpoint checkpoint) => _checkpoint = checkpoint;
+        public int CheckpointWrites { get; private set; }
+        public void Write(Sr5CareerVehicleWorkshopCheckpoint checkpoint)
+        {
+            CheckpointWrites++;
+            _checkpoint = checkpoint;
+        }
         public void Clear(CharacterWorkspaceId id) => throw new InvalidOperationException("Unexpected receipt clear.");
         public void Dispose() { Coordinator.Dispose(); _setPreferences.Invoke(null, [_prior]); }
     }
@@ -6517,11 +6526,79 @@ if (args.Length == 3 && args[0] == "--before-run-contacts-cloned-local")
         return page;
     }
 
+    private static async Task CheckChassisSelectionAsync(
+        AfterRunAuthorityHarness.IssuedPageUiContext ui, string change)
+    {
+        using var fixture = new VehicleOrdinaryConfirmationFixture();
+        typeof(RunnerSessionCoordinator).GetField("_initialized",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+            .SetValue(fixture.Coordinator, true);
+        var page = new Sr5CareerVehicleChassisPage(fixture.Coordinator);
+        var root = new ContentPage();
+        var navigation = new NavigationPage(root);
+        await navigation.PushAsync(page, animated: false);
+        var window = new Window(navigation);
+        using var alerts = new AfterRunAuthorityHarness.IssuedPageAlerts(page, window);
+        await alerts.PreflightAsync();
+        alerts.Messages.Clear();
+        var entered = NewSignal();
+        var release = NewSignal();
+        int uiThread = Environment.CurrentManagedThreadId;
+        Task? pending = null;
+        try
+        {
+            await ui.BeginAsyncVoid(() => ResourcesDisclosureLifecycle(page, "OnAppearing"))
+                .WaitAsync(TimeSpan.FromSeconds(10));
+            await page.JoinPageWorkAsync().WaitAsync(TimeSpan.FromSeconds(10));
+            var host = (Grid)page.Content!;
+            var progress = host.Children.OfType<ActivityIndicator>().Single();
+            var choices = host.Children.OfType<Grid>().Single();
+            var results = (VerticalStackLayout)choices.Children.OfType<ScrollView>().Single().Content!;
+            var card = results.Children.OfType<Border>().Single();
+            var select = ((Grid)card.Content!).Children.OfType<Button>().Single();
+            int writes = fixture.CheckpointWrites;
+            int reader = uiThread;
+            fixture.BeforeRead = () =>
+            {
+                fixture.BeforeRead = null;
+                reader = Environment.CurrentManagedThreadId;
+                entered.TrySetResult();
+                if (reader != uiThread && !release.Task.Wait(TimeSpan.FromSeconds(10)))
+                    throw new TimeoutException("Timed out waiting for the chassis picker dispatcher.");
+            };
+            pending = ui.BeginAsyncVoid(() => ((IButtonController)select).SendClicked());
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            Require(reader != uiThread && progress.IsVisible && progress.IsRunning && !choices.IsEnabled
+                && fixture.CheckpointWrites == writes, "Check the chassis in the background before changing the draft.");
+            if (change == "depart") ResourcesDisclosureLifecycle(page, "OnDisappearing");
+            else if (change != "none") fixture.Change(change);
+            release.TrySetResult();
+            await pending.WaitAsync(TimeSpan.FromSeconds(10));
+            pending = null;
+            await page.JoinPageWorkAsync().WaitAsync(TimeSpan.FromSeconds(10));
+            Require(!progress.IsVisible && !progress.IsRunning && choices.IsEnabled
+                && fixture.CheckpointWrites == writes + (change == "none" ? 1 : 0)
+                && ReferenceEquals(navigation.CurrentPage, change == "none" ? root : page)
+                && fixture.Commits == 0 && fixture.RecoverCalls == 0 && fixture.WorkspaceWrites == 0
+                && alerts.Messages.Count == 0,
+                $"Only a current chassis selection can update a draft and navigate back ({change}).");
+        }
+        finally
+        {
+            release.TrySetResult();
+            if (pending is not null) await pending.WaitAsync(TimeSpan.FromSeconds(10));
+            ResourcesDisclosureLifecycle(page, "OnDisappearing");
+        }
+    }
+
     private static async Task VehicleWorkshopPresenterRecoveryPageAsync()
     {
         using var ui = new AfterRunAuthorityHarness.IssuedPageUiContext();
         await ui.RunAsync(async () =>
         {
+            foreach (string change in new[] { "depart", "workspace", "revision", "none" })
+                await CheckChassisSelectionAsync(ui, change);
+
             foreach (string change in new[] { "depart", "workspace" })
             {
                 using var fixture = new VehiclePresenterRecoveryFixture();

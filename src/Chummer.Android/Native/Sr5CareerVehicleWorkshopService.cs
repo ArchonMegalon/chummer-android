@@ -58,21 +58,35 @@ public sealed class Sr5CareerVehicleWorkshopService(
                 { Notice = Sr5CareerVehicleWorkshopNotices.ConfirmationExpired };
             if (!displayed.CanEditSelection)
                 return Expired();
-            LiveAuthority live;
-            try { live = RequireLiveAuthority(displayed.WorkspaceId); }
-            catch (InvalidOperationException) { return Expired(); }
-            // Read without LoadLocked: a stale picker must neither rebind a draft
-            // nor recover a purchase before its displayed inputs are validated.
-            var saved = checkpoints.Read(displayed.WorkspaceId);
-            if (!live.Preparation.Exact
-                || saved is not { Phase: Sr5CareerVehicleWorkshopPhase.Editing }
-                || !saved.BelongsTo(displayed.WorkspaceId) || !saved.Matches(live.Preparation))
+            var current = ReadSelectionLocked(displayed.WorkspaceId);
+            if (current is null)
                 return Expired();
-            var current = Snapshot(displayed.WorkspaceId, live.Preparation, saved, string.Empty);
             if (!displayed.IsCurrentEditableSelection(current))
                 return current with { Notice = Sr5CareerVehicleWorkshopNotices.ConfirmationExpired };
             return UpdateSelectionLocked(current, selection);
         }
+    }
+
+    // A delayed tap must never initiate recovery or create, prune or rebind a
+    // checkpoint. Only an ordinary page load may perform those transitions.
+    internal Sr5CareerVehicleWorkshopSnapshot ReadSelection(CharacterWorkspaceId workspaceId)
+    {
+        lock (_gate)
+            return ReadSelectionLocked(workspaceId) ?? Sr5CareerVehicleWorkshopSnapshot.Blocked(
+                workspaceId, CharacterVehicleWorkshopBlockers.StaleRevision);
+    }
+
+    private Sr5CareerVehicleWorkshopSnapshot? ReadSelectionLocked(CharacterWorkspaceId workspaceId)
+    {
+        LiveAuthority live;
+        try { live = RequireLiveAuthority(workspaceId); }
+        catch (InvalidOperationException) { return null; }
+        var saved = checkpoints.Read(workspaceId);
+        if (!live.Preparation.Exact
+            || saved is not { Phase: Sr5CareerVehicleWorkshopPhase.Editing }
+            || !saved.BelongsTo(workspaceId) || !saved.Matches(live.Preparation))
+            return null;
+        return Snapshot(workspaceId, live.Preparation, saved, string.Empty);
     }
 
     private Sr5CareerVehicleWorkshopSnapshot UpdateSelectionLocked(
