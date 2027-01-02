@@ -18,7 +18,8 @@ internal static partial class AfterRunAuthorityHarness
         await RunContinuationMalformedRowsAsync();
         await RunContinuationConflictAndUnknownAsync();
         await RunContinuationDenialFeedbackAsync();
-        await RunContinuationDeniedOriginalRecoveryAsync();
+        await RunContinuationDeniedOriginalRecoveryAsync(cancelPreparedSignature: false);
+        await RunContinuationDeniedOriginalRecoveryAsync(cancelPreparedSignature: true);
         await RunContinuationOwnerWaitsAsync();
         await RunContinuationBoundsAsync();
         await RunRunnerGrantsReviewAsync();
@@ -719,7 +720,7 @@ internal static partial class AfterRunAuthorityHarness
         Console.WriteLine("PASS generic continuation denial feedback, unchanged write refusal, explicit unavailability and exact 401 grant rejection");
     }
 
-    private static async Task RunContinuationDeniedOriginalRecoveryAsync()
+    private static async Task RunContinuationDeniedOriginalRecoveryAsync(bool cancelPreparedSignature)
     {
         using var fixture = new ContinuationAccountFixture();
         var directory = Directory.CreateTempSubdirectory("continuation-denial-recovery-");
@@ -737,12 +738,42 @@ internal static partial class AfterRunAuthorityHarness
                 [typeof(WorkspaceContinuationExport), typeof(WorkspaceRuleEnvironmentTransfer)], null)!.Invoke(null, [full, null])!;
             // Admit the original through the same durable journal used by roaming.
             object pending = journal.GetType().GetMethod("BeginRoamingWrite", BindingFlags.Instance | BindingFlags.NonPublic)!
-                .Invoke(journal, [owner, full.Snapshot.Workspace.Id, submitted, null, null, null, ReadOnlyMemory<byte>.Empty])!;
+                .Invoke(journal, [owner, full.Snapshot.Workspace.Id, submitted, null, null,
+                    cancelPreparedSignature ? full : null, ReadOnlyMemory<byte>.Empty])!;
             Guid operation = (Guid)pending.GetType().GetProperty("OperationId")!.GetValue(pending)!;
-            fixture.UpsertResponse = _ => ContinuationGatewayDenial();
+            bool Dispatched() => (bool)journal.GetType().GetMethod("OriginalWasDispatched", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .Invoke(journal, [owner, operation])!;
+            object? Original() => journal.GetType().GetMethod("ReadOriginalPublication", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .Invoke(journal, [owner, full.Snapshot.Workspace.Id, operation]);
+            bool fencedOnSend = false;
+            fixture.UpsertResponse = _ =>
+            {
+                fencedOnSend = Dispatched();
+                return ContinuationGatewayDenial();
+            };
             int requests = fixture.ContinuationRequests;
-            var first = await fixture.Transport.PublishOriginalContinuationAsync(owner, operation, full, null, ReadOnlyMemory<byte>.Empty, 0, null);
-            Require(first.Outcome == AndroidWorkspaceContinuationWriteOutcome.Unauthorized && first.UnknownRemoteOutcome
+            AndroidWorkspaceContinuationWriteResult first;
+            if (cancelPreparedSignature)
+            {
+                using var cancellation = new CancellationTokenSource();
+                fixture.Keys.BeforeRelease = () =>
+                {
+                    fixture.Keys.BeforeRelease = null;
+                    cancellation.Cancel();
+                    return Task.CompletedTask;
+                };
+                var stopped = await fixture.Transport.PublishOriginalContinuationAsync(owner, operation, full, null,
+                    ReadOnlyMemory<byte>.Empty, 0, null, cancellation.Token);
+                var retained = Original();
+                Require(cancellation.IsCancellationRequested && stopped.Outcome == AndroidWorkspaceContinuationWriteOutcome.Unavailable
+                    && !stopped.UnknownRemoteOutcome && !stopped.DefinitivePublicationRefusal
+                    && retained is not null && !Dispatched() && fixture.ContinuationRequests == requests,
+                    "Cancelling a prepared signature lost the original or marked an unsent request as dispatched.");
+                first = await fixture.Transport.RecoverOriginalContinuationAsync(owner, full.Snapshot.Workspace.Id, operation);
+                Require(Equals(retained, Original()), "Resuming a cancelled signature replaced the retained request.");
+            }
+            else first = await fixture.Transport.PublishOriginalContinuationAsync(owner, operation, full, null, ReadOnlyMemory<byte>.Empty, 0, null);
+            Require(fencedOnSend && first.Outcome == AndroidWorkspaceContinuationWriteOutcome.Unauthorized && first.UnknownRemoteOutcome
                 && first.OriginalOperationId is null && !first.DefinitivePublicationRefusal
                 && fixture.ContinuationRequests == requests + 1
                 && fixture.LastContinuationPath!.EndsWith("/publications/publish", StringComparison.Ordinal),
@@ -764,10 +795,15 @@ internal static partial class AfterRunAuthorityHarness
                 && Custody() == custody && fixture.Account.Snapshot.IsLinked && fixture.Owner.Capture() == owner,
                 "Denied reconciliation replayed a publication, changed its exact custody, or invalidated the account.");
             var repeated = await fixture.Transport.PublishOriginalContinuationAsync(owner, operation, full, null, ReadOnlyMemory<byte>.Empty, 0, null);
-            Require(repeated.Outcome == AndroidWorkspaceContinuationWriteOutcome.Unavailable && repeated.UnknownRemoteOutcome
-                && fixture.ContinuationRequests == requests + 2 && Custody() == custody,
+            bool safeRepeat = cancelPreparedSignature
+                ? repeated.Outcome == AndroidWorkspaceContinuationWriteOutcome.Unauthorized && fixture.ContinuationRequests == requests + 3
+                    && fixture.LastContinuationPath!.EndsWith("/publications/recover", StringComparison.Ordinal)
+                : repeated.Outcome == AndroidWorkspaceContinuationWriteOutcome.Unavailable && fixture.ContinuationRequests == requests + 2;
+            Require(safeRepeat && repeated.UnknownRemoteOutcome && Custody() == custody,
                 "A denied uncertain original was dispatched again or lost its durable no-replay fence.");
-            Console.WriteLine("PASS denied original publication/recovery retains exact custody and never republishes");
+            Console.WriteLine(cancelPreparedSignature
+                ? "PASS cancelled prepared signature keeps original unsent until proof release then permits lookup only"
+                : "PASS denied original publication/recovery retains exact custody and never republishes");
         }
         finally { directory.Delete(recursive: true); }
     }
