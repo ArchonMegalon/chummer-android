@@ -1236,7 +1236,20 @@ internal static partial class AfterRunAuthorityHarness
             var authority = CareerPageField<ISr5CareerReviewedCheckpointAuthority>(receiptPage, "_checkpointAuthority");
             Require(applied.Length != 0 && checkpoint.Phase == Sr5CareerCheckpointPhase.Applied
                 && authority.OwnsCurrentRunner(checkpoint), "SETUP: receipt must own its saved Applied checkpoint.");
+            var receiptBody = (VerticalStackLayout)((ScrollView)receiptPage.Content!).Content!;
+            var summary = receiptBody.Children.OfType<View>().Single(x =>
+                x.AutomationId == "sr5-career-active-skill-receipt-summary");
+            var details = receiptBody.Children.OfType<VerticalStackLayout>().Single(x =>
+                x.AutomationId == "sr5-career-active-skill-receipt-details");
+            ((IButtonController)MinimalVisible(details).OfType<Button>().Single()).SendClicked();
+            string skillId = skill.Identity.SkillId.ToString("D");
+            Require(summary.IsVisible && details.IsVisible && MinimalVisibleText(receiptPage).Contains(skillId),
+                "SETUP: open the saved skill details before leaving.");
             IssuedPageLifecycle(receiptPage, "OnDisappearing");
+            Require(!summary.IsVisible && !details.IsVisible && !next.IsEnabled
+                && !MinimalVisibleText(receiptPage).Contains(skillId)
+                && !MinimalVisibleText(receiptPage).Contains("Computer"),
+                "Leaving the active skill receipt exposed private summary or expanded technical details.");
             await recovery.PopToRootAsync(false);
             await WithCareerAppDataAsync(runtime.StateDirectory,
                 () => JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)next).SendClicked())));
@@ -1246,7 +1259,9 @@ internal static partial class AfterRunAuthorityHarness
             RequireSameRewardDocument(saved, store.Get(runtime.Id).Value!);
             await recovery.PushAsync(receiptPage, false);
             await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(receiptPage, "OnAppearing")));
-            Require(next.IsEnabled, "Returning to the receipt disabled Continue.");
+            Require(next.IsEnabled && summary.IsVisible && details.IsVisible
+                && MinimalVisibleText(receiptPage).Contains("Computer"),
+                "Returning to the owned receipt did not restore the saved skill and Continue.");
             // Continue checks for a linked Downtime plan before clearing the receipt.
             // Use the real store under this test runner's private directory.
             await WithCareerAppDataAsync(runtime.StateDirectory,
@@ -1670,12 +1685,22 @@ internal static partial class AfterRunAuthorityHarness
             groupAuthority, appliedStore, groupCheckpointAuthority);
         var acknowledge = MinimalVisible(issuedReceipt).OfType<Button>().Single(
             x => x.AutomationId == "sr5-career-skill-group-receipt-acknowledge");
+        var groupBody = (VerticalStackLayout)((ScrollView)issuedReceipt.Content!).Content!;
+        var groupSummary = groupBody.Children.OfType<View>().Single(x =>
+            x.AutomationId == "sr5-career-skill-group-receipt-summary");
+        Require(groupSummary.IsVisible && MinimalVisibleText(issuedReceipt).Contains("Close Combat"),
+            "SETUP: the issuing runner must see the skill group.");
         var appliedCas = Sr5CareerSkillGroupCheckpointCas.From(groupReceipt);
         Require(acknowledge.IsEnabled && appliedStore.TryRead(out var pendingGroup, out _) && appliedCas.Matches(pendingGroup),
             "The saved group receipt must start as a current, readable Applied checkpoint.");
         ReselectCareerRunner(c);
         typeof(Sr5CareerSkillGroupReceiptPage).GetMethod("Refresh",
             BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(issuedReceipt, null);
+        Require(!groupSummary.IsVisible && !MinimalVisibleText(issuedReceipt).Contains("Close Combat")
+            && !MinimalVisibleText(issuedReceipt).Contains("1 → 2")
+            && !groupBody.Children.OfType<View>().Any(x =>
+                x.AutomationId == "sr5-career-skill-group-receipt-details" && x.IsVisible),
+            "Selecting the same runner again exposed a previous activation's group receipt.");
         Require(!acknowledge.IsEnabled && !appliedStore.TryDeleteApplied(appliedCas, result.Receipt!, out _)
             && receiptBackend.Read() == appliedBytes, "A stale group receipt acknowledged a later activation.");
         var replay = await c.AdvanceCareerSkillGroupAsync(command);

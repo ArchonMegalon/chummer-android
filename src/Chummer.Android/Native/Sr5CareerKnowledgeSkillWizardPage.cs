@@ -992,7 +992,7 @@ public sealed class Sr5CareerKnowledgeSkillReviewPage : NativePageBase
     }
 }
 
-public sealed class Sr5CareerKnowledgeSkillReceiptPage : NativePageBase
+public sealed class Sr5CareerKnowledgeSkillReceiptPage : Sr5CareerSkillReceiptPageBase
 {
     private readonly CharacterCareerKnowledgeSkillAdvanceReceipt _receipt;
     private readonly Sr5CareerKnowledgeSkillCheckpoint _checkpoint;
@@ -1034,41 +1034,28 @@ public sealed class Sr5CareerKnowledgeSkillReceiptPage : NativePageBase
         details.Add(NativeTheme.Metric(Text("Rating"), $"{checkpoint.Draft.Quote.TotalBaseRating} → {checkpoint.Draft.Quote.TotalBaseRating + 1}"));
         details.Add(NativeTheme.Metric(Text("Runner Karma"), $"{receipt.CharacterKarmaBefore} → {receipt.CharacterKarmaAfter}"));
         details.Add(NativeTheme.Metric(Text("Expense"), receipt.ExpenseAmount.ToString(CultureInfo.InvariantCulture)));
-        body.Add(NativeTheme.Card(details));
+        var summary = NativeTheme.Card(details);
+        summary.AutomationId = "sr5-career-knowledge-skill-receipt-summary";
+        body.Add(summary);
         _durability = NativeTheme.Body(string.Empty, NativeTheme.Muted);
         body.Add(_durability);
         Button acknowledge = NativeTheme.PrimaryButton(Text("Continue"));
         var retainTrainingReceipt = Sr5TrainingReceiptRetention.Capture(coordinator,
             (plans, owner, current) => plans.RetainReceipt(owner, current, checkpoint, receipt));
         acknowledge.AutomationId = "sr5-career-knowledge-skill-receipt-acknowledge";
-        acknowledge.Clicked += async (_, _) => await RunAsync(async () =>
-        {
-            long appearance = CaptureAppearanceGeneration();
-            if (!IsCurrentAppearanceGeneration(appearance)) return;
-            var expected = Sr5CareerKnowledgeSkillCheckpointCas.From(_checkpoint);
-            var removed = await Task.Run(() =>
-            {
-                bool success = _store.TryDeleteApplied(expected, _receipt, out var failure, retainTrainingReceipt);
-                return (Success: success, Blocker: failure);
-            });
-            if (!IsCurrentAppearanceGeneration(appearance) || _checkpointAuthority.CurrentOwnerId == Guid.Empty) return;
-            string blocker = removed.Blocker;
-            if (!removed.Success)
-            {
-                await DisplayAlertAsync(Text("Receipt remains pending"), blocker, Text("OK"));
-                return;
-            }
-            await Navigation.PopToRootAsync();
-        });
         body.Add(acknowledge);
-        if (NativeTheme.TechnicalDetailsEnabled)
+        View? technicalDetails = NativeTheme.TechnicalDetailsEnabled ? CreateTechnicalDetails() : null;
+        if (technicalDetails is not null) body.Add(technicalDetails);
+        BindReceipt(summary, technicalDetails, _durability, acknowledge, () =>
         {
-            AddTechnicalDetails();
-        }
+            var expected = Sr5CareerKnowledgeSkillCheckpointCas.From(_checkpoint);
+            bool success = _store.TryDeleteApplied(expected, _receipt, out var failure, retainTrainingReceipt);
+            return (success, failure);
+        });
         Content = new ScrollView { Content = body };
         Refresh();
 
-        void AddTechnicalDetails()
+        View CreateTechnicalDetails()
         {
             VerticalStackLayout technical = new() { Spacing = 8 };
             technical.Add(NativeTheme.Metric(Text("Skill Karma"), $"{receipt.SkillKarmaBefore} → {receipt.SkillKarmaAfter}"));
@@ -1084,11 +1071,13 @@ public sealed class Sr5CareerKnowledgeSkillReceiptPage : NativePageBase
                     receipt.RuleDigest,
                     checkpoint.Draft.OwnerId.ToString("D")),
                 NativeTheme.Muted));
-            body.Add(NativeTheme.TechnicalDetails(technical, "sr5-career-knowledge-skill-receipt-details"));
+            return NativeTheme.TechnicalDetails(technical, "sr5-career-knowledge-skill-receipt-details");
         }
     }
 
-    protected override void Refresh()
+    private protected override bool OwnsReceipt() => _checkpointAuthority.OwnsCurrentRunner(_checkpoint);
+
+    private protected override void RefreshSavedStatus()
     {
         long savedRevision = checked(_checkpoint.Draft.ExpectedContentRevision + 1);
         bool stillExact = Coordinator.State.WorkspaceId == _checkpoint.Draft.WorkspaceId

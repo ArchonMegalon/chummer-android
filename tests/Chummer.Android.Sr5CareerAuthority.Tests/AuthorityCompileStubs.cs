@@ -146,6 +146,7 @@ namespace Chummer.Android.Native
 
     public sealed partial class RunnerSessionCoordinator
     {
+        public event EventHandler? Changed { add { } remove { } }
         internal CharacterOverviewState State { get; } = new();
         internal long RunnerSelectionGeneration { get; set; } = 1;
 

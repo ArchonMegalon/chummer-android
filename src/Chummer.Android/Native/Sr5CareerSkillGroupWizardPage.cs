@@ -878,7 +878,7 @@ public sealed class Sr5CareerSkillGroupReviewPage : NativePageBase
     }
 }
 
-public sealed class Sr5CareerSkillGroupReceiptPage : NativePageBase
+public sealed class Sr5CareerSkillGroupReceiptPage : Sr5CareerSkillReceiptPageBase
 {
     private readonly CharacterCareerSkillGroupAdvanceReceipt _receipt;
     private readonly Sr5CareerSkillGroupCheckpoint _checkpoint;
@@ -886,7 +886,6 @@ public sealed class Sr5CareerSkillGroupReceiptPage : NativePageBase
     private readonly Sr5CareerSkillGroupCheckpointStore _store;
     private readonly ISr5CareerSkillGroupCheckpointAuthority _checkpointAuthority;
     private readonly Label _durability;
-    private readonly Button _acknowledge;
 
     internal Sr5CareerSkillGroupReceiptPage(
         RunnerSessionCoordinator coordinator,
@@ -924,44 +923,22 @@ public sealed class Sr5CareerSkillGroupReceiptPage : NativePageBase
         details.Add(NativeTheme.Metric(Text("Group rating"), $"{receipt.GroupRatingBefore} → {receipt.GroupRatingAfter}"));
         details.Add(NativeTheme.Metric(Text("Runner Karma"), $"{receipt.CharacterKarmaBefore} → {receipt.CharacterKarmaAfter}"));
         details.Add(NativeTheme.Metric(Text("Expense"), receipt.ExpenseAmount.ToString(CultureInfo.InvariantCulture)));
-        body.Add(NativeTheme.Card(details));
+        var summary = NativeTheme.Card(details);
+        summary.AutomationId = "sr5-career-skill-group-receipt-summary";
+        body.Add(summary);
         _durability = NativeTheme.Body(string.Empty, NativeTheme.Muted);
         body.Add(_durability);
-        _acknowledge = NativeTheme.PrimaryButton(Text("Continue"));
-        _acknowledge.AutomationId = "sr5-career-skill-group-receipt-acknowledge";
-        _acknowledge.Clicked += async (_, _) =>
+        Button acknowledge = NativeTheme.PrimaryButton(Text("Continue"));
+        acknowledge.AutomationId = "sr5-career-skill-group-receipt-acknowledge";
+        body.Add(acknowledge);
+        View? technicalDetails = NativeTheme.TechnicalDetailsEnabled ? CreateTechnicalDetails() : null;
+        if (technicalDetails is not null) body.Add(technicalDetails);
+        BindReceipt(summary, technicalDetails, _durability, acknowledge, () =>
         {
-            long appearance = CaptureAppearanceGeneration();
-            if (!IsCurrentAppearanceGeneration(appearance)) return;
-            await RunAsync(async () =>
-            {
-                if (!_checkpointAuthority.OwnsCurrentRunner(_checkpoint))
-                {
-                    Refresh();
-                    return;
-                }
-                var removed = await Task.Run(() =>
-                {
-                    bool success = _store.TryDeleteApplied(
-                        Sr5CareerSkillGroupCheckpointCas.From(_checkpoint), _receipt, out var failure);
-                    return (Success: success, Blocker: failure);
-                });
-                if (!IsCurrentAppearanceGeneration(appearance) || !_checkpointAuthority.OwnsCurrentRunner(_checkpoint))
-                    return;
-                string blocker = removed.Blocker;
-                if (!removed.Success)
-                {
-                    await DisplayAlertAsync(Text("Receipt remains pending"), blocker, Text("OK"));
-                    return;
-                }
-                await Navigation.PopToRootAsync();
-            });
-        };
-        body.Add(_acknowledge);
-        if (NativeTheme.TechnicalDetailsEnabled)
-        {
-            AddTechnicalDetails();
-        }
+            var expected = Sr5CareerSkillGroupCheckpointCas.From(_checkpoint);
+            bool success = _store.TryDeleteApplied(expected, _receipt, out var failure);
+            return (success, failure);
+        });
         Button correct = NativeTheme.SecondaryButton(Text("Correct this advancement"));
         correct.AutomationId = "sr5-career-skill-group-receipt-correct";
         correct.IsEnabled = false;
@@ -972,7 +949,7 @@ public sealed class Sr5CareerSkillGroupReceiptPage : NativePageBase
         Content = new ScrollView { Content = body };
         Refresh();
 
-        void AddTechnicalDetails()
+        View CreateTechnicalDetails()
         {
             VerticalStackLayout technical = new() { Spacing = 8 };
             technical.Add(NativeTheme.Metric(Text("Cost rating"), $"{receipt.CostRatingBefore} → {receipt.CostRatingAfter}"));
@@ -991,7 +968,7 @@ public sealed class Sr5CareerSkillGroupReceiptPage : NativePageBase
                     checkpoint.Draft.RuntimeAuthority.RuntimeDigest,
                     checkpoint.Draft.OwnerId.ToString("D")),
                 NativeTheme.Muted));
-            body.Add(NativeTheme.TechnicalDetails(technical, "sr5-career-skill-group-receipt-details"));
+            return NativeTheme.TechnicalDetails(technical, "sr5-career-skill-group-receipt-details");
         }
     }
 
@@ -1043,15 +1020,10 @@ public sealed class Sr5CareerSkillGroupReceiptPage : NativePageBase
         await Navigation.PopToRootAsync();
     }
 
-    protected override void Refresh()
+    private protected override bool OwnsReceipt() => _checkpointAuthority.OwnsCurrentRunner(_checkpoint);
+
+    private protected override void RefreshSavedStatus()
     {
-        _acknowledge.IsEnabled = _checkpointAuthority.OwnsCurrentRunner(_checkpoint);
-        if (!_acknowledge.IsEnabled)
-        {
-            _durability.Text = Text("Reopen the skill-group wizard for the saved runner to check this receipt.");
-            NativeTheme.BindColor(_durability, global::Microsoft.Maui.Controls.Label.TextColorProperty, NativeTheme.Danger);
-            return;
-        }
         long savedRevision = checked(_checkpoint.Draft.ExpectedContentRevision + 1);
         bool stillExact = Coordinator.State.WorkspaceId == _checkpoint.Draft.WorkspaceId
             && Coordinator.State.ContentRevision == savedRevision

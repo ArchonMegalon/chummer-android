@@ -498,6 +498,7 @@ internal static partial class AfterRunAuthorityHarness
     private static async Task KnowledgeRetainedReceiptContinueAsync(IssuedPageUiContext ui)
     {
         foreach (string category in new[] { "Academic", "Language" })
+        foreach (bool changeOwner in new[] { false, true })
         {
             string directory = Path.Combine(Path.GetTempPath(), "chummer-knowledge-receipt-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(directory);
@@ -505,7 +506,7 @@ internal static partial class AfterRunAuthorityHarness
             {
                 // Continue opens the local Downtime receipt archive before acknowledging the checkpoint.
                 await WithCareerAppDataAsync(directory,
-                    () => KnowledgeRetainedReceiptContinueInAppDataAsync(ui, category, directory));
+                    () => KnowledgeRetainedReceiptContinueInAppDataAsync(ui, category, directory, changeOwner));
             }
             finally
             {
@@ -514,7 +515,7 @@ internal static partial class AfterRunAuthorityHarness
         }
     }
 
-    private static async Task KnowledgeRetainedReceiptContinueInAppDataAsync(IssuedPageUiContext ui, string category, string directory)
+    private static async Task KnowledgeRetainedReceiptContinueInAppDataAsync(IssuedPageUiContext ui, string category, string directory, bool changeOwner)
     {
         using var f = new KnowledgeRecoveryFixture(Sr5CareerCheckpointPhase.Applied, category);
         await f.LoadAsync();
@@ -532,13 +533,37 @@ internal static partial class AfterRunAuthorityHarness
                 throw new InvalidOperationException("Unexpected knowledge receipt navigation: " + method);
             });
             f.Depart();
-            f.Admit(receipt);
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            void RefreshReceipt() => typeof(Sr5CareerSkillReceiptPageBase)
+                .GetMethod("Refresh", flags)!.Invoke(receipt, null);
+            async Task AdmitReceiptAsync()
+            {
+                f.Admit(receipt);
+                await (Task)typeof(Sr5CareerSkillReceiptPageBase)
+                    .GetMethod("PrepareForAppearanceRefreshAsync", flags)!
+                    .Invoke(receipt, new object[] { CancellationToken.None })!;
+                RefreshReceipt();
+            }
+            await AdmitReceiptAsync();
+            var body = (VerticalStackLayout)((ScrollView)receipt.Content!).Content!;
+            var summary = body.Children.OfType<View>().Single(x =>
+                x.AutomationId == "sr5-career-knowledge-skill-receipt-summary");
+            Require(summary.IsVisible, "The original account could not see the saved knowledge receipt.");
             var acknowledge = IssuedElements(receipt).OfType<Button>()
                 .Single(button => button.AutomationId == "sr5-career-knowledge-skill-receipt-acknowledge");
             Require(acknowledge.IsVisible && acknowledge.IsEnabled, "The visible knowledge receipt was not admitted.");
             string journal = f.Journal.Payload;
             string character = f.CharacterState;
-            f.Depart(receipt);
+            if (changeOwner)
+            {
+                f.Accounts.Set(new OwnerScope("another-knowledge-owner"));
+                RefreshReceipt();
+            }
+            else f.Depart(receipt);
+            Require(!summary.IsVisible && !acknowledge.IsEnabled
+                && !body.Children.OfType<View>().Any(x =>
+                    x.AutomationId == "sr5-career-knowledge-skill-receipt-details" && x.IsVisible),
+                "A departed or unowned knowledge receipt still exposed its saved values.");
             await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)acknowledge).SendClicked()));
             Require(f.Presenter.Dispatches == 0 && f.Journal.Payload == journal
                 && f.CharacterState == character && pops == 0,
@@ -546,8 +571,9 @@ internal static partial class AfterRunAuthorityHarness
             Require(!Directory.EnumerateFileSystemEntries(directory).Any(),
                 "A retained hidden Continue created local receipt archive files.");
 
-            f.Admit(receipt);
-            Require(acknowledge.IsVisible && acknowledge.IsEnabled,
+            if (changeOwner) return;
+            await AdmitReceiptAsync();
+            Require(summary.IsVisible && acknowledge.IsVisible && acknowledge.IsEnabled,
                 "A hidden Continue callback stranded the returned visible receipt.");
             await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)acknowledge).SendClicked()));
             Require(string.IsNullOrWhiteSpace(f.Journal.Payload) && pops == 1
