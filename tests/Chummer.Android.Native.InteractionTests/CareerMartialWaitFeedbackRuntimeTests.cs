@@ -157,6 +157,7 @@ internal static partial class AfterRunAuthorityHarness
                         // The original callback owns the pump's async-void admission until it settles.
                         ((IButtonController)button).SendClicked();
                         Require(gate.PreviewCalls == 1, "A repeated tap admitted another preview.");
+                        int beforeCancel = gate.ListCalls;
                         if (cancel) ((IButtonController)stop).SendClicked();
                         release.Set();
                         await JoinIssuedPageAsync(waiting);
@@ -168,7 +169,7 @@ internal static partial class AfterRunAuthorityHarness
                         bool hasReview = IssuedElements(page).Any(x => x.AutomationId == "sr5-career-martial-confirm");
                         Require(hasReview == !cancel, "Completion/cancellation did not preserve the preview outcome.");
                         if (cancel)
-                            Require(Find(button.AutomationId!).IsEnabled && gate.CommitCalls == 0
+                            Require(Find(button.AutomationId!).IsEnabled && gate.CommitCalls == 0 && gate.ListCalls == beforeCancel
                                 && !body.Children.OfType<Label>().Any(x => x.AutomationId == "sr5-career-martial-notice"),
                                 "Stopping a martial preview must restore the available choice without an unavailable/error notice or a commit.");
                         if (!cancel) await Click(Find("sr5-career-martial-cancel"));
@@ -357,7 +358,60 @@ internal static partial class AfterRunAuthorityHarness
                         {
                             RequireRecovery();
                             int lookups = gate.LookupCalls;
-                            await Click(Find("sr5-career-martial-recover"));
+                            var recover = Find("sr5-career-martial-recover");
+                            if (scenario == "confirm")
+                            {
+                                int lists = gate.ListCalls;
+                                listRelease.Reset();
+                                gate.ListEntered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                                waiting = ui.BeginAsyncVoid(() => ((IButtonController)recover).SendClicked());
+                                await gate.ListEntered.Task.WaitAsync(TimeSpan.FromSeconds(20));
+                                void RequireSettled()
+                                {
+                                    Require(journal.Read(entry.Owner, entry.Runner.WorkspaceId) is null
+                                        && gate.CommitCalls == 1 && gate.LookupCalls == lookups + 2
+                                        && body.Children.OfType<Label>().Count(x => x.IsVisible && x.Text == savedNotice
+                                            && x.AutomationId == "sr5-career-martial-notice") == 1
+                                        && !body.Children.OfType<Element>().Any(x => x.AutomationId is "sr5-career-martial-confirm"
+                                            or "sr5-career-martial-recover" or "sr5-career-martial-art" or "sr5-career-martial-pending"),
+                                        "A catalog read must preserve the settled receipt without obsolete work or a second dispatch.");
+                                }
+
+                                RequireSettled();
+                                Require(!waiting.IsCompleted && !recover.IsEnabled && recover.Parent is null
+                                    && Find("sr5-career-martial-close").IsEnabled
+                                    && body.Children.OfType<Label>().Any(x => x.IsVisible && x.AutomationId == "sr5-career-martial-progress"
+                                        && x.Text == Sr5CareerFlowStrings.Text("Loading…")),
+                                    "The receipt must precede catalog completion and replace the old recovery controls.");
+                                ((IButtonController)Find("sr5-career-martial-stop")).SendClicked();
+                                await waiting.WaitAsync(TimeSpan.FromSeconds(5));
+                                RequireSettled();
+                                Require(!listRelease.IsSet && Find("sr5-career-martial-reload") is { IsVisible: true, IsEnabled: true }
+                                    && body.Children.OfType<Label>().Any(x => x.IsVisible && x.AutomationId == "sr5-career-martial-catalog-status"
+                                        && x.Text == Sr5CareerFlowStrings.Text("Loading canceled. Retry when you are ready."))
+                                    && !Find("sr5-career-martial-stop").IsVisible,
+                                    "Stop must release the page before Core returns and allow a catalog-only retry.");
+                                listRelease.Set();
+                                int staleStarts = ui.AsyncVoidStarts;
+                                ((IButtonController)recover).SendClicked();
+                                Require(ui.AsyncVoidStarts == staleStarts && !recover.IsEnabled,
+                                    "The retired recovery control must remain disabled.");
+                                await ui.DrainDispatchedAsyncVoidAsync();
+                                RequireSettled();
+                                gate.FailNextList = true;
+                                await Click(Find("sr5-career-martial-reload"));
+                                RequireSettled();
+                                Require(gate.ListCalls == lists + 2 && !gate.FailNextList
+                                    && body.Children.OfType<Label>().Any(x => x.IsVisible && x.AutomationId == "sr5-career-martial-catalog-status"
+                                        && x.Text == Sr5CareerFlowStrings.Text("Choices could not be loaded.")),
+                                    "A delayed return replaced the stopped catalog or the retry missed its read.");
+                                await Click(Find("sr5-career-martial-reload"));
+                                Require(gate.ListCalls == lists + 3 && Find("sr5-career-martial-art").IsEnabled
+                                    && !body.Children.OfType<Element>().Any(x => x.AutomationId == "sr5-career-martial-reload"),
+                                    "Only a fresh catalog may restore learning choices.");
+                                Console.WriteLine("PASS Martial arts receipt precedes catalog, Stop detaches the read and retry never resubmits.");
+                            }
+                            else await Click(recover);
                             Require(journal.Read(entry.Owner, entry.Runner.WorkspaceId) is null && gate.LookupCalls == lookups + 2
                                 && body.Children.OfType<Label>().Any(x => x.AutomationId == "sr5-career-martial-notice"
                                     && x.IsVisible && x.Text == savedNotice)
@@ -408,6 +462,8 @@ public class CareerMartialFeedbackProxy : DispatchProxy
     public TaskCompletionSource ListEntered = new(TaskCreationOptions.RunContinuationsAsynchronously);
     public readonly TaskCompletionSource Entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
     public int PreviewCalls;
+    public int ListCalls;
+    public bool FailNextList;
     public ManualResetEventSlim LookupRelease = null!;
     public TaskCompletionSource LookupEntered = new(TaskCreationOptions.RunContinuationsAsynchronously);
     public int LookupCalls;
@@ -428,8 +484,12 @@ public class CareerMartialFeedbackProxy : DispatchProxy
     {
         if (targetMethod!.Name == nameof(ICharacterCareerMartialAcquisitionService.List))
         {
+            bool fail = FailNextList;
+            FailNextList = false;
+            Interlocked.Increment(ref ListCalls);
             ListEntered.TrySetResult();
             if (!ListRelease.Wait(TimeSpan.FromSeconds(20))) throw new TimeoutException("Martial catalog read was not released.");
+            if (fail) throw new IOException("Controlled martial catalog read failure.");
         }
         if (targetMethod!.Name == nameof(ICharacterCareerMartialAcquisitionService.Preview))
         {
