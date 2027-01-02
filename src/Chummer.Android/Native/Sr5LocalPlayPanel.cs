@@ -601,6 +601,9 @@ internal sealed partial class Sr5LocalPlayPanel(RunnerSessionCoordinator coordin
             return;
         }
         RenderDrugDoseEntry();
+        // The injury panel grows when its read finishes. Reserve the position of
+        // Review before that panel so its controls cannot push the save action away.
+        int reviewIndex = body.Count;
         // The ammunition decision only needs the reviewed quantities. Starting a
         // fresh injuries read here makes both Confirm and Cancel wait on its lease.
         // Restore the ordinary read on return to Play. Initial Edge has its own view.
@@ -675,7 +678,8 @@ internal sealed partial class Sr5LocalPlayPanel(RunnerSessionCoordinator coordin
         if (screen.HistoricalElementalResult is { } originalEffect)
             RenderElementalOutcome5369(originalEffect, "sr5-local-play-elemental-original-result");
         if (reviewSavedCondition is not null)
-            ButtonAction("Review or recover saved Play changes", "sr5-local-play-save-condition", reviewSavedCondition, readOnly: true);
+            ButtonAction("Review or recover saved Play changes", "sr5-local-play-save-condition",
+                reviewSavedCondition, readOnly: true, insertAt: reviewIndex);
         ButtonAction("Reload current local play", "sr5-local-play-reload",
             () => presenter.LoadAsync(_panelReadLifetime!.Token), readOnly: true, reloadPlay: true);
         if (RenderRccRecoveryEntry()) return;
@@ -1104,12 +1108,12 @@ internal sealed partial class Sr5LocalPlayPanel(RunnerSessionCoordinator coordin
     }
 
     private void ButtonAction(string label, string id, Func<Task> action, bool readOnly = false,
-        Func<bool>? validateInputs = null, bool reloadPlay = false)
+        Func<bool>? validateInputs = null, bool reloadPlay = false, int? insertAt = null)
         => PanelButton(label, id, () => RunPanelActionAsync(action, readOnly, reloadPlay: reloadPlay),
-            readOnly, validateInputs);
+            readOnly, validateInputs, insertAt);
 
     private void PanelButton(string label, string id, Func<Task> run, bool allowBlocked,
-        Func<bool>? validateInputs = null)
+        Func<bool>? validateInputs = null, int? insertAt = null)
     {
         var button = NativeTheme.SecondaryButton(PlayText(label));
         button.AutomationId = id;
@@ -1124,7 +1128,8 @@ internal sealed partial class Sr5LocalPlayPanel(RunnerSessionCoordinator coordin
             if (validateInputs is not null && !validateInputs()) return;
             await run();
         };
-        body.Add(button);
+        if (insertAt is int index) body.Insert(index, button);
+        else body.Add(button);
     }
 
     private async Task RunPanelActionAsync(Func<Task> action, bool readOnly = false,
