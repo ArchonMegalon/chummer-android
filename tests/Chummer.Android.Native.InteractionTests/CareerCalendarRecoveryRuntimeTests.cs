@@ -437,6 +437,8 @@ internal static partial class AfterRunAuthorityHarness
         Require(CalendarField<WorkspaceWizardResult?>(page, "_recordedResult") is null
                 && !CalendarField<View>(page, "_receiptCard").IsVisible
                 && !CalendarField<Label>(page, "_receiptStatus").IsVisible
+                && !CalendarField<Label>(page, "_receiptWeek").IsVisible
+                && string.IsNullOrEmpty(CalendarField<Label>(page, "_receiptWeek").Text)
                 && !PageButton(page, "sr5-downtime-calendar-clear-applied").IsVisible,
             "A Legacy/obsolete reply became a typed recorded receipt at " + boundary);
         Require(!PageButton(page, "sr5-downtime-calendar-review").IsEnabled

@@ -32,6 +32,7 @@ public partial class Sr5DowntimeCalendarWizardPage : NativePageBase
     private readonly Label _status;
     private readonly Label _outcomeUnknownStatus;
     private readonly Label _receiptStatus;
+    private readonly Label _receiptWeek;
     private readonly VerticalStackLayout _form = new() { Spacing = 12 };
     private readonly View _weekField;
     private readonly View _firstWeekFields;
@@ -232,7 +233,9 @@ public partial class Sr5DowntimeCalendarWizardPage : NativePageBase
         body.Add(_outcomeUnknownCard);
         _receiptStatus = NativeTheme.Body(string.Empty, NativeTheme.Success);
         _receiptStatus.AutomationId = "sr5-downtime-calendar-receipt";
-        _receiptCard = NativeTheme.Card(_receiptStatus);
+        _receiptWeek = NativeTheme.Body(string.Empty, NativeTheme.Text);
+        _receiptWeek.AutomationId = "sr5-downtime-calendar-receipt-week";
+        _receiptCard = NativeTheme.Card(new VerticalStackLayout { Spacing = 4, Children = { _receiptStatus, _receiptWeek } });
         body.Add(_receiptCard);
         _clear = NativeTheme.SecondaryButton(Text("Start another calendar change"));
         _clear.AutomationId = "sr5-downtime-calendar-clear-applied";
@@ -727,6 +730,18 @@ public partial class Sr5DowntimeCalendarWizardPage : NativePageBase
 
     private static string WeekLabel(CharacterCareerCalendarWeekState value)
         => Format("{0} · Week {1}", value.Year, value.Week.ToString("00", CultureInfo.InvariantCulture));
+
+    private static string ReceiptWeekText(Sr5DowntimeCalendarPreview preview)
+    {
+        string week = preview.Week.ToString("00", CultureInfo.InvariantCulture);
+        return preview.Operation switch
+        {
+            Sr5DowntimeCalendarOperation.Add => Format("{0} · Week {1} added", preview.Year, week),
+            Sr5DowntimeCalendarOperation.Edit => Format("{0} · Week {1} edited", preview.Year, week),
+            Sr5DowntimeCalendarOperation.Delete => Format("{0} · Week {1} deleted", preview.Year, week),
+            _ => string.Empty
+        };
+    }
 
     private static string PreviewText(Sr5DowntimeCalendarPreview preview)
     {
@@ -1395,6 +1410,10 @@ public partial class Sr5DowntimeCalendarWizardPage : NativePageBase
         _clear.IsVisible = applied && _checkJournalDigest is null; _clear.IsEnabled = _clear.IsVisible;
         _outcomeUnknownStatus.IsVisible = _outcomeUnknown;
         _receiptStatus.IsVisible = applied || recorded;
+        // A later edit can change the calendar, and a deletion removes its row.
+        // Only the verified receipt identifies the week this operation affected.
+        _receiptWeek.Text = applied ? ReceiptWeekText(_journal!.Review.Preview) : string.Empty;
+        _receiptWeek.IsVisible = !string.IsNullOrEmpty(_receiptWeek.Text);
         _outcomeUnknownCard.IsVisible = _outcomeUnknownStatus.IsVisible && !_loadFailed && entryCurrent;
         _receiptCard.IsVisible = applied || recorded;
         _statusCard.IsVisible = !applied && !_outcomeUnknownCard.IsVisible && !string.IsNullOrWhiteSpace(_status.Text)
