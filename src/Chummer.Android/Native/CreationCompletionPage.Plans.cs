@@ -233,7 +233,8 @@ public sealed partial class CreationCompletionPage
             ?? Copy("Plans.Start", "These choices fill gaps in your current build. You can still change them before saving."));
         reason.AutomationId = "creation-completion-rook-reason";
         summary.Add(reason);
-        foreach (var detail in reasons.Skip(kept is null ? 1 : 0).Take(2))
+        // A kept-group note is separate from the three bounded skill facts.
+        foreach (var detail in reasons.Skip(kept is null ? 1 : 0))
             summary.Add(NativeTheme.Body(detail));
 
         if (review.Vehicles is { RequirementsSatisfied: true, Blockers.Count: 0 } vehicles
