@@ -183,6 +183,9 @@ public sealed partial class CareerLifestyleMaintenancePage : NativePageBase
         else if (_review is { Preview: { } preview } review)
         {
             var q = preview.Quote;
+            var original = review.Screen.State is { } saved
+                ? DuplicateLabels(saved).GetValueOrDefault(preview.Command.Request.LifestyleId) : null;
+            if (original is not null) _body.Add(NativeTheme.FieldLabel(original));
             _body.Add(NativeTheme.FieldLabel(q.Name));
             _body.Add(NativeTheme.Body($"{q.BaseLifestyleName} · {q.SourceBook} {q.Page}"));
             _body.Add(NativeTheme.Body($"Cost per {q.Projection?.Configuration.IncrementId ?? "month"}: {q.CostPerInterval.ToString(CultureInfo.CurrentCulture)} Nuyen"));
@@ -209,19 +212,28 @@ public sealed partial class CareerLifestyleMaintenancePage : NativePageBase
                     _draft = new(Guid.NewGuid(), CharacterCareerLifestyleMaintenanceKind.Create, "", "", 100m, 0, false, false);
                     return Task.CompletedTask;
                 });
+                var duplicates = DuplicateLabels(state);
                 foreach (var row in state.Entries)
                 {
-                    _body.Add(NativeTheme.FieldLabel(row.Name));
+                    string caption = duplicates.GetValueOrDefault(row.LifestyleId, row.Name);
+                    _body.Add(NativeTheme.FieldLabel(caption));
                     if (row.Configuration is { } config)
                     {
+                        if (duplicates.ContainsKey(row.LifestyleId))
+                        {
+                            var tier = state.Options.FirstOrDefault(o => o.OptionId == config.BaseLifestyleOptionId)?.Name;
+                            string details = string.Join(" · ", new[] { tier, config.City, config.District, config.Borough }
+                                .Where(value => !string.IsNullOrWhiteSpace(value)));
+                            if (details.Length != 0) _body.Add(NativeTheme.Body(details, NativeTheme.Muted));
+                        }
                         _body.Add(NativeTheme.Body($"Cost per {config.IncrementId}: {row.CostPerInterval?.ToString(CultureInfo.CurrentCulture)} Nuyen · Saved intervals: {config.Increments}"));
-                        AddAction("Edit " + row.Name, "sr5-career-lifestyle-maintenance-edit-" + row.LifestyleId.ToString("D"), Current, _ =>
+                        AddAction("Edit " + caption, "sr5-career-lifestyle-maintenance-edit-" + row.LifestyleId.ToString("D"), Current, _ =>
                         {
                             _draft = new(row.LifestyleId, CharacterCareerLifestyleMaintenanceKind.Edit, config.BaseLifestyleOptionId,
                                 config.Name, config.Percentage, config.Roommates, config.SplitCostWithRoommates, config.TrustFund) { Configuration = config };
                             return Task.CompletedTask;
                         });
-                        AddAction("Review deletion of " + row.Name, "sr5-career-lifestyle-maintenance-delete-" + row.LifestyleId.ToString("D"), Current, async token =>
+                        AddAction("Review deletion of " + caption, "sr5-career-lifestyle-maintenance-delete-" + row.LifestyleId.ToString("D"), Current, async token =>
                         {
                             var deletion = new CareerLifestyleMaintenanceDraft(row.LifestyleId, CharacterCareerLifestyleMaintenanceKind.Delete,
                                 config.BaseLifestyleOptionId, config.Name, config.Percentage, config.Roommates,
@@ -274,9 +286,14 @@ public sealed partial class CareerLifestyleMaintenancePage : NativePageBase
         _body.Add(field);
     }
 
+    private static Dictionary<Guid, string> DuplicateLabels(CharacterCareerLifestyleMaintenanceState state)
+        => CareerLifestyleLabels.Duplicates(state.Entries.Select(row => (row.LifestyleId, row.Name)));
+
     private void AddForm(CareerLifestyleMaintenanceScreen screen, CharacterCareerLifestyleMaintenanceState state, Func<bool> current)
     {
         var draft = _draft!;
+        if (DuplicateLabels(state).TryGetValue(draft.LifestyleId, out var original))
+            _body.Add(NativeTheme.FieldLabel(original));
         var options = state.Options.ToArray();
         var picker = new Picker { Title = "Source lifestyle", AutomationId = "sr5-career-lifestyle-maintenance-tier" };
         foreach (var option in options) picker.Items.Add($"{option.Name} · base {option.BaseCost.ToString(CultureInfo.CurrentCulture)} Nuyen/{option.DefaultIncrementId} · {option.SourceBook} {option.Page}");
