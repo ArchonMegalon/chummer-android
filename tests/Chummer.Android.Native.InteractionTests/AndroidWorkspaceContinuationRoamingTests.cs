@@ -34,6 +34,7 @@ internal static partial class AfterRunAuthorityHarness
             await RunRoamingUnknownOutcomeAsync(existing, committed);
         await RunRoamingUnknownRestartAsync();
         await RunRoamingNewerAfterExplicitRecoveryAsync();
+        await RunRoamingLocalChangeDuringCheckAsync();
         await RunRoamingRecoveredAdoptionJournalIdentityAsync(interruptedAfterBaseWrite: false);
         await RunRoamingRecoveredAdoptionJournalIdentityAsync(interruptedAfterBaseWrite: true);
         await RunRoamingRemoteDeletionAsync();
@@ -44,7 +45,7 @@ internal static partial class AfterRunAuthorityHarness
 
     private static async Task RunRoamingRecoveryProcessesAsync()
     {
-        foreach (string scenario in new[] { "newer", "conflict", "owner" })
+        foreach (string scenario in new[] { "newer", "saved-sync", "conflict", "owner" })
         {
             var packet = System.IO.Directory.CreateTempSubdirectory("roaming-original-cold-");
             try
@@ -114,13 +115,26 @@ internal static partial class AfterRunAuthorityHarness
             {
                 bool conflict = scenario == "conflict";
                 if (conflict) fixture.Remote!["serverToken"] = new string('f', 64);
-                await fixture.Sync.RecoverPendingOutboundAsync(fixture.Stamp, fixture.Id, 3, 3, () => true, default);
+                var original = (fixture.RemoteRevision, fixture.RemoteToken);
+                var result = scenario == "saved-sync"
+                    ? await fixture.Sync.SynchronizeSavedRunnerAsync(fixture.Stamp, fixture.Id, 3, () => true)
+                    : await fixture.Sync.RecoverPendingOutboundAsync(fixture.Stamp, fixture.Id, 3, 3, () => true, default);
+                if (!conflict)
+                    Require(!result.Success && result.SourceRecoveryMessage == fixture.Sync.RecoveryMessage
+                        && !string.IsNullOrWhiteSpace(result.SourceRecoveryMessage)
+                        && result.SourceRecoveryMessage != PhoneStrings.SavedRunnerOnlineUnconfirmed(false),
+                        "Recovery must explain that the original upload succeeded and the newer checkpoint is still local.");
                 Require(fixture.Upserts == 0 && fixture.Sync.ReadPendingSync(fixture.Stamp, fixture.Id) == conflict,
-                    "Fresh explicit check must retire only the proven original with a matching online version.");
+                    "Fresh recovery must retire only the proven original with a matching online version.");
                 var synced = await fixture.Sync.SynchronizeSavedRunnerAsync(fixture.Stamp, fixture.Id, 3, () => true);
                 Require(synced.Success == !conflict && fixture.Upserts == (conflict ? 0 : 1),
                     "Fresh explicit Sync must preserve conflicts or publish the newer checkpoint once.");
-                if (!conflict) fixture.AssertRemoteEqualsActualExport();
+                if (!conflict)
+                {
+                    Require(fixture.Preconditions.Single() == original,
+                        "Only the next explicit sync may publish, using the recovered revision and server token.");
+                    fixture.AssertRemoteEqualsActualExport();
+                }
             }
             Require(fixture.LocalBytes() == before, "Recovery changed the durable local runner.");
         }
@@ -156,6 +170,34 @@ internal static partial class AfterRunAuthorityHarness
                 && fixture.LocalBytes() == before, "One explicit Sync must publish newer saved work, while a changed online copy must retain both branches.");
         }
         Console.WriteLine("PASS explicit original recovery with newer saved edits and a conflicting online version");
+    }
+
+    private static async Task RunRoamingLocalChangeDuringCheckAsync()
+    {
+        using var fixture = await RoamingFixture.CreateAsync();
+        fixture.DropNextWriteResponse = fixture.CommitDroppedWrite = true;
+        Require(!(await fixture.PublishAsync()).Success && fixture.Sync.ReadPendingSync(fixture.Stamp, fixture.Id) == true,
+            "The original publication must need receipt recovery.");
+        var list = fixture.Account.ListResponse!;
+        string? changed = null;
+        fixture.Account.ListResponse = () =>
+        {
+            fixture.Account.ListResponse = list;
+            fixture.ChangeLocal("Saved during the recovery check");
+            Require(fixture.Store.SaveCheckpoint(fixture.Stamp.Owner, fixture.Id, 2).Success, "New checkpoint failed.");
+            changed = fixture.LocalBytes();
+            return list();
+        };
+        var result = await fixture.Sync.RecoverPendingOutboundAsync(fixture.Stamp, fixture.Id, 1, 1, () => true, default);
+        Require(changed is not null && fixture.LocalBytes() == changed && !result.Success && fixture.Upserts == 1
+            && fixture.Sync.ReadPendingSync(fixture.Stamp, fixture.Id) == true
+            && result.SourceRecoveryMessage == PhoneStrings.Get("RoamingSyncChangedDuringCheck",
+                "Your runner changed during the check. Keep the local copy and reopen it."),
+            "A changed local slot must preserve the upload journal and request a fresh check.");
+        await fixture.Sync.RecoverPendingOutboundAsync(fixture.Stamp, fixture.Id, 2, 2, () => true, default);
+        Require(fixture.Sync.ReadPendingSync(fixture.Stamp, fixture.Id) == false && fixture.Upserts == 1
+            && fixture.LocalBytes() == changed, "A fresh check must settle only the original without replay.");
+        Console.WriteLine("PASS original receipt retained on local change during roster check and settled without replay");
     }
 
     private static async Task RunRoamingRecoveredAdoptionJournalIdentityAsync(bool interruptedAfterBaseWrite)
