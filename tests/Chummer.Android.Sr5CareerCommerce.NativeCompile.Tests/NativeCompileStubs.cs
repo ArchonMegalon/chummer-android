@@ -152,6 +152,8 @@ namespace Chummer.Android.Native
         public Task<Sr5CareerVehicleWorkshopSnapshot> ConfirmCareerVehicleWorkshopAsync(
             Sr5CareerVehicleWorkshopSnapshot displayed, CareerSocialEntry entry, Func<bool> currentPage)
             => Task.FromResult(LoadCareerVehicleWorkshop());
+        public Task<Sr5CareerVehicleWorkshopSnapshot> CheckCareerVehicleSelectionAsync(
+            CareerSocialEntry entry, CancellationToken token) => Task.FromResult(LoadCareerVehicleWorkshop());
         public Task<Sr5CareerVehicleWorkshopSnapshot> LoadCareerVehicleWorkshopAsync(
             CareerSocialEntry entry, CancellationToken token) => Task.FromResult(LoadCareerVehicleWorkshop());
         public Sr5CareerVehicleWorkshopSnapshot LoadCareerVehicleWorkshop()

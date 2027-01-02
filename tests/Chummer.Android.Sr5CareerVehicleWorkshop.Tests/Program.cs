@@ -77,7 +77,7 @@ internal static class Program
             WeaponMounts = [CompleteMount()]
         });
         checkpoints.Reload();
-        var restored = service.Load(WorkspaceId);
+        var restored = service.ReadSelection(WorkspaceId);
         var action = new Sr5CareerVehicleWorkshopSelectionAction(displayed);
         Assert(restored.CanEditSelection && action.TryUse(restored),
             "the exact serialized draft retains selection admission including mount/component identities");
@@ -105,6 +105,15 @@ internal static class Program
             authority, new FakeSourceData(Catalog()), workspaces, checkpoints);
         var displayed = service.Load(WorkspaceId);
         var reviewed = service.Review(WorkspaceId);
+        var savedReview = checkpoints.Current!;
+        checkpoints.Write(savedReview with { Phase = Sr5CareerVehicleWorkshopPhase.Applying });
+        int pendingWrites = checkpoints.WriteCalls;
+        Assert(!service.ReadSelection(WorkspaceId).CanEditSelection
+            && checkpoints.Current?.Phase == Sr5CareerVehicleWorkshopPhase.Applying
+            && checkpoints.WriteCalls == pendingWrites && authority.RecoverCalls == 0
+            && authority.CommitCalls == 0 && workspaces.WriteCalls == 0,
+            "a stale picker check cannot recover or replay a purchase");
+        checkpoints.Write(savedReview);
         foreach (var phase in new[] { Sr5CareerVehicleWorkshopPhase.Reviewed,
                      Sr5CareerVehicleWorkshopPhase.Applying, Sr5CareerVehicleWorkshopPhase.RecoveryUnknown,
                      Sr5CareerVehicleWorkshopPhase.Applied })
@@ -139,9 +148,17 @@ internal static class Program
         FakeAuthority authority = new();
         FakeWorkspaceStore workspaces = new(CharacterXml(), 20);
         FakeSourceData source = new(Catalog());
-        Sr5CareerVehicleWorkshopService service = new(authority, source, workspaces, new FakeCheckpointStore());
+        FakeCheckpointStore checkpoints = new();
+        Sr5CareerVehicleWorkshopService service = new(authority, source, workspaces, checkpoints);
+        Assert(!service.ReadSelection(WorkspaceId).CanEditSelection && checkpoints.WriteCalls == 0,
+            "a picker check cannot create a missing draft");
         var displayed = service.Load(WorkspaceId);
+        var original = checkpoints.Current;
+        int writes = checkpoints.WriteCalls;
         workspaces.ExternalReplace(CharacterXml().Replace("100000", "90000", StringComparison.Ordinal));
+        Assert(!service.ReadSelection(WorkspaceId).CanEditSelection
+            && ReferenceEquals(original, checkpoints.Current) && checkpoints.WriteCalls == writes,
+            "a stale picker cannot rebind the draft to a different revision");
         var changedRunner = service.Load(WorkspaceId);
         Assert(changedRunner.CanEditSelection
             && !new Sr5CareerVehicleWorkshopSelectionAction(displayed).TryUse(changedRunner),
@@ -150,6 +167,11 @@ internal static class Program
         {
             Chassis = source.Catalog.Chassis.Select(row => row with { Cost = row.Cost + 1m }).ToArray()
         });
+        var beforeReprice = checkpoints.Current;
+        writes = checkpoints.WriteCalls;
+        Assert(!service.ReadSelection(WorkspaceId).CanEditSelection
+            && ReferenceEquals(beforeReprice, checkpoints.Current) && checkpoints.WriteCalls == writes,
+            "a picker check must preserve a draft on catalog change");
         var changedCatalog = service.Load(WorkspaceId);
         Assert(changedCatalog.CanEditSelection
             && !new Sr5CareerVehicleWorkshopSelectionAction(changedRunner).TryUse(changedCatalog)

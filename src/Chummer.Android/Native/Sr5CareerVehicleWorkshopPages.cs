@@ -443,11 +443,35 @@ public abstract class Sr5CareerVehicleWorkshopSelectionPage : Sr5CareerVehicleWo
     private long _selectionRenderGeneration;
     private bool _selectionExpired;
     private CareerSocialEntry? _selectionEntry;
+    private CancellationTokenSource? _checking;
+    private View _choices = null!;
+    private readonly ActivityIndicator _progress = new()
+    {
+        AutomationId = "career-vehicle-check-selection",
+        IsVisible = false
+    };
+
+    protected void SetSelectionContent(View choices)
+    {
+        _choices = choices;
+        SemanticProperties.SetDescription(_progress, Text("Checking…"));
+        Grid layout = new() { RowDefinitions = { new(GridLength.Auto), new(GridLength.Star) } };
+        layout.Add(_progress);
+        layout.Add(choices, 0, 1);
+        Content = layout;
+    }
+
+    protected override void OnDisappearing()
+    {
+        _checking?.Cancel();
+        base.OnDisappearing();
+    }
 
     protected Sr5CareerVehicleWorkshopSelectionPage(RunnerSessionCoordinator coordinator) : base(coordinator) { }
 
     protected void ReadSelection(VerticalStackLayout body, Action<Sr5CareerVehicleWorkshopSnapshot> render)
     {
+        _checking?.Cancel();
         ++_selectionRenderGeneration;
         _selectionEntry = null;
         ReadWorkshop(body, (snapshot, entry) =>
@@ -507,14 +531,32 @@ public abstract class Sr5CareerVehicleWorkshopSelectionPage : Sr5CareerVehicleWo
             return false;
         }
 
-        return action => RunAsync(async () =>
+        return action => !Current() ? Task.CompletedTask : RunAsync(async () =>
         {
-            if (!Current() || !admission.TryUse(Coordinator.LoadCareerVehicleWorkshop()) || !Current())
+            if (entry is null || !Current()) return;
+            using var checking = new CancellationTokenSource();
+            _checking = checking;
+            _progress.IsVisible = _progress.IsRunning = true;
+            _choices.IsEnabled = false;
+            try
             {
-                _selectionExpired = true;
-                return;
+                var current = await Coordinator.CheckCareerVehicleSelectionAsync(entry, checking.Token);
+                if (checking.IsCancellationRequested || !Current()) return;
+                if (!admission.TryUse(current))
+                {
+                    _selectionExpired = true;
+                    return;
+                }
             }
-            await action(UpdateSelection);
+            finally
+            {
+                _checking = null;
+                _choices.IsEnabled = true;
+                _progress.IsVisible = _progress.IsRunning = false;
+            }
+            // Only the dispatcher can admit navigation or submit the displayed
+            // selection. The service revalidates the draft under its write lock.
+            if (Current()) await action(UpdateSelection);
         });
     }
 }
@@ -543,7 +585,7 @@ public sealed class Sr5CareerVehicleChassisPage : Sr5CareerVehicleWorkshopSelect
         Grid layout = new() { RowDefinitions = { new(GridLength.Auto), new(GridLength.Star) } };
         layout.Add(_body);
         layout.Add(_resultsScroll, 0, 1);
-        Content = layout;
+        SetSelectionContent(layout);
     }
 
     protected override void Refresh()
@@ -706,7 +748,7 @@ public sealed class Sr5CareerVehicleModificationPage : Sr5CareerVehicleWorkshopS
     {
         Title = Text("Vehicle modifications");
         AutomationId = "sr5-career-vehicle-modifications-page";
-        Content = new ScrollView { Content = _body };
+        SetSelectionContent(new ScrollView { Content = _body });
     }
 
     protected override void Refresh() => ReadSelection(_body, RenderSelection);
@@ -829,7 +871,7 @@ public sealed class Sr5CareerVehicleWeaponMountsPage : Sr5CareerVehicleWorkshopS
     {
         Title = Text("Weapon mounts");
         AutomationId = "sr5-career-vehicle-weapon-mounts-page";
-        Content = new ScrollView { Content = _body };
+        SetSelectionContent(new ScrollView { Content = _body });
     }
 
     protected override void Refresh() => ReadSelection(_body, RenderSelection);
@@ -922,7 +964,7 @@ public sealed class Sr5CareerVehicleWeaponMountPage : Sr5CareerVehicleWorkshopSe
         _mountId = mountId;
         Title = Text("Configure weapon mount");
         AutomationId = "sr5-career-vehicle-weapon-mount-page";
-        Content = new ScrollView { Content = _body };
+        SetSelectionContent(new ScrollView { Content = _body });
     }
 
     protected override void Refresh() => ReadSelection(_body, RenderSelection);
@@ -1051,7 +1093,7 @@ public sealed class Sr5CareerVehicleWeaponMountComponentPage : Sr5CareerVehicleW
         _kind = kind;
         Title = Format("Choose {0}", Sr5CareerVehicleWeaponMountPage.Kind(kind));
         AutomationId = "sr5-career-vehicle-weapon-mount-component-page";
-        Content = new ScrollView { Content = _body };
+        SetSelectionContent(new ScrollView { Content = _body });
     }
 
     protected override void Refresh() => ReadSelection(_body, RenderSelection);
