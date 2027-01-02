@@ -223,7 +223,25 @@ internal static partial class AfterRunAuthorityHarness
                                 "An unavailable cold lookup must keep the original operation fenced.");
                             RequireSameRewardDocument(saved, new FileWorkspaceStore(directory).Get(runtime.Id).Value!);
                             service.HideLookup = false;
+                            service.FailNextRead = true;
                             await ClickLoadout10819(ui, Button(page, "check-original"));
+                            var feedback = IssuedElements(page).OfType<Label>().Select(label => label.Text).ToArray();
+                            string completedText = Sr5CareerFlowStrings.Text("The previous change was completed. Nuyen and Karma are unchanged.");
+                            Require(!service.FailNextRead && feedback.Any(text => text?.StartsWith(completedText, StringComparison.Ordinal) == true)
+                                && feedback.Contains(Sr5CareerFlowStrings.Text("Gear could not be loaded. Try again."))
+                                && !feedback.Any(text => text?.Contains("Private test read detail", StringComparison.Ordinal) == true)
+                                && !IssuedElements(page).Any(e => e.AutomationId is "gear1946-check-original" or "gear1946-confirm")
+                                && Button(page, "refresh").IsEnabled,
+                                "A failed list refresh must retain the verified result and offer a read without reviving the original action.");
+                            int lookups = service.Lookups;
+                            service.FailNextRead = true;
+                            await ClickLoadout10819(ui, Button(page, "refresh"));
+                            Require(!service.FailNextRead && IssuedElements(page).OfType<Label>().Any(label =>
+                                    label.Text?.StartsWith(completedText, StringComparison.Ordinal) == true),
+                                "Retrying a still unavailable list must keep the original result visible.");
+                            await ClickLoadout10819(ui, Button(page, "refresh"));
+                            Require(service.Lookups == lookups && service.Commits == 0 && service.Previews == 0,
+                                "Refreshing the list must not look up or submit the settled operation again.");
                             RequireSelectedCopy(page);
                             await ClickLoadout10819(ui, check);
                         }

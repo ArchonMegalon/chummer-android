@@ -113,7 +113,10 @@ public sealed class Sr5BeforeRunGearPage : NativePageBase
             _body.Add(NativeTheme.Body(Sr5CareerFlowStrings.Text("The runner or account changed. Return to Before the run and reopen gear.")));
             return;
         }
+        // The operation result and the following inventory read can succeed independently.
         if (_message is not null) _body.Add(NativeTheme.Body(_message));
+        if (_reloadFailed && !_loading)
+            _body.Add(NativeTheme.Body(Sr5CareerFlowStrings.Text("Gear could not be loaded. Try again.")));
         if (_loading)
         {
             string status = Sr5CareerFlowStrings.Text(_showArmor
@@ -150,7 +153,8 @@ public sealed class Sr5BeforeRunGearPage : NativePageBase
             _body.Add(readOnly);
             AddButton(Sr5CareerFlowStrings.Text("Refresh gear"), "gear1946-refresh", ReloadAsync,
                 requireRevision: false, requiresFreshRead: false);
-            if (_frame.Catalog is null && _frame.Retained is null) return;
+            // The prior frame can still hold an already settled command or the pre-save equipment.
+            if (_frame.Catalog is null || _message is not null) return;
         }
         if (_frame.Blocker is { } blocker)
         {
@@ -288,7 +292,6 @@ public sealed class Sr5BeforeRunGearPage : NativePageBase
         // Retained operations and unavailable reads can omit the catalog. Keep
         // the selected Core identity until a fresh catalog can locate it again.
         _selectedIdentity ??= _frame.Catalog?.Nodes.ElementAtOrDefault(_selected)?.Identity;
-        if (_reloadFailed) _message = null;
         _loading = true;
         Refresh();
         try
@@ -312,7 +315,6 @@ public sealed class Sr5BeforeRunGearPage : NativePageBase
                 && Coordinator.IsBeforeRunGearCurrent(_frame, requireRevision: false))
             {
                 _reloadFailed = true;
-                _message = Sr5CareerFlowStrings.Text("Gear could not be loaded. Try again.");
             }
         }
         finally
@@ -386,7 +388,7 @@ public sealed class Sr5BeforeRunGearPage : NativePageBase
                 return;
             }
             long appearance = CaptureAppearanceGeneration();
-            _message = null;
+            if (!_reloadFailed) _message = null;
             _workingStatus = progress;
             _working = true;
             Refresh();
