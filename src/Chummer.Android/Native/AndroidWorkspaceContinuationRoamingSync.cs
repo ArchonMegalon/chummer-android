@@ -426,7 +426,7 @@ public sealed class AndroidWorkspaceContinuationRoamingSync(
                 var afterRecovery = await Task.Run(() => exporter.ObserveStorage(originalOwner, exported.Value), ct).ConfigureAwait(false);
                 if (!Current()) return Result(DesktopWorkspaceRoamingOutcome.Unauthorized);
                 if (!afterRecovery.Success || afterRecovery.Value != target)
-                    return Pending(PhoneStrings.Get("RoamingSyncChangedDuringCheck", "Your runner changed during the check. Keep the local copy and reopen it."));
+                    return ChangedDuringCheck();
                 var reconciled = persisted ? known! with { PublicationOperationId = pending.OperationId,
                     LocalIncarnationId = target.IncarnationId, LocalSlotGeneration = target.SlotGeneration }
                     : Advance(originalOwner, expected, pending.Submitted,
@@ -467,23 +467,20 @@ public sealed class AndroidWorkspaceContinuationRoamingSync(
             {
                 var latest = await Task.Run(() => exporter.ObserveStorage(originalOwner, exported.Value), ct).ConfigureAwait(false);
                 if (!Current()) return Result(DesktopWorkspaceRoamingOutcome.Unauthorized);
-                if (local != known!.Local || !latest.Success || latest.Value != target)
-                {
-                    // The original receipt, online CAS and unchanged local slot
-                    // have all been joined. Retire only that proven original on
-                    // any successful check, including the explicit recovery
-                    // action. Newer durable edits remain eligible against its
-                    // base. This invocation still performs no new publication.
-                    if (latest.Success && latest.Value == target)
-                        Persist(originalOwner, () => _journal.CompleteRoamingWrite(originalOwner, workspaceId, pending!));
-                    string message = PhoneStrings.Get("RoamingSyncNewerEditsLocal", "The earlier upload was saved online. Your newer edits are still only on this device. Choose Sync saved runner when connected to sync them.");
-                    needsAttention?.Invoke(message);
-                    return Pending(message) with { SourceRecoveryMessage = message };
-                }
+                if (!latest.Success || latest.Value != target)
+                    return ChangedDuringCheck();
+                // Normal sync already retired this write when it stored the original
+                // receipt. Only a lookup defers retirement until both copies match.
                 if (recoveryOnly)
                 {
                     RequireCurrentPreparation();
                     Persist(originalOwner, () => _journal.CompleteRoamingWrite(originalOwner, workspaceId, pending!));
+                }
+                if (local != known!.Local)
+                {
+                    string message = PhoneStrings.Get("RoamingSyncNewerEditsLocal", "The earlier upload was saved online. Your newer edits are still only on this device. Choose Sync saved runner when connected to sync them.");
+                    needsAttention?.Invoke(message);
+                    return Pending(message) with { SourceRecoveryMessage = message };
                 }
                 return new(DesktopWorkspaceRoamingOutcome.AlreadyCurrent, workspaceId, known.Revision, known.Token);
             }
@@ -543,7 +540,7 @@ public sealed class AndroidWorkspaceContinuationRoamingSync(
                 var afterWrite = await Task.Run(() => exporter.ObserveStorage(originalOwner, exported.Value), ct).ConfigureAwait(false);
                 if (!Current()) return Result(DesktopWorkspaceRoamingOutcome.Unauthorized);
                 if (!afterWrite.Success || afterWrite.Value != target)
-                    return Pending(PhoneStrings.Get("RoamingSyncChangedDuringCheck", "Your runner changed during the check. Keep the local copy and reopen it."));
+                    return ChangedDuringCheck();
                 Persist(originalOwner, () =>
                 {
                     _journal.WriteRoamingBase(originalOwner, workspaceId, Advance(originalOwner, known, local, confirmed.Revision, confirmed.Token, target, original.OperationId));
@@ -620,6 +617,13 @@ public sealed class AndroidWorkspaceContinuationRoamingSync(
                 Interlocked.CompareExchange(ref _recoveryNotice, recoveryNotice with { Message = message }, recoveryNotice);
         }
         DesktopWorkspaceRoamingResult Pending(string message) { ReportRecovery(message); return Result(DesktopWorkspaceRoamingOutcome.Unavailable); }
+        DesktopWorkspaceRoamingResult ChangedDuringCheck()
+        {
+            string message = PhoneStrings.Get("RoamingSyncChangedDuringCheck",
+                "Your runner changed during the check. Keep the local copy and reopen it.");
+            needsAttention?.Invoke(message);
+            return Pending(message) with { SourceRecoveryMessage = message };
+        }
         DesktopWorkspaceRoamingResult Conflict(string message)
         {
             needsAttention?.Invoke(message);
