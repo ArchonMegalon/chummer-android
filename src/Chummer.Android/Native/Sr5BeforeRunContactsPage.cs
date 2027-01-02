@@ -62,6 +62,8 @@ public sealed class Sr5BeforeRunContactsPage : NativePageBase
     {
         _version++; InvalidateReview(); _working = false;
         _lifetime?.Cancel(); _lifetime?.Dispose(); _lifetime = null;
+        // Revalidate the draft on return without leaving names or controls on the covered page.
+        _body.Clear();
         base.OnDisappearing();
     }
     protected override void Refresh()
@@ -86,10 +88,14 @@ public sealed class Sr5BeforeRunContactsPage : NativePageBase
             return;
         }
         if (_message is not null) _body.Add(NativeTheme.Body(Text(_message)));
-        if (_working) _body.Add(NativeTheme.LoadingIndicator("run-contacts-loading", Text(_busyMessage)));
+        if (_working)
+        {
+            // Keep progress visible even when the previous selection was a long, scrolled list.
+            _body.Add(NativeTheme.LoadingIndicator("run-contacts-loading", Text(_busyMessage)));
+            return;
+        }
         if (_frame?.Pending is { } pending)
         {
-            if (_working) return;
             if (!Coordinator.IsRunContactsCurrent(_entry))
             {
                 AddButton("Reload saved selection", "reload", () => ReloadAsync(true));
@@ -112,13 +118,12 @@ public sealed class Sr5BeforeRunContactsPage : NativePageBase
         if (_frame is { RequiresSavedRules: true } && Coordinator.IsRunContactsCurrent(_entry))
         {
             InvalidateReview();
-            if (!_working) _body.Add(NativeTheme.Body(SavedRulesNotice));
+            _body.Add(NativeTheme.Body(SavedRulesNotice));
             return;
         }
         if (!Coordinator.IsRunContactsCurrent(_entry) || _frame?.Snapshot is not { } snapshot || _draft is null)
         {
             InvalidateReview();
-            if (_working) return;
             if (_message != LoadFailure) _body.Add(NativeTheme.Body(Text(LoadFailure)));
             AddButton("Reload saved selection", "reload", () => ReloadAsync(true));
             return;
