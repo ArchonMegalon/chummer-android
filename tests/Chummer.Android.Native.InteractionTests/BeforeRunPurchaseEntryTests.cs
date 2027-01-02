@@ -448,7 +448,8 @@ internal static partial class AfterRunAuthorityHarness
                             await loading.WaitAsync(TimeSpan.FromSeconds(5));
                             Require(Field(shop, "_screen") is null && !(bool)Field(shop, "_busy")!
                                 && Field(shop, "_openingSearch") is null && Field(shop, "_catalogWait") is null
-                                && Field(shop, "_catalogPresentation") is null,
+                                && Field(shop, "_catalogPresentation") is null
+                                && ((VerticalStackLayout)((ScrollView)shop.Content!).Content!).Children.Count == 0,
                                 "Leaving must discard the waiting screen and release its controls.");
                         }
                         finally { activation.Release(); }
@@ -596,13 +597,20 @@ internal static partial class AfterRunAuthorityHarness
                                 && Field(preparing, "_catalogPresentation") is null
                                 && !IssuedElements(preparing).Any(x => x.AutomationId?.StartsWith("sr5-career-gear-select-", StringComparison.Ordinal) == true),
                                 "Pending searches must cancel superseded work without publishing mismatched rows.");
+                            Require(Field(preparing, "_search") is "pending gear 15",
+                                "The departing page must have an active gear query.");
                             var back = Find(preparing, "sr5-career-gear-back");
                             Require(back.IsEnabled && !(bool)Field(preparing, "_busy")!,
                                 "Catalog preparation must leave Back available outside the purchase action gate.");
                             await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)back).SendClicked()));
                             Require(ReferenceEquals(navigation.CurrentPage, shop), "Back must leave pending catalog preparation.");
                             IssuedPageLifecycle(preparing, "OnDisappearing");
+                            var departedBody = (VerticalStackLayout)((ScrollView)preparing.Content!).Content!;
+                            Require(departedBody.Children.Count == 0 && Field(preparing, "_search") is "",
+                                "Leaving must detach the search, options and callbacks immediately.");
                             await JoinIssuedPageAsync(preparation.WaitAsync(TimeSpan.FromSeconds(5)));
+                            Require(departedBody.Children.Count == 0 && Field(preparing, "_search") is "",
+                                "Canceled catalog work must not restore the departed query or controls.");
                             Require(Field(preparing, "_catalogPresentation") is null
                                 && Field(preparing, "_catalogRequest") is null && Field(preparing, "_screen") is null
                                 && preparingScreen.Input is null && preparingScreen.SelectionVersion == preparationVersion,

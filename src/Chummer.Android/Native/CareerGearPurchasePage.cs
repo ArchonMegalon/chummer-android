@@ -152,6 +152,8 @@ public sealed class CareerGearPurchasePage : NativePageBase
 
     protected override void OnDisappearing()
     {
+        // Detaching the editor can raise callbacks while cancellation is still unwinding.
+        ++_renderGeneration;
         _catalogRequest = null;
         _catalogPreparationCancellation?.Cancel();
         EndCatalogWait();
@@ -166,6 +168,9 @@ public sealed class CareerGearPurchasePage : NativePageBase
         _catalogPresentation = null;
         _completedPurchase = null;
         _notice = null;
+        _search = "";
+        _catalogPage = 0;
+        _body.Clear();
         base.OnDisappearing();
     }
 
