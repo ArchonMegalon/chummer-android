@@ -614,7 +614,11 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
         }
         var back = new Button { Text = _openedFromPlay
             ? PhoneStrings.Get("Sr5RecoveryBackToPlay", "Back to Play") : Text("Back"), AutomationId = "sr5-healing-back" };
-        back.Clicked += async (_, _) => { if (render == _render && _lifetime is not null) await Navigation.PopAsync(); }; _body.Add(back);
+        back.Clicked += async (_, _) =>
+        {
+            if (CanHandleTap(back, render)) await Navigation.PopAsync();
+        };
+        _body.Add(back);
     }
     private void AddCompletedRest(Sr5RecoveryActivity completed)
     {
@@ -715,11 +719,23 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
         }
     }
 
+    // Navigation can cover this page before OnDisappearing invalidates its render.
+    // Guard the tap only. A save already in flight still needs its original receipt.
+    private bool CanHandleTap(Button button, long render) =>
+        render == _render && _lifetime is { IsCancellationRequested: false }
+        && button.IsEnabled && button.IsVisible && _body.Children.Contains(button)
+        && Navigation.ModalStack.Count == 0
+        && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this);
+
     private void AddButton(string text, string id, Func<Task> action, bool enabled = true)
     {
         long render = _render;
         var button = new Button { Text = text, AutomationId = id, IsEnabled = !_busy && enabled };
-        button.Clicked += async (_, _) => { if (!_busy && render == _render && _lifetime is not null) await action(); }; _body.Add(button);
+        button.Clicked += async (_, _) =>
+        {
+            if (!_busy && CanHandleTap(button, render)) await action();
+        };
+        _body.Add(button);
     }
     private async Task PreviewAsync(Sr5RecoveryAction action, CharacterSr5HealingTrack track, Sr5RecoveryActivity? activity)
     {

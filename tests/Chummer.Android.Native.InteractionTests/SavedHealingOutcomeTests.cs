@@ -2533,6 +2533,40 @@ internal static partial class AfterRunAuthorityHarness
             await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => IssuedPageLifecycle(page, "OnAppearing")));
             await ui.DrainDispatchedAsyncVoidAsync();
             await TapAsync("sr5-healing-condition-review");
+            var saveButton = body.Children.OfType<Button>().Single(b => b.AutomationId == "sr5-healing-condition-confirm");
+            var backButton = body.Children.OfType<Button>().Single(b => b.AutomationId == "sr5-healing-back");
+            var reviewRender = (long)renderField.GetValue(page)!;
+            async Task RefuseHiddenSaveAsync()
+            {
+                Check(saveButton.IsEnabled && (long)renderField.GetValue(page)! == reviewRender,
+                    "Setup requires the original save callback before disappearance or redraw.");
+                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)saveButton).SendClicked()));
+                await ui.DrainDispatchedAsyncVoidAsync();
+                Check((long)renderField.GetValue(page)! == reviewRender && busyField.GetValue(page) is false
+                    && probe.Submits == 0 && probe.Lookups == 0 && probe.Reviews == 1
+                    && journal.ReadTransfer(account.Owner.Capture(), runtime.Id) is null,
+                    "An obscured or detached confirmation started a save, checked a result or changed the review.");
+            }
+            foreach (bool modal in new[] { false, true })
+            {
+                var cover = new ContentPage();
+                if (modal) await navigation.Navigation.PushModalAsync(cover, animated: false);
+                else await navigation.PushAsync(cover, animated: false);
+                Check(ReferenceEquals(modal ? page.Navigation.ModalStack.LastOrDefault()
+                    : page.Navigation.NavigationStack.LastOrDefault(), cover) && body.Children.Contains(saveButton),
+                    "Setup requires the review to stay attached behind the covering page.");
+                await RefuseHiddenSaveAsync();
+                await JoinIssuedPageAsync(ui.BeginAsyncVoid(() => ((IButtonController)backButton).SendClicked()));
+                Check(ReferenceEquals(modal ? page.Navigation.ModalStack.LastOrDefault()
+                    : page.Navigation.NavigationStack.LastOrDefault(), cover),
+                    "A covered recovery page dismissed another page.");
+                if (modal) await navigation.Navigation.PopModalAsync(animated: false);
+                else await navigation.PopAsync(animated: false);
+            }
+            int saveIndex = body.Children.IndexOf(saveButton);
+            body.Children.RemoveAt(saveIndex);
+            await RefuseHiddenSaveAsync();
+            body.Children.Insert(saveIndex, saveButton);
             int liveReads = probe.LiveReads, historyReads = probe.HistoryReads;
             await SettledTapAsync("sr5-healing-condition-confirm");
             var confirmed = await SnapshotAsync();
