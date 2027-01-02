@@ -61,10 +61,13 @@ public sealed class CareerGearPurchasePage : NativePageBase
         base.OnAppearing();
     }
 
-    private void ShowCatalogWait(string? currentSearch = null)
+    private void ShowCatalogWait(string? currentSearch = null, string? outcome = null)
     {
         EndCatalogWait();
         _body.Clear();
+        // The purchase controls are gone. Only the new search and Back are interactive.
+        _body.IsEnabled = true;
+        if (outcome is not null) Notice(outcome, "sr5-career-gear-notice");
         _openingProgress.IsRunning = true;
         _body.Add(_openingProgress);
         string message = Text("Loading the gear catalog…");
@@ -712,6 +715,7 @@ public sealed class CareerGearPurchasePage : NativePageBase
         if (result is null)
         {
             _notice = Text("The selection changed. Review a fresh quote before confirming.");
+            ShowCatalogWait(_search, _notice);
             await LoadAsync(currentPage, token);
             return;
         }
@@ -730,6 +734,8 @@ public sealed class CareerGearPurchasePage : NativePageBase
             _completedPurchase = result;
             return;
         }
+        // Report the lookup outcome immediately, even when rebinding a draft is slow.
+        ShowCatalogWait(_search, _notice);
         await LoadAsync(currentPage, token);
     }
 
@@ -781,6 +787,7 @@ public sealed class CareerGearPurchasePage : NativePageBase
                     {
                         if (!currentPage()) return;
                         _notice = Text("The purchase result could not be checked. Reopen this page before starting another purchase.");
+                        ShowCatalogWait(_search, _notice);
                         await LoadAsync(currentPage, token);
                     }
                 });

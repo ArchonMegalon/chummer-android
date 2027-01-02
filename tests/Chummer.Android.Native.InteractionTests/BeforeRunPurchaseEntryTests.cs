@@ -116,9 +116,34 @@ internal static partial class AfterRunAuthorityHarness
                 throw new InvalidOperationException("Unexpected failure-probe call: " + method.Name);
             };
             var confirm = Find<Button>("sr5-career-gear-confirm");
+            // Observe the actual intermediate controls. A check after Click alone would
+            // also pass if the page kept saying Saving throughout the catalog read.
+            var body = (VerticalStackLayout)((ScrollView)shop.Content!).Content!;
+            bool showedOutcome = false;
+            void ObserveWait(object? sender, ElementEventArgs args)
+            {
+                if (args.Element is not Button { AutomationId: "sr5-career-gear-back", IsEnabled: true }
+                    || !Has("sr5-career-gear-opening-progress")) return;
+                var outcomeText = lookupOutcome == CharacterCareerGearPurchaseOutcome.NotFound
+                    ? "No purchase was saved."
+                    : "The purchase result is not yet known. Check its result before starting another purchase.";
+                showedOutcome = exactLookup && body.IsEnabled
+                    && Find<Label>("sr5-career-gear-notice").Text == Sr5CareerFlowStrings.Text(outcomeText)
+                    && Find<ActivityIndicator>("sr5-career-gear-opening-progress").IsRunning
+                    && Find<Entry>("sr5-career-gear-opening-search").IsEnabled
+                    && !Has("sr5-career-gear-operation-status") && !Has("sr5-career-gear-confirm")
+                    && !Has("sr5-career-gear-recover") && !Has("sr5-career-gear-preview");
+            }
             serviceField.SetValue(coordinator, service);
+            body.ChildAdded += ObserveWait;
             try { await Click(confirm); }
-            finally { serviceField.SetValue(coordinator, originalService); }
+            finally
+            {
+                body.ChildAdded -= ObserveWait;
+                serviceField.SetValue(coordinator, originalService);
+            }
+            Require(showedOutcome && !Has("sr5-career-gear-opening-progress") && Field("_catalogWait") is null,
+                "Show the purchase result and usable Back during reload, then retire the opening controls.");
             Require(commits == 1 && exactCommit && lookups == 1 && exactLookup,
                 "A failed confirmed write must dispatch once and reconcile only its exact receipt lookup.");
             Require(await coordinator.ConfirmCareerGearPurchaseAsync(review, () => true, default) is null,
