@@ -13,19 +13,22 @@ internal sealed class Sr5AfterRunSavedReceiptAction : VerticalStackLayout
     private readonly Sr5AfterRunGuidedSelection? _selection;
     private readonly Func<bool> _canOpen;
     private readonly Func<Page, Task> _open;
+    private readonly Func<Sr5AfterRunRewardConsequencesHandoff?>? _reward;
     private readonly Button _button;
     private readonly Label _status = NativeTheme.Body(string.Empty, NativeTheme.Muted);
     private CancellationTokenSource? _lifetime;
     private bool _reading;
 
     internal Sr5AfterRunSavedReceiptAction(RunnerSessionCoordinator coordinator,
-        Func<bool> canOpen, Func<Func<Task>, Task> run, Func<Page, Task> open)
+        Func<bool> canOpen, Func<Func<Task>, Task> run, Func<Page, Task> open,
+        Func<Sr5AfterRunRewardConsequencesHandoff?>? reward = null)
     {
         _coordinator = coordinator;
         _selection = coordinator.State.WorkspaceId is { } id
             ? coordinator.CaptureGuidedAfterRunSelection(id, coordinator.State.ContentRevision) : null;
         _canOpen = canOpen;
         _open = open;
+        _reward = reward;
         _button = NativeTheme.SecondaryButton(PhoneStrings.Get("AfterRunViewSavedReceipt", "View last saved settlement"));
         _button.AutomationId = "sr5-after-run-view-saved-receipt";
         _button.Clicked += async (_, _) => await run(OpenAsync);
@@ -51,24 +54,44 @@ internal sealed class Sr5AfterRunSavedReceiptAction : VerticalStackLayout
         _lifetime = null;
     }
 
-    private bool Current(CancellationToken token) => !token.IsCancellationRequested
-        && _lifetime is { } lifetime && lifetime.Token == token
-        && _coordinator.IsGuidedAfterRunSelectionCurrent(_selection) && _canOpen();
+    private Sr5AfterRunGuidedSelection? CurrentSelection(CancellationToken token,
+        Sr5AfterRunRewardConsequencesHandoff? reward)
+    {
+        if (token.IsCancellationRequested || _lifetime?.Token != token || _selection is null
+            || !_canOpen() || !ReferenceEquals(reward, _reward?.Invoke())) return null;
+
+        // A verified reward can advance the saved revision on this same page.
+        // Keep the original account, runner and activation even on A -> B -> A.
+        var target = _selection;
+        if (reward is not null)
+        {
+            if (reward.Runner.WorkspaceId != target.WorkspaceId
+                || reward.Runner.ActivationGeneration != target.Activation
+                || reward.Runner.ContentRevision < target.Revision
+                || reward.Runner != _coordinator.CaptureAfterRunRewardBinding(reward.Runner.OwnerId)) return null;
+            target = target with { Revision = reward.Runner.ContentRevision };
+        }
+        return _coordinator.IsGuidedAfterRunSelectionCurrent(target) ? target : null;
+    }
 
     internal void Refresh() => _button.IsEnabled = !_reading
-        && _lifetime is { } lifetime && Current(lifetime.Token);
+        && _lifetime is { } lifetime && CurrentSelection(lifetime.Token, _reward?.Invoke()) is not null;
 
     private async Task OpenAsync()
     {
-        if (_reading || _lifetime is not { } lifetime || !Current(lifetime.Token)) return;
+        if (_reading || _lifetime is not { } lifetime) return;
         var token = lifetime.Token;
+        var reward = _reward?.Invoke();
+        if (CurrentSelection(token, reward) is not { } selection) return;
         _reading = true;
         _status.Text = PhoneStrings.Get("AfterRunRewardWorking", "Working… Please wait.");
         Refresh();
         try
         {
-            var read = await _coordinator.ReadGuidedAfterRunAsync(_selection!, token);
-            if (!Current(token))
+            var read = reward is null
+                ? await _coordinator.ReadGuidedAfterRunAsync(selection, token)
+                : await _coordinator.ReadGuidedAfterRunRewardReturnAsync(_selection!, reward, token);
+            if (CurrentSelection(token, reward) != selection)
             {
                 if (!token.IsCancellationRequested) _status.Text = PhoneStrings.Get("AfterRunSavedReceiptChanged",
                     "The saved runner changed. Reopen After Run to view its saved receipt.");
@@ -80,19 +103,19 @@ internal sealed class Sr5AfterRunSavedReceiptAction : VerticalStackLayout
                     "The saved settlement could not be read. Reopen After Run to check again.");
             else if (facts.Settlements.LastOrDefault() is not { } saved)
                 _status.Text = PhoneStrings.Get("AfterRunSavedReceiptEmpty", "This runner has no saved settlement yet.");
-            else if (!Sr5AfterRunSavedReceiptPage.MatchesSavedResult(snapshot, _selection!, saved))
+            else if (!Sr5AfterRunSavedReceiptPage.MatchesSavedResult(snapshot, selection, saved))
                 _status.Text = PhoneStrings.Get("AfterRunSavedReceiptChanged",
                     "The saved runner changed. Reopen After Run to view its saved receipt.");
             else
             {
                 _status.Text = string.Empty;
-                await _open(new Sr5AfterRunSavedReceiptPage(_coordinator, _selection!, snapshot));
+                await _open(new Sr5AfterRunSavedReceiptPage(_coordinator, selection, snapshot));
             }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
-            if (Current(token)) _status.Text = PhoneStrings.Get("AfterRunSavedReceiptReadFailed",
+            if (CurrentSelection(token, reward) == selection) _status.Text = PhoneStrings.Get("AfterRunSavedReceiptReadFailed",
                 "The saved settlement could not be read. Reopen After Run to check again.");
         }
         finally { _reading = false; Refresh(); }
