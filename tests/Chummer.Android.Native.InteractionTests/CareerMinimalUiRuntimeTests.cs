@@ -310,7 +310,7 @@ internal static partial class AfterRunAuthorityHarness
                 && MinimalVisible(editor).OfType<Label>().Any(label => label.Text == "#2 · Home"),
                 "Editing the second Home changed its saved name or lost its identity.");
             await Click("draft-cancel");
-            VerifyDuplicateLifestyleReviews(coordinator, screen, first, second);
+            await VerifyDuplicateLifestyleReviewsAsync(coordinator, screen, first, second);
             await Click("add");
             var prior = Field<Entry>("maintenance-percentage");
             prior.Text = "92.50";
@@ -341,7 +341,7 @@ internal static partial class AfterRunAuthorityHarness
         finally { IssuedPageLifecycle(editor, "OnDisappearing"); }
     }
 
-    private static void VerifyDuplicateLifestyleReviews(RunnerSessionCoordinator coordinator,
+    private static async Task VerifyDuplicateLifestyleReviewsAsync(RunnerSessionCoordinator coordinator,
         CareerLifestyleMaintenanceScreen screen, Guid first, Guid second)
     {
         // Render local projections only. No synthetic command is dispatched.
@@ -390,6 +390,48 @@ internal static partial class AfterRunAuthorityHarness
         Require(MinimalVisible(list).OfType<Label>().Any(label => label.Text == "#2 · Home")
             && MinimalVisible(list).OfType<Button>().Any(b => b.AutomationId == "sr5-career-lifestyle-payment-confirm"),
             "The payment review identified only the shared base lifestyle.");
+
+        // Hold the real follow-up read. Only the displayed resolution is synthetic.
+        var gate = (SemaphoreSlim)typeof(RunnerSessionCoordinator)
+            .GetField("_workspaceActivationGate", flags)!.GetValue(coordinator)!;
+        var receipt = new CharacterCareerLifestylePaymentReceipt(preview.Command, preview.Quote,
+            "command", entry.Runner.SavedRevision, "after", "previous", "receipt");
+        Require(gate.Wait(0), "The lifestyle read gate must be idle before the check.");
+        try
+        {
+            foreach (var (result, expected) in new (CareerLifestylePaymentResolution, string?)[]
+            {
+                (new(CareerLifestylePaymentStatus.Saved, entry, null, receipt), "saved"),
+                (new(CareerLifestylePaymentStatus.Saved, entry, null), null),
+                (new(CareerLifestylePaymentStatus.NotApplied, entry, null), "not-applied")
+            })
+            {
+                using var read = new CancellationTokenSource();
+                var pending = (Task)typeof(CareerLifestylesPage).GetMethod("CompleteAsync", flags)!
+                    .Invoke(list, [result, (Func<bool>)(() => true), read.Token])!;
+                try
+                {
+                    var visible = MinimalVisible(list).ToArray();
+                    var outcomes = visible.OfType<Label>().Where(label => label.AutomationId is
+                        "sr5-career-lifestyle-payment-saved" or "sr5-career-lifestyle-payment-not-applied").ToArray();
+                    Require(!pending.IsCompleted && visible.OfType<ActivityIndicator>().Any(x => x.IsRunning)
+                        && !visible.OfType<Button>().Any(b => b.AutomationId == "sr5-career-lifestyle-payment-confirm")
+                        && !visible.OfType<Label>().Any(l => l.Text == "#2 · Home")
+                        && (expected is null ? outcomes.Length == 0 : outcomes.Length == 1
+                            && outcomes[0].AutomationId == "sr5-career-lifestyle-payment-" + expected),
+                        "A pending reload kept a payable quote or lost the verified lifestyle result.");
+                }
+                finally
+                {
+                    read.Cancel();
+                    await pending.WaitAsync(TimeSpan.FromSeconds(10));
+                }
+            }
+        }
+        finally { gate.Release(); }
+        IssuedPageLifecycle(list, "OnDisappearing");
+        Require(!MinimalVisible(list).OfType<Label>().Any(l => l.AutomationId == "sr5-career-lifestyle-payment-not-applied"),
+            "A departed page kept the last lifestyle result.");
     }
 
     private static void RequireCareerSkillGroupChoiceDisplay(NativeRewardRuntime runtime)

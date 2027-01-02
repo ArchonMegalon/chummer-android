@@ -136,6 +136,7 @@ public sealed class CareerLifestylesPage : NativePageBase
         _paymentOutcome = null;
         _notice = null;
         _screen = null;
+        _body.Clear();
         base.OnDisappearing();
     }
 
@@ -167,14 +168,7 @@ public sealed class CareerLifestylesPage : NativePageBase
             }
         }
         if (_notice is not null) _body.Add(NativeTheme.Body(_notice, NativeTheme.Muted));
-        if (_paymentOutcome == CareerLifestylePaymentStatus.Saved)
-        {
-            AddNotice("Lifestyle payment saved.", "sr5-career-lifestyle-payment-saved");
-        }
-        else if (_paymentOutcome == CareerLifestylePaymentStatus.NotApplied)
-        {
-            AddNotice("No payment was saved.", "sr5-career-lifestyle-payment-not-applied");
-        }
+        AddPaymentOutcome();
         if (_payment?.Pending is not null)
         {
             AddNotice("A payment is pending. Check its result before starting another payment.",
@@ -382,8 +376,25 @@ public sealed class CareerLifestylesPage : NativePageBase
             _ => null
         };
         _notice = _paymentOutcome is null ? UnknownPayment : null;
+        // A journal or section read may take time. Retire the old quote immediately,
+        // without calling Refresh and invalidating the in-flight action.
+        _body.Clear();
+        _body.Add(NativeTheme.Title(Title));
+        if (Coordinator.IsCareerSocialEntryCurrent(_entry)) AddPaymentOutcome();
         SetFeedback(busyText: "Loading saved lifestyles…");
         await LoadAsync(currentPage, token);
+    }
+
+    private void AddPaymentOutcome()
+    {
+        if (_paymentOutcome == CareerLifestylePaymentStatus.Saved)
+        {
+            AddNotice("Lifestyle payment saved.", "sr5-career-lifestyle-payment-saved");
+        }
+        else if (_paymentOutcome == CareerLifestylePaymentStatus.NotApplied)
+        {
+            AddNotice("No payment was saved.", "sr5-career-lifestyle-payment-not-applied");
+        }
     }
 
     private void AddNotice(string text, string automationId)
