@@ -1210,6 +1210,75 @@ internal static partial class AfterRunAuthorityHarness
         finally { CultureInfo.CurrentUICulture = culture; }
     }
 
+    // Display observations only. The real confirmation and lookup tests below
+    // own the transition to Saved. A display fixture cannot issue a write.
+    private static void CheckSavedAmmunitionReceipt(Sr5NaturalRecoveryPage page, CareerSocialEntry entry,
+        SessionConditionTransferReview review, Sr5RecoveryScreen state, Sr5SessionRecoveryView session)
+    {
+        var ammo = new SessionPlayAmmoInventory(Guid.NewGuid(), Guid.NewGuid(), "Regular", 10, 7);
+        var spare = new SessionPlayAmmoInventory(Guid.NewGuid(), Guid.NewGuid(), "Spare", 12, 12);
+        var gun = new SessionPlayAmmoWeapon(Guid.NewGuid(), 1, "Sidearm", [new("clip", 10)], [ammo.GearId], ammo.GearId, 3, "clip");
+        var idle = gun with { WeaponId = Guid.NewGuid(), DisplayName = "Other", LoadedGearId = Guid.Empty, LoadedRounds = 0 };
+        var before = new SessionPlayAmmunition("before", [spare, ammo], [gun, idle]);
+        var after = new SessionPlayAmmunition("after", [ammo with { TotalRounds = 9 }, spare], [idle, gun with { LoadedRounds = 2 }]);
+        var settlement = new SessionAmmunitionSettlement5712(before, after, "history", [new("shot", "digest", ["event"])]);
+        var original = review with { Ammunition = settlement };
+        var type = typeof(Sr5NaturalRecoveryPage);
+        const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+        var status = type.GetField("_transferStatus", flags)!;
+        var screen = type.GetField("_screen", flags)!;
+        var stage = type.GetNestedType("TransferStage", BindingFlags.NonPublic)!;
+        var previousStatus = status.GetValue(page);
+        var previousScreen = screen.GetValue(page);
+        var culture = CultureInfo.CurrentUICulture;
+        Label? Display(string phase, bool pending = false, CareerSocialEntry? issued = null)
+        {
+            status.SetValue(page, Activator.CreateInstance(status.FieldType, issued ?? entry, original, Enum.Parse(stage, phase)));
+            screen.SetValue(page, new NativeRecoveryScreen(entry, state, null, session,
+                pending ? new Sr5ConditionTransferPending(original, true) : null));
+            IssuedPageLifecycle(page, "Refresh");
+            return IssuedElements(page).OfType<Label>().SingleOrDefault(x => x.AutomationId == "sr5-healing-saved-ammunition");
+        }
+        try
+        {
+            var label = Display("Saved");
+            Require(label is { IsVisible: true, Text: { } copy }
+                && copy.StartsWith("Saved ammunition changes", StringComparison.Ordinal)
+                && copy.Contains("Regular: total 10 → 9; available 7 → 7.", StringComparison.Ordinal)
+                && copy.Contains("Sidearm: loaded 3 Regular → 2 Regular", StringComparison.Ordinal)
+                && !copy.Contains("Spare", StringComparison.Ordinal) && !copy.Contains("Other", StringComparison.Ordinal)
+                && SemanticProperties.GetDescription(label) == copy,
+                "The saved receipt must match changed rows by identity and show exactly the reviewed quantities.");
+            var unloaded = new SessionPlayAmmunition("empty", [spare, ammo with { AvailableRounds = 10 }],
+                [idle, gun with { LoadedGearId = Guid.Empty, LoadedRounds = 0 }]);
+            var reload = Sr5AmmunitionSettlementSummary5712.SavedChanges(settlement with { Before = unloaded, After = before });
+            Require(reload is not null && reload.Contains("Regular: total 10 → 10; available 10 → 7.", StringComparison.Ordinal)
+                && reload.Contains("Sidearm: loaded 0 empty → 3 Regular", StringComparison.Ordinal),
+                "A reload moves rounds into the clip without reducing the total.");
+            Require(Sr5AmmunitionSettlementSummary5712.SavedChanges(settlement with { After = before }) is null
+                && Sr5AmmunitionSettlementSummary5712.Lines(settlement).Any(line => line.Contains("Spare", StringComparison.Ordinal)),
+                "Unchanged quantities need no receipt, but must remain visible during review.");
+            foreach (var phase in new[] { "Checking", "Saving", "Refreshing", "Unresolved", "NotDispatched" })
+                Require(Display(phase) is null, "An unresolved operation cannot display a saved ammunition receipt.");
+            var stale = entry with { Runner = entry.Runner with { SavedRevision = entry.Runner.SavedRevision + 1 } };
+            Require(Display("Saved", issued: stale) is null, "A different runner revision must retire the old receipt.");
+            Require(Display("Saved", pending: true) is null, "The retained original must override an older success.");
+            foreach (var (language, heading) in new[] { ("de-AT", "Gespeicherte Munitionsänderungen"), ("es-MX", "Cambios de munición guardados") })
+            {
+                CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(language);
+                Require(Display("Saved")?.Text?.StartsWith(heading, StringComparison.Ordinal) == true,
+                    "Localize the saved ammunition heading.");
+            }
+        }
+        finally
+        {
+            CultureInfo.CurrentUICulture = culture;
+            status.SetValue(page, previousStatus);
+            screen.SetValue(page, previousScreen);
+            IssuedPageLifecycle(page, "Refresh");
+        }
+    }
+
     public static async Task RunSavedHealingOutcomeAsync(string contentRoot)
     {
         CheckLocalPlayDamageSummary();
@@ -1393,6 +1462,8 @@ internal static partial class AfterRunAuthorityHarness
 
                 var transfer = JsonSerializer.Deserialize<SessionConditionTransferReview>("{}")
                     ?? throw new Exception("Play save display fixture was not read.");
+                CheckSavedAmmunitionReceipt(page, entry, transfer, state, matching);
+                Console.WriteLine("PASS verified ammunition receipt rendering, reload, shot, pending and stale guards.");
                 foreach (var transferSession in new Sr5SessionRecoveryView?[] { null, woundOnlySession })
                 {
                     ShowRecovery(state, transferSession, transferPending: new(transfer, true));
