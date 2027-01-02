@@ -145,6 +145,11 @@ internal static partial class AfterRunAuthorityHarness
                     }
                     Console.WriteLine($"PASS managed ordinary saved expenses: paid={paid}, reopen, absent receipt, owner mismatch/read race, no accounting write");
 
+                    // This control stays on the reward page across its own save.
+                    Sr5AfterRunRewardConsequencesHandoff? handoff = null;
+                    var live = SavedAction(rewardReturn: () => handoff);
+                    var liveButton = IssuedElements(live.Action).OfType<Button>().Single();
+                    Require(liveButton.IsEnabled, "SETUP: receipt action unavailable before the next reward.");
                     var settledBalances = saved.Service.Read(id).Snapshot!;
                     var laterPreview = saved.Service.Preview(new(id, Guid.NewGuid(), Guid.NewGuid(), 2, 250,
                         new DateTime(2078, 9, 7, 18, 30, 0), "Later saved reward"));
@@ -159,6 +164,39 @@ internal static partial class AfterRunAuthorityHarness
                             && laterBalances.AvailableKarma == settledBalances.AvailableKarma + 2
                             && laterBalances.AvailableNuyen == settledBalances.AvailableNuyen + 250,
                         "SETUP: the later clean save did not retain the settlement and add only its new reward.");
+
+                    Require(snapshots.TryRead(id, out snapshot, out blocker), blocker);
+                    state = StateFor(snapshot);
+                    live.Action.Refresh();
+                    Require(!liveButton.IsEnabled, "An unexplained revision change rebound the receipt action.");
+                    var binding = coordinator.CaptureAfterRunRewardBinding(Guid.NewGuid());
+                    var laterReceipt = laterReward.Receipt!;
+                    var checkpoint = new Sr5AfterRunRewardCheckpoint(Sr5AfterRunRewardCheckpoint.CurrentSchemaVersion,
+                        3, binding.OwnerId, Sr5AfterRunRewardCheckpointPhase.Applied,
+                        laterReceipt.Command, laterReceipt.CommandDigest, laterReceipt);
+                    var confirmed = new Sr5AfterRunRewardConsequencesHandoff(binding, checkpoint, laterBalances);
+                    handoff = new(binding with { ActivationGeneration = binding.ActivationGeneration + 1 },
+                        checkpoint, laterBalances);
+                    live.Action.Refresh();
+                    Require(!liveButton.IsEnabled, "A different activation rebound the receipt action.");
+                    handoff = confirmed;
+                    live.Action.Refresh();
+                    Require(liveButton.IsEnabled, "A verified reward stranded the last settlement on the same page.");
+                    catalog.BeforeRead = () => handoff = null;
+                    await ClickSavedAsync(live.Action);
+                    Require(live.Navigation.Navigation.NavigationStack.Count == 1 && !liveButton.IsEnabled,
+                        "A superseded reward exposed the historical settlement.");
+                    catalog.BeforeRead = null;
+                    handoff = confirmed;
+                    live.Action.Refresh();
+                    await ClickSavedAsync(live.Action);
+                    Require(live.Navigation.CurrentPage is Sr5AfterRunSavedReceiptPage samePage
+                        && IssuedElements(samePage).OfType<Label>()
+                            .Single(x => x.AutomationId == "sr5-after-run-receipt-digest").Text == result.Receipt!.ReceiptDigest,
+                        "The reward page did not open the original settlement after recording a later reward.");
+                    live.Action.Disappear();
+                    RequireSameRewardDocument(laterSaved, saved.Store.Get(id).Value!);
+                    Console.WriteLine($"PASS managed same-page settlement after reward: paid={paid}, stale handoff blocked");
 
                     // Reconstruct the host/source from saved proposal bytes and Core's saved workspace.
                     coordinator.Dispose();
@@ -253,11 +291,12 @@ internal static partial class AfterRunAuthorityHarness
                             Rules = new CharacterRulesSection("SR5", "", "", 0, 0, 0, 0, [])
                         };
                     }
-                    (Sr5AfterRunSavedReceiptAction Action, NavigationPage Navigation) SavedAction(RunnerSessionCoordinator? runner = null)
+                    (Sr5AfterRunSavedReceiptAction Action, NavigationPage Navigation) SavedAction(
+                        RunnerSessionCoordinator? runner = null, Func<Sr5AfterRunRewardConsequencesHandoff?>? rewardReturn = null)
                     {
                         NavigationPage? navigation = null;
                         var action = new Sr5AfterRunSavedReceiptAction(runner ?? coordinator, () => true,
-                            work => work(), page => navigation!.PushAsync(page));
+                            work => work(), page => navigation!.PushAsync(page), rewardReturn);
                         navigation = new NavigationPage(new ContentPage { Content = action });
                         action.Appear();
                         return (action, navigation);

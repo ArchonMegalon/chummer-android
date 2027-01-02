@@ -47,7 +47,8 @@ public sealed class Sr5AfterRunRewardWizardPage : NativePageBase
         _savedReceipt = new(coordinator, () => _lifetime is { IsCancellationRequested: false }
             && (_model.CanEdit || _model.CanContinue)
             && Navigation.ModalStack.Count == 0 && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this),
-            RunAsync, page => Navigation.PushAsync(page));
+            RunAsync, page => Navigation.PushAsync(page),
+            () => _model.CanContinue ? _model.Handoff : null);
         Content = new ScrollView { Content = new VerticalStackLayout { Children = { _view, _savedReceipt, _injuries, _naturalRecovery,
             NativeTheme.Body(WizardStrings.Get("AfterRun.PlayChanges.Intro", "Record shots and reloads in Play. Compare saved and current Play rounds and wounds, then confirm to save them together. Ammunition stock is unchanged. After saving, reopen After Run for rewards and consequences.")) } } };
     }
