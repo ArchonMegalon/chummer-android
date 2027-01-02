@@ -205,6 +205,15 @@ internal static class RookSubjectTests
         Has(answer, "below its proposed target of 6", "Re-evaluate targets against the selected review.");
         Lacks(answer, "99", "Never render stale evaluated ratings.");
         Lacks(answer, "private-reason", "Do not render model or reason-key prose.");
+
+        var alternative = CreationCompletionPage.StarterExplanation(targeted, review, StarterGroup.Qualities);
+        var details = alternative.Children.OfType<Microsoft.Maui.Controls.Label>().Select(label => label.Text).ToArray();
+        Check(details[0] == ((Microsoft.Maui.Controls.Label)changed.Children[1]).Text,
+            "The kept choices must still lead the alternative.");
+        foreach (string fact in new[] { "Negotiation, is rated 4", "below its proposed target of 6", "Con 3 also uses Charisma" })
+            Check(details.Count(text => text.Contains(fact, StringComparison.Ordinal)) == 1,
+                "The alternative must show the primary skill, target gap and shared attribute once each.");
+        Console.WriteLine("PASS Rook alternative shows the selected skill, target gap and shared attribute.");
         Lacks(Explain(targeted with { Suggestions = [target, target] }, review), "target of",
             "Duplicate targets are ambiguous.");
         Lacks(Explain(targeted with { Suggestions = [target with
