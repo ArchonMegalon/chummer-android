@@ -5889,4 +5889,5 @@ Kosten {3} Karma · Erwarteter Rest {4} Karma</value></data>
   <data name="Chummer found the original Play save result but couldn't finish checking the saved runner. Do not save these changes again." xml:space="preserve">
     <value>Chummer hat das ursprüngliche Speicherergebnis aus dem Spiel gefunden, konnte die Prüfung des gespeicherten Runners aber nicht abschließen. Speichere diese Änderungen nicht erneut.</value>
   </data>
+  <data name="Saved ammunition changes" xml:space="preserve"><value>Gespeicherte Munitionsänderungen</value></data>
 </root>
