@@ -126,8 +126,9 @@ internal static partial class AfterRunAuthorityHarness
         await ui.RunAsync(async () =>
         {
             foreach (bool navigateAway in new[] { false, true })
+            foreach (string ancillaryRead in new[] { "success", "failure", "cancel" })
             {
-                var core = new TerminalSustainedRead9590();
+                using var core = new TerminalSustainedRead9590();
                 int shellLists = 0;
                 await using var runtime = new NativeRewardRuntime(contentRoot, sustainedSpellService: core,
                     beforeShellWorkspaceList: () => Interlocked.Increment(ref shellLists));
@@ -175,6 +176,7 @@ internal static partial class AfterRunAuthorityHarness
                     => (Sr5BeforeRunSustainedSpellFrame)type.GetField("_frame", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(target)!;
                 using var wait = new CancellationTokenSource();
                 Task<Sr5BeforeRunSustainedSpellResolution>? interrupted = null;
+                Task? recoveryWait = null;
                 Sr5BeforeRunSustainedSpellsPage? reopened = null;
                 try
                 {
@@ -271,28 +273,98 @@ internal static partial class AfterRunAuthorityHarness
                         && ReferenceEquals(reopened.Navigation.NavigationStack.LastOrDefault(), reopened),
                         "Reopened terminal check is not active.");
                     int beforeRecovery = shellLists;
-                    await ui.BeginAsyncVoid(() => ((IButtonController)check).SendClicked()).WaitAsync(TimeSpan.FromSeconds(10));
-                    Require(shellLists == beforeRecovery + 1,
-                        "Recovering a saved sustained spell registration must synchronize the roster exactly once.");
-                    Require(runtime.Coordinator.State.ContentRevision == committed.ContentRevision
-                        && runtime.Coordinator.State.SavedRevision == committed.SavedRevision
-                        && Frame(reopened) is { Retained: null, Blocker: null, Catalog: not null }
-                        && core.Lookups == lookups + 1 && core.Reads == 1,
-                        $"Terminal refresh revision {runtime.Coordinator.State.ContentRevision}/{committed.ContentRevision}, "
-                        + $"saved {runtime.Coordinator.State.SavedRevision}/{committed.SavedRevision}, retained {Frame(reopened).Retained != null}, "
-                        + $"blocked {Frame(reopened).Blocker != null}, catalog {Frame(reopened).Catalog != null}, "
-                        + $"additional lookups {core.Lookups - lookups}, reads {core.Reads}.");
+                    void RequireSavedOutcome()
+                    {
+                        var outcome = IssuedElements(reopened).OfType<Label>()
+                            .Single(label => label.AutomationId == "sustained5111-outcome");
+                        Require(outcome.IsVisible && outcome.Text == "Spell saved.",
+                            "The resolved success must remain visible while refreshing and after an ancillary read fails or is cancelled.");
+                    }
+                    void RequireReadOnlyRecovery(int reads)
+                    {
+                        Require(runtime.Coordinator.State.ContentRevision == committed.ContentRevision
+                            && runtime.Coordinator.State.SavedRevision == committed.SavedRevision,
+                            "Ancillary refresh lost the successfully recovered saved revision.");
+                        Require(core.Reads == reads && core.Lookups == lookups + 1
+                            && backend.Writes == writes && core.Mutations == 0 && shellLists == beforeRecovery + 1,
+                            "Ancillary refresh repeated a read, original lookup, roster reload or mutation.");
+                        Require(!IssuedElements(reopened).OfType<Button>().Any(button => button.AutomationId is
+                            "sustained5111-confirm" or "sustained5111-check-original" or "sustained5111-cancel-original"),
+                            "Resolved recovery exposed confirmation or original resubmission.");
+                        RequireSameRewardDocument(committed, store.Get(runtime.Id).Value!);
+                    }
+                    if (ancillaryRead == "success")
+                    {
+                        await ui.BeginAsyncVoid(() => ((IButtonController)check).SendClicked()).WaitAsync(TimeSpan.FromSeconds(10));
+                        Require(shellLists == beforeRecovery + 1,
+                            "Recovering a saved sustained spell registration must synchronize the roster exactly once.");
+                        Require(runtime.Coordinator.State.ContentRevision == committed.ContentRevision
+                            && runtime.Coordinator.State.SavedRevision == committed.SavedRevision
+                            && Frame(reopened) is { Retained: null, Blocker: null, Catalog: not null }
+                            && core.Lookups == lookups + 1 && core.Reads == 1,
+                            $"Terminal refresh revision {runtime.Coordinator.State.ContentRevision}/{committed.ContentRevision}, "
+                            + $"saved {runtime.Coordinator.State.SavedRevision}/{committed.SavedRevision}, retained {Frame(reopened).Retained != null}, "
+                            + $"blocked {Frame(reopened).Blocker != null}, catalog {Frame(reopened).Catalog != null}, "
+                            + $"additional lookups {core.Lookups - lookups}, reads {core.Reads}.");
+                    }
+                    else
+                    {
+                        core.BlockNextRead();
+                        recoveryWait = ui.BeginAsyncVoid(() => ((IButtonController)check).SendClicked());
+                        await core.Entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                        Require(!recoveryWait.IsCompleted && !core.Returned.Task.IsCompleted,
+                            "SETUP: the ancillary catalog read must still be blocked after resolved success.");
+                        RequireSavedOutcome();
+                        RequireReadOnlyRecovery(1);
+                        if (ancillaryRead == "cancel")
+                        {
+                            var cancel = IssuedElements(reopened).OfType<Button>()
+                                .Single(button => button.AutomationId == "sustained5111-cancel-work");
+                            Require(cancel.IsEnabled, "Resolved ancillary work must allow Cancel waiting.");
+                            ((IButtonController)cancel).SendClicked();
+                            await recoveryWait.WaitAsync(TimeSpan.FromSeconds(1));
+                            Require(!core.Returned.Task.IsCompleted,
+                                "Cancel waiting joined the blocked ancillary read.");
+                            RequireSavedOutcome();
+                            RequireReadOnlyRecovery(1);
+                        }
+                        core.Release();
+                        await core.Returned.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                        await recoveryWait.WaitAsync(TimeSpan.FromSeconds(5));
+                        await Task.Yield(); await Task.Yield();
+                        RequireSavedOutcome();
+                        RequireReadOnlyRecovery(1);
+                        Require(Frame(reopened) is { Catalog: null, Blocker: not null }
+                            && !IssuedElements(reopened).OfType<Button>().Any(button => button.AutomationId is
+                                "sustained5111-cancel-work" or "sustained5111-preview"),
+                            "An unsuccessful ancillary read must release the wait and require an explicit reload.");
+                        await ui.BeginAsyncVoid(() => ((IButtonController)check).SendClicked())
+                            .WaitAsync(TimeSpan.FromSeconds(5));
+                        RequireSavedOutcome();
+                        RequireReadOnlyRecovery(1);
+                        var reload = IssuedElements(reopened).OfType<Button>()
+                            .Single(button => button.AutomationId == "sustained5111-reload");
+                        Require(reload.IsEnabled, "An ancillary read failure must leave explicit Reload available.");
+                        await ui.BeginAsyncVoid(() => ((IButtonController)reload).SendClicked())
+                            .WaitAsync(TimeSpan.FromSeconds(5));
+                        RequireReadOnlyRecovery(2);
+                        Require(Frame(reopened) is { Retained: null, Blocker: null, Catalog: not null },
+                            "Explicit Reload did not recover the catalog after the ancillary failure.");
+                    }
                     Require(backend.Writes == writes && core.Mutations == 0,
                         "Recovery rewrote the journal or sent another confirmation/cancellation.");
                     RequireSameRewardDocument(committed, store.Get(runtime.Id).Value!);
                     Require(journal.TryInspect(entry.Owner, runtime.Id, out var historical, out error,
                         refreshRevision: committed.ContentRevision) && historical is null,
                         "The refreshed runner recovered a historical terminal again.");
-                    Console.WriteLine($"PASS sustained terminal interruption navigation={navigateAway}: exact read-only recovery, saved revision reload, no replay, dirty/selection/token fences.");
+                    Console.WriteLine($"PASS sustained terminal interruption navigation={navigateAway}, ancillary={ancillaryRead}: exact read-only recovery, saved revision reload, no replay, dirty/selection/token fences.");
                 }
                 finally
                 {
                     backend.Release();
+                    core.Release();
+                    if (recoveryWait is not null) await recoveryWait.WaitAsync(TimeSpan.FromSeconds(5));
+                    if (core.Entered.Task.IsCompleted) await core.Returned.Task.WaitAsync(TimeSpan.FromSeconds(5));
                     if (interrupted is not null)
                         try { await interrupted.WaitAsync(TimeSpan.FromSeconds(5)); } catch (OperationCanceledException) { }
                     Disappear(page);
@@ -325,8 +397,14 @@ internal static partial class AfterRunAuthorityHarness
         public void Dispose() => _release.Dispose();
     }
 
-    private sealed class TerminalSustainedRead9590 : ICharacterSustainedSpellService
+    private sealed class TerminalSustainedRead9590 : ICharacterSustainedSpellService, IDisposable
     {
+        private readonly ManualResetEventSlim _release = new(true);
+        private int _blockNextRead;
+        public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Returned { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public void BlockNextRead() { _release.Reset(); Interlocked.Exchange(ref _blockNextRead, 1); }
+        public void Release() => _release.Set();
         public CharacterSustainedSpellReceipt Receipt = null!;
         public CharacterSustainedSpellOutcome LookupOutcome = CharacterSustainedSpellOutcome.Recorded;
         public int Reads, Lookups, Mutations;
@@ -347,7 +425,18 @@ internal static partial class AfterRunAuthorityHarness
         }
         public CharacterSustainedSpellResult Read(OwnerContextStamp owner, CharacterWorkspaceId workspace)
         {
-            Reads++;
+            Interlocked.Increment(ref Reads);
+            if (Interlocked.Exchange(ref _blockNextRead, 0) != 0)
+            {
+                try
+                {
+                    Entered.TrySetResult();
+                    if (!_release.Wait(TimeSpan.FromSeconds(15)))
+                        throw new TimeoutException("The ancillary sustained-spell read was not joined.");
+                    throw new System.IO.IOException("Simulated ancillary sustained-spell catalog failure after saved success.");
+                }
+                finally { Returned.TrySetResult(); }
+            }
             var binding = Receipt.Command.Binding;
             binding = binding with { Preparation = binding.Preparation with
                 { ContentRevision = Receipt.CommittedRevision, SavedRevision = Receipt.CommittedRevision } };
@@ -367,6 +456,7 @@ internal static partial class AfterRunAuthorityHarness
             string digest, CancellationToken token = default) { Mutations++; throw new InvalidOperationException("Unexpected confirmation."); }
         public CharacterSustainedSpellResult Cancel(OwnerContextStamp owner, CharacterSustainedSpellCommand command,
             string digest, CancellationToken token = default) { Mutations++; throw new InvalidOperationException("Unexpected cancellation."); }
+        public void Dispose() => _release.Dispose();
     }
 
     private static async Task RunSustainedFeedbackOwner1611Async(string contentRoot)

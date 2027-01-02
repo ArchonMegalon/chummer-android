@@ -949,7 +949,7 @@ Force {2:N0} · Net hits {3:N0} · Self-sustained: {4}</value></data>
   <data name="Sr5SustainedOutcomeUnknown" xml:space="preserve"><value>The original result is not available yet. Keep the pending action and check again; do not repeat it.</value></data>
   <data name="Sr5SustainedOriginalCancelled" xml:space="preserve"><value>The original action was cancelled and was not applied. You can leave or review another spell.</value></data>
   <data name="Sr5SustainedSavedReopen" xml:space="preserve"><value>Saved. Reopen the original runner to see the saved result; do not apply it again.</value></data>
-  <data name="Sr5SustainedSaved" xml:space="preserve"><value>Spell saved and reloaded.</value></data>
+  <data name="Sr5SustainedSaved" xml:space="preserve"><value>Spell saved.</value></data>
   <data name="Sr5SustainedJournalUnreadable" xml:space="preserve"><value>The record of pending spell actions cannot be read. Keep the saved files for recovery; do not start another save.</value></data>
   <data name="Sr5SustainedOtherOperation" xml:space="preserve"><value>Another Career action is still pending. Resolve its original result before saving this spell.</value></data>
   <data name="Sr5SustainedJournalChanged" xml:space="preserve"><value>The pending action record changed. Reopen the original runner and check its result before continuing.</value></data>
