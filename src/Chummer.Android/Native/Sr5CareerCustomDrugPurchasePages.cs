@@ -13,6 +13,7 @@ public sealed class Sr5CareerCustomDrugPurchasePage : NativePageBase
     private long _renderGeneration;
     private bool _busy;
     private bool _catalogStale;
+    private bool _awaitingCatalogAfterSettlement;
     private string? _notice;
     private string _search = "";
     private int _visibleRows = 40;
@@ -42,6 +43,7 @@ public sealed class Sr5CareerCustomDrugPurchasePage : NativePageBase
         if (_review is { } review) Coordinator.CancelCareerCustomDrugPurchase(review);
         _review = null;
         _notice = null;
+        _awaitingCatalogAfterSettlement = false;
         // Keep the owner/activation identity; a later genuine appearance may refresh its saved revision.
         if (Coordinator.IsCareerCustomDrugPurchaseIdentityCurrent(_entry)
             && Coordinator.CaptureCareerSocialEntry() is { } fresh) _entry = fresh;
@@ -82,15 +84,33 @@ public sealed class Sr5CareerCustomDrugPurchasePage : NativePageBase
         _screen?.Invalidate();
         _screen = null;
         _catalogStale = false;
+        ActivityIndicator? progress = null;
+        if (_awaitingCatalogAfterSettlement && _notice is { } settled && !token.IsCancellationRequested
+            && currentPage() && Coordinator.IsCareerSocialEntryCurrent(_entry))
+        {
+            // The original journal is resolved. Only the next catalog is still loading.
+            _body.Clear();
+            _body.Add(NativeTheme.Title(Title));
+            Notice(settled, "sr5-career-custom-drug-purchase-notice");
+            progress = PurchaseProgress();
+            _body.Add(progress);
+        }
         try
         {
             var screen = await Coordinator.LoadCareerCustomDrugPurchaseAsync(_entry, currentPage, token);
-            if (!token.IsCancellationRequested && currentPage() && Coordinator.IsCareerSocialEntryCurrent(_entry)) _screen = screen;
+            if (token.IsCancellationRequested || !currentPage() || !Coordinator.IsCareerSocialEntryCurrent(_entry)) return;
+            _screen = screen;
+            if (screen?.Pending is not null || !CanReloadCatalog()) _awaitingCatalogAfterSettlement = false;
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
-            if (currentPage()) _notice = Text("The purchase result could not be checked. Reopen this page before starting another purchase.");
+            if (!token.IsCancellationRequested && currentPage() && !_awaitingCatalogAfterSettlement)
+                _notice = Text("The purchase result could not be checked. Reopen this page before starting another purchase.");
+        }
+        finally
+        {
+            if (progress is not null) progress.IsRunning = false;
         }
     }
 
@@ -115,9 +135,8 @@ public sealed class Sr5CareerCustomDrugPurchasePage : NativePageBase
         long render = ++_renderGeneration;
         long appearance = CaptureAppearanceGeneration();
         var entry = _entry;
-        bool Current() => IsCurrentAppearanceGeneration(appearance) && render == _renderGeneration
-            && Coordinator.IsCareerCustomDrugPurchaseIdentityCurrent(entry)
-            && Navigation.ModalStack.Count == 0 && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this);
+        bool OnPage() => IsCurrentAppearanceGeneration(appearance) && render == _renderGeneration && IsTopPage();
+        bool Current() => OnPage() && Coordinator.IsCareerCustomDrugPurchaseIdentityCurrent(entry);
         _body.Clear();
         _body.Add(NativeTheme.Title(Title));
         if (!Coordinator.IsCareerSocialEntryCurrent(_entry))
@@ -127,6 +146,7 @@ public sealed class Sr5CareerCustomDrugPurchasePage : NativePageBase
             _screen?.Invalidate();
             _screen = null;
             _notice = null;
+            _awaitingCatalogAfterSettlement = false;
         }
         var notice = _notice is not null ? Notice(_notice, "sr5-career-custom-drug-purchase-notice") : null;
         if (_screen?.Pending is not null)
@@ -139,6 +159,8 @@ public sealed class Sr5CareerCustomDrugPurchasePage : NativePageBase
         }
         else if (_review is { } review && !review.Canceled && review.SelectionVersion == review.Screen.SelectionVersion)
             RenderReview(review, Current);
+        else if (_screen is null && _awaitingCatalogAfterSettlement)
+            Notice(Text("The saved recipes could not be loaded for this runner."), "sr5-career-custom-drug-purchase-catalog-blocked");
         else if (_screen is not { } screen)
             Notice(Text("Dose purchases are unavailable for this runner. Return to Career and reopen purchases after saving."), "sr5-career-custom-drug-purchase-unavailable");
         else if (screen.CatalogResult is not { Outcome: CharacterCareerCustomDrugPurchaseOutcome.Available, Blockers.Count: 0, Catalog: { } catalog })
@@ -161,12 +183,12 @@ public sealed class Sr5CareerCustomDrugPurchasePage : NativePageBase
                 // Refresh a saved revision only for this same owner and runner activation.
                 // A reload never carries a quantity draft into a new catalog.
                 _entry = fresh;
-                _notice = null;
+                if (!_awaitingCatalogAfterSettlement) _notice = null;
                 await LoadAsync(Current, token);
             }, "Working…");
         var back = NativeTheme.SecondaryButton(Text("Back"));
         back.AutomationId = "sr5-career-custom-drug-purchase-back";
-        back.Clicked += async (_, _) => { if (Current() && !_busy) await Navigation.PopAsync(); };
+        back.Clicked += async (_, _) => { if (OnPage() && !_busy) await Navigation.PopAsync(); };
         _body.Add(back);
     }
 
@@ -310,6 +332,8 @@ public sealed class Sr5CareerCustomDrugPurchasePage : NativePageBase
             return;
         }
         _entry = result.Entry;
+        _awaitingCatalogAfterSettlement = result.Status is CareerCustomDrugPurchaseStatus.Saved
+            or CareerCustomDrugPurchaseStatus.NotApplied;
         _notice = Text(result.Status switch
         {
             CareerCustomDrugPurchaseStatus.Saved => "Dose purchase saved.",
@@ -318,6 +342,11 @@ public sealed class Sr5CareerCustomDrugPurchasePage : NativePageBase
         });
         await LoadAsync(currentPage, token);
     }
+
+    private static ActivityIndicator PurchaseProgress() => new()
+    {
+        IsRunning = true, HeightRequest = 24, AutomationId = "sr5-career-custom-drug-purchase-progress"
+    };
 
     private Button Action(string text, string id, Func<bool> currentPage, Func<CancellationToken, Task> action,
         string? progress = null)
@@ -339,8 +368,7 @@ public sealed class Sr5CareerCustomDrugPurchasePage : NativePageBase
                     if (progress is not null)
                     {
                         button.Text = Text(progress);
-                        indicator = new ActivityIndicator { IsRunning = true, HeightRequest = 24,
-                            AutomationId = "sr5-career-custom-drug-purchase-progress" };
+                        indicator = PurchaseProgress();
                         _body.Insert(_body.Children.IndexOf(button) + 1, indicator);
                     }
                     await action(token);

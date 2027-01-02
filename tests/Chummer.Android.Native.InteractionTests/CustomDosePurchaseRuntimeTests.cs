@@ -44,7 +44,8 @@ internal static partial class AfterRunAuthorityHarness
                 var entry = runtime.Coordinator.CaptureCareerSocialEntry()
                     ?? throw new InvalidOperationException("SETUP: saved Career runner was not admitted.");
                 var page = new Sr5CareerCustomDrugPurchasePage(runtime.Coordinator, entry);
-                var navigation = new NavigationPage(new ContentPage());
+                var rootPage = new ContentPage();
+                var navigation = new NavigationPage(rootPage);
                 await navigation.PushAsync(page, false);
                 var window = new Window(navigation);
                 var body = (VerticalStackLayout)((ScrollView)page.Content!).Content!;
@@ -235,6 +236,7 @@ internal static partial class AfterRunAuthorityHarness
                     Find<Entry>("quantity").Text = exactQuantity;
                     var retiredPreview = Find<Button>("preview");
                     var retiredChange = Find<Button>("change-item");
+                    var retiredBack = Find<Button>("back");
                     int previewsBeforeSwitch = service.Previews;
                     await runtime.LoadRunnerAsync(runnerXml.Replace("Dose purchase fixture", "Other dose purchase fixture"));
                     await runtime.Coordinator.SwitchWorkspaceAsync(runtime.Coordinator.State.OpenWorkspaces.Single(x => x.Id == runtime.Id));
@@ -244,6 +246,11 @@ internal static partial class AfterRunAuthorityHarness
                         "A runner switch must retire the old draft without offering a reload into the new runner.");
                     await JoinIssuedPageAsync(Tap(retiredPreview));
                     await JoinIssuedPageAsync(Tap(retiredChange));
+                    await JoinIssuedPageAsync(Tap(retiredBack));
+                    Require(ReferenceEquals(navigation.CurrentPage, page), "A detached Back button cannot close the current page.");
+                    await Click("back");
+                    Require(ReferenceEquals(navigation.CurrentPage, rootPage),
+                        "The visible Back button must let the player leave purchases after changing runners.");
                     Require(service.Previews == previewsBeforeSwitch && service.Catalogs == 3 && service.OtherCalls == 0,
                         "Detached draft controls must not act for another runner.");
 
@@ -430,7 +437,29 @@ internal static partial class AfterRunAuthorityHarness
                     && recovered.Catalogs == 0 && recovered.Previews == 0 && recovered.Commits == 0 && recovered.Lookups == 0,
                     "A fresh runtime and page must retain the exact pending recipe/quantity without a catalog read or new purchase.");
                 var recovery = Find<Button>(cold.Page, "recover");
-                await Click(recovery);
+                using var releaseCatalog = new ManualResetEventSlim();
+                var catalogStarted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                recovered.OnCatalog = () =>
+                {
+                    catalogStarted.TrySetResult(true);
+                    if (!releaseCatalog.Wait(TimeSpan.FromSeconds(20))) throw new TimeoutException("Catalog hold timed out.");
+                    throw new IOException("Injected catalog failure after the original receipt was verified.");
+                };
+                var checking = Click(recovery);
+                try
+                {
+                    await catalogStarted.Task.WaitAsync(TimeSpan.FromSeconds(15));
+                    Require(Find<Label>(cold.Page, "notice").Text == Sr5CareerFlowStrings.Text("Dose purchase saved.")
+                        && Find<ActivityIndicator>(cold.Page, "progress").IsRunning
+                        && !Has(cold.Page, "recover") && !Has(cold.Page, "confirm"),
+                        "Show the authenticated result while the next catalog is pending and retire purchase controls.");
+                }
+                finally
+                {
+                    releaseCatalog.Set();
+                    await checking;
+                    recovered.OnCatalog = null;
+                }
                 Require(recovered.LookedUp?.Receipt is { } found && found.Command == pending.Command
                     && found.CommandDigest == receipt.CommandDigest && found.CommittedWorkspaceRevision == receipt.CommittedWorkspaceRevision
                     && found.CharacterPayloadDigestAfter == receipt.CharacterPayloadDigestAfter
@@ -438,6 +467,12 @@ internal static partial class AfterRunAuthorityHarness
                     && journal.Read(freshEntry.Owner, reopened.Id) is null && !Has(cold.Page, "recover")
                     && Find<Label>(cold.Page, "notice").Text == Sr5CareerFlowStrings.Text("Dose purchase saved."),
                     "Cold recovery must authenticate the original saved receipt and clear only its resolved journal record.");
+                Require(recovered.Catalogs == 1 && Has(cold.Page, "reload") && !Has(cold.Page, "progress")
+                    && Find<Label>(cold.Page, "catalog-blocked").Text == Sr5CareerFlowStrings.Text("The saved recipes could not be loaded for this runner."),
+                    "A failed next read must offer catalog reload and leave the verified purchase outcome intact.");
+                await Click(Find<Button>(cold.Page, "reload"));
+                Require(recovered.Catalogs == 2 && !Has(cold.Page, "reload") && !Has(cold.Page, "recover")
+                    && !Has(cold.Page, "confirm"), "Retry must reload the catalog only.");
                 await Click(originalConfirm);
                 await Click(recovery);
                 var unchanged = ReadRunContactFixture(reopened);
@@ -462,6 +497,7 @@ internal static partial class AfterRunAuthorityHarness
         private WorkspaceCharacterCareerCustomDrugPurchaseService _inner = null!;
         private IOwnerContextLeaseAccessor _owners = null!;
         internal bool LoseReplies;
+        internal Action? OnCatalog;
         internal int Catalogs, Previews, Commits, Lookups;
         internal CharacterCareerCustomDrugPurchasePreview? Previewed;
         internal CharacterCareerCustomDrugPurchaseResult? Committed, LookedUp;
@@ -478,7 +514,11 @@ internal static partial class AfterRunAuthorityHarness
             return _inner.RunWithOwnerLease(_owners, stamp, action);
         }
         public CharacterCareerCustomDrugPurchaseCatalogResult QueryCatalog(OwnerScope owner, CharacterCareerCustomDrugPurchaseCatalogQuery query)
-        { ++Catalogs; return WithOwner(owner, service => service.QueryCatalog(owner, query)); }
+        {
+            ++Catalogs;
+            OnCatalog?.Invoke();
+            return WithOwner(owner, service => service.QueryCatalog(owner, query));
+        }
         public CharacterCareerCustomDrugPurchasePreviewResult Preview(OwnerScope owner, CharacterCareerCustomDrugPurchaseRequest request,
             CharacterCareerCustomDrugPurchaseCatalogSelection selection)
         { ++Previews; var result = WithOwner(owner, service => service.Preview(owner, request, selection)); Previewed = result.Preview; return result; }
