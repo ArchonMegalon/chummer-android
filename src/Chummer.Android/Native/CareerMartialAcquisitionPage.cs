@@ -18,6 +18,7 @@ public sealed class CareerMartialAcquisitionPage : NativePageBase
     private CancellationTokenSource? _lifetime;
     private CancellationTokenSource? _operation;
     private string? _notice;
+    private string? _settledNotice;
     private bool _busy;
     private long _render;
 
@@ -42,14 +43,40 @@ public sealed class CareerMartialAcquisitionPage : NativePageBase
     protected override void OnAppearing()
     {
         ShowLoading();
+        Coordinator.Changed += OnRunnerChanged;
         base.OnAppearing();
+    }
+
+    private void OnRunnerChanged(object? sender, EventArgs args)
+    {
+        // Normal page refresh waits for the action to finish. A visible
+        // receipt must disappear as soon as its saved selection changes.
+        string? receipt = _settledNotice;
+        if (receipt is null || Coordinator.IsCareerSocialEntryCurrent(_entry)) return;
+        long appearance = CaptureAppearanceGeneration();
+        void RetireResult()
+        {
+            if (!IsCurrentAppearanceGeneration(appearance) || !ReferenceEquals(receipt, _settledNotice)) return;
+            _operation?.Cancel();
+            _settledNotice = null;
+            _screen = null;
+            Refresh();
+        }
+        if (Dispatcher.IsDispatchRequired) Dispatcher.Dispatch(RetireResult);
+        else RetireResult();
     }
 
     private Func<bool> CurrentPage()
     {
+        var visible = VisiblePage();
+        return () => visible() && Coordinator.IsCareerMartialAcquisitionIdentityCurrent(_entry);
+    }
+
+    private Func<bool> VisiblePage()
+    {
         long appearance = CaptureAppearanceGeneration(), render = _render;
         return () => IsCurrentAppearanceGeneration(appearance) && render == _render
-            && Coordinator.IsCareerMartialAcquisitionIdentityCurrent(_entry) && Navigation.ModalStack.Count == 0
+            && Navigation.ModalStack.Count == 0
             && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this);
     }
 
@@ -76,6 +103,8 @@ public sealed class CareerMartialAcquisitionPage : NativePageBase
 
     protected override void OnDisappearing()
     {
+        Coordinator.Changed -= OnRunnerChanged;
+        _settledNotice = null;
         _operation?.Cancel(); _lifetime?.Cancel(); _lifetime?.Dispose(); _lifetime = null;
         if (_review is { } review) Coordinator.CancelCareerMartialAcquisition(review);
         _review = null; _screen = null; _notice = null;
@@ -89,14 +118,24 @@ public sealed class CareerMartialAcquisitionPage : NativePageBase
         _body.Clear(); _actions.Clear(); _body.Add(NativeTheme.Title(Title));
         _body.Add(_progress); _body.Add(_progressText);
         SetBusy(_busy, _progressText.Text ?? Text("Working…"));
-        if (_notice is not null) Notice(_notice, "sr5-career-martial-notice");
-        if (!Coordinator.IsCareerSocialEntryCurrent(_entry) || _screen is null)
+        bool valid = Coordinator.IsCareerSocialEntryCurrent(_entry);
+        if (valid && (_settledNotice ?? _notice) is { } message)
+            Notice(message, "sr5-career-martial-notice");
+        if (valid && _settledNotice is not null && (_screen is null || _screen.Blocker is not null))
+        {
+            if (!_busy)
+            {
+                if (_notice is not null) Notice(_notice, "sr5-career-martial-catalog-status");
+                AddAction("Reload catalog", "sr5-career-martial-reload", "Loading…", current, ReloadCatalogAsync);
+            }
+        }
+        else if (!valid || _screen is null)
             Notice(Text("Martial arts are unavailable. Reopen this saved runner to check its state."), "sr5-career-martial-unavailable");
         else if (_screen.Pending is not null)
         {
             Notice(Text("A learning result is pending. Check the saved result before making another change."), "sr5-career-martial-pending");
             AddAction("Check martial arts training", "sr5-career-martial-recover", "Checking martial arts training…", current, async token =>
-                Complete(await Coordinator.RecoverCareerMartialAcquisitionAsync(_screen, current, token), current, token));
+                await CompleteAsync(await Coordinator.RecoverCareerMartialAcquisitionAsync(_screen, current, token), current, token));
         }
         else if (_review is { } review)
             AddReview(review, current);
@@ -110,7 +149,8 @@ public sealed class CareerMartialAcquisitionPage : NativePageBase
         stop.Clicked += (_, _) => { if (current()) _operation?.Cancel(); }; _body.Add(stop);
         var close = NativeTheme.SecondaryButton(PhoneStrings.Get("CommonClose", "Close"));
         close.AutomationId = "sr5-career-martial-close";
-        close.Clicked += async (_, _) => { if (current()) { _operation?.Cancel(); await Navigation.PopAsync(); } };
+        var visible = VisiblePage();
+        close.Clicked += async (_, _) => { if (visible()) { _operation?.Cancel(); await Navigation.PopAsync(); } };
         _body.Add(close);
     }
 
@@ -180,7 +220,7 @@ public sealed class CareerMartialAcquisitionPage : NativePageBase
         AddAction("Confirm learning", "sr5-career-martial-confirm", "Saving learning…", current, async token =>
         {
             _review = null;
-            Complete(await Coordinator.ConfirmCareerMartialAcquisitionAsync(review, current, token), current, token);
+            await CompleteAsync(await Coordinator.ConfirmCareerMartialAcquisitionAsync(review, current, token), current, token);
         });
         AddChoice("Cancel review", "sr5-career-martial-cancel", current, () =>
         { Coordinator.CancelCareerMartialAcquisition(review); _review = null; });
@@ -202,7 +242,7 @@ public sealed class CareerMartialAcquisitionPage : NativePageBase
             if (!current() || _busy) return;
             await RunAsync(() =>
             {
-                if (current() && !_busy) { _notice = null; choose(); }
+                if (current() && !_busy) { _settledNotice = null; _notice = null; choose(); }
                 return Task.CompletedTask;
             });
         };
@@ -218,6 +258,7 @@ public sealed class CareerMartialAcquisitionPage : NativePageBase
             {
                 if (!current() || _busy || _lifetime is null) return;
                 // Update existing controls without replacing the render that admitted this operation.
+                if (_screen is { Blocker: null }) _settledNotice = null;
                 SetBusy(true, Text(progress)); _notice = null;
                 button.Text = Text(progress);
                 if (_stopWaiting is { } stop)
@@ -226,12 +267,18 @@ public sealed class CareerMartialAcquisitionPage : NativePageBase
                     _body.Insert(_body.Children.IndexOf(button) + 1, stop);
                 }
                 using var operation = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token); _operation = operation;
+                bool preview = _screen is { Pending: null, Catalog: not null, Blocker: null } && _review is null;
                 try { await action(operation.Token); }
+                catch (OperationCanceledException) when (operation.IsCancellationRequested) { }
                 catch (Exception error) when (error is not OutOfMemoryException)
                 { if (current()) _notice = Text("The result could not be checked. Reopen Martial Arts to check the saved result before trying again."); }
                 finally
                 {
-                    if (current() && _review is null && _lifetime is { IsCancellationRequested: false } lifetime)
+                    // Stopping a preview leaves its previously admitted choices intact.
+                    // Confirm and Recover still require the journal check below.
+                    if (current() && _review is null && _settledNotice is null
+                        && !(preview && operation.IsCancellationRequested)
+                        && _lifetime is { IsCancellationRequested: false } lifetime)
                     {
                         // A stopped receipt check may already have refreshed the saved revision.
                         // Rebind only this live selection; recovery still owns the pending command.
@@ -239,7 +286,11 @@ public sealed class CareerMartialAcquisitionPage : NativePageBase
                             && fresh.Runner.SameSelection(_entry.Runner) && current())
                             _entry = fresh;
                         _screen = null;
-                        try { _screen = await Coordinator.LoadCareerMartialAcquisitionAsync(_entry, current, lifetime.Token); }
+                        try
+                        {
+                            var next = await Coordinator.LoadCareerMartialAcquisitionAsync(_entry, current, lifetime.Token);
+                            if (current() && !lifetime.IsCancellationRequested) _screen = next;
+                        }
                         catch (Exception error) when (error is not OutOfMemoryException) { }
                     }
                     button.Text = Text(label);
@@ -249,14 +300,54 @@ public sealed class CareerMartialAcquisitionPage : NativePageBase
         };
         _actions.Add(button); _body.Add(button);
     }
-    private void Complete(CareerMartialAcquisitionResolution? result, Func<bool> current, CancellationToken token)
+    private async Task CompleteAsync(CareerMartialAcquisitionResolution? result, Func<bool> current, CancellationToken token)
     {
-        if (!current() || token.IsCancellationRequested || result is null) return;
+        if (!current() || result is null || (token.IsCancellationRequested && result.Status == CareerMartialAcquisitionStatus.Pending)) return;
         _entry = result.Entry; _review = null;
-        _notice = result.Status == CareerMartialAcquisitionStatus.NotApplied
+        _settledNotice = result.Status == CareerMartialAcquisitionStatus.NotApplied
             ? Text("The original learning was not applied. Review again before confirming.")
             : result.Status == CareerMartialAcquisitionStatus.Saved && result.Receipt is { NeverApplied: false, Quote: { } quote }
                 ? string.Format(CultureInfo.CurrentCulture, Text("Saved {0}. Karma: {1}."), quote.Name, quote.KarmaAfter)
-            : Text("A learning result is pending. Check the saved result before making another change.");
+                : null;
+        if (_settledNotice is null)
+        {
+            _notice = Text("A learning result is pending. Check the saved result before making another change.");
+            return;
+        }
+
+        // Retire Confirm and Recover before waiting on a separate read.
+        _screen = null;
+        SetBusy(true, Text("Loading…"));
+        Refresh();
+        await ReloadCatalogAsync(token);
+    }
+
+    private async Task ReloadCatalogAsync(CancellationToken token)
+    {
+        var current = CurrentPage();
+        var entry = _entry;
+        bool CanRead() => current() && !token.IsCancellationRequested && Coordinator.IsCareerSocialEntryCurrent(entry);
+        if (!CanRead()) return;
+
+        async Task<CareerMartialAcquisitionScreen?> ReadAsync()
+        {
+            try { return await Coordinator.LoadCareerMartialAcquisitionAsync(entry, CanRead, token); }
+            catch (Exception error) when (error is not OutOfMemoryException) { return null; }
+        }
+
+        // List is synchronous. Stop can end the wait while the coordinator
+        // finishes the read under its workspace gate. A late read cannot render.
+        try
+        {
+            var screen = await ReadAsync().WaitAsync(token);
+            if (!CanRead()) return;
+            if (screen?.Entry == entry) _screen = screen;
+            if (_screen is null || _screen.Blocker is not null)
+                _notice = Text("Choices could not be loaded.");
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            if (current()) _notice = Text("Loading canceled. Retry when you are ready.");
+        }
     }
 }
