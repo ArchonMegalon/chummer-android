@@ -1652,7 +1652,10 @@ public sealed class Sr5TableWizardReviewPage : NativePageBase
             : Sr5CareerWizardRoutes.PlaytimeReview;
         _confirm = NativeTheme.PrimaryButton(Text("Confirm and save exact action"));
         _confirm.AutomationId = "sr5-table-wizard-confirm";
-        _confirm.Clicked += async (_, _) => await RunWithConditionalRefreshAsync(ConfirmAsync);
+        _confirm.Clicked += async (_, _) =>
+        {
+            if (IsReviewOnTop()) await RunWithConditionalRefreshAsync(ConfirmAsync);
+        };
         _savingStatus.AutomationId = "sr5-table-wizard-saving";
         _savingStatus.IsVisible = false;
         Content = new ScrollView { Content = _body };
@@ -1715,6 +1718,10 @@ public sealed class Sr5TableWizardReviewPage : NativePageBase
 #endif
     }
 
+    // Navigation can cover this review before MAUI delivers OnDisappearing.
+    private bool IsReviewOnTop() => Navigation.ModalStack.Count == 0
+        && ReferenceEquals(Navigation.NavigationStack.LastOrDefault(), this);
+
     private async Task<bool> ConfirmAsync()
     {
         // A failed admission readback can still have persisted Applying. This page
@@ -1729,7 +1736,7 @@ public sealed class Sr5TableWizardReviewPage : NativePageBase
         Sr5TableWizardTransactionJournal reviewed = _transaction;
         Sr5TableWizardTransactionJournal journal = reviewed;
 
-        bool Current() => IsCurrentAppearanceGeneration(appearance)
+        bool Current() => IsCurrentAppearanceGeneration(appearance) && IsReviewOnTop()
             && ReferenceEquals(Coordinator, coordinator)
             && coordinator.CaptureAfterRunRewardBinding(Guid.Empty).ActivationGeneration == _reviewActivation
             && _reviewOwner == issuingRunner.DisplayOwnerContext

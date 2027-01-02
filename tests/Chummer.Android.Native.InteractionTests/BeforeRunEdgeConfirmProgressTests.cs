@@ -16,9 +16,9 @@ internal static partial class AfterRunAuthorityHarness
     {
         foreach (string departure in new[] { "stay", "leave", "return" })
             await RunBeforeRunEdgeConfirmCaseAsync(contentRoot, departure);
-        foreach (string departure in new[] { "leave", "return" })
+        foreach (string departure in new[] { "leave", "return", "covered", "modal" })
             await RunBeforeRunEdgeConfirmCaseAsync(contentRoot, departure, HeldEdgeConfirmWriteOutcome.Persist);
-        foreach (string departure in new[] { "stay", "leave", "return" })
+        foreach (string departure in new[] { "stay", "leave", "return", "modal" })
             await RunBeforeRunEdgeConfirmCaseAsync(contentRoot, departure, HeldEdgeConfirmWriteOutcome.FailReadback);
         await RunBeforeRunEdgeConfirmCaseAsync(contentRoot, "stay", HeldEdgeConfirmWriteOutcome.Apply);
         await RunBeforeRunEdgeConfirmCaseAsync(contentRoot, "stay", HeldEdgeConfirmWriteOutcome.DispatchUnknown);
@@ -42,6 +42,20 @@ internal static partial class AfterRunAuthorityHarness
         Button? confirm = null;
         string originalJournal = "";
         Sr5TableWizardTransactionJournal? originalReview = null;
+        async Task CoverReviewAsync(bool modal)
+        {
+            var reviewPage = page!;
+            long appearance = IssuedPageField<long>(reviewPage, "_appearanceGeneration");
+            var cover = new ContentPage();
+            if (modal) await navigation!.Navigation.PushModalAsync(cover, animated: false);
+            else await navigation!.PushAsync(cover, animated: false);
+            Require(appearance > 0 && IssuedPageField<long>(reviewPage, "_appearanceGeneration") == appearance
+                && IssuedPageField<int>(reviewPage, "_subscribed") != 0
+                && ReferenceEquals(modal ? reviewPage.Navigation.ModalStack.LastOrDefault()
+                    : reviewPage.Navigation.NavigationStack.LastOrDefault(), cover),
+                "SETUP: navigation must cover the review before its disappearance callback.");
+        }
+
         int uiThread = 0;
         var failures = new List<Exception>();
         var launched = new TaskCompletionSource<Task>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -114,6 +128,21 @@ internal static partial class AfterRunAuthorityHarness
                 originalClient = clientField.GetValue(runtime.Presenter);
                 clientField.SetValue(runtime.Presenter, client);
                 runtime.Coordinator.ResetWizardMutationObservation();
+                if (departure == "stay" && outcome == HeldEdgeConfirmWriteOutcome.Refuse)
+                {
+                    int writes = backend.WriteAttempts;
+                    foreach (bool modal in new[] { false, true })
+                    {
+                        await CoverReviewAsync(modal);
+                        ((IButtonController)confirm).SendClicked();
+                        await ui.DrainDispatchedAsyncVoidAsync();
+                        Require(confirm.IsEnabled && backend.WriteAttempts == writes && backend.Payload == originalJournal
+                            && probe.ApplyCalls == 0 && !runtime.Coordinator.WizardMutationDispatched && alerts.Titles.Count == 0,
+                            "A covered review must not consume Confirm, claim an action or dispatch Edge use.");
+                        if (modal) await navigation.Navigation.PopModalAsync(animated: false);
+                        else await navigation.PopAsync(animated: false);
+                    }
+                }
                 backend.HoldNextWrite();
             }).WaitAsync(TimeSpan.FromSeconds(30));
 
@@ -165,6 +194,11 @@ internal static partial class AfterRunAuthorityHarness
                 {
                     eventProcessed = true; // A second queued UI event, still before release.
                     if (departure == "stay") return;
+                    if (departure is "covered" or "modal")
+                    {
+                        await CoverReviewAsync(departure == "modal");
+                        return;
+                    }
                     IssuedPageLifecycle(page!, "OnDisappearing");
                     await navigation!.PushAsync(new ContentPage());
                     if (departure == "return")
