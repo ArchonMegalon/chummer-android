@@ -47,6 +47,9 @@ internal static partial class Program
             foreach (bool confirmed in new[] { false, true })
                 await Case($"{culture}: contacts recover without a projection (confirmed={confirmed})",
                     () => OnContactsUiThreadAsync(() => ContactJournalRecoveryAsync(confirmed)));
+            foreach (string route in new[] { "spell", "complex form", "complex form recovery" })
+                await Case($"{culture}: {route} result before catalog refresh",
+                    () => OnContactsUiThreadAsync(() => LearningSavedBeforeRefreshAsync(route)));
             foreach (bool beforeTop in new[] { false, true })
                 await Case($"{culture}: initial spell cancellation (before top={beforeTop})",
                     () => OnContactsUiThreadAsync(() => SpellInitialCancellationAsync(beforeTop)));

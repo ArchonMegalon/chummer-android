@@ -21,6 +21,8 @@ public sealed partial class RunnerSessionCoordinator
         // Selection identity survives a revision change; an issued screen does not.
         => entry.OwnerKey == Current.OwnerKey && entry.Workspace == Current.Workspace;
 
+    internal TaskCompletionSource? HeldSpellReload { get; private set; }
+    internal bool SaveSpellAndHoldReload { get; set; }
     internal int SpellReadFailures { get; set; }
 
     internal async Task<CareerSpellLearningScreen?> LoadCareerSpellLearningAsync(CareerSocialEntry entry,
@@ -68,7 +70,17 @@ public sealed partial class RunnerSessionCoordinator
     {
         SpellConfirmations.Add(review);
         await WaitForLearningResponseAsync(token);
+        if (SaveSpellAndHoldReload) return SavedSpellAndHoldReload(review);
         return new(CareerSpellLearningStatus.NotApplied, Current, null);
+    }
+
+    private CareerSpellLearningResolution SavedSpellAndHoldReload(CareerSpellLearningReview review)
+    {
+        Current = Current with { Revision = Current.Revision + 1 };
+        HeldSpellReload = PauseLearningResponse();
+        return new(CareerSpellLearningStatus.Saved, Current, null,
+            new(review.Preview.Command with { ExplicitlyConfirmed = true }, review.Preview.Quote,
+                "command", Guid.NewGuid(), Guid.NewGuid(), Current.Revision, "after", "previous", "receipt"));
     }
 
     internal Task<CareerSpellLearningResolution?> RecoverCareerSpellLearningAsync(

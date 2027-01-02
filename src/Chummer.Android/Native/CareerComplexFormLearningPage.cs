@@ -117,7 +117,7 @@ public sealed class CareerComplexFormLearningPage : NativePageBase
         _review = null;
         _screen = null;
         var screen = await Coordinator.LoadCareerComplexFormLearningAsync(_entry, currentPage, token);
-        if (currentPage() && Coordinator.IsCareerSocialEntryCurrent(_entry)) _screen = screen;
+        if (!token.IsCancellationRequested && currentPage() && Coordinator.IsCareerSocialEntryCurrent(_entry)) _screen = screen;
     }
 
     protected override void OnDisappearing()
@@ -151,7 +151,8 @@ public sealed class CareerComplexFormLearningPage : NativePageBase
         _body.Clear();
         _actions.Clear();
         _body.Add(NativeTheme.Title(Title));
-        if (!Coordinator.IsCareerSocialEntryCurrent(_entry))
+        bool entryCurrent = Coordinator.IsCareerSocialEntryCurrent(_entry);
+        if (!entryCurrent)
         {
             if (_review is { } stale) Coordinator.CancelCareerComplexFormLearning(stale);
             _screen = null;
@@ -160,12 +161,14 @@ public sealed class CareerComplexFormLearningPage : NativePageBase
             _notice = null;
             ResetChooser();
         }
-        if (_notice is not null) _body.Add(NativeTheme.Body(_notice, NativeTheme.Muted));
-        if (_receipt is { } receipt)
-            AddNotice(Sr5CareerFlowStrings.Format("Learning saved. Karma spent: {0}.",
-                receipt.Quote.KarmaCost.ToString(CultureInfo.CurrentCulture)), "sr5-career-complex-form-learning-saved");
+        AddOutcome();
 
-        if (_screen?.Pending is not null)
+        if (!entryCurrent)
+        {
+            AddNotice(Sr5CareerFlowStrings.Text("The runner changed. Close this page and reopen complex form learning from Career."),
+                "sr5-career-complex-form-learning-reopen");
+        }
+        else if (_screen?.Pending is not null)
         {
             AddNotice(Sr5CareerFlowStrings.Text("A learning operation is pending. Check its result before starting another."),
                 "sr5-career-complex-form-learning-pending");
@@ -231,26 +234,48 @@ public sealed class CareerComplexFormLearningPage : NativePageBase
                 _ => { _notice = null; return Task.CompletedTask; });
         }
 
-        _progress = NativeTheme.Body("", NativeTheme.Muted);
+        AddFooter(currentPage, refreshingSources: false);
+    }
+
+    private void AddOutcome()
+    {
+        if (_notice is not null) _body.Add(NativeTheme.Body(_notice, NativeTheme.Muted));
+        if (_receipt is { } receipt)
+            AddNotice(Sr5CareerFlowStrings.Format("Learning saved. Karma spent: {0}.",
+                receipt.Quote.KarmaCost.ToString(CultureInfo.CurrentCulture)), "sr5-career-complex-form-learning-saved");
+    }
+
+    private void AddFooter(Func<bool> currentPage, bool refreshingSources)
+    {
+        _progress = NativeTheme.Body(refreshingSources
+            ? Sr5CareerFlowStrings.Text("Checking complex form learning…") : string.Empty, NativeTheme.Muted);
         _progress.AutomationId = "sr5-career-complex-form-learning-progress";
-        _progress.IsVisible = false;
+        _progress.IsVisible = refreshingSources;
         _body.Add(_progress);
         _cancel = NativeTheme.SecondaryButton(Sr5CareerFlowStrings.Text("Stop waiting"));
         _cancel.AutomationId = "sr5-career-complex-form-learning-stop";
-        _cancel.IsEnabled = false;
-        _cancel.IsVisible = false;
-        _cancel.Clicked += (_, _) =>
+        _cancel.IsEnabled = _cancel.IsVisible = refreshingSources;
+        _cancel.Clicked += (sender, _) =>
         {
-            if (!currentPage() || _operation is null) return;
+            if (!ReferenceEquals(sender, _cancel) || !currentPage() || _operation is null) return;
             _cancel.IsEnabled = false;
             _cancel.IsVisible = false;
-            _progress.Text = Sr5CareerFlowStrings.Text("Stopping. Any submitted learning still needs its result checked.");
+            if (refreshingSources)
+                _progress.IsVisible = false;
+            else
+                _progress.Text = Sr5CareerFlowStrings.Text("Stopping. Any submitted learning still needs its result checked.");
             _operation.Cancel();
         };
         _body.Add(_cancel);
         var close = NativeTheme.SecondaryButton(PhoneStrings.Get("CommonClose", "Close"));
         close.AutomationId = "sr5-career-complex-form-learning-close";
-        close.Clicked += async (_, _) => { if (currentPage()) await Navigation.PopAsync(); };
+        long appearance = CaptureAppearanceGeneration(), render = _renderGeneration;
+        close.Clicked += async (_, _) =>
+        {
+            // Closing the visible page needs no access to the former runner.
+            if (IsCurrentAppearanceGeneration(appearance) && render == _renderGeneration && IsTopPage())
+                await Navigation.PopAsync();
+        };
         _body.Add(close);
     }
 
@@ -454,11 +479,23 @@ public sealed class CareerComplexFormLearningPage : NativePageBase
         if (!currentPage()) return Task.CompletedTask;
         _review = null;
         if (result is null) return Task.CompletedTask;
-        if (result.Receipt is not null) ResetChooser();
         _entry = result.Entry;
-        _receipt = result.Receipt;
+        _receipt = result.Status == CareerComplexFormLearningStatus.Saved && result.Pending is null ? result.Receipt : null;
+        if (_receipt is not null) ResetChooser();
         _notice = result.Status == CareerComplexFormLearningStatus.NotApplied
             ? Sr5CareerFlowStrings.Text("No learning was saved. A new review is required to try again.") : null;
+        // A slow catalog read must not leave the old confirmation or pending
+        // message on screen after the operation has already been resolved.
+        if (result.Pending is null && (_receipt is not null || _notice is not null)
+            && Coordinator.IsCareerSocialEntryCurrent(_entry))
+        {
+            _screen = null;
+            _body.Clear();
+            _actions.Clear();
+            _body.Add(NativeTheme.Title(Title));
+            AddOutcome();
+            AddFooter(currentPage, refreshingSources: true);
+        }
         return Task.CompletedTask; // ExecuteAsync reloads the resolved entry or original pending intent.
     }
 
