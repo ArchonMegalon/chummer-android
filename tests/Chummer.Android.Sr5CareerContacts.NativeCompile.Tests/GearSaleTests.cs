@@ -454,6 +454,44 @@ internal static partial class Program
         Equal(1, coordinator.GearCalls.Count(x => x == "recover"), "retry must not look up or replay the original operation again");
     }
 
+    private static async Task GearStopInventoryWaitAsync(CharacterCareerGearOperationKind kind, CareerGearSaleStatus status)
+    {
+        var coordinator = new RunnerSessionCoordinator { GearOutcome = status };
+        var page = await OpenGearAsync(coordinator, kind);
+        var delayed = new TaskCompletionSource<CareerGearSaleScreen?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        coordinator.GearReads.Enqueue(() => delayed.Task);
+        var recover = Button(page, GearId(kind, "recover"));
+        ((IButtonController)recover).SendClicked();
+        var action = page.LastAction;
+        Check(!action.IsCompleted && !GearHas(page, kind, "recover") && !GearHas(page, kind, "confirm"),
+            "inventory read replaces the previous action controls");
+        Equal(Sr5CareerFlowStrings.Text("Checking saved gear…"),
+            Find<Label>(page, GearId(kind, "progress")).Text!, "the waiting phase identifies the read");
+        if (status == CareerGearSaleStatus.Saved) GearSavedResult(page, kind);
+        else Check(GearHas(page, kind, "not-applied") && !GearHas(page, kind, "saved"),
+            "the refusal stays visible during the read");
+        var stop = Button(page, GearId(kind, "stop"));
+        ((IButtonController)stop).SendClicked();
+        await action.WaitAsync(TimeSpan.FromSeconds(5));
+        Check(!delayed.Task.IsCompleted, "stop releases the page before the catalog finishes");
+        GearInventoryUnavailable(page, kind);
+        if (status == CareerGearSaleStatus.Saved) GearSavedResult(page, kind);
+        else Check(GearHas(page, kind, "not-applied"), "stopping a read preserves the refusal");
+        delayed.SetResult(coordinator.GearScreen(kind));
+        ((IButtonController)stop).SendClicked();
+        await ClickAsync(page, recover);
+        GearInventoryUnavailable(page, kind);
+        await ClickAsync(page, Button(page, GearId(kind, "reload")));
+        Check(GearHas(page, kind, "empty") && !GearHas(page, kind, "inventory-refresh"),
+            "explicit fresh read alone restores the inventory");
+        Check(coordinator.GearCalls.SequenceEqual(new[] { "catalog", "recover", "catalog", "catalog" }),
+            "stopping and refreshing never resend a request");
+        GearNoMutation(coordinator);
+        Lifecycle(page, "OnDisappearing");
+        Check(!GearHas(page, kind, "saved") && !GearHas(page, kind, "not-applied") && !GearHas(page, kind, "empty"),
+            "a departed page does not retain receipt or inventory controls");
+    }
+
     private static async Task GearSavedAsync(CharacterCareerGearOperationKind kind, string refresh)
     {
         var coordinator = new RunnerSessionCoordinator();
