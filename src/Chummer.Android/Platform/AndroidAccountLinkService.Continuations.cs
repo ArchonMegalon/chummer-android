@@ -308,7 +308,7 @@ public sealed partial class AndroidAccountLinkService : IAndroidWorkspaceContinu
             if (upload is not null && !upload.WasDispatched("pointer"))
                 upload.MarkPointerDispatch(intent.ExpectedRevision, intent.ExpectedToken);
             unknownPublication = true; // Send durably fences publication before releasing HTTP.
-            var result = await SendOriginalPublicationAsync(owner, expected, grant, original, recover: false, ct);
+            var result = await SendOriginalPublicationAsync(owner, expected, grant, original, recover: false, ct, prepared: true);
             if (upload is not null && result.OriginalOperationId == operationId
                 && result.RemoteRevision is { } revision && result.ServerToken is { } token)
                 upload.ConfirmPublication(revision, token, responseConfirmed: true);
@@ -349,8 +349,9 @@ public sealed partial class AndroidAccountLinkService : IAndroidWorkspaceContinu
     // use only receipt lookup; preparation never changes this retained wire.
     private async Task<AndroidWorkspaceContinuationWriteResult> SendOriginalPublicationAsync(OwnerContextStamp owner,
         AndroidAccountOwnerState expected, StoredGrant grant, AndroidRuleEnvironmentTransferJournal.OriginalPublication original,
-        bool recover, CancellationToken ct)
+        bool recover, CancellationToken ct, bool prepared = false)
     {
+        bool unknownPublication = true;
         try
         {
             RequireContinuationOwnerCurrent(expected); ct.ThrowIfCancellationRequested();
@@ -370,15 +371,27 @@ public sealed partial class AndroidAccountLinkService : IAndroidWorkspaceContinu
             // Validate bounds before leaving a dispatch fence. The HTTP transport encodes
             // the same immutable strings, and signs those exact final bytes.
             byte[] bounded = envelope.Encode(); CryptographicOperations.ZeroMemory(bounded);
+            Action? beforeProofRelease = null;
             if (!recover)
             {
                 if (_ruleEnvironmentJournal.OriginalWasDispatched(owner, original.OperationId))
                     return new(AndroidWorkspaceContinuationWriteOutcome.Unavailable, UnknownRemoteOutcome: true);
-                _ruleEnvironmentJournal.MarkOriginalDispatch(owner, original);
+                if (prepared)
+                {
+                    // A cancelled hardware signature cannot reach HTTP. Keep the exact
+                    // preparation resumable until the signed request can leave the phone.
+                    unknownPublication = false;
+                    beforeProofRelease = () =>
+                    {
+                        unknownPublication = true;
+                        _ruleEnvironmentJournal.MarkOriginalDispatch(owner, original);
+                    };
+                }
+                else _ruleEnvironmentJournal.MarkOriginalDispatch(owner, original);
             }
             using var response = await PostWorkspaceTransferAsync(expected, grant,
                 "/api/v2/install-linking/continuation/workspaces/publications/" + (recover ? "recover" : "publish"),
-                envelope, ct);
+                envelope, ct, releaseProof: beforeProofRelease);
             RequireContinuationOwnerCurrent(expected);
             if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
                 return new(AndroidWorkspaceContinuationWriteOutcome.Unauthorized, UnknownRemoteOutcome: true);
@@ -420,9 +433,9 @@ public sealed partial class AndroidAccountLinkService : IAndroidWorkspaceContinu
             return new(status == "conflicted" ? AndroidWorkspaceContinuationWriteOutcome.Conflict : AndroidWorkspaceContinuationWriteOutcome.Unavailable,
                 OriginalOperationId: original.OperationId, DefinitivePublicationRefusal: true);
         }
-        catch (UnauthorizedAccessException) { return new(AndroidWorkspaceContinuationWriteOutcome.Unauthorized, UnknownRemoteOutcome: true); }
+        catch (UnauthorizedAccessException) { return new(AndroidWorkspaceContinuationWriteOutcome.Unauthorized, UnknownRemoteOutcome: unknownPublication); }
         catch (Exception error) when (error is not OutOfMemoryException)
-        { return new(AndroidWorkspaceContinuationWriteOutcome.Unavailable, UnknownRemoteOutcome: true); }
+        { return new(AndroidWorkspaceContinuationWriteOutcome.Unavailable, UnknownRemoteOutcome: unknownPublication); }
     }
 
     private AndroidAccountOwnerState RequireContinuationOwner(OwnerContextStamp stamp)
