@@ -2057,6 +2057,8 @@ internal static partial class AfterRunAuthorityHarness
         const string savedStatus = "Play condition saved. Review natural recovery below.";
         const string unresolvedStatus = "Your Play save is unconfirmed. Check the original result. Do not save these changes again.";
         const string unverifiedCheckStatus = "Chummer couldn't retrieve the original Play save result. Your review is still here. Do not save these changes again.";
+        const string unmatchedCheckStatus = "Chummer couldn't match the Play save result to this review. Keep this review and do not save these changes again.";
+        const string unverifiedRunnerStatus = "Chummer found the original Play save result but couldn't finish checking the saved runner. Do not save these changes again.";
         void CheckTransferStatus(string expected)
         {
             var labels = IssuedElements(page).OfType<Label>().ToArray();
@@ -2067,15 +2069,69 @@ internal static partial class AfterRunAuthorityHarness
                 && !labels.Any(label => label.AutomationId == "sr5-healing-status"),
                 "A transfer must have one visible, accessible, localized status without generic recovery progress.");
         }
-        void CheckUnresolvedTransfer(bool checkedWithoutResult = false)
+        void CheckUnresolvedTransfer(bool checkedWithoutResult = false, string? incompleteStatus = null)
         {
-            CheckTransferStatus(Sr5CareerFlowStrings.Text(checkedWithoutResult ? unverifiedCheckStatus : unresolvedStatus) + " "
+            CheckTransferStatus(Sr5CareerFlowStrings.Text(incompleteStatus ?? (checkedWithoutResult ? unverifiedCheckStatus : unresolvedStatus)) + " "
                 + Sr5CareerFlowStrings.Text(RunnerSessionCoordinator.PendingPlayReadOnlyNotice));
             var controls = IssuedElements(page).OfType<Button>().ToArray();
             Check(controls.Count(button => button.AutomationId == "sr5-healing-condition-recover" && button.IsEnabled) == 1
                 && !controls.Any(button => button.AutomationId is "sr5-healing-condition-review" or "sr5-healing-condition-confirm")
                 && !IssuedElements(page).OfType<Label>().Any(label => label.Text == Sr5CareerFlowStrings.Text(savedStatus)),
                 "An unresolved original must offer checking, without another save, a saved claim or a duplicate pending status.");
+        }
+        void CheckInitialIncompleteTransfer(string expected)
+        {
+            CheckUnresolvedTransfer(incompleteStatus: expected);
+            Check(typeof(Sr5NaturalRecoveryPage).GetField("_inspectionCandidate", BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .GetValue(page) is null
+                && !IssuedElements(page).OfType<Button>().Any(button => button.AutomationId is
+                    "sr5-healing-dismiss-transfer" or "sr5-healing-start" or "sr5-healing-roll" or "sr5-healing-complete"
+                    or "sr5-healing-confirm" or "sr5-healing-cancel"
+                    || button.AutomationId?.StartsWith("sr5-healing-plan-", StringComparison.Ordinal) == true),
+                "Initial incomplete-check feedback must not authorize inspection, dismissal, retry or another recovery operation.");
+        }
+        void CheckInitialFeedbackScope(string expected)
+        {
+            var feedback = typeof(Sr5NaturalRecoveryPage).GetField("_unverifiedTransferCheck", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            var generation = typeof(Sr5NaturalRecoveryPage).GetField("_generation", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            var refresh = typeof(Sr5NaturalRecoveryPage).GetMethod("Refresh", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            var screen = (NativeRecoveryScreen)screenField.GetValue(page)!;
+            var pending = screen.TransferPending!;
+            var issuedFeedback = feedback.GetValue(page);
+            long issuedGeneration = (long)generation.GetValue(page)!;
+            var counts = (probe.Submits, probe.Lookups, probe.Reviews, probe.AbsenceReads, probe.LiveReads,
+                probe.HistoryReads, probe.NaturalSubmits, probe.NaturalLookups, account.Requests);
+            Check(issuedFeedback is not null, "An initial incomplete lookup must retain its exact feedback scope.");
+            foreach (bool staleGeneration in new[] { false, true })
+            {
+                try
+                {
+                    if (staleGeneration) generation.SetValue(page, issuedGeneration + 1);
+                    else screenField.SetValue(page, screen with
+                    {
+                        TransferPending = new Sr5ConditionTransferPending(pending.Review with { Digest = "different-review" },
+                            screen.Entry.Owner.Owner.IsLocalSingleUser)
+                    });
+                    refresh.Invoke(page, null);
+                    CheckUnresolvedTransfer();
+                    Check(feedback.GetValue(page) is null
+                        && !IssuedElements(page).OfType<Label>().Any(label =>
+                            label.Text?.Contains(Sr5CareerFlowStrings.Text(expected), StringComparison.Ordinal) == true),
+                        "Detailed initial feedback must be retired for a different retained review or page generation.");
+                }
+                finally
+                {
+                    generation.SetValue(page, issuedGeneration);
+                    screenField.SetValue(page, screen);
+                    feedback.SetValue(page, issuedFeedback);
+                    refresh.Invoke(page, null);
+                }
+                CheckInitialIncompleteTransfer(expected);
+            }
+            Check(pending.SameOriginal(journal.ReadTransfer(screen.Entry.Owner, runtime.Id))
+                && counts == (probe.Submits, probe.Lookups, probe.Reviews, probe.AbsenceReads, probe.LiveReads,
+                    probe.HistoryReads, probe.NaturalSubmits, probe.NaturalLookups, account.Requests),
+                "Changing only feedback scope must not read, save, check, inspect or dismiss the retained original.");
         }
         async Task TapAsync(string id, TaskCompletionSource? historyBarrier = null,
             bool expectDismissalRefresh = false)
@@ -2309,7 +2365,7 @@ internal static partial class AfterRunAuthorityHarness
                 await confirming;
             }
             var retained = journal.ReadTransfer(account.Owner.Capture(), runtime.Id);
-            CheckUnresolvedTransfer();
+            CheckInitialIncompleteTransfer(unverifiedCheckStatus);
             Check(settledWithoutOptional && busyField.GetValue(page) is false
                 && screenField.GetValue(page) is NativeRecoveryScreen { Session: null, TransferPending: { } reread }
                 && retained is not null && retained.SameOriginal(reread)
@@ -2375,9 +2431,9 @@ internal static partial class AfterRunAuthorityHarness
                 && committed.Revision == confirmed.Revision + 1 && committed is { Physical: 3, Stun: 0, Count: 2 }
                 && pending.SameOriginal(((NativeRecoveryScreen)screenField.GetValue(page)!).TransferPending),
                 "Response loss must retain the exact original after one real save, without replaying it.");
-            CheckUnresolvedTransfer();
+            CheckUnresolvedTransfer(checkedWithoutResult: true);
             await TapAsync("sr5-healing-reload");
-            CheckUnresolvedTransfer();
+            CheckUnresolvedTransfer(checkedWithoutResult: true);
             Check(pending.SameOriginal(((NativeRecoveryScreen)screenField.GetValue(page)!).TransferPending)
                 && probe.Submits == 2 && probe.Lookups == 2 && probe.Reviews == 2 && await SnapshotAsync() == committed,
                 "Reload after a lost save response must retain the original without checking, resubmitting or changing saved state.");
@@ -2521,7 +2577,7 @@ internal static partial class AfterRunAuthorityHarness
             probe.TransferUnavailable = true;
             probe.OriginalUnavailable = true;
             await ConfirmUnresolvedWithoutOptionalReadsAsync();
-            CheckUnresolvedTransfer();
+            CheckUnresolvedTransfer(checkedWithoutResult: true);
             var unknown = journal.ReadTransfer(account.Owner.Capture(), runtime.Id)
                 ?? throw new Exception("An unknown dispatch must retain its original review.");
             string unknownPath = Directory.GetFiles(Path.Combine(runtime.StateDirectory, "natural-recovery"), "*.condition").Single();
@@ -2554,7 +2610,7 @@ internal static partial class AfterRunAuthorityHarness
             Check(collisionRejected && File.ReadAllBytes(unknownPath).SequenceEqual(unknownBytes),
                 "An earlier retained original must not be classified as a recoverable pre-dispatch creation error.");
             await TapAsync("sr5-healing-reload");
-            CheckUnresolvedTransfer();
+            CheckUnresolvedTransfer(checkedWithoutResult: true);
             File.Move(unknownPath, unknownPath + ".held");
             try
             {
@@ -2795,7 +2851,8 @@ internal static partial class AfterRunAuthorityHarness
             await TapAsync("sr5-healing-condition-confirm");
             var mismatchedSave = await SnapshotAsync();
             var mismatchedPending = journal.ReadTransfer(account.Owner.Capture(), runtime.Id);
-            CheckUnresolvedTransfer();
+            CheckInitialIncompleteTransfer(unverifiedRunnerStatus);
+            CheckInitialFeedbackScope(unverifiedRunnerStatus);
             var originalChecks = IssuedElements(page).OfType<Button>()
                 .Where(button => button.AutomationId == "sr5-healing-condition-recover").ToArray();
             Check(mismatchedPending is not null
@@ -2863,6 +2920,43 @@ internal static partial class AfterRunAuthorityHarness
                 && probe.HistoryReads == historyReads + 1 && await SnapshotAsync() == mismatchedSave,
                 "Retrying original verification must read freshly once and settle without another apply.");
             CheckSettled(1, 0);
+
+            // A real receipt for another original cannot describe this initial save.
+            var earlierOriginal = probe.LastOriginalReceipt
+                ?? throw new Exception("Expected the preceding verified transfer receipt.");
+            await RecordHealingAsync(0, 0);
+            await TapAsync("sr5-healing-reload");
+            await TapAsync("sr5-healing-condition-review");
+            var unmatchedReview = (NativeConditionTransferReview)typeof(Sr5NaturalRecoveryPage)
+                .GetField("_transferReview", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page)!;
+            var beforeUnmatched = await SnapshotAsync();
+            var beforeUnmatchedCounts = (probe.Submits, probe.Lookups, probe.Reviews, probe.AbsenceReads,
+                probe.LiveReads, probe.HistoryReads, probe.NaturalSubmits, probe.NaturalLookups);
+            probe.OriginalReceiptOverride = earlierOriginal;
+            try { await TapAsync("sr5-healing-condition-confirm"); }
+            finally { probe.OriginalReceiptOverride = null; }
+            var unmatchedSave = await SnapshotAsync();
+            CheckInitialIncompleteTransfer(unmatchedCheckStatus);
+            CheckInitialFeedbackScope(unmatchedCheckStatus);
+            Check(screenField.GetValue(page) is NativeRecoveryScreen { Session: null, TransferPending: { } unmatchedPending } unmatchedScreen
+                && unmatchedScreen.Entry == unmatchedReview.Screen.Entry
+                && runtime.Coordinator.IsNaturalRecoveryEntryCurrent(unmatchedScreen.Entry)
+                && unmatchedPending.SameOriginal(journal.ReadTransfer(unmatchedScreen.Entry.Owner, runtime.Id))
+                && SessionPlayEncoding.Digest(unmatchedPending.Review) == SessionPlayEncoding.Digest(unmatchedReview.Review)
+                && unmatchedSave.Revision == beforeUnmatched.Revision + 1 && unmatchedSave.Count == beforeUnmatched.Count + 1
+                && (probe.Submits, probe.Lookups, probe.Reviews, probe.AbsenceReads, probe.LiveReads,
+                    probe.HistoryReads, probe.NaturalSubmits, probe.NaturalLookups)
+                    == (beforeUnmatchedCounts.Submits + 1, beforeUnmatchedCounts.Lookups + 1, beforeUnmatchedCounts.Reviews,
+                        beforeUnmatchedCounts.AbsenceReads, beforeUnmatchedCounts.LiveReads, beforeUnmatchedCounts.HistoryReads,
+                        beforeUnmatchedCounts.NaturalSubmits, beforeUnmatchedCounts.NaturalLookups)
+                && account.Requests == 0,
+                "An initial mismatched receipt must retain the exact owner, runner and review after one save and lookup, "
+                + "without live/history reads, inspection, dismissal, recovery or a second dispatch.");
+            await SettledTapAsync("sr5-healing-condition-recover");
+            Check(await SnapshotAsync() == unmatchedSave && probe.Submits == beforeUnmatchedCounts.Submits + 1,
+                "Checking the actual original after a mismatched receipt must settle without another save.");
+            CheckSettled(0, 0);
+
             ui.AssertHealthy();
             Console.WriteLine("PASS one settled condition-confirm and condition-recover render, with no stale transfer publication.");
         }
@@ -2884,6 +2978,8 @@ internal static partial class AfterRunAuthorityHarness
         internal int AbsenceReads { get; private set; }
         internal bool TransferUnavailable { get; set; }
         internal bool OriginalUnavailable { get; set; }
+        internal SessionConditionTransferReceipt? LastOriginalReceipt { get; private set; }
+        internal SessionConditionTransferReceipt? OriginalReceiptOverride { get; set; }
         internal Action? BeforeOriginalLookup { get; set; }
         internal bool LiveUnavailable { get; set; }
         internal Action? BeforeLiveRead { get; set; }
@@ -2924,6 +3020,10 @@ internal static partial class AfterRunAuthorityHarness
                 BeforeOriginalLookup?.Invoke();
                 if (OriginalUnavailable) return SessionApiResult<SessionConditionTransferReceipt>.Failed(
                     SessionPlayFailures.Unavailable("session_recovery_result_unknown"));
+                var result = (SessionApiResult<SessionConditionTransferReceipt>)method.Invoke(Inner, args)!;
+                if (result.Payload is { } original) LastOriginalReceipt = original;
+                return OriginalReceiptOverride is { } replacement
+                    ? SessionApiResult<SessionConditionTransferReceipt>.Implemented(replacement) : result;
             }
             if (method?.Name == nameof(ISr5SessionRecoveryBridge.ReviewTransfer)) Reviews++;
             if (method?.Name == nameof(ISr5SessionRecoveryBridge.Read))

@@ -1387,13 +1387,14 @@ public sealed class Sr5NaturalRecoveryPage : NativePageBase
                 _checkedReservation = null; _completionCheck = null;
                 if (!Coordinator.IsNaturalRecoveryEntryCurrent(checkEntry)) return;
                 _screen = retainedScreen; _context = checkEntry;
-                // A click or a rejected callback is not evidence that an original was checked.
-                // Keep this feedback only for the admitted, still-matching unresolved result.
-                if (recover && !result.MayInspectUnpublished
-                    && screen.TransferPending is { } checkedOriginal
+                // Confirm also looks up the receipt. The retained load above matched the
+                // journal to this exact review. Only show a step the lookup actually reached.
+                if (!result.MayInspectUnpublished
                     && retainedScreen is { TransferPending: { } checkedPending } && retainedScreen.Entry == checkEntry
-                    && checkedOriginal.SameOriginal(checkedPending))
-                    _unverifiedTransferCheck = new(checkEntry, checkedOriginal, generation, result.IncompleteCheck);
+                    && (recover
+                        ? screen.TransferPending?.SameOriginal(checkedPending) == true
+                        : screen.TransferPending is null && result.IncompleteCheck is not null))
+                    _unverifiedTransferCheck = new(checkEntry, checkedPending, generation, result.IncompleteCheck);
                 if (recover && result.MayInspectUnpublished && retainedScreen?.TransferPending is { } retained)
                     _inspectionCandidate = retained;
                 return;
